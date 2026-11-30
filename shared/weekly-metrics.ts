@@ -1,4 +1,4 @@
-import { array, nullable, object, parser, record, string, unknown } from './parse.ts';
+import { array, boolean, nullable, object, parser, record, string, unknown } from './parse.ts';
 
 /**
  * Weekly Claude Code usage records written by `~/.claude/scripts/weekly_metrics.py` under
@@ -21,6 +21,21 @@ export interface WeeklySyntheses {
 const weeklySyntheses = object<WeeklySyntheses>({ semaine: string, redige_le: string, textes: record(string) });
 export const parseWeeklySyntheses = parser(weeklySyntheses);
 
+/**
+ * Outcome of the script's last copy of a remote machine's transcripts (`machines/<slug>/copie.json`). After a
+ * failed copy the machine's records are those of the last successful run.
+ */
+export interface WeeklyCopyStatus {
+  reussie: boolean;
+  /** Local date and time of the attempt, ISO 8601 with offset. */
+  le: string;
+  /** Reason of the failure; null after a successful copy. */
+  erreur: string | null;
+}
+
+const weeklyCopyStatus = object<WeeklyCopyStatus>({ reussie: boolean, le: string, erreur: nullable(string) });
+export const parseWeeklyCopyStatus = parser(weeklyCopyStatus);
+
 export interface WeeklyMetricsMachine {
   /** `local` for this machine's own records, otherwise the folder name under `metrics/machines`. */
   id: string;
@@ -31,6 +46,8 @@ export interface WeeklyMetricsMachine {
   manual: Record<string, unknown>;
   /** Comments of the weekly analysis; null when none were written for this machine. */
   syntheses: WeeklySyntheses | null;
+  /** Last copy of a remote machine's transcripts; null for this machine or before the first recorded copy. */
+  copy: WeeklyCopyStatus | null;
 }
 
 export interface WeeklyMetricsReport {
@@ -50,6 +67,7 @@ export const parseWeeklyMetricsReport = parser(
         weeks: array(record(unknown)),
         manual: record(unknown),
         syntheses: nullable(weeklySyntheses),
+        copy: nullable(weeklyCopyStatus),
       }),
     ),
     problems: array(string),

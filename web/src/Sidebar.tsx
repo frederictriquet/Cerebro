@@ -344,7 +344,8 @@ function AttentionItem({
 }) {
   const { projects } = useStore();
   const tone = attentionTone(session);
-  const color = projects.find((project) => project.id === session.projectId)?.color ?? null;
+  const project = projects.find((candidate) => candidate.id === session.projectId);
+  const color = project?.color ?? null;
   return (
     <li
       className={color ? 'attention-item colored' : 'attention-item'}
@@ -358,6 +359,7 @@ function AttentionItem({
         <StatusDot status={tone} />
         <span className="session-link-title">{sessionTitle(session.title)}</span>
         <span className="meta">
+          {project ? <span className="attention-project">{project.name} · </span> : null}
           <AgentLabel agent={session.agent} /> · {relativeTime(session.updatedAt, now)}
         </span>
         <SessionEpicBadge session={session} />

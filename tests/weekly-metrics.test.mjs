@@ -48,6 +48,8 @@ write(join(metricsDir, 'machines', 'macbook', 'weeks', '2026-W45.json'), week('2
 const syntheses = { semaine: '2026-W45', redige_le: '2026-11-14', textes: { messages: 'Volume en hausse.' } };
 write(join(metricsDir, 'syntheses.json'), syntheses);
 write(join(metricsDir, 'machines', 'macbook', 'syntheses.json'), { semaine: '2026-W45', textes: { messages: 3 } });
+const failedCopy = { reussie: false, le: '2026-11-30T08:04:13+01:00', erreur: '<urlopen error timed out>' };
+write(join(metricsDir, 'machines', 'macbook', 'copie.json'), failedCopy);
 mkdirSync(join(metricsDir, 'machines', 'sans-releve'), { recursive: true });
 
 const { PeerSync } = await import('../server/peers.ts');
@@ -99,6 +101,8 @@ test('GET /api/weekly-metrics : jeton exigé, relevés du PC et des machines cop
   assert.deepEqual(report.machines[1].manual, {});
   assert.deepEqual(report.machines[0].syntheses, syntheses);
   assert.equal(report.machines[1].syntheses, null, 'synthèses mal formées : écartées');
+  assert.equal(report.machines[0].copy, null, 'pas de copie pour la machine locale');
+  assert.deepEqual(report.machines[1].copy, failedCopy, 'échec de la dernière copie transmis à l’interface');
   assert.equal(report.problems.length, 2);
   assert.match(report.problems[0], /2026-W43\.json : /);
   assert.match(report.problems[1], /macbook\/syntheses\.json : synthèses mal formées/);
@@ -116,6 +120,18 @@ test('nom d’une machine copiée : celui de remotes.json dont le dossier porte 
     );
   } finally {
     rmSync(remotes);
+  }
+});
+
+test('état de copie mal formé : signalé et écarté', async () => {
+  const path = join(metricsDir, 'machines', 'macbook', 'copie.json');
+  write(path, { reussie: 'non', le: '2026-11-30T08:04:13+01:00' });
+  try {
+    const report = await readWeeklyMetrics(metricsDir);
+    assert.equal(report.machines[1].copy, null);
+    assert.ok(report.problems.some((p) => /macbook\/copie\.json : état de copie mal formé/.test(p)));
+  } finally {
+    write(path, failedCopy);
   }
 });
 

@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { isRecord } from '../shared/parse.ts';
 import {
+  parseWeeklyCopyStatus,
   parseWeeklySyntheses,
+  type WeeklyCopyStatus,
   type WeeklyMetricsMachine,
   type WeeklyMetricsReport,
   type WeeklySyntheses,
@@ -64,6 +66,17 @@ async function readSyntheses(path: string, problems: string[]): Promise<WeeklySy
   return syntheses;
 }
 
+/** Last transcript copy of a remote machine (`copie.json`); null when missing, or unreadable (reason added to `problems`). */
+async function readCopyStatus(path: string, problems: string[]): Promise<WeeklyCopyStatus | null> {
+  const value = await readObject(path, problems);
+  if (!value) return null;
+  const status = parseWeeklyCopyStatus(value);
+  if (!status) {
+    problems.push(`${path} : état de copie mal formé (attendu : reussie, le, erreur)`);
+  }
+  return status;
+}
+
 /** Records of this machine (`<dir>/weeks`) and of each copied remote machine (`<dir>/machines/<slug>/weeks`). */
 export async function readWeeklyMetrics(dir: string): Promise<WeeklyMetricsReport> {
   const problems: string[] = [];
@@ -72,7 +85,7 @@ export async function readWeeklyMetrics(dir: string): Promise<WeeklyMetricsRepor
   if (local) {
     const manual = await readObject(join(dir, 'manual.json'), problems);
     const syntheses = await readSyntheses(join(dir, 'syntheses.json'), problems);
-    machines.push({ id: 'local', name: MACHINE_NAME, weeks: local, manual: manual ?? {}, syntheses });
+    machines.push({ id: 'local', name: MACHINE_NAME, weeks: local, manual: manual ?? {}, syntheses, copy: null });
   }
   let slugs: string[] = [];
   try {
@@ -89,7 +102,8 @@ export async function readWeeklyMetrics(dir: string): Promise<WeeklyMetricsRepor
     if (!weeks) continue;
     const name = remotes.find((remote) => machineSlug(remote.name) === slug)?.name ?? slug;
     const syntheses = await readSyntheses(join(dir, 'machines', slug, 'syntheses.json'), problems);
-    machines.push({ id: slug, name, weeks, manual: {}, syntheses });
+    const copy = await readCopyStatus(join(dir, 'machines', slug, 'copie.json'), problems);
+    machines.push({ id: slug, name, weeks, manual: {}, syntheses, copy });
   }
   return { directory: dir, machines, problems };
 }

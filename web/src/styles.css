@@ -2604,7 +2604,37 @@ label.block {
 }
 
 .attention-item {
+  position: relative;
   margin-bottom: 4px;
+  border-radius: var(--radius);
+}
+
+/* The whole item opens the session: the link stretches over it, controls stay above. */
+.attention-item .attention-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.attention-extra :is(a, button, input, select, textarea, pre) {
+  position: relative;
+  z-index: 1;
+}
+
+.attention-item:not(.colored):hover,
+.attention-item:not(.colored):has(.attention-link.active) {
+  background: var(--bg-hover);
+}
+
+.attention-item:not(.colored) .attention-link:hover,
+.attention-item:not(.colored) .attention-link.active {
+  background: transparent;
+}
+
+.attention-project {
+  color: var(--text);
+  font-weight: 500;
 }
 
 /* Détail d'attention : questions de l'agent, outil à autoriser, dernier message (file « À traiter », listes). */

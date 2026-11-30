@@ -29,6 +29,12 @@ const decimal1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
 const decimal2 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
 const dayMonth = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 const dateTime = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+
+/** Date of a copy attempt written by the weekly script; shown as written when it does not parse. */
+function attemptDate(iso: string): string {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? iso : dateTime.format(new Date(time));
+}
 const longDay = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
 
 // Categorical slots of the dataviz reference palette, dark steps, validated on --bg-1 (#10141b).
@@ -589,7 +595,7 @@ export function WeeklyMetrics() {
         <div>
           <h2 id="weekly-title">Analyse hebdomadaire des sessions Claude Code</h2>
           <p>
-            Relevé du lundi 8 h, {report ? report.directory : '~/.claude/metrics'}
+            Relevé du lundi 8 h, relancé à 14 h, {report ? report.directory : '~/.claude/metrics'}
             {computed ? ` · dernier calcul le ${dateTime.format(computed)}` : ''}
           </p>
         </div>
@@ -621,6 +627,15 @@ export function WeeklyMetrics() {
           </ul>
         </div>
       ) : null}
+      {report?.machines.map((m) =>
+        m.copy && !m.copy.reussie ? (
+          <p key={`copy-${m.id}`} className="form-error" role="alert">
+            Copie des transcripts de {m.name} impossible le {attemptDate(m.copy.le)} :{' '}
+            {m.copy.erreur ?? 'raison inconnue'}. Ses relevés sont ceux du dernier calcul réussi ; le prochain lancement
+            rattrapera les semaines manquées.
+          </p>
+        ) : null,
+      )}
       {!report && !failure ? <p className="weekly-empty">Chargement des relevés…</p> : null}
       {report && !machine ? (
         <p className="weekly-empty">Aucun relevé hebdomadaire dans {report.directory} sur cette machine.</p>
