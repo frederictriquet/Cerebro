@@ -208,7 +208,7 @@ test('routes: a session reads its isolated copy, and a removed copy is refused',
 });
 
 // [SPEC: Interface › Vue session desktop, panneau « Fichiers »]
-const { appendToMessage, citation, fileLines, filterFiles, isMarkdown, EXCERPT_MAX } =
+const { appendToMessage, citation, fileLines, fileTree, filterFiles, isMarkdown, parentDirs, treeRows, EXCERPT_MAX } =
   await import('../web/src/session-files.ts');
 
 test('citation: path, line range and one-line excerpt', () => {
@@ -233,6 +233,49 @@ test('file lines and search', () => {
   assert.deepEqual(fileLines(''), ['']);
   assert.deepEqual(filterFiles(['docs/Guide.md', 'server/x.ts'], ' guide '), ['docs/Guide.md']);
   assert.deepEqual(filterFiles(['a', 'b', 'c'], '', 2), ['a', 'b']);
+});
+
+const rowLabels = (rows) => rows.map((row) => `${'  '.repeat(row.depth)}${row.kind === 'dir' ? (row.open ? 'v ' : '> ') : ''}${row.name}`);
+const sample = ['README.md', 'web/src/b.ts', 'server/x.ts', 'web/index.html', 'web/src/a.ts', 'Makefile'];
+
+test('file tree: folders before files, each sorted by name, content shown only for open folders', () => {
+  const tree = fileTree(sample);
+  assert.deepEqual(rowLabels(treeRows(tree, () => false)), ['> server', '> web', 'Makefile', 'README.md']);
+  assert.deepEqual(rowLabels(treeRows(tree, (dir) => dir === 'web')), [
+    '> server',
+    'v web',
+    '  > src',
+    '  index.html',
+    'Makefile',
+    'README.md',
+  ]);
+  const rows = treeRows(tree, () => true);
+  assert.deepEqual(rowLabels(rows), [
+    'v server',
+    '  x.ts',
+    'v web',
+    '  v src',
+    '    a.ts',
+    '    b.ts',
+    '  index.html',
+    'Makefile',
+    'README.md',
+  ]);
+  assert.deepEqual(rows.find((row) => row.name === 'a.ts'), { kind: 'file', path: 'web/src/a.ts', name: 'a.ts', depth: 2 });
+  assert.deepEqual(new Set(rows.map((row) => `${row.kind}:${row.path}`)).size, rows.length);
+});
+
+test('file tree: a search keeps the matching files and their folders', () => {
+  const rows = treeRows(fileTree(filterFiles(sample, 'WEB/SRC')), () => true);
+  assert.deepEqual(rowLabels(rows), ['v web', '  v src', '    a.ts', '    b.ts']);
+  assert.equal(rows.find((row) => row.kind === 'file')?.path, 'web/src/a.ts');
+  assert.deepEqual(rowLabels(treeRows(fileTree(filterFiles(sample, 'x.ts')), () => true)), ['v server', '  x.ts']);
+  assert.deepEqual(treeRows(fileTree(filterFiles(sample, 'absent')), () => true), []);
+});
+
+test('parent folders of a path, outermost first', () => {
+  assert.deepEqual(parentDirs('web/src/a.ts'), ['web', 'web/src']);
+  assert.deepEqual(parentDirs('README.md'), []);
 });
 
 test('Markdown files are rendered, other files shown as source', () => {

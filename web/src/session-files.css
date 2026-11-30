@@ -70,10 +70,15 @@
   list-style: none;
 }
 
+/* Tree rows: indented by depth; a file lines up with the name of a folder, after its caret. */
+.session-files-list li {
+  --indent: calc(var(--depth, 0) * 14px);
+}
+
 .session-files-list li button {
   display: block;
   width: 100%;
-  padding: 3px 12px;
+  padding: 3px 12px 3px calc(12px + var(--indent) + 14px);
   border: 0;
   background: transparent;
   color: var(--text);
@@ -88,6 +93,25 @@
 .session-files-list li button:focus-visible {
   outline: none;
   background: var(--bg-hover);
+}
+
+.session-files-list li button.tree-dir {
+  display: flex;
+  align-items: center;
+  padding-left: calc(12px + var(--indent));
+}
+
+.tree-caret {
+  flex: 0 0 14px;
+  color: var(--muted);
+}
+
+.tree-caret::before {
+  content: '▸';
+}
+
+.tree-dir[aria-expanded='true'] .tree-caret::before {
+  content: '▾';
 }
 
 .session-files-list li button.active {

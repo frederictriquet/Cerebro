@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { apiParsed, apiPath } from './api.ts';
 import { errorMessage } from './format.ts';
 import { usePolling } from './polling.tsx';
@@ -8,10 +8,13 @@ import './session-files.css';
 import {
   citation,
   fileLines,
+  fileTree,
   filterFiles,
   isMarkdown,
+  parentDirs,
   parseFileList,
   parseFileRead,
+  treeRows,
   FILE_RESULTS_MAX,
 } from './session-files.ts';
 
@@ -129,6 +132,9 @@ export function SessionFilesBrowser({
   const [query, setQuery] = useState('');
   const [path, setPathState] = useState<string | null>(() => readStored(fileKey(sessionId)));
   const [browsing, setBrowsing] = useState(path === null);
+  // Open folders of the tree; during a search every folder is open except those folded since the query changed.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(path === null ? [] : parentDirs(path)));
+  const [searchFolded, setSearchFolded] = useState<ReadonlySet<string>>(new Set());
   const [doc, setDoc] = useState<Doc | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -213,10 +219,24 @@ export function SessionFilesBrowser({
     setQuote(null);
   };
 
-  const shown = files === null ? [] : filterFiles(files, query);
+  const searching = query.trim() !== '';
+  const matches = useMemo(() => (files === null ? [] : searching ? filterFiles(files, query) : files), [files, query, searching]);
+  const tree = useMemo(() => fileTree(matches), [matches]);
+  const rows = treeRows(tree, searching ? (dir) => !searchFolded.has(dir) : (dir) => expanded.has(dir));
+  const firstFile = rows.find((row) => row.kind === 'file')?.path;
+  const toggle = (dir: string): void => {
+    const flip = (set: ReadonlySet<string>): Set<string> => {
+      const next = new Set(set);
+      if (!next.delete(dir)) next.add(dir);
+      return next;
+    };
+    if (searching) setSearchFolded(flip);
+    else setExpanded(flip);
+  };
   const open = (file: string): void => {
     setPath(file);
     setBrowsing(false);
+    setExpanded((set) => new Set([...set, ...parentDirs(file)]));
   };
   const browse = (): void => {
     focusSearch.current = focusOnBrowse;
@@ -234,9 +254,12 @@ export function SessionFilesBrowser({
             value={query}
             placeholder="Rechercher un fichier"
             aria-label="Rechercher un fichier"
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSearchFolded(new Set());
+            }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && shown[0] !== undefined) open(shown[0]);
+              if (e.key === 'Enter' && firstFile !== undefined) open(firstFile);
               else if (e.key === 'Escape' && path !== null) {
                 e.stopPropagation();
                 setBrowsing(false);
@@ -291,22 +314,36 @@ export function SessionFilesBrowser({
         <div className="session-files-list">
           {listError ? <p className="form-error">{listError}</p> : null}
           {files === null && listError === null ? <p className="empty-hint">Chargement…</p> : null}
-          {files !== null && shown.length === 0 ? <p className="empty-hint">Aucun fichier.</p> : null}
-          <ul>
-            {shown.map((file) => (
-              <li key={file}>
-                <button type="button" className={file === path ? 'active' : undefined} onClick={() => open(file)}>
-                  {file}
-                </button>
-              </li>
-            ))}
+          {files !== null && matches.length === 0 ? <p className="empty-hint">Aucun fichier.</p> : null}
+          <ul className="file-tree">
+            {rows.map((row) =>
+              row.kind === 'dir' ? (
+                <li key={`d:${row.path}`} style={{ '--depth': row.depth } as CSSProperties}>
+                  <button type="button" className="tree-dir" aria-expanded={row.open} onClick={() => toggle(row.path)}>
+                    <span className="tree-caret" aria-hidden="true" />
+                    {row.name}
+                  </button>
+                </li>
+              ) : (
+                <li key={`f:${row.path}`} style={{ '--depth': row.depth } as CSSProperties}>
+                  <button
+                    type="button"
+                    className={row.path === path ? 'active' : undefined}
+                    title={row.path}
+                    onClick={() => open(row.path)}
+                  >
+                    {row.name}
+                  </button>
+                </li>
+              ),
+            )}
           </ul>
           {truncated ? (
             <p className="empty-hint">
               Dossier hors Git trop grand : seuls ses {files?.length ?? 0} premiers fichiers sont listés.
             </p>
           ) : null}
-          {files !== null && shown.length === FILE_RESULTS_MAX ? (
+          {searching && matches.length === FILE_RESULTS_MAX ? (
             <p className="empty-hint">{FILE_RESULTS_MAX} premiers résultats : précisez la recherche.</p>
           ) : null}
         </div>
