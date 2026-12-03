@@ -152,6 +152,25 @@ export interface AgentUsage {
   error: string | null;
 }
 
+/** [SPEC: Calendrier Outlook > Route] One occurrence of the published calendar: title and times only. */
+export interface CalendarEvent {
+  title: string;
+  /** Epoch milliseconds. */
+  start: number;
+  end: number;
+}
+
+export interface CalendarStatus {
+  /** CEREBRO_CALENDAR_ICS_URL is set on this machine. */
+  enabled: boolean;
+  /** Not yet ended, sorted by start. */
+  events: CalendarEvent[];
+  /** Last successful read (epoch ms). */
+  fetchedAt: number | null;
+  /** Last read failed: events are those of the last successful read. */
+  error: string | null;
+}
+
 export interface TokenCounts {
   /** All input, including cache reads and writes. Cache fields are subsets. */
   inputTokens: number;
@@ -332,6 +351,15 @@ export const parseAgentUsages = parser(
       error: nullableString,
     }),
   ),
+);
+
+export const parseCalendarStatus = parser(
+  object<CalendarStatus>({
+    enabled: boolean,
+    events: array(object<CalendarEvent>({ title: string, start: number, end: number })),
+    fetchedAt: nullable(number),
+    error: nullableString,
+  }),
 );
 
 export const parseSessionTokenUsages = parser(

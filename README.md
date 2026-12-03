@@ -129,6 +129,7 @@ le même contrôle d’accès que `/api/sessions`.
 | `CEREBRO_SLACK_USER_TOKEN` | non défini | Jeton utilisateur Slack `xoxp-…`, en lecture seule. Active la [surveillance de fils et canaux](#fils-et-canaux-surveillés) ; indépendant du jeton bot. |
 | `CEREBRO_SLACK_ALERTS` | `all` | Alertes automatiques par défaut : `all`, `waiting` (questions et confirmations seulement) ou `off`. Modifiable ensuite dans l'interface. |
 | `CEREBRO_SLACK_DELAY` | `30` | Délai par défaut en secondes avant une alerte automatique. Modifiable ensuite dans l'interface. |
+| `CEREBRO_CALENDAR_ICS_URL` | non défini | Lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Affiche le widget « Agenda » de la barre latérale : réunion en cours et suivante, alerte 5 minutes avant le début. Le lien donne accès à tout l'agenda : placez-le dans `$CEREBRO_DATA_DIR/env`. Il n'est jamais transmis aux agents. Relu toutes les 5 minutes. |
 | `CEREBRO_MACHINE_NAME` | nom d'hôte | Nom de la machine dans le sélecteur multi-machines. |
 | `CEREBRO_PUBLIC_URL` | `http://${CEREBRO_HOST}:${CEREBRO_PORT}` | Base des liens « Ouvrir dans Cerebro » envoyés sur Slack ; origine acceptée pour les WebSockets et les requêtes de modification. |
 

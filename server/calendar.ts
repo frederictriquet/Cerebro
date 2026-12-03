@@ -1,0 +1,166 @@
+import ICAL from 'ical.js';
+import type { CalendarEvent, CalendarStatus } from '../shared/machine.ts';
+
+// [SPEC: Calendrier Outlook > Lecture] Published Outlook calendar (ICS link), read every 5 minutes.
+
+const REFRESH_MS = 5 * 60_000;
+const FETCH_TIMEOUT_MS = 30_000;
+const WINDOW_BEFORE_MS = 3_600_000;
+const WINDOW_AFTER_MS = 48 * 3_600_000;
+const MAX_OCCURRENCES = 5_000;
+
+function overlaps(start: number, end: number, from: number, to: number): boolean {
+  return end > from && start < to;
+}
+
+function titleOf(component: ICAL.Component): string {
+  const summary = component.getFirstPropertyValue('summary');
+  return typeof summary === 'string' && summary.trim() !== '' ? summary.trim() : '(sans titre)';
+}
+
+function cancelled(component: ICAL.Component): boolean {
+  const status = component.getFirstPropertyValue('status');
+  return typeof status === 'string' && status.toUpperCase() === 'CANCELLED';
+}
+
+/**
+ * Timed events of `ics` overlapping [from, to), recurring series expanded, sorted by start then end.
+ * All-day and cancelled events are left out; only the title and times are kept.
+ */
+export function expandCalendar(ics: string, from: number, to: number): CalendarEvent[] {
+  const calendar = new ICAL.Component(ICAL.parse(ics));
+  // Outlook names its zones the Windows way ("Romance Standard Time") and ships their definitions:
+  // registered first, so that times do not fall back to floating (process-local) time.
+  for (const zone of calendar.getAllSubcomponents('vtimezone')) ICAL.TimezoneService.register(zone);
+
+  const vevents = calendar.getAllSubcomponents('vevent');
+  const events: CalendarEvent[] = [];
+  const replaced = new Set<string>();
+  for (const component of vevents) {
+    if (!component.hasProperty('recurrence-id')) continue;
+    const event = new ICAL.Event(component);
+    replaced.add(`${event.uid}|${event.recurrenceId.toJSDate().getTime()}`);
+    // An exception stands on its own dates, whether or not its series is in the feed.
+    if (cancelled(component) || event.startDate.isDate) continue;
+    const start = event.startDate.toJSDate().getTime();
+    const end = event.endDate.toJSDate().getTime();
+    if (overlaps(start, end, from, to)) events.push({ title: titleOf(component), start, end });
+  }
+
+  for (const component of vevents) {
+    if (component.hasProperty('recurrence-id') || cancelled(component)) continue;
+    const event = new ICAL.Event(component);
+    if (event.startDate.isDate) continue;
+    const title = titleOf(component);
+    if (!event.isRecurring()) {
+      const start = event.startDate.toJSDate().getTime();
+      const end = event.endDate.toJSDate().getTime();
+      if (overlaps(start, end, from, to)) events.push({ title, start, end });
+      continue;
+    }
+    const duration = event.endDate.toJSDate().getTime() - event.startDate.toJSDate().getTime();
+    const iterator = event.iterator();
+    for (let count = 0; count < MAX_OCCURRENCES; count++) {
+      const occurrence = iterator.next();
+      if (!occurrence) break;
+      const start = occurrence.toJSDate().getTime();
+      if (start >= to) break;
+      if (replaced.has(`${event.uid}|${start}`)) continue;
+      if (overlaps(start, start + duration, from, to)) events.push({ title, start, end: start + duration });
+    }
+  }
+  return events.sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+function failure(cause: unknown): string {
+  if (cause instanceof Error && (cause.name === 'TimeoutError' || cause.name === 'AbortError')) {
+    return 'Lecture du calendrier impossible (délai dépassé)';
+  }
+  // undici puts the network error code on `cause`; its messages never quote the URL, ours neither.
+  const inner = cause instanceof Error ? (cause as Error & { cause?: unknown }).cause : undefined;
+  const code = (inner as { code?: unknown } | undefined)?.code;
+  return `Lecture du calendrier impossible (${typeof code === 'string' ? code : 'erreur réseau'})`;
+}
+
+export interface CalendarFeedOptions {
+  fetch?: typeof fetch;
+  now?: () => number;
+  onError?: (message: string) => void;
+}
+
+export class CalendarFeed {
+  private events: CalendarEvent[] = [];
+  private fetchedAt: number | null = null;
+  private error: string | null = null;
+  private timer: NodeJS.Timeout | undefined;
+  private reading: Promise<void> | null = null;
+
+  private readonly url: string | undefined;
+  private readonly options: CalendarFeedOptions;
+
+  constructor(url: string | undefined, options: CalendarFeedOptions = {}) {
+    this.url = url;
+    this.options = options;
+  }
+
+  get enabled(): boolean {
+    return this.url !== undefined;
+  }
+
+  start(): void {
+    if (!this.enabled || this.timer) return;
+    void this.refresh();
+    this.timer = setInterval(() => void this.refresh(), REFRESH_MS);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  /** One read at a time: a call during a read waits for it. */
+  refresh(): Promise<void> {
+    if (this.url === undefined) return Promise.resolve();
+    this.reading ??= this.read(this.url).finally(() => {
+      this.reading = null;
+    });
+    return this.reading;
+  }
+
+  status(): CalendarStatus {
+    const now = (this.options.now ?? Date.now)();
+    return {
+      enabled: this.enabled,
+      events: this.events.filter((event) => event.end > now),
+      fetchedAt: this.fetchedAt,
+      error: this.error,
+    };
+  }
+
+  private async read(url: string): Promise<void> {
+    const now = (this.options.now ?? Date.now)();
+    let text: string;
+    try {
+      const response = await (this.options.fetch ?? fetch)(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      if (!response.ok) return this.fail(`Lecture du calendrier impossible (HTTP ${response.status})`);
+      text = await response.text();
+    } catch (cause) {
+      return this.fail(failure(cause));
+    }
+    try {
+      this.events = expandCalendar(text, now - WINDOW_BEFORE_MS, now + WINDOW_AFTER_MS);
+    } catch (cause) {
+      return this.fail(
+        `Calendrier illisible : ${cause instanceof Error ? cause.message : String(cause)}`.slice(0, 300),
+      );
+    }
+    this.fetchedAt = now;
+    this.error = null;
+  }
+
+  private fail(message: string): void {
+    this.error = message;
+    this.options.onError?.(message);
+  }
+}

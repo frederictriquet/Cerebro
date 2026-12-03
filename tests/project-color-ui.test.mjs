@@ -97,6 +97,7 @@ const { Sidebar } = await (
   },
   './AgentLabel.tsx': { AgentLabel: ({ agent }) => agent },
   './ExtensionsDialog.tsx': { ExtensionsDialog: stub },
+  './CalendarWidget.tsx': { CalendarWidget: stub },
   './api.ts': {
     acquireGeneralSlack: async () => {},
     getGeneralSlack: async () => null,

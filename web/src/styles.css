@@ -4725,3 +4725,100 @@ a.btn:hover {
     flex-wrap: wrap;
   }
 }
+
+/* [SPEC: Calendrier Outlook > Widget] Fixed above « À traiter », outside the scrolling area. */
+.side-agenda {
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+}
+
+.side-agenda.alert {
+  border-color: var(--waiting);
+  box-shadow: 0 0 0 1px var(--waiting-border);
+}
+
+.side-agenda.alert h2 {
+  color: var(--waiting);
+}
+
+.agenda-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agenda-event {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  font-size: 12px;
+}
+
+.agenda-hours {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agenda-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenda-note {
+  grid-column: 2;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.agenda-event.alert .agenda-title,
+.agenda-event.alert .agenda-note {
+  color: var(--waiting);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .side-agenda.alert {
+    animation: agenda-pulse 2s ease-in-out infinite;
+  }
+}
+
+@keyframes agenda-pulse {
+  50% {
+    box-shadow: 0 0 0 3px var(--waiting-border);
+  }
+}
+
+.agenda-toggles {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+
+.agenda-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.agenda-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.agenda-toggle.off {
+  color: var(--faint);
+}

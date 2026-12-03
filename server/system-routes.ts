@@ -13,6 +13,8 @@ import { deliveryModes, WATCH_LABEL_MAX, watchRequestFrom } from './slack-state.
 import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
 import { normalizeAdvisorModel, WATCH_DELIVERIES } from '../shared/machine.ts';
 import { registerTodoRoutes } from './todo-routes.ts';
+import { CalendarFeed } from './calendar.ts';
+import { CALENDAR_ICS_URL } from './config.ts';
 
 const { orError: watchOrError } = routeErrors(statusCodeOf(WatchError, 500));
 
@@ -74,6 +76,12 @@ export function registerSystemRoutes(ctx: RouteContext): void {
   app.get('/api/usage', async () => usage.get());
   const tokenUsage = new TokenUsageTracker();
   app.get('/api/usage/tokens', async () => tokenUsage.get(db.listSessions()));
+
+  // [SPEC: Calendrier Outlook > Route]
+  const calendar = new CalendarFeed(CALENDAR_ICS_URL, { onError: (message) => app.log.warn(message) });
+  calendar.start();
+  app.addHook('onClose', async () => calendar.stop());
+  app.get('/api/calendar', async () => calendar.status());
 
   const updates = new UpdateManager();
   updates.start();

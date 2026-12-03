@@ -3,6 +3,7 @@ import {
   parseAgentUpdate,
   parseAgentUpdates,
   parseAgentUsages,
+  parseCalendarStatus,
   parseGeneralSlackStatus,
   parseMachinesInfo,
   parsePeerNotices,
@@ -14,6 +15,7 @@ import {
   type AdvisorSettings,
   type AgentUpdate,
   type AgentUsage,
+  type CalendarStatus,
   type GeneralSlackStatus,
   type MachinesInfo,
   type PeerNotice,
@@ -285,6 +287,18 @@ export async function dismissPeerNotice(id: string): Promise<void> {
 
 export function getUsage(): Promise<AgentUsage[]> {
   return apiParsed('/api/usage', parseAgentUsages);
+}
+
+// [SPEC: Calendrier Outlook > Route] A machine running an earlier version has no such route: no widget there.
+export async function getCalendar(): Promise<CalendarStatus> {
+  try {
+    return await apiParsed('/api/calendar', parseCalendarStatus);
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) {
+      return { enabled: false, events: [], fetchedAt: null, error: null };
+    }
+    throw cause;
+  }
 }
 
 export function getSessionTokenUsage(): Promise<SessionTokenUsage[]> {

@@ -622,3 +622,39 @@ Toute modification (ajout, retrait, remise, lecture qui avance `lastTs`, expirat
 - `SlackNotifier.settingsFor(projectId)` les fournit à `SlackAlerts` (alertes automatiques et leur délai, par projet de la session), à `OperationResults.wanted` (par `result.projectId`, null hors projet) et à `SlackWatcher` (remise, par session). `agentMessagesRefusal(sessionId)` → motif du 503 de `cerebro-notify` (« pour ce projet » si le projet a ses propres réglages). `WatchHooks.posting(sessionId)` est faux pour un projet `off` : la remise propre d'une surveillance (`watch.deliver`) est alors ignorée.
 - Non concernés : réponses relayées dans le fil d'une commande Slack (`relayTurnEnd`), réponses aux commandes du DM, messages entre machines.
 - Interface : bouton « Slack[ : coupé | : personnalisé] » de l'en-tête projet → `ProjectSlackDialog` (Réglages généraux / Aucun envoi / Personnalisé ; valeurs initiales d'un réglage personnalisé : celles de la machine). La carte « Fils Slack surveillés » prend la remise du projet comme défaut (« par défaut (projet) ») et grise les cases d'un projet `off` (« Slack coupé pour ce projet »).
+
+# Calendrier Outlook
+
+Avertit l'utilisateur de ses rendez-vous Outlook dans un widget « Agenda » de la barre latérale, 5 minutes avant leur début.
+
+## Source
+
+- `CEREBRO_CALENDAR_ICS_URL` : lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Microsoft Graph a été écarté : l'application demandait l'accord d'un administrateur du locataire, même pour `Calendars.ReadBasic`.
+- Le lien donne accès à tout l'agenda : il se place dans `$CEREBRO_DATA_DIR/env`. Les agents ne le reçoivent pas (`withoutCerebroVariables`, `server/agent-env.ts`). Il n'apparaît ni dans les réponses de l'API, ni dans les journaux, ni dans les messages d'erreur.
+- Variable absente : `GET /api/calendar` répond `enabled: false` et le widget n'est pas affiché. Chaque machine lit sa propre variable ; le widget interroge la machine affichée.
+
+## Lecture (`server/calendar.ts`)
+
+- `CalendarFeed` lit le lien au démarrage puis toutes les 5 minutes (minuteur arrêté à la fermeture du serveur), avec un délai maximal de 30 s par lecture.
+- Échec : `error` vaut « Lecture du calendrier impossible (HTTP <code>) », « Lecture du calendrier impossible (<code réseau ou délai dépassé>) » ou « Calendrier illisible : <message du parseur> ». Les rendez-vous de la dernière lecture réussie restent servis avec sa date (`fetchedAt`). Une lecture réussie efface l'erreur.
+- `expandCalendar(ics, from, to)` analyse le flux avec `ical.js`. Les fuseaux `VTIMEZONE` du flux sont enregistrés avant la lecture des dates : Outlook nomme ses fuseaux à la manière de Windows (`Romance Standard Time`), et les heures obtenues ne dépendent pas du fuseau du processus.
+- Séries récurrentes : les occurrences de la `RRULE` (sans les `EXDATE`) qui chevauchent la fenêtre, sauf celles remplacées par une exception (`VEVENT` de même `UID` avec `RECURRENCE-ID` égal à l'occurrence). Chaque exception est traitée comme un rendez-vous simple à ses propres dates, qu'elle ait ou non sa série dans le flux (Outlook publie parfois une occurrence isolée sans sa série). Au plus 5 000 occurrences parcourues par série.
+- Écartés : `STATUS:CANCELLED` et les journées entières (`DTSTART` de type date).
+- Seuls le titre (`SUMMARY`, « (sans titre) » s'il manque) et les horaires sont gardés : `CalendarEvent {title, start, end}` (millisecondes). Fenêtre calculée à chaque lecture : de 1 h avant à 48 h après.
+
+## Route
+
+- `GET /api/calendar` → `CalendarStatus {enabled, events, fetchedAt, error}` ; `events` ne garde que les rendez-vous non terminés, triés par début puis par fin.
+- Une machine d'une version antérieure répond 404 : `getCalendar` (`web/src/api.ts`) le lit comme `enabled: false`, sans erreur affichée.
+
+## Widget (`web/src/CalendarWidget.tsx`)
+
+- Section « Agenda » de la barre latérale du bureau, entre l'en-tête et « À traiter », hors de la zone qui défile. Absente si `enabled` vaut faux.
+- Lecture de `GET /api/calendar` toutes les 60 s, horloge propre de 10 s pour l'affichage et les signaux.
+- Contenu : les rendez-vous en cours (« jusqu'à 16:00 »), puis le ou les prochains, ceux qui commencent au même instant que le premier à venir. Chaque ligne donne l'horaire (jour abrégé s'il ne s'agit pas d'aujourd'hui) et le titre. Sans rendez-vous à venir dans les 48 h : « Aucun rendez-vous d'ici 48 h ».
+- Alerte : de 5 minutes avant le début jusqu'au début, la ligne du rendez-vous et la section passent en couleur d'attente avec « dans N min » (« maintenant » sous une minute). Au début, le rendez-vous passe en cours.
+- Signaux de l'alerte : au début de l'alerte (5 minutes avant le début, ou au chargement si on est déjà dans cette fenêtre), un bip (`beepAgenda`, `web/src/notify.ts`, trois notes identiques, distinct des bips des sessions) et une notification système « Cerebro — Rendez-vous dans N min » (corps : horaire et titre ; `tag` propre au rendez-vous, ce qui évite les doublons entre onglets ; `silent`, le son venant du bip ; un clic ramène la fenêtre au premier plan). Une seule fois par rendez-vous (début et titre) et par page chargée ; un bip pour plusieurs rendez-vous simultanés, une notification par rendez-vous.
+- Deux boutons à icône seule dans le titre de la section, `aria-pressed`, mémorisés par ce navigateur et actifs par défaut : cloche pour la notification (`cerebro.agendaNotif`), haut-parleur pour le bip (`cerebro.agendaBeep`). Ils sont indépendants des boutons « Son » et « Notif » de l'en-tête. Activer la cloche demande la permission du navigateur si elle n'a pas été donnée ; une permission refusée s'affiche en rouge dans le widget (« Notifications bloquées par le navigateur »).
+- La lecture de `GET /api/calendar` continue onglet caché, pour que les signaux partent à l'heure ; le navigateur peut alors retarder l'horloge du widget jusqu'à une minute.
+- Erreur de lecture du flux : ligne rouge avec le message et l'heure de la dernière lecture réussie, les rendez-vous connus restant affichés. Échec de la requête elle-même : « Agenda indisponible : <message> ».
+- Le widget est masqué avec la barre latérale ; la vue mobile n'en a pas.

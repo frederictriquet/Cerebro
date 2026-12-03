@@ -50,6 +50,8 @@ export const SLACK_WATCH_ENABLED = SLACK_USER_TOKEN !== undefined;
 export const SLACK_WATCH_UNCONFIGURED = 'Surveillance Slack non configurée (CEREBRO_SLACK_USER_TOKEN)';
 // Overridable for tests against a fake Slack API.
 export const SLACK_API_URL = process.env.CEREBRO_SLACK_API_URL ?? 'https://slack.com/api';
+// Published Outlook calendar (ICS link, secret): shown in the sidebar's « Agenda » widget. Optional.
+export const CALENDAR_ICS_URL = process.env.CEREBRO_CALENDAR_ICS_URL?.trim() || undefined;
 export const SLACK_ALERTS = process.env.CEREBRO_SLACK_ALERTS ?? 'all';
 export const SLACK_DELAY_MS = Number(process.env.CEREBRO_SLACK_DELAY ?? 30) * 1_000;
 // Beyond this, setTimeout overflows and fires at once.

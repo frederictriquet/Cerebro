@@ -11,6 +11,7 @@ import { useNow } from './polling.tsx';
 import { StatusDot } from './StatusDot.tsx';
 import { useStore } from './store.tsx';
 import { UsageGauges } from './UsageGauges.tsx';
+import { CalendarWidget } from './CalendarWidget.tsx';
 import { SidebarTodos } from './SidebarTodos.tsx';
 import { WorktreeLabel } from './WorktreeLabel.tsx';
 import { SessionEpicBadge } from './SessionEpicBadge.tsx';
@@ -103,6 +104,8 @@ export function Sidebar({ route, onNavigate }: { route: Route; onNavigate: () =>
         </button>
       </header>
       {showSlack && slack !== null ? <SlackPanel status={slack} onChange={setSlack} onNavigate={onNavigate} /> : null}
+
+      <CalendarWidget />
 
       <section className="side-section side-attention">
         <h2>

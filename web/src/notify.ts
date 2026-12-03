@@ -110,6 +110,21 @@ export function showFindingsNotification(session: Session, machineId?: string | 
   }
 }
 
+/** [SPEC: Calendrier Outlook > Widget] Returns false when the browser refuses notifications. */
+export function showAgendaNotification(key: string, head: string, body: string): boolean {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+  try {
+    const notification = new Notification(`Cerebro — ${head}`, { body, tag: `agenda:${key}`, silent: true });
+    notification.onclick = () => {
+      window.focus();
+      notification.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 let audioCtx: AudioContext | null = null;
 
 interface ToneStep {
@@ -157,6 +172,15 @@ export function beepAsk(): void {
   playTone([
     { freq: 784, start: 0, dur: 0.12, peak: 0.055 },
     { freq: 1175, start: 0.15, dur: 0.16, peak: 0.06 },
+  ]);
+}
+
+// [SPEC: Calendrier Outlook > Widget] Rendez-vous imminent : trois notes identiques, distinctes des bips de session.
+export function beepAgenda(): void {
+  playTone([
+    { freq: 880, start: 0, dur: 0.12, peak: 0.06 },
+    { freq: 880, start: 0.2, dur: 0.12, peak: 0.06 },
+    { freq: 880, start: 0.4, dur: 0.12, peak: 0.06 },
   ]);
 }
 
