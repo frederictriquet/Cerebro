@@ -4795,6 +4795,37 @@ a.btn:hover {
   }
 }
 
+/* [SPEC: Calendrier Outlook > Widget] New event, until clicked; static highlight when motion is reduced. */
+.agenda-event.fresh {
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+  cursor: pointer;
+}
+
+.agenda-event.fresh .agenda-note {
+  color: var(--accent);
+}
+
+.agenda-event.fresh:focus-visible {
+  outline: 1px solid var(--accent-ring);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agenda-event.fresh {
+    animation: agenda-blink 1s steps(1, end) infinite;
+  }
+}
+
+@keyframes agenda-blink {
+  50% {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
 .agenda-toggles {
   margin-left: auto;
   display: flex;

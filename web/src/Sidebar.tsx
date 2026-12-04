@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { acquireGeneralSlack, getGeneralSlack, getSlackStatus, updateSlackSettings } from './api.ts';
 import { errorMessage, needsAttention, plural, relativeTime, sessionTitle } from './format.ts';
 import { AppVersion, MachineSwitcher } from './MachineSwitcher.tsx';
-import { href, type Route } from './route.ts';
+import { href, useMachine, type Route } from './route.ts';
 import { useNow } from './polling.tsx';
 import { StatusDot } from './StatusDot.tsx';
 import { useStore } from './store.tsx';
@@ -24,6 +24,7 @@ import { attentionTone, SessionAttention } from './SessionMeta.tsx';
 export function Sidebar({ route, onNavigate }: { route: Route; onNavigate: () => void }) {
   const { sessions, extensions, connected, muted, setMuted, desktopNotif, setDesktopNotif } = useStore();
   const now = useNow();
+  const machine = useMachine();
   const [slack, setSlack] = useState<SlackStatus | null>(null);
   const [showSlack, setShowSlack] = useState(false);
   const [showAdvisor, setShowAdvisor] = useState(false);
@@ -105,7 +106,7 @@ export function Sidebar({ route, onNavigate }: { route: Route; onNavigate: () =>
       </header>
       {showSlack && slack !== null ? <SlackPanel status={slack} onChange={setSlack} onNavigate={onNavigate} /> : null}
 
-      <CalendarWidget />
+      <CalendarWidget key={machine ?? 'local'} machine={machine} />
 
       <section className="side-section side-attention">
         <h2>

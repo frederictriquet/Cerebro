@@ -106,7 +106,7 @@ const { Sidebar } = await (
   },
   './format.ts': format,
   './MachineSwitcher.tsx': { AppVersion: stub, MachineSwitcher: stub },
-  './route.ts': { href: (path) => path },
+  './route.ts': { href: (path) => path, useMachine: () => null },
   './polling.tsx': { useNow: () => now },
   './StatusDot.tsx': { StatusDot: stub },
   './store.tsx': { useStore: () => store },

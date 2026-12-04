@@ -1,12 +1,11 @@
 import ICAL from 'ical.js';
-import type { CalendarEvent, CalendarStatus } from '../shared/machine.ts';
+import { CALENDAR_WINDOW_AFTER_MS, type CalendarEvent, type CalendarStatus } from '../shared/machine.ts';
 
 // [SPEC: Calendrier Outlook > Lecture] Published Outlook calendar (ICS link), read every 5 minutes.
 
 const REFRESH_MS = 5 * 60_000;
 const FETCH_TIMEOUT_MS = 30_000;
 const WINDOW_BEFORE_MS = 3_600_000;
-const WINDOW_AFTER_MS = 48 * 3_600_000;
 const MAX_OCCURRENCES = 5_000;
 
 function overlaps(start: number, end: number, from: number, to: number): boolean {
@@ -149,7 +148,7 @@ export class CalendarFeed {
       return this.fail(failure(cause));
     }
     try {
-      this.events = expandCalendar(text, now - WINDOW_BEFORE_MS, now + WINDOW_AFTER_MS);
+      this.events = expandCalendar(text, now - WINDOW_BEFORE_MS, now + CALENDAR_WINDOW_AFTER_MS);
     } catch (cause) {
       return this.fail(
         `Calendrier illisible : ${cause instanceof Error ? cause.message : String(cause)}`.slice(0, 300),

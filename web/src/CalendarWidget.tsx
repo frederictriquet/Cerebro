@@ -1,10 +1,21 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { getCalendar } from './api.ts';
-import { agendaView, alertKey, clock, countdown, dueAlerts, eventHours } from './calendar.ts';
+import {
+  acknowledgeEvent,
+  agendaView,
+  alertKey,
+  clock,
+  countdown,
+  dueAlerts,
+  eventHours,
+  parseAgendaSeen,
+  trackNewEvents,
+  type AgendaSeen,
+} from './calendar.ts';
 import { errorMessage } from './format.ts';
 import { beepAgenda, showAgendaNotification } from './notify.ts';
 import { usePolling } from './polling.tsx';
-import { useStoredFlag } from './storage.ts';
+import { readJson, useStoredFlag, writeJson } from './storage.ts';
 import type { CalendarEvent, CalendarStatus } from '../../shared/machine.ts';
 
 // [SPEC: Calendrier Outlook > Widget]
@@ -76,22 +87,65 @@ function EventLine({
   now,
   note,
   alert = false,
+  fresh,
+  onAcknowledge,
 }: {
   event: CalendarEvent;
   now: number;
   note: string;
   alert?: boolean;
+  fresh: ReadonlySet<string>;
+  onAcknowledge: (key: string) => void;
 }) {
+  const label = `${eventHours(event, now)} ${event.title}`;
+  const key = alertKey(event);
+  if (!fresh.has(key)) {
+    return (
+      <li className={`agenda-event${alert ? ' alert' : ''}`} title={label}>
+        <span className="agenda-hours">{eventHours(event, now)}</span>
+        <span className="agenda-title">{event.title}</span>
+        <span className="agenda-note">{note}</span>
+      </li>
+    );
+  }
+  // [SPEC: Calendrier Outlook > Widget] New event: blinks until clicked.
+  const onKeyDown = (keyEvent: KeyboardEvent<HTMLLIElement>): void => {
+    if (keyEvent.key !== 'Enter' && keyEvent.key !== ' ') return;
+    keyEvent.preventDefault();
+    onAcknowledge(key);
+  };
   return (
-    <li className={`agenda-event${alert ? ' alert' : ''}`} title={`${eventHours(event, now)} ${event.title}`}>
+    <li
+      className={`agenda-event fresh${alert ? ' alert' : ''}`}
+      role="button"
+      tabIndex={0}
+      title={`Nouveau rendez-vous, cliquer pour le marquer comme vu : ${label}`}
+      onClick={() => onAcknowledge(key)}
+      onKeyDown={onKeyDown}
+    >
       <span className="agenda-hours">{eventHours(event, now)}</span>
       <span className="agenda-title">{event.title}</span>
-      <span className="agenda-note">{note}</span>
+      <span className="agenda-note">{note === '' ? 'nouveau' : `nouveau · ${note}`}</span>
     </li>
   );
 }
 
-export function CalendarWidget() {
+export function CalendarWidget({ machine }: { machine: string | null }) {
+  const seenKey = `cerebro.agendaSeen.${machine ?? 'local'}`;
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
+  const [storeError, setStoreError] = useState<string | null>(null);
+  const lastSeen = useRef<AgendaSeen | null>(null);
+  // [SPEC: Calendrier Outlook > Widget] Re-read before each update: other tabs share this state.
+  const storedSeen = (): AgendaSeen | null => parseAgendaSeen(readJson(seenKey)) ?? lastSeen.current;
+  const saveSeen = (next: AgendaSeen): void => {
+    lastSeen.current = next;
+    setFresh(new Set(next.fresh));
+    setStoreError(writeJson(seenKey, next));
+  };
+  const acknowledge = (key: string): void => {
+    const state = storedSeen();
+    if (state !== null) saveSeen(acknowledgeEvent(state, key));
+  };
   const [status, setStatus] = useState<CalendarStatus | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [notify, setNotify] = useStoredFlag(NOTIF_KEY, true);
@@ -104,6 +158,9 @@ export function CalendarWidget() {
     onData: (value) => {
       setStatus(value);
       setFailure(null);
+      if (value.enabled && value.fetchedAt !== null) {
+        saveSeen(trackNewEvents(storedSeen(), value.events, value.fetchedAt));
+      }
     },
     onError: (cause) => setFailure(errorMessage(cause, 'erreur inconnue')),
   });
@@ -136,7 +193,7 @@ export function CalendarWidget() {
 
   if (status === null && failure === null) return null;
   if (status !== null && !status.enabled) return null;
-  const view = agendaView(status?.events ?? [], now);
+  const view = agendaView(status?.events ?? [], now, fresh);
   return (
     <section className={`side-section side-agenda${view.alert ? ' alert' : ''}`} aria-live="polite">
       <h2>
@@ -160,13 +217,16 @@ export function CalendarWidget() {
         </p>
       ) : null}
       {failure !== null ? <p className="form-error">Agenda indisponible : {failure}</p> : null}
+      {storeError !== null ? (
+        <p className="form-error">Rendez-vous vus non enregistrés dans ce navigateur : {storeError}</p>
+      ) : null}
       {status?.error ? (
         <p className="form-error">
           {status.error}
           {status.fetchedAt === null ? '' : ` · dernière lecture réussie à ${clock(status.fetchedAt)}`}
         </p>
       ) : null}
-      {status === null ? null : view.current.length === 0 && view.next.length === 0 ? (
+      {status === null ? null : view.current.length === 0 && view.next.length === 0 && view.later.length === 0 ? (
         <p className="empty-hint">Aucun rendez-vous d'ici 48 h</p>
       ) : (
         <ul className="agenda-list">
@@ -176,6 +236,8 @@ export function CalendarWidget() {
               event={event}
               now={now}
               note={`en cours, jusqu'à ${clock(event.end)}`}
+              fresh={fresh}
+              onAcknowledge={acknowledge}
             />
           ))}
           {view.next.map((event) => (
@@ -185,6 +247,18 @@ export function CalendarWidget() {
               now={now}
               alert={view.alert}
               note={view.alert ? countdown(event.start, now) : 'à venir'}
+              fresh={fresh}
+              onAcknowledge={acknowledge}
+            />
+          ))}
+          {view.later.map((event) => (
+            <EventLine
+              key={`l-${event.start}-${event.title}`}
+              event={event}
+              now={now}
+              note=""
+              fresh={fresh}
+              onAcknowledge={acknowledge}
             />
           ))}
         </ul>

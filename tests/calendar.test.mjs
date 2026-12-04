@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { CalendarFeed, expandCalendar } from '../server/calendar.ts';
-import { agendaView, alertKey, countdown, dueAlerts } from '../web/src/calendar.ts';
+import {
+  acknowledgeEvent,
+  agendaView,
+  alertKey,
+  countdown,
+  dueAlerts,
+  parseAgendaSeen,
+  trackNewEvents,
+} from '../web/src/calendar.ts';
 
 // [SPEC: Calendrier Outlook] Synthetic feed in Outlook's shape: Windows zone names with their VTIMEZONE.
 const ROMANCE = [
@@ -241,7 +249,7 @@ test('widget : en cours, prochains simultanés et alerte 5 minutes avant le déb
     ['Plus tard'],
   );
   assert.equal(started.alert, false);
-  assert.deepEqual(agendaView([], 0), { current: [], next: [], alert: false });
+  assert.deepEqual(agendaView([], 0), { current: [], next: [], alert: false, later: [] });
   assert.equal(countdown(1_800_000, 1_800_000 - 4 * 60_000 - 1), 'dans 5 min');
   assert.equal(countdown(1_800_000, 1_800_000 - 4 * 60_000), 'dans 4 min');
   assert.equal(countdown(1_800_000, 1_800_000 - 59_000), 'maintenant');
@@ -257,4 +265,50 @@ test('signaux : une fois par rendez-vous, dans les 5 minutes qui précèdent le 
   assert.deepEqual(dueAlerts(events, 1_800_000 - 1, new Set([alertKey(a)])), [b]);
   assert.deepEqual(dueAlerts(events, 1_800_000, new Set()), []);
   assert.notEqual(alertKey(a), alertKey(b));
+});
+
+test('nouveaux rendez-vous : référence initiale, entrée dans la fenêtre silencieuse, ajout réel signalé', () => {
+  const H = 3_600_000;
+  const a = { title: 'A', start: 2 * H, end: 3 * H };
+  const b = { title: 'B', start: 10 * H, end: 11 * H };
+  const baseline = trackNewEvents(null, [a, b], 0);
+  assert.deepEqual(baseline, { horizon: 48 * H, seen: [alertKey(a), alertKey(b)], fresh: [] });
+
+  const entering = { title: 'Hebdo', start: 48 * H + 60_000, end: 49 * H };
+  const added = { title: 'Ajouté', start: 20 * H, end: 21 * H };
+  const second = trackNewEvents(baseline, [a, b, added, entering], 5 * 60_000);
+  assert.deepEqual(second.fresh, [alertKey(added)]);
+  assert.deepEqual(second.seen, [alertKey(a), alertKey(b), alertKey(entering)]);
+  assert.equal(second.horizon, 48 * H + 5 * 60_000);
+
+  const moved = { ...b, start: 12 * H, end: 13 * H };
+  const third = trackNewEvents(second, [b, added, entering, moved], 3 * H + 1);
+  assert.deepEqual(third.seen, [alertKey(b), alertKey(entering)], 'A terminé, retiré');
+  assert.deepEqual(third.fresh, [alertKey(added), alertKey(moved)], 'déplacé : nouvelle clé');
+
+  const acked = acknowledgeEvent(third, alertKey(added));
+  assert.deepEqual(acked.fresh, [alertKey(moved)]);
+  assert.ok(acked.seen.includes(alertKey(added)));
+  assert.deepEqual(trackNewEvents(acked, [b, added, entering, moved], 3 * H + 2).fresh, [alertKey(moved)]);
+
+  const gap = trackNewEvents(acked, [b, entering, moved], 3 * H + 3);
+  assert.ok(gap.seen.includes(alertKey(added)), 'absent d’une lecture, gardé jusqu’à son début');
+  assert.deepEqual(trackNewEvents(gap, [b, added, entering, moved], 3 * H + 4).fresh, [alertKey(moved)]);
+  assert.ok(
+    !trackNewEvents(gap, [b, entering, moved], added.start).seen.includes(alertKey(added)),
+    'commencé : oublié',
+  );
+});
+
+test('nouveaux rendez-vous : état mémorisé lu prudemment, affichés hors du prochain', () => {
+  assert.equal(parseAgendaSeen(null), null);
+  assert.equal(parseAgendaSeen({ horizon: 1, seen: [1], fresh: [] }), null);
+  assert.deepEqual(parseAgendaSeen({ horizon: 1, seen: ['a'], fresh: [] }), { horizon: 1, seen: ['a'], fresh: [] });
+
+  const next = { title: 'Prochain', start: 1_800_000, end: 2_400_000 };
+  const fresh = { title: 'Nouveau', start: 7_200_000, end: 7_800_000 };
+  const other = { title: 'Autre', start: 9_000_000, end: 9_600_000 };
+  const view = agendaView([next, fresh, other], 0, new Set([alertKey(fresh), alertKey(next)]));
+  assert.deepEqual(view.next, [next]);
+  assert.deepEqual(view.later, [fresh], 'le prochain n’est pas dupliqué, les connus restent masqués');
 });

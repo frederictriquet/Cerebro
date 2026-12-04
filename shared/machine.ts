@@ -152,6 +152,9 @@ export interface AgentUsage {
   error: string | null;
 }
 
+/** [SPEC: Calendrier Outlook > Lecture] Each read keeps the events starting before fetch time + this. */
+export const CALENDAR_WINDOW_AFTER_MS = 48 * 3_600_000;
+
 /** [SPEC: Calendrier Outlook > Route] One occurrence of the published calendar: title and times only. */
 export interface CalendarEvent {
   title: string;
