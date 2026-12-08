@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { api, apiParsed, apiPath } from './api.ts';
 import { DelayedActionButton } from './DelayedActionButton.tsx';
 import { errorMessage, plural, pluralize, SESSION_TASK_STATUS_LABEL } from './format.ts';
@@ -66,6 +66,19 @@ export function useSessionTasks(sessionId: string) {
     },
     [sessionId],
   );
+  // [SPEC UI web › Sous-tâches d’une session] Full list, hidden subtasks included. A refused order (409: the list
+  // changed meanwhile) rereads the list before the error reaches the panel.
+  const reorder = useCallback(
+    async (ids: string[]): Promise<void> => {
+      try {
+        await api(apiPath`/api/sessions/${sessionId}/tasks/order`, { method: 'PUT', body: JSON.stringify({ ids }) });
+      } catch (cause) {
+        await refresh();
+        throw cause;
+      }
+    },
+    [sessionId, refresh],
+  );
   // Bouton « Traiter » : le serveur tape la consigne dans le terminal de la session.
   const prompt = useCallback(
     async (id: string): Promise<void> => {
@@ -80,6 +93,7 @@ export function useSessionTasks(sessionId: string) {
     refresh,
     save,
     remove,
+    reorder,
     prompt,
   };
 }
@@ -104,6 +118,7 @@ export function SessionTasksPanel({
   refresh,
   save,
   remove,
+  reorder,
   prompt,
   sessionStatus,
 }: ReturnType<typeof useSessionTasks> & { sessionStatus: Status }) {
@@ -116,6 +131,9 @@ export function SessionTasksPanel({
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+  const draggedId = useRef<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; side: 'before' | 'after' } | null>(null);
   useEffect(() => {
     if (formOpen) titleInput.current?.focus();
   }, [formOpen, editing?.id]);
@@ -146,6 +164,32 @@ export function SessionTasksPanel({
     return plural(count, label, INVARIABLE.includes(status) ? label : undefined);
   });
   const visibleTasks = tasks.filter((task) => !hidden.has(task.status));
+  const clearDrag = (): void => {
+    draggedId.current = null;
+    setDragging(null);
+    setDropTarget(null);
+  };
+  const dropSide = (event: DragEvent<HTMLLIElement>): 'before' | 'after' => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+  };
+  // [SPEC UI web › Sous-tâches d’une session] The source moves next to the target within the full list, so a hidden
+  // subtask keeps its place relative to the others.
+  const dropTask = (event: DragEvent<HTMLLIElement>, targetId: string): void => {
+    const sourceId = draggedId.current;
+    if (sourceId === null) return;
+    event.preventDefault();
+    const side = dropSide(event);
+    clearDrag();
+    if (busy || sourceId === targetId) return;
+    const current = tasks.map((task) => task.id);
+    const ids = current.filter((id) => id !== sourceId);
+    const at = ids.indexOf(targetId);
+    if (at < 0 || !current.includes(sourceId)) return;
+    ids.splice(side === 'before' ? at : at + 1, 0, sourceId);
+    if (ids.every((id, index) => id === current[index])) return;
+    void mutate(() => reorder(ids));
+  };
   const hiddenCount = tasks.length - visibleTasks.length;
   const toggleHidden = (status: SessionTaskStatus): void => {
     const next = new Set(hidden);
@@ -314,8 +358,70 @@ export function SessionTasksPanel({
       ) : null}
       <ol className="session-task-list">
         {visibleTasks.map((task) => (
-          <li key={task.id} className={`session-task ${task.status}`} data-state={task.status}>
+          <li
+            key={task.id}
+            className={[
+              'session-task',
+              task.status,
+              dragging === task.id ? 'dragging' : '',
+              dropTarget?.id === task.id ? `drop-${dropTarget.side}` : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            data-state={task.status}
+            onDragOver={(event) => {
+              if (draggedId.current === null) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              const side = draggedId.current === task.id ? null : dropSide(event);
+              setDropTarget((current) =>
+                side === null
+                  ? null
+                  : current?.id === task.id && current.side === side
+                    ? current
+                    : { id: task.id, side },
+              );
+            }}
+            onDrop={(event) => dropTask(event, task.id)}
+          >
             <div className="session-task-heading">
+              <span
+                className="session-task-handle"
+                role="img"
+                aria-label={`Déplacer : ${task.title}`}
+                title="Glisser pour réordonner"
+                draggable={!busy}
+                data-disabled={busy || undefined}
+                onDragStart={(event) => {
+                  if (busy) {
+                    event.preventDefault();
+                    return;
+                  }
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('application/x-cerebro-session-task', task.id);
+                  const row = event.currentTarget.closest('li');
+                  if (row) {
+                    const rect = row.getBoundingClientRect();
+                    event.dataTransfer.setDragImage(row, event.clientX - rect.left, event.clientY - rect.top);
+                  }
+                  draggedId.current = task.id;
+                  setDragging(task.id);
+                  setDropTarget(null);
+                  setSaveError(null);
+                }}
+                onDragEnd={clearDrag}
+              >
+                <svg viewBox="0 0 12 16" width="10" height="14" aria-hidden="true">
+                  <g fill="currentColor">
+                    <circle cx="4" cy="3" r="1.2" />
+                    <circle cx="8" cy="3" r="1.2" />
+                    <circle cx="4" cy="8" r="1.2" />
+                    <circle cx="8" cy="8" r="1.2" />
+                    <circle cx="4" cy="13" r="1.2" />
+                    <circle cx="8" cy="13" r="1.2" />
+                  </g>
+                </svg>
+              </span>
               <select
                 aria-label={`Statut : ${task.title}`}
                 value={task.status}

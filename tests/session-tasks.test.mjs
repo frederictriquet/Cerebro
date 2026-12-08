@@ -189,6 +189,96 @@ test('session tasks: CRUD, validation, authentication, persistence and lifecycle
   }
 });
 
+test('session tasks order: appended on creation, reordered in full, persisted and migrated', async () => {
+  let app = await buildServer();
+  let db = new CerebroDatabase();
+  const project = db.createProject('Session tasks order', root);
+  for (const id of ['order-a', 'order-b']) {
+    db.createSession(
+      {
+        id,
+        projectId: project.id,
+        agent: 'codex',
+        mode: 'auto',
+        model: null,
+        effort: null,
+        prompt: '',
+        title: id,
+        status: 'exited',
+        agentSessionId: id,
+      },
+      `${id}-token`,
+    );
+  }
+  const agent = { 'x-cerebro-token': 'order-a-token' };
+  const auth = { authorization: 'Bearer browser-token' };
+  const send = (method, url, payload, headers = agent) =>
+    app.inject({ method, url, headers, ...(payload === undefined ? {} : { payload }) });
+  const base = '/api/session-tasks/order-a';
+  const browser = '/api/sessions/order-a/tasks';
+  const ids = async () => (await send('GET', base)).json().map((task) => task.id);
+  try {
+    const created = [];
+    for (const title of ['Un', 'Deux', 'Trois']) created.push((await send('POST', base, { title })).json().id);
+    assert.deepEqual(await ids(), created);
+
+    let response = await send('PUT', `${browser}/order`, { ids: [created[2], created[0], created[1]] }, auth);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(
+      response.json().map((task) => task.id),
+      [created[2], created[0], created[1]],
+    );
+    const fourth = (await send('POST', base, { title: 'Quatre' })).json().id;
+    assert.deepEqual(await ids(), [created[2], created[0], created[1], fourth], 'a new subtask goes to the end');
+
+    response = await send('PUT', `${base}/order`, { ids: [fourth, created[1], created[0], created[2]] });
+    assert.equal(response.statusCode, 200, 'the agent route reorders too');
+    const expected = [fourth, created[1], created[0], created[2]];
+
+    for (const payload of [{}, { ids: 'x' }, { ids: [1] }, { ids: [fourth, fourth, created[0], created[1]] }]) {
+      assert.equal((await send('PUT', `${base}/order`, payload)).statusCode, 400, JSON.stringify(payload));
+    }
+    for (const stale of [expected.slice(1), [...expected, 'missing'], [...expected.slice(1), 'missing']]) {
+      assert.equal((await send('PUT', `${base}/order`, { ids: stale })).statusCode, 409);
+    }
+    assert.equal(
+      (await send('PUT', '/api/session-tasks/order-a/order', { ids: expected }, { 'x-cerebro-token': 'order-b-token' }))
+        .statusCode,
+      403,
+      "another session's token cannot reorder",
+    );
+    assert.equal(
+      (await send('PUT', '/api/session-tasks/order-b/order', { ids: expected }, { 'x-cerebro-token': 'order-b-token' }))
+        .statusCode,
+      409,
+      "another session's subtasks are not part of its list",
+    );
+    assert.equal((await send('PUT', `${browser}/order`, { ids: expected })).statusCode, 401);
+    assert.deepEqual(await ids(), expected, 'refused orders change nothing');
+
+    db.close();
+    await app.close();
+    app = await buildServer();
+    db = new CerebroDatabase();
+    assert.deepEqual(await ids(), expected, 'the order survives a restart');
+
+    // A database created before the column keeps the creation order.
+    db.connection.exec('ALTER TABLE session_tasks DROP COLUMN sort_order');
+    db.close();
+    await app.close();
+    app = await buildServer();
+    db = new CerebroDatabase();
+    assert.deepEqual(await ids(), [...created, fourth]);
+    const fifth = (await send('POST', base, { title: 'Cinq' })).json().id;
+    assert.deepEqual(await ids(), [...created, fourth, fifth]);
+  } finally {
+    db.connection.prepare("UPDATE session_tasks SET status = 'done' WHERE session_id IN ('order-a', 'order-b')").run();
+    db.deleteProject(project.id);
+    db.close();
+    await app.close();
+  }
+});
+
 test('CLI uses existing session credentials and exposes the complete CRUD workflow', async () => {
   const app = await buildServer();
   const db = new CerebroDatabase();
@@ -234,6 +324,34 @@ test('CLI uses existing session credentials and exposes the complete CRUD workfl
     assert.equal(JSON.parse(await run('list', '--json')).length, 1);
     assert.match(await run('delete', task.id), /supprimée/);
     assert.deepEqual(JSON.parse(await run('list', '--json')), []);
+
+    const id = {};
+    for (const title of ['A', 'B', 'C']) id[title] = JSON.parse(await run('add', title)).id;
+    const titles = async () =>
+      JSON.parse(await run('list', '--json'))
+        .map((item) => item.title)
+        .join('');
+    assert.match(await run('move', id.C, '--first'), /3 sous-tâche\(s\)[\s\S]*C\n[\s\S]*A\n[\s\S]*B\n/);
+    assert.equal(await titles(), 'CAB');
+    await run('move', id.C, '--last');
+    assert.equal(await titles(), 'ABC');
+    await run('move', id.A, '--after', id.B);
+    assert.equal(await titles(), 'BAC');
+    await run('move', id.C, '--before', id.B);
+    assert.equal(await titles(), 'CBA');
+    for (const args of [
+      ['move'],
+      ['move', id.A],
+      ['move', id.A, '--before'],
+      ['move', id.A, '--before', id.A],
+      ['move', id.A, '--after', 'missing'],
+      ['move', 'missing', '--first'],
+      ['move', id.A, '--first', 'extra'],
+      ['move', id.A, '--middle'],
+    ]) {
+      await assert.rejects(run(...args), undefined, args.join(' '));
+    }
+    assert.equal(await titles(), 'CBA', 'refused moves change nothing');
   } finally {
     db.close();
     await app.close();

@@ -27,10 +27,12 @@ export function insertSessionTask(
   };
   db.connection
     .prepare(
-      `INSERT INTO session_tasks (id, session_id, title, status, note, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      // [SPEC API REST › PUT /api/sessions/:id/tasks/order] A new subtask goes to the end of the chosen order.
+      `INSERT INTO session_tasks (id, session_id, title, status, note, created_at, updated_at, sort_order)
+      VALUES (?, ?, ?, ?, ?, ?, ?,
+        (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM session_tasks WHERE session_id = ?))`,
     )
-    .run(task.id, task.sessionId, task.title, task.status, task.note, task.createdAt, task.updatedAt);
+    .run(task.id, task.sessionId, task.title, task.status, task.note, task.createdAt, task.updatedAt, task.sessionId);
   return task;
 }
 
@@ -60,8 +62,22 @@ function parseFields(raw: unknown, create: boolean): Partial<TaskFields> {
 
 export function listSessionTasks(db: CerebroDatabase, sessionId: string): SessionTask[] {
   return db.connection
-    .prepare(`${SELECT} WHERE session_id = ? ORDER BY created_at, rowid`)
+    .prepare(`${SELECT} WHERE session_id = ? ORDER BY sort_order, created_at, rowid`)
     .all(sessionId) as unknown as SessionTask[];
+}
+
+/**
+ * [SPEC API REST › PUT /api/sessions/:id/tasks/order] Stores the order of every subtask of the session.
+ * Returns null when `ids` is not exactly the session's current subtasks (one added or removed meanwhile).
+ */
+export function reorderSessionTasks(db: CerebroDatabase, sessionId: string, ids: string[]): SessionTask[] | null {
+  const known = new Set(listSessionTasks(db, sessionId).map((task) => task.id));
+  if (ids.length !== known.size || new Set(ids).size !== ids.length || ids.some((id) => !known.has(id))) return null;
+  db.transaction(() => {
+    const update = db.connection.prepare('UPDATE session_tasks SET sort_order = ? WHERE session_id = ? AND id = ?');
+    ids.forEach((id, index) => update.run(index, sessionId, id));
+  });
+  return listSessionTasks(db, sessionId);
 }
 
 export function getSessionTask(db: CerebroDatabase, sessionId: string, id: string): SessionTask | null {
@@ -93,6 +109,20 @@ export function registerSessionTaskRoutes(
     };
     const options = { preHandler: guard };
     app.get<{ Params: Params }>(base, options, async (request) => listSessionTasks(db, request.params.id));
+    app.put<{ Params: Params }>(`${base}/order`, options, async (request, reply) => {
+      const ids = (request.body as { ids?: unknown } | null)?.ids;
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string') || new Set(ids).size !== ids.length) {
+        return reply.code(400).send({ error: 'Une liste d’identifiants de sous-tâches sans doublon est requise.' });
+      }
+      const tasks = reorderSessionTasks(db, request.params.id, ids);
+      if (tasks === null) {
+        return reply
+          .code(409)
+          .send({ error: 'La liste des sous-tâches a changé entre-temps : relisez-la puis réessayez.' });
+      }
+      onChange(request.params.id);
+      return tasks;
+    });
     app.get<{ Params: Params }>(`${base}/:taskId`, options, async (request, reply) => {
       const task = getSessionTask(db, request.params.id, request.params.taskId);
       return task ?? reply.code(404).send({ error: 'Sous-tâche introuvable dans cette session.' });

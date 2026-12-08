@@ -514,6 +514,10 @@ backlog du projet : il ne lance aucune session et ne clôture aucune tâche du b
 Le bouton ▷ d'une sous-tâche à faire ou bloquée tape dans le terminal la consigne
 de la traiter maintenant ; il n'est actif qu'une fois le tour de l'agent terminé,
 et le statut reste à l'agent.
+La poignée à six points en tête de ligne déplace une sous-tâche par glisser-déposer.
+L'ordre est conservé côté serveur et suivi par `cerebro-tasks list` ; une sous-tâche
+créée s'ajoute à la fin. Si l'agent a ajouté ou supprimé une sous-tâche entre-temps,
+le déplacement est refusé, la liste relue et le message affiché sous le panneau.
 
 Les agents reçoivent la consigne de l'alimenter pour les travaux comportant
 plusieurs étapes, de l'actualiser pendant le travail et de le relire après une
@@ -526,6 +530,7 @@ cerebro-tasks update <id> --status in_progress
 cerebro-tasks update <id> --status done --note "Tests des entrées vides et doublons passés"
 cerebro-tasks get <id>
 cerebro-tasks list --json
+cerebro-tasks move <id> --before <autre id>   # ou --after <id>, --first, --last
 cerebro-tasks delete <id>
 ```
 
@@ -543,7 +548,9 @@ l'agent ou de l'utilisateur.
 
 API agent (en-tête `x-cerebro-token: $CEREBRO_TOKEN`) :
 `GET /api/session-tasks/:sessionId`, `POST` sur ce même chemin,
-`GET`, `PATCH` et `DELETE /api/session-tasks/:sessionId/:taskId`.
+`GET`, `PATCH` et `DELETE /api/session-tasks/:sessionId/:taskId`,
+`PUT /api/session-tasks/:sessionId/order` avec `{ids}` : toutes les sous-tâches de
+la session, dans l'ordre voulu (409 si la liste ne correspond plus).
 Le jeton ne donne accès qu'au suivi de sa propre session. `POST` reçoit
 `{title, status?, note?}` ; `PATCH` reçoit les champs à modifier parmi `title`,
 `status`, `note`. Un titre contient 1 à 500 caractères et une note au plus

@@ -10,11 +10,14 @@ Suivi persistant des sous-tâches de la session courante :
   add "Titre" [--note "Texte"]           crée une sous-tâche à faire
   update <id> [--title "Titre"] [--status <statut>] [--note "Texte"]
   delete <id>                           supprime une erreur ou un doublon
+  move <id> --before <id> | --after <id> | --first | --last
+                                        déplace une sous-tâche dans la liste
   --help, -h                            cette aide
 
 Statuts : todo, in_progress, blocked, done, cancelled.
 Utilisez une note pour le résultat vérifié, le blocage ou la raison d'abandon.
-Une note vide (--note "") efface la note. Les modifications renvoient du JSON.
+Une note vide (--note "") efface la note. Les modifications renvoient du JSON,
+sauf move, qui affiche la liste dans son nouvel ordre.
 Ce suivi est propre à la conversation et indépendant du backlog du projet.
 `;
 
@@ -31,6 +34,10 @@ async function main() {
     return;
   }
   requireSession();
+  if (command === 'move') {
+    printList(await move(args));
+    return;
+  }
   let method = 'GET',
     suffix = '',
     body;
@@ -73,22 +80,48 @@ async function main() {
     return;
   }
   if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  else {
-    if (!result.length) {
-      process.stdout.write('Aucune sous-tâche enregistrée.\n');
-      return;
-    }
-    const counts = {};
-    for (const task of result) counts[task.status] = (counts[task.status] ?? 0) + 1;
-    process.stdout.write(
-      `${result.length} sous-tâche(s) — ${Object.entries(counts)
-        .map(([status, count]) => `${count} ${status}`)
-        .join(', ')}\n`,
-    );
-    for (const task of result) {
-      process.stdout.write(`[${task.status}] ${task.id} — ${task.title}\n`);
-      if (task.note) process.stdout.write(`  ${task.note.replaceAll('\n', '\n  ')}\n`);
-    }
+  else printList(result);
+}
+
+// [SPEC API REST › PUT /api/sessions/:id/tasks/order] The order sent covers every subtask of the session; the
+// server refuses it (409) if a subtask was added or removed between the read and the write.
+async function move(args) {
+  const taskId = args.shift();
+  if (!taskId || taskId.startsWith('--')) throw new Error('Identifiant requis.');
+  const flag = args.shift();
+  const needsTarget = flag === '--before' || flag === '--after';
+  if (!needsTarget && flag !== '--first' && flag !== '--last')
+    throw new Error('Indiquez --before <id>, --after <id>, --first ou --last.');
+  const targetId = needsTarget ? args.shift() : undefined;
+  if (needsTarget && (!targetId || targetId.startsWith('--'))) throw new Error(`Identifiant requis après ${flag}.`);
+  if (args.length) throw new Error(`Arguments inattendus : ${args.join(' ')}`);
+  if (targetId === taskId) throw new Error('Une sous-tâche ne se place pas par rapport à elle-même.');
+  const current = (await request(sessionPath('session-tasks'))).map((task) => task.id);
+  for (const id of [taskId, targetId]) {
+    if (id !== undefined && !current.includes(id)) throw new Error(`Sous-tâche introuvable dans cette session : ${id}`);
+  }
+  const ids = current.filter((id) => id !== taskId);
+  const at =
+    flag === '--first' ? 0 : flag === '--last' ? ids.length : ids.indexOf(targetId) + (flag === '--after' ? 1 : 0);
+  ids.splice(at, 0, taskId);
+  return request(`${sessionPath('session-tasks')}/order`, { method: 'PUT', body: { ids } });
+}
+
+function printList(result) {
+  if (!result.length) {
+    process.stdout.write('Aucune sous-tâche enregistrée.\n');
+    return;
+  }
+  const counts = {};
+  for (const task of result) counts[task.status] = (counts[task.status] ?? 0) + 1;
+  process.stdout.write(
+    `${result.length} sous-tâche(s) — ${Object.entries(counts)
+      .map(([status, count]) => `${count} ${status}`)
+      .join(', ')}\n`,
+  );
+  for (const task of result) {
+    process.stdout.write(`[${task.status}] ${task.id} — ${task.title}\n`);
+    if (task.note) process.stdout.write(`  ${task.note.replaceAll('\n', '\n  ')}\n`);
   }
 }
 

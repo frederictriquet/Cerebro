@@ -515,7 +515,8 @@ export class CerebroDatabase {
         status TEXT NOT NULL CHECK (status IN ('todo', 'in_progress', 'blocked', 'done', 'cancelled')),
         note TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS session_tasks_session_id ON session_tasks(session_id);
       CREATE TABLE IF NOT EXISTS tasks (
@@ -583,6 +584,8 @@ export class CerebroDatabase {
     this.addColumnIfMissing('tasks', 'origin_task_id', 'TEXT REFERENCES tasks(id) ON DELETE SET NULL');
     this.addColumnIfMissing('epics', 'origin_epic_id', 'TEXT REFERENCES epics(id) ON DELETE SET NULL');
     this.addColumnIfMissing('tasks', 'execution', `TEXT NOT NULL DEFAULT '{"type":"llm"}'`);
+    // [SPEC API REST › PUT /api/sessions/:id/tasks/order] Existing subtasks all get 0 and keep their creation order.
+    this.addColumnIfMissing('session_tasks', 'sort_order', 'INTEGER NOT NULL DEFAULT 0');
     this.connection.exec(`
       CREATE TABLE IF NOT EXISTS project_commands (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS operation_results (id TEXT PRIMARY KEY, data TEXT NOT NULL);

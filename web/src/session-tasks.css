@@ -138,10 +138,33 @@
 .session-task:last-child {
   border-bottom: 0;
 }
+.session-task-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  cursor: grab;
+}
+.session-task-handle:hover {
+  color: var(--text);
+}
+.session-task-handle[data-disabled] {
+  cursor: default;
+  opacity: 0.4;
+}
+.session-task.dragging {
+  opacity: 0.45;
+}
+.session-task.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.session-task.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
 .session-task-heading {
   display: grid;
   /* Boutons en fin de ligne (Traiter, Modifier) : autant de colonnes de 26 px que nécessaire. */
-  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-columns: 12px 92px minmax(0, 1fr);
   grid-auto-flow: column;
   grid-auto-columns: 26px;
   align-items: center;
@@ -201,7 +224,7 @@ button.session-task-title:focus-visible {
   text-decoration: line-through;
 }
 .session-drawer .session-task-note {
-  margin: 2px 34px 4px 100px;
+  margin: 2px 34px 4px 120px;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
@@ -230,10 +253,10 @@ button.session-task-title:focus-visible {
     flex-basis: 100%;
   }
   .session-task-heading {
-    grid-template-columns: 83px minmax(0, 1fr) 26px;
+    grid-template-columns: 12px 83px minmax(0, 1fr) 26px;
     gap: 6px;
   }
   .session-drawer .session-task-note {
-    margin-left: 89px;
+    margin-left: 107px;
   }
 }
