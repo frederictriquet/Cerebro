@@ -12,6 +12,7 @@ import {
   councilSlackText,
   decodeSlackText,
   escapeMrkdwn,
+  DRAFT_PENDING_REPLY,
   INACTIVE_SESSION_REPLY,
   parseCouncilCommand,
   parseDmCommand,
@@ -138,6 +139,10 @@ export class SlackDmCommands {
         );
         return;
       }
+    } else if (this.sessions.hasDraft(session.id)) {
+      // Typed now, it would be sent along with the user's unsent prompt.
+      await this.client.postThreadReply(channel, message.ts, DRAFT_PENDING_REPLY);
+      return;
     } else if (!(await this.hooks.inject(session, command.text))) {
       await this.client.postThreadReply(channel, message.ts, INACTIVE_SESSION_REPLY);
       return;

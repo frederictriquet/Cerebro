@@ -177,6 +177,8 @@ lecture de ces commandes nécessite le scope Bot Token `im:history`. Envoyez `he
 active et la façon de répondre dans un fil. `list` (ou `liste`, `projets`) affiche seulement
 la liste des projets avec leur session active.
 
+Rien de Slack n'est tapé par-dessus un texte en cours de saisie dans le terminal d'une session (tapé, ni envoyé par Entrée, ni vidé par Ctrl+C ou Retour arrière), quel que soit le temps écoulé depuis la dernière frappe. Une réponse dans le fil de la session attend son envoi, avec un avis dans le fil ; une touche destinée au dialogue ouvert de la session (`1`, `y`, `entrée`, `échap`) passe quand même. Une commande `projet: instruction` adressée à cette session est refusée dans son fil : renvoyez-la après.
+
 `council: question` réunit le [council](#council) hors projet, sans accès aux
 fichiers ; `projet/council: question` le réunit sur un projet, avec les réglages
 effectifs de ce projet (participants par défaut et lecture du dépôt comprise). Le
@@ -404,8 +406,8 @@ Au moins un mode reste coché pour une session active. Pour une session
 terminée, aucun mode coché signifie que les messages sont ignorés. Si la session
 attend une réponse à une question ou à une confirmation, l'injection attend la
 fermeture du dialogue au lieu de l'interrompre. De même, si un prompt est en
-cours de saisie dans le terminal, l'injection attend son envoi (Entrée ou
-Ctrl+C) ; un brouillon resté 60 s sans frappe ne la retient plus. Si la session se termine
+cours de saisie dans le terminal, l'injection attend qu'il soit envoyé (Entrée),
+vidé (Ctrl+C) ou effacé au Retour arrière, sans limite de durée. Si la session se termine
 entre-temps, ou si la saisie échoue, le message suit la remise prévue pour les
 sessions terminées. Une surveillance survit à la fin de sa session : aucune
 réponse tardive n'est perdue jusqu'à son expiration. Les modes DM et
@@ -590,7 +592,10 @@ mettre ses findings dans le backlog, puis les traiter séparément.
   précédente du même envoi (numéro) ou d'une tâche existante (identifiant).
   La commande affiche les identifiants créés ; `--list`, `--depends` et
   `--delete` (tâches créées par la session) agissent avec le seul jeton de
-  session. `cerebro-backlog --help` détaille l'usage.
+  session. `cerebro-backlog --note <id> "texte"` ajoute à la fin du texte d'une
+  tâche du projet un paragraphe `Note du AAAA-MM-JJ : texte` (route
+  `POST /api/backlog/:sessionId/tasks/:taskId/note`, `{text}`) ; une session déjà
+  lancée sur la tâche ne la reçoit pas. `cerebro-backlog --help` détaille l'usage.
 
   Pour retrouver dans le backlog du travail déjà commencé hors de lui, demandez
   à la session de lister les tâches et epics qui correspondent

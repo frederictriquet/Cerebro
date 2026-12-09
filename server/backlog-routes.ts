@@ -24,7 +24,7 @@ type BacklogRequest = { params: { id: string }; query: unknown };
 // projet de la session. Le paramètre `project` (nom ou identifiant) vise le backlog d'un autre projet,
 // pour la consultation et l'ajout seulement ; une session ne supprime ailleurs que ce qu'elle y a créé.
 export function registerBacklogRoutes(ctx: RouteContext): void {
-  const { app, db, epicRunner, broadcast, broadcastTasks, tokenSession, projectTasks, publishFindings } = ctx;
+  const { app, db, epicRunner, broadcast, broadcastTasks, tokenSession, projectTasks, publishFindings, commands } = ctx;
 
   // Projet visé : celui de la session sauf `?project=` (identifiant, ou nom sans tenir compte de la casse).
   const targetProject = (session: Session, request: BacklogRequest, reply: FastifyReply): Outcome<string> => {
@@ -319,6 +319,41 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
     broadcast({ type: 'task', task });
     return reply.send({ id: task.id, text: task.text, dependsOn: task.dependsOn, epicId: task.epicId });
   });
+
+  // [SPEC API REST › POST /api/backlog/:sessionId/tasks/:taskId/note] Appends a dated paragraph to the task text.
+  // Read and write happen in this handler so that a concurrent edit from the interface is not lost.
+  app.post<{ Params: { id: string; taskId: string } }>(
+    '/api/backlog/:id/tasks/:taskId/note',
+    async (request, reply) => {
+      const checked = tokenSession(request, reply);
+      if (!checked.ok) return checked.reply;
+      const current = db.getTask(request.params.taskId);
+      if (current === null || current.projectId !== checked.value.projectId)
+        return error(reply, 404, 'Tâche introuvable dans ce projet');
+      if (commands.active(current.id))
+        return error(reply, 409, 'Commande en cours sur cette tâche : réessayez à sa fin.');
+      const note = asRecord(request.body)?.text;
+      if (typeof note !== 'string' || note.trim() === '') return error(reply, 400, 'Note vide');
+      const now = new Date();
+      const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+        .map((n) => String(n).padStart(2, '0'))
+        .join('-');
+      const prefix = `\n\nNote du ${day} : `;
+      const text = `${current.text}${prefix}${note.trim()}`;
+      if (text.length > MAX_TASK_LENGTH) {
+        const room = Math.max(0, MAX_TASK_LENGTH - current.text.length - prefix.length);
+        return error(
+          reply,
+          400,
+          `Note trop longue : le texte de la tâche est limité à ${MAX_TASK_LENGTH} caractères, il reste ${room} caractères pour la note.`,
+        );
+      }
+      const task = db.updateTask(current.id, { text });
+      if (task === null) return error(reply, 404, 'Tâche introuvable');
+      broadcast({ type: 'task', task });
+      return reply.send({ id: task.id, text: task.text });
+    },
+  );
 
   // Supprime une tâche, uniquement si elle a été créée par cette session et n'a pas été démarrée.
   app.delete<{ Params: { id: string; taskId: string } }>('/api/backlog/:id/tasks/:taskId', async (request, reply) => {

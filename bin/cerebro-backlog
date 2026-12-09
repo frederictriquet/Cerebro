@@ -54,6 +54,9 @@ Autres commandes :
   --list                       tâches du projet : identifiant, statut, epic, dépendances
   --depends <id> [<id>...]     remplace les dépendances de la tâche <id>
                                (sans autre identifiant : les retire toutes)
+  --note <id> "texte"          ajoute au texte d'une tâche du projet un paragraphe
+                               « Note du AAAA-MM-JJ : texte » ; une session déjà
+                               lancée sur cette tâche ne la reçoit pas
   --fail <id> "raison"         signale un échec de l’étape d’epic courante
   --block <id> "raison"        signale un blocage de cette étape
   --await-validation <id> "raison"  attend une validation explicite
@@ -341,6 +344,13 @@ async function main(args) {
           ? `${task.id} : plus aucune dépendance.\n`
           : `${task.id} : après ${task.dependsOn.join(', ')}.\n`,
       );
+      return;
+    }
+    case '--note': {
+      // [SPEC API REST › POST /api/backlog/:sessionId/tasks/:taskId/note]
+      if (rest.length !== 2 || rest[1].trim() === '') throw new Error('--note <id> "texte"');
+      const task = await call('POST', `/tasks/${encodeURIComponent(rest[0])}/note`, { text: rest[1] });
+      process.stdout.write(`Note ajoutée à ${task.id}  ${firstLine(task.text)}\n`);
       return;
     }
     case '--delete': {

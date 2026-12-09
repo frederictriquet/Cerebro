@@ -4,11 +4,20 @@ import type { PeerSync } from './peers.ts';
 import { interpretAnswer } from './questions.ts';
 import type { SessionManager } from './sessions.ts';
 import { messageFrom, type SlackClient, type SlackMessage } from './slack-api.ts';
-import { decodeSlackText, escapeMrkdwn, INACTIVE_SESSION_REPLY, isKeyShortcut, laterThan } from './slack-format.ts';
+import {
+  decodeSlackText,
+  DRAFT_HELD_REPLY,
+  escapeMrkdwn,
+  INACTIVE_SESSION_REPLY,
+  isKeyShortcut,
+  laterThan,
+} from './slack-format.ts';
 import { answerQuestions, delay, typeIntoSession } from './session-input.ts';
 import { armReply, THREAD_MAX_AGE_MS, type ActiveThread, type MessageKind, type SlackState } from './slack-state.ts';
 
 export const POLL_INTERVAL_MS = 5_000;
+// Single keys typed as such into an open dialog (option number, y/n).
+const DIALOG_KEY = /^[0-9yYnN]$/;
 // conversations.replies is rate limited (~50/min): poll fresh threads often, older ones rarely.
 const FRESH_THREAD_MS = 10 * 60 * 1_000;
 const SLOW_POLL_INTERVAL_MS = 60_000;
@@ -73,6 +82,8 @@ export class SlackPoller {
   // Round-robin order of thread reads: a thread never read yet comes first.
   private readonly pollTurns = new WeakMap<ActiveThread, number>();
   private pollTurn = 0;
+  // Last reply of each thread announced as held behind a draft (see announceHeld).
+  private readonly heldReplies = new WeakMap<ActiveThread, string>();
 
   constructor(
     client: SlackClient,
@@ -200,12 +211,17 @@ export class SlackPoller {
     );
     for (const message of messages) {
       if (this.state.threads.get(sessionId) !== thread) return;
+      // A session posting in its own thread through the Slack connector is not typed back into it.
+      const ignored = message.user !== SLACK_USER || message.bot_id !== undefined || message.viaApp;
+      const text = ignored || message.text === undefined ? null : decodeSlackText(message.text);
+      // Never mixed with a prompt being typed in the terminal: read again from lastTs once it is sent or erased.
+      if (text !== null && this.sessions.hasDraft(sessionId) && !this.dialogKey(sessionId, thread, text)) {
+        await this.announceHeld(thread, message.ts);
+        return;
+      }
       thread.lastTs = message.ts;
       this.state.markDirty();
-      // A session posting in its own thread through the Slack connector is not typed back into it.
-      if (message.user !== SLACK_USER || message.bot_id !== undefined || message.viaApp || message.text === undefined)
-        continue;
-      const text = decodeSlackText(message.text);
+      if (text === null) continue;
       const queued = this.db.getSession(sessionId)?.status === 'running' && !isKeyShortcut(text);
       const transmitted =
         thread.questions !== null
@@ -220,6 +236,19 @@ export class SlackPoller {
         await this.client.postThreadReply(thread.channel, thread.ts, INACTIVE_SESSION_REPLY);
       }
     }
+  }
+
+  /** A key the agent's open dialog takes (Enter, Esc, an option): it does not reach the prompt being typed. */
+  private dialogKey(sessionId: string, thread: ActiveThread, text: string): boolean {
+    if (this.db.getSession(sessionId)?.status !== 'waiting') return false;
+    return isKeyShortcut(text) || (thread.questions === null && thread.kind !== 'ask' && DIALOG_KEY.test(text));
+  }
+
+  /** Says once per held reply why it is not typed yet. */
+  private async announceHeld(thread: ActiveThread, ts: string): Promise<void> {
+    if (this.heldReplies.get(thread) === ts) return;
+    this.heldReplies.set(thread, ts);
+    await this.client.postThreadReply(thread.channel, thread.ts, DRAFT_HELD_REPLY);
   }
 
   /**
@@ -252,7 +281,7 @@ export class SlackPoller {
     if (shortcut === 'entrée' || shortcut === 'enter') return this.sessions.writeInput(sessionId, '\r');
     if (shortcut === 'échap' || shortcut === 'esc') return this.sessions.writeInput(sessionId, '\x1b');
     // Single-key shortcut for menus/confirmations; a reply to a free-text question stays a message.
-    if (session.status === 'waiting' && kind !== 'ask' && /^[0-9yYnN]$/.test(text)) {
+    if (session.status === 'waiting' && kind !== 'ask' && DIALOG_KEY.test(text)) {
       return this.sessions.writeInput(sessionId, text);
     }
     return typeIntoSession(this.sessions, sessionId, kind === 'ask' ? `[Réponse Slack] ${text}` : text);

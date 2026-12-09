@@ -275,23 +275,126 @@ test('une saisie en cours de l’utilisateur retarde l’injection jusqu’à so
   }
 });
 
-test('brouillon : paste, séquences d’échappement, Ctrl+C et abandon', async () => {
-  const { draftChange, DRAFT_IDLE_MS } = await import('../server/sessions.ts');
-  assert.equal(draftChange('\x1b[200~ligne 1\rligne 2\x1b[201~'), 'draft', 'Entrée collée ≠ envoi');
-  assert.equal(draftChange('\x1b[I'), 'none', 'rapport de focus');
-  assert.equal(draftChange('\x1b[A'), 'none', 'flèche');
-  assert.equal(draftChange('\x7f'), 'edit');
-  assert.equal(draftChange('\x1b]11;rgb:1e1e/1e1e/1e1e\x07'), 'none', 'réponse OSC du terminal');
-  assert.equal(draftChange('\x1bP>|xterm.js(5.5.0)\x1b\\'), 'none', 'réponse DCS du terminal');
-  assert.equal(draftChange('\x1b\r'), 'none', 'Alt+Entrée : nouvelle ligne, pas un envoi');
-  assert.equal(draftChange('texte\x03'), 'submit', 'Ctrl+C vide la saisie');
-  assert.equal(draftChange('\rsuite'), 'draft');
-  manager.writeUserInput('live', 'a');
+test('brouillon : paste, séquences d’échappement, Retour arrière et Ctrl+C', async () => {
+  const { nextDraftLength } = await import('../server/sessions.ts');
+  assert.equal(nextDraftLength(0, '\x1b[200~ligne 1\rligne 2\x1b[201~'), 1, 'Entrée collée ≠ envoi');
+  assert.equal(nextDraftLength(3, '\x1b[I'), 3, 'rapport de focus');
+  assert.equal(nextDraftLength(3, '\x1b[A'), 3, 'flèche');
+  assert.equal(nextDraftLength(3, '\x1b[3~'), 3, 'Suppr : estimation laissée haute');
+  assert.equal(nextDraftLength(2, '\x7f'), 1);
+  assert.equal(nextDraftLength(0, '\x7f'), 0, 'Retour arrière sans brouillon');
+  assert.equal(nextDraftLength(0, '\x1b]11;rgb:1e1e/1e1e/1e1e\x07'), 0, 'réponse OSC du terminal');
+  assert.equal(nextDraftLength(0, '\x1bP>|xterm.js(5.5.0)\x1b\\'), 0, 'réponse DCS du terminal');
+  assert.equal(nextDraftLength(4, '\x1b\r'), 4, 'Alt+Entrée : nouvelle ligne, pas un envoi');
+  assert.equal(nextDraftLength(0, 'texte\x03'), 0, 'Ctrl+C vide la saisie');
+  assert.equal(nextDraftLength(0, '\rsuite'), 5);
+  assert.equal(nextDraftLength(0, 'à é'), 3, 'caractères accentués');
+});
+
+test('un brouillon resté longtemps sans frappe retient toujours l’injection', async () => {
+  watch('live');
+  threads.set(`C1:${ROOT}`, [{ ts: ts(1), text: 'arrivé pendant la pause', user: 'UALICE' }]);
+  manager.writeUserInput('live', 'go pour 1 à ');
+  typed.length = 0;
+  const now = Date.now();
+  const clock = mock.method(Date, 'now', () => now + 10 * 60_000);
+  try {
+    await watcher.poll();
+  } finally {
+    clock.mock.restore();
+  }
+  assert.deepEqual(typed, [], 'brouillon de dix minutes non mélangé à l’injection');
+  manager.writeUserInput('live', '3\r');
+  typed.length = 0;
+  watcher.polledAt.clear();
+  await watcher.poll();
+  assert.match(typed[0]?.data ?? '', /arrivé pendant la pause/, 'injection après l’envoi du prompt');
+});
+
+test('une réponse dans le fil Slack de la session attend l’envoi du brouillon', async () => {
+  const active = {
+    channel: 'C9',
+    ts: ROOT,
+    lastTs: ROOT,
+    kind: 'ask',
+    createdAt: Date.now(),
+    polledAt: 0,
+    answered: false,
+    awaitingReply: true,
+    skipTurnEnd: false,
+    moreTurns: false,
+    questions: null,
+    fromDm: false,
+  };
+  notifier.threads.set('live', active);
+  try {
+    threads.set(`C9:${ROOT}`, [{ ts: ts(1), text: 'ma réponse', user: 'UFRED' }]);
+    manager.writeUserInput('live', 'brouillon');
+    typed.length = 0;
+    await notifier.poller.pollThread('live', active);
+    assert.deepEqual(typed, [], 'réponse non mélangée au brouillon');
+    assert.equal(active.lastTs, ROOT, 'réponse relue au prochain passage');
+    await notifier.poller.pollThread('live', active);
+    assert.equal(
+      posts().filter((call) => /Saisie en cours/.test(call.body.text)).length,
+      1,
+      'retenue signalée une fois dans le fil',
+    );
+    manager.writeUserInput('live', '\x03');
+    typed.length = 0;
+    await notifier.poller.pollThread('live', active);
+    assert.equal(typed[0]?.data, '[Réponse Slack] ma réponse', 'réponse tapée une fois la saisie vidée');
+    assert.equal(active.lastTs, ts(1));
+
+    // Une touche pour le dialogue ouvert ne va pas dans la saisie : elle passe malgré le brouillon.
+    active.kind = 'alert';
+    manager.writeUserInput('live', 'brouillon');
+    db.updateSession('live', { status: 'waiting' });
+    threads
+      .get(`C9:${ROOT}`)
+      .push({ ts: ts(2), text: '1', user: 'UFRED' }, { ts: ts(3), text: 'entrée', user: 'UFRED' });
+    typed.length = 0;
+    await notifier.poller.pollThread('live', active);
+    assert.deepEqual(
+      typed.map(({ data }) => data),
+      ['1', '\r'],
+      'touches de dialogue transmises',
+    );
+    db.updateSession('live', { status: 'idle' });
+    threads.get(`C9:${ROOT}`).push({ ts: ts(4), text: 'entrée', user: 'UFRED' });
+    typed.length = 0;
+    await notifier.poller.pollThread('live', active);
+    assert.deepEqual(typed, [], 'Entrée depuis Slack n’envoie pas le brouillon');
+    manager.writeUserInput('live', '\x03');
+  } finally {
+    notifier.threads.delete('live');
+  }
+});
+
+test('une commande DM vers une session en cours de saisie n’est pas tapée', async () => {
+  Object.assign(peers, { generalResponder: () => true, conflictMachines: () => [] });
+  manager.writeUserInput('live', 'brouillon');
+  typed.length = 0;
+  await notifier.handleDmMessage('DM', { ts: ts(7), text: 'Demo: fais ceci', user: 'UFRED' });
+  assert.deepEqual(typed, [], 'commande non mélangée au brouillon');
+  assert.match(posts().at(-1)?.body.text ?? '', /saisie en cours/i, 'refus expliqué dans Slack');
+  manager.writeUserInput('live', '\x03');
+});
+
+test('brouillon : une ligne effacée ou une touche de dialogue ne retient rien', () => {
+  manager.writeUserInput('live', 'ab');
   assert.ok(manager.hasDraft('live'));
-  manager.draftAt.set('live', Date.now() - DRAFT_IDLE_MS);
-  assert.equal(manager.hasDraft('live'), false, 'brouillon abandonné');
   manager.writeUserInput('live', '\x7f');
-  assert.equal(manager.hasDraft('live'), false, 'Retour arrière sans brouillon');
+  assert.ok(manager.hasDraft('live'), 'un caractère reste');
+  manager.writeUserInput('live', '\x7f\x7f');
+  assert.equal(manager.hasDraft('live'), false, 'ligne effacée');
+  manager.writeUserInput('live', 'x');
+  assert.ok(manager.hasDraft('live'), 'Retour arrière de trop sans effet sur la suite');
+  manager.writeUserInput('live', '\x03');
+  db.updateSession('live', { status: 'waiting' });
+  manager.writeUserInput('live', '1');
+  assert.equal(manager.hasDraft('live'), false, 'choix d’une option de dialogue');
+  db.updateSession('live', { status: 'idle' });
 });
 
 test('budget de lecture du jeton user et intervalle par surveillance respectés', async () => {

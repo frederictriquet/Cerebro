@@ -4,6 +4,10 @@ import { PUBLIC_URL } from './config.ts';
 import type { CerebroDatabase } from './db.ts';
 
 export const INACTIVE_SESSION_REPLY = 'Session inactive : message non transmis.';
+export const DRAFT_HELD_REPLY =
+  ':keyboard: Saisie en cours dans le terminal de la session : réponse tapée dès que ce texte sera envoyé (Entrée) ou effacé.';
+export const DRAFT_PENDING_REPLY =
+  'Saisie en cours dans le terminal de la session : commande non transmise, pour ne pas l’envoyer avec ce texte. Renvoie-la une fois la saisie envoyée (Entrée) ou effacée.';
 
 interface DmCommand {
   projectName: string;
