@@ -56,6 +56,7 @@ function vscodeHeaders(request: FastifyRequest, remote: RemoteMachine, base: Out
 const RELAYED_API_ROUTES = new Set([
   'advisor',
   'agents',
+  'claude-accounts',
   'command-runs',
   'council',
   'councils',

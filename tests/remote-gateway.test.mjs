@@ -82,6 +82,7 @@ test('only interface routes are relayable, whatever their encoding', () => {
     'trust-folders',
     'extensions',
     'extensions/e1',
+    'claude-accounts',
   ])
     assert.equal(relayableApiPath(rest), true, rest);
   for (const rest of [
