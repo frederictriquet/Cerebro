@@ -720,6 +720,21 @@ avec ce mode se lit et se lance comme `auto`.
 Le mode `bypass` désactive des protections importantes de l'agent. Il ne doit être
 utilisé que dans un environnement maîtrisé.
 
+## Plusieurs comptes Claude
+
+Chaque machine qui doit utiliser un compte Claude supplémentaire le déclare une fois :
+
+```bash
+node scripts/claude-account.mjs compte-2
+CLAUDE_CONFIG_DIR=~/.claude-accounts/compte-2 claude auth login
+CLAUDE_CONFIG_DIR=~/.claude-accounts/compte-2 claude auth status --text
+```
+
+- Le script crée `~/.claude-accounts/compte-2/`, qui partage par liens symboliques les historiques, la mémoire, le registre des sessions en cours (les sessions des deux comptes peuvent s'écrire), `settings.json`, `CLAUDE.md`, les skills, plugins et hooks de `~/.claude`. Le compte garde ses propres identifiants et son `.claude.json`. On peut le relancer sans risque, par exemple après une mise à jour de Claude Code qui ajoute un écran de premier lancement.
+- La connexion ouvre le navigateur par défaut, souvent connecté au premier compte : il faut copier l'URL affichée dans une fenêtre de navigation privée connectée au second compte.
+- Le serveur repère les comptes à chaque lancement, sans redémarrage. Une nouvelle session Claude part sur le compte le moins chargé (fenêtre 5 h ou semaine), sauf si le formulaire en impose un. Une reprise reste sur le compte d'origine : sous un autre compte, Claude Code s'arrête sur un écran « This session belongs to another account » au lieu de reprendre.
+- Si `claude auth status` signale une connexion expirée, il faut se reconnecter avec la même commande `claude auth login`.
+
 ## Plusieurs machines
 
 Un Cerebro peut piloter les sessions d'autres instances, par exemple celle d'un MacBook

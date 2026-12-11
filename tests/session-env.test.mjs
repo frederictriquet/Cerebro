@@ -27,6 +27,9 @@ const secrets = {
   CEREBRO_SLACK_USER: 'slack-user-sentinel',
   CEREBRO_FUTURE_SECRET: 'future-secret-sentinel',
 };
+// A session of an extra Claude account exports CLAUDE_CONFIG_DIR: without this, folder trust would land in that
+// account's real .claude.json instead of the scratch HOME. [SPEC Comptes Claude]
+delete process.env.CLAUDE_CONFIG_DIR;
 Object.assign(process.env, secrets, {
   HOME: root,
   CEREBRO_DATA_DIR: join(root, 'data'),

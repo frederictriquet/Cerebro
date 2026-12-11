@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { uploadProjectImage } from './api.ts';
+import { getClaudeAccounts, uploadProjectImage } from './api.ts';
 import { AttachmentStrip, restoredAttachment, useAttachedField } from './attachments.tsx';
 import { ChoiceGroup } from './ChoiceGroup.tsx';
 import { ExtensionLaunchPicker } from './ExtensionControls.tsx';
@@ -24,6 +24,7 @@ import {
   normalizeMode,
   type Agent,
   type AgentInfo,
+  type ClaudeAccountInfo,
   type Effort,
   type ModeChoice,
   type SessionDefaults,
@@ -100,6 +101,9 @@ export function NewSessionForm({
   // cocher l'un décoche l'autre. [SPEC UI web › Vue projet]
   const [codeMode, setCodeMode] = useState(true);
   const [chrome, setChrome] = useState(false);
+  // [SPEC Comptes Claude › Jauges] « auto », « main » (compte principal) ou le nom d'un compte supplémentaire.
+  const [claudeAccounts, setClaudeAccounts] = useState<ClaudeAccountInfo[]>([]);
+  const [accountChoice, setAccountChoice] = useState('auto');
   const [draft] = useState(() => (draftKey === undefined ? null : readDraft(draftKey)));
   const [prompt, setPrompt] = useState(() => draft?.prompt ?? promptFor?.(agent) ?? initialPrompt ?? defaults.prompt);
   const [promptEdited, setPromptEdited] = useState(draft !== null);
@@ -226,6 +230,21 @@ export function NewSessionForm({
     if (autoFocus) promptRef.current?.focus();
   }, [autoFocus]);
 
+  useEffect(() => {
+    let live = true;
+    getClaudeAccounts().then(
+      (accounts) => {
+        if (live) setClaudeAccounts(accounts);
+      },
+      (cause: unknown) => {
+        if (live) setError(errorMessage(cause, 'Comptes Claude illisibles'));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
   const launch = async (): Promise<void> => {
     if (launchDisabled || available.length === 0 || busy || images.pending) return;
     setError(null);
@@ -242,6 +261,9 @@ export function NewSessionForm({
         prompt: images.expand(prompt),
         extensionIds: activeExtensionIds,
         ...(agent === 'claude' ? { claudeOptions: { codeMode, chrome } } : {}),
+        ...(agent === 'claude' && accountChoice !== 'auto'
+          ? { claudeAccount: accountChoice === 'main' ? null : accountChoice }
+          : {}),
       };
       await onLaunch(spec);
       const draftFailure = draftKey === undefined ? null : writeDraft(draftKey, { prompt: '', images: [] });
@@ -253,6 +275,7 @@ export function NewSessionForm({
       setExtensionIds(projectExtensionIds);
       setCodeMode(true);
       setChrome(false);
+      setAccountChoice('auto');
       // Garder la main sur le champ : les défauts mémorisés contiennent encore le dernier
       // prompt saisi. L'effacer aussi évite de le restaurer au prochain montage.
       setPromptEdited(true);
@@ -347,6 +370,23 @@ export function NewSessionForm({
                 Chrome
               </label>
             </div>
+            {claudeAccounts.length > 1 ? (
+              <ChoiceGroup
+                compact
+                label="Compte Claude"
+                value={accountChoice}
+                disabled={busy}
+                options={[
+                  { value: 'auto', label: 'Auto', title: 'Le compte le moins chargé (quotas 5 h et semaine)' },
+                  ...claudeAccounts.map((account) => ({
+                    value: account.id ?? 'main',
+                    label: account.label.split('@')[0],
+                    title: account.id === null ? `${account.label} (compte principal)` : account.label,
+                  })),
+                ]}
+                onChange={setAccountChoice}
+              />
+            ) : null}
           </div>
         ) : null}
         <ExtensionLaunchPicker

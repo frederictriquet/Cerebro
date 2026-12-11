@@ -8,6 +8,8 @@ import { readCodexConfig } from './codex-config.ts';
 import { jsonlFromEnd } from './jsonl.ts';
 import { killWithEscalation } from './proc.ts';
 import { withoutCerebroVariables } from './agent-env.ts';
+import { claudeAccountEnv, requireClaudeAccount } from './claude-accounts.ts';
+import { chooseClaudeAccount } from './usage.ts';
 
 /** `none`: no tool at all. `read-only`: the agent may read files below `cwd`, never write nor run anything that mutates. */
 export type HeadlessAccess = 'none' | 'read-only';
@@ -348,6 +350,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<unknown> {
     // Headless agents need CLI authentication, never Cerebro's server secrets or session helpers.
     const env = withoutCerebroVariables();
     delete env.CLAUDECODE;
+    // [SPEC Comptes Claude › Session] Headless Claude calls draw on the least loaded account too.
+    if (agent === 'claude') Object.assign(env, claudeAccountEnv(requireClaudeAccount(await chooseClaudeAccount())));
     const text = await new Promise<string>((accept, reject) => {
       signal.throwIfAborted();
       const child = spawn(AGENT_COMMAND[agent], args, {

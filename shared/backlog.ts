@@ -146,6 +146,7 @@ const epicRun = object<EpicRun>({
     prompt: string,
     extensionIds: optional(strings),
     claudeOptions: optional(object<ClaudeOptions>({ codeMode: boolean, chrome: boolean })),
+    claudeAccount: optional(nullable(string)),
   }),
   error: nullable(string),
   startedAt: number,

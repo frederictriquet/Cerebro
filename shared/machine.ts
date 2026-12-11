@@ -17,6 +17,7 @@ import {
   WATCH_DELIVERIES,
   WATCH_ENDED_DELIVERIES,
   type Agent,
+  type ClaudeAccountInfo,
   type WatchDelivery,
   type WatchEndedDelivery,
 } from './types.ts';
@@ -145,6 +146,8 @@ export interface AgentAuth {
 
 export interface AgentUsage {
   agent: Agent;
+  /** [SPEC Comptes Claude › Jauges] Claude only, when several accounts exist. */
+  account?: ClaudeAccountInfo;
   windows: UsageWindow[];
   auth: AgentAuth | null;
   /** When the figures were measured (ISO); for Codex, the last time it ran. */
@@ -335,10 +338,14 @@ export const parsePeerNotices = parser(
   array(object<PeerNotice>({ id: string, at: number, projectName: string, text: string })),
 );
 
+/** [SPEC Comptes Claude › Comptes] GET /api/claude-accounts */
+export const parseClaudeAccounts = parser(array(object<ClaudeAccountInfo>({ id: nullableString, label: string })));
+
 export const parseAgentUsages = parser(
   array(
     object<AgentUsage>({
       agent,
+      account: optional(object<ClaudeAccountInfo>({ id: nullableString, label: string })),
       windows: array(
         object<UsageWindow>({ label: string, percent: number, minutes: nullable(number), resetsAt: nullableString }),
       ),

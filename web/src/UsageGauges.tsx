@@ -5,6 +5,7 @@ import { AGENT_LABEL, errorMessage, formatDateTime, formatDuration, relativeTime
 import { useNow, usePolling } from './polling.tsx';
 import { useStoredFlag } from './storage.ts';
 import type { AgentAuth, AgentUpdate, AgentUsage, UsageWindow } from '../../shared/machine.ts';
+import type { ClaudeAccountInfo } from '../../shared/types.ts';
 
 /** Why a team login has no gauge: /usage hits the same endpoint and gets no percent. */
 const GROK_USAGE_HINT = [
@@ -33,6 +34,21 @@ function elapsedPercent(window: UsageWindow, now: number): number | null {
   if (window.resetsAt === null || window.minutes === null) return null;
   const remaining = (Date.parse(window.resetsAt) - now) / 60_000;
   return Math.min(100, Math.max(0, 100 - (remaining / window.minutes) * 100));
+}
+
+// [SPEC Comptes Claude › Jauges] One Claude entry per account when there are several.
+function usageKey(usage: AgentUsage): string {
+  return usage.account === undefined ? usage.agent : `${usage.agent}:${usage.account.id ?? ''}`;
+}
+
+function accountName(account: ClaudeAccountInfo): string {
+  return account.label.split('@')[0] ?? account.label;
+}
+
+function usageTitle(usage: AgentUsage): string {
+  return usage.account === undefined
+    ? AGENT_LABEL[usage.agent]
+    : `${AGENT_LABEL[usage.agent]} · ${usage.account.label}`;
 }
 
 function Gauge({ window, now, compact = false }: { window: UsageWindow; now: number; compact?: boolean }) {
@@ -201,6 +217,11 @@ function AgentGauges({
       <div className="usage-agent-head">
         <span className="usage-agent-name">
           <AgentLabel agent={usage.agent} />
+          {usage.account === undefined ? null : (
+            <span className="usage-account" title={usage.account.label}>
+              {accountName(usage.account)}
+            </span>
+          )}
         </span>
         {usage.auth === null ? null : <AuthLine auth={usage.auth} now={now} />}
       </div>
@@ -262,8 +283,8 @@ export function UsageGauges() {
       {collapsed && usage !== null ? (
         <div className="usage-summary" role="group" aria-label="Résumé des consommations">
           {usage.map((u) => (
-            <div key={u.agent} className="usage-summary-agent" role="group" aria-label={AGENT_LABEL[u.agent]}>
-              <span className="agent-label" title={AGENT_LABEL[u.agent]}>
+            <div key={usageKey(u)} className="usage-summary-agent" role="group" aria-label={usageTitle(u)}>
+              <span className="agent-label" title={usageTitle(u)}>
                 <AgentLogo agent={u.agent} />
               </span>
               {u.windows.map((w) => (
@@ -289,9 +310,10 @@ export function UsageGauges() {
           <div className="usage-grid">
             {usage.map((u) => (
               <AgentGauges
-                key={u.agent}
+                key={usageKey(u)}
                 usage={u}
-                update={updates.find((x) => x.agent === u.agent)}
+                // The CLI is shared by every account: its version line shows under the main one only.
+                update={u.account?.id ? undefined : updates.find((x) => x.agent === u.agent)}
                 now={now}
                 onUpdate={replaceUpdate}
               />

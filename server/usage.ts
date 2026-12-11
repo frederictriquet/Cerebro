@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -11,6 +11,14 @@ import { getAgentAvailability } from './agents.ts';
 import { codexHome, listCodexRollouts } from './codex-config.ts';
 import { readJsonlTail } from './jsonl.ts';
 import { asRecord, errorMessage, isEnoent } from './util.ts';
+import {
+  claudeConfigDir,
+  listClaudeAccounts,
+  pickClaudeAccount,
+  type AccountLoad,
+  type ClaudeAccount,
+} from './claude-accounts.ts';
+import { DATA_DIR } from './config.ts';
 
 const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 // The endpoint is rate limited: never query it more often than this.
@@ -49,20 +57,23 @@ const execFileAsync = promisify(execFile);
 /**
  * Claude Code's OAuth credentials: a file on Linux, the login Keychain on macOS (service
  * "Claude Code-credentials", suffixed with a hash of CLAUDE_CONFIG_DIR when that is set).
+ * [SPEC Comptes Claude] An extra account never falls back to the main account's Keychain item.
  */
-async function readClaudeCredentials(): Promise<string> {
-  const customDir = process.env.CLAUDE_CONFIG_DIR;
-  const configDir = customDir ?? join(homedir(), '.claude');
+async function readClaudeCredentials(account: ClaudeAccount): Promise<string> {
+  const customDir = account.configDir ?? process.env.CLAUDE_CONFIG_DIR;
   try {
-    return readFileSync(join(configDir, '.credentials.json'), 'utf8');
+    return readFileSync(join(claudeConfigDir(account), '.credentials.json'), 'utf8');
   } catch (cause) {
     if (process.platform !== 'darwin') throw cause;
   }
   const service = 'Claude Code-credentials';
+  const hashed = (dir: string): string => `${service}-${createHash('sha256').update(dir).digest('hex').slice(0, 8)}`;
   const services =
-    customDir === undefined
-      ? [service]
-      : [`${service}-${createHash('sha256').update(customDir).digest('hex').slice(0, 8)}`, service];
+    account.configDir !== null
+      ? [hashed(account.configDir)]
+      : customDir === undefined
+        ? [service]
+        : [hashed(customDir), service];
   for (const name of services) {
     try {
       const { stdout } = await execFileAsync('security', ['find-generic-password', '-s', name, '-w'], {
@@ -73,8 +84,11 @@ async function readClaudeCredentials(): Promise<string> {
       // Try the next service name.
     }
   }
-  throw new Error('Identifiants Claude introuvables dans le trousseau macOS');
+  throw new NotSignedIn('Identifiants Claude introuvables dans le trousseau macOS');
 }
+
+/** No credentials at all: the account cannot run a session (unlike an expired access token). */
+class NotSignedIn extends Error {}
 
 function isoFromMillis(value: unknown): string | null {
   return typeof value === 'number' && Number.isFinite(value) ? new Date(value).toISOString() : null;
@@ -158,7 +172,7 @@ function readAuth(read: () => AgentAuth): AgentAuth {
 
 async function fetchClaude(oauth: Record<string, unknown> | null): Promise<AgentUsage> {
   const token = oauth?.accessToken;
-  if (typeof token !== 'string') throw new Error('Pas de connexion OAuth Claude');
+  if (typeof token !== 'string') throw new NotSignedIn('Pas de connexion OAuth Claude');
   if (typeof oauth?.expiresAt === 'number' && oauth.expiresAt < Date.now()) {
     throw new Error('Jeton Claude expiré : lancez une session claude pour le renouveler');
   }
@@ -167,6 +181,7 @@ async function fetchClaude(oauth: Record<string, unknown> | null): Promise<Agent
     headers: { authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20' },
     signal: AbortSignal.timeout(10_000),
   });
+  if (res.status === 401) throw new NotSignedIn('Connexion Claude refusée (HTTP 401) : reconnectez ce compte');
   if (!res.ok) throw new Error(`API Claude : HTTP ${res.status}`);
   const body = asRecord(await res.json());
   const windows: UsageWindow[] = [];
@@ -299,11 +314,44 @@ const GROK_USAGE: AgentUsage = {
   error: "Compte d'équipe xAI : aucun quota publié (même /usage dans grok n'en affiche pas)",
 };
 
+interface ClaudeAccountState {
+  usage: AgentUsage;
+  auth: AgentAuth | null;
+  fetchedAt: number;
+  pending: Promise<void> | null;
+  /** false once the account proved to have no credentials. */
+  signedIn: boolean;
+}
+
+/** [SPEC Comptes Claude › Choix automatique] Last figures per account, kept across restarts. */
+const CLAUDE_FIGURES_FILE = join(DATA_DIR, 'claude-usage.json');
+
+function accountKey(id: string | null): string {
+  return id ?? '';
+}
+
+function readStoredFigures(): Record<string, { windows: UsageWindow[]; updatedAt: string | null }> {
+  try {
+    const stored = asRecord(JSON.parse(readFileSync(CLAUDE_FIGURES_FILE, 'utf8'))) ?? {};
+    const figures: Record<string, { windows: UsageWindow[]; updatedAt: string | null }> = {};
+    for (const [key, value] of Object.entries(stored)) {
+      const entry = asRecord(value);
+      if (entry === null || !Array.isArray(entry.windows)) continue;
+      figures[key] = {
+        windows: entry.windows as UsageWindow[],
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : null,
+      };
+    }
+    return figures;
+  } catch (cause) {
+    if (isEnoent(cause) || cause instanceof SyntaxError) return {};
+    throw cause;
+  }
+}
+
 export class UsageTracker {
-  private claude: AgentUsage = { agent: 'claude', windows: [], auth: null, updatedAt: null, error: 'Chargement…' };
-  private claudeAuth: AgentAuth | null = null;
-  private claudeFetchedAt = 0;
-  private claudePending: Promise<void> | null = null;
+  private claudeAccounts = new Map<string, ClaudeAccountState>();
+  private storedFigures: Record<string, { windows: UsageWindow[]; updatedAt: string | null }> | null = null;
   private codex: AgentUsage = { agent: 'codex', windows: [], auth: null, updatedAt: null, error: 'Chargement…' };
   private codexReadAt = 0;
   private codexAuth: AgentAuth | null = null;
@@ -312,31 +360,104 @@ export class UsageTracker {
   private geminiReadAt = 0;
   private geminiPending: Promise<void> | null = null;
 
+  private readonly figuresFile: string | null;
+
+  /** `figuresFile` null keeps the figures in memory only (tests). */
+  constructor(figuresFile: string | null = CLAUDE_FIGURES_FILE) {
+    this.figuresFile = figuresFile;
+  }
+
+  private claudeState(account: ClaudeAccount): ClaudeAccountState {
+    const key = accountKey(account.id);
+    let state = this.claudeAccounts.get(key);
+    if (state === undefined) {
+      this.storedFigures ??= this.figuresFile === null ? {} : readStoredFigures();
+      const stored = this.storedFigures[key];
+      state = {
+        usage: {
+          agent: 'claude',
+          windows: stored?.windows ?? [],
+          auth: null,
+          updatedAt: stored?.updatedAt ?? null,
+          error: 'Chargement…',
+        },
+        auth: null,
+        fetchedAt: 0,
+        pending: null,
+        signedIn: true,
+      };
+      this.claudeAccounts.set(key, state);
+    }
+    return state;
+  }
+
+  private storeFigures(): void {
+    if (this.figuresFile === null) return;
+    const figures = Object.fromEntries(
+      [...this.claudeAccounts].map(([key, state]) => [
+        key,
+        { windows: state.usage.windows, updatedAt: state.usage.updatedAt },
+      ]),
+    );
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(this.figuresFile, `${JSON.stringify(figures)}\n`, { mode: 0o600 });
+  }
+
+  /** Reads each account whose figures are older than the endpoint's minimum interval. */
+  async refreshClaude(now = Date.now()): Promise<void> {
+    const pending: Promise<void>[] = [];
+    for (const account of listClaudeAccounts()) {
+      const state = this.claudeState(account);
+      if (now - state.fetchedAt >= CLAUDE_MIN_INTERVAL_MS) {
+        state.fetchedAt = now;
+        state.pending = readClaudeCredentials(account)
+          .then(async (raw) => {
+            const oauth = asRecord(asRecord(JSON.parse(raw))?.claudeAiOauth);
+            state.auth = claudeAuth(oauth);
+            state.signedIn = typeof oauth?.accessToken === 'string';
+            state.usage = await fetchClaude(oauth);
+            this.storeFigures();
+          })
+          .catch((cause: unknown) => {
+            if (cause instanceof NotSignedIn || isEnoent(cause)) state.signedIn = false;
+            // Keep the last good figures and say why they are not refreshed.
+            const message = isEnoent(cause) ? 'Non connecté' : errorMessage(cause);
+            state.usage = { ...state.usage, error: message };
+            state.auth ??= { loginExpiresAt: null, accessExpiresAt: null, renewedAt: null, error: message };
+          })
+          .finally(() => {
+            state.pending = null;
+          });
+      }
+      if (state.pending !== null) pending.push(state.pending);
+    }
+    await Promise.all(pending);
+  }
+
+  /** [SPEC Comptes Claude › Choix automatique] Highest window of each account; null when it is not signed in. */
+  claudeLoads(now = Date.now()): AccountLoad[] {
+    return listClaudeAccounts().map((account) => {
+      const state = this.claudeState(account);
+      const load = Math.max(0, ...state.usage.windows.map((w) => freshen(w, now).percent));
+      // A lapsed login cannot run a session: every launch would stop on its sign-in screen.
+      const loginEnd = state.auth?.loginExpiresAt;
+      const lapsed = loginEnd != null && Date.parse(loginEnd) <= now;
+      return { id: account.id, load: state.signedIn && !lapsed ? load : null };
+    });
+  }
+
   async get(): Promise<AgentUsage[]> {
     const now = Date.now();
-    if (now - this.claudeFetchedAt >= CLAUDE_MIN_INTERVAL_MS) {
-      this.claudeFetchedAt = now;
-      this.claudePending = readClaudeCredentials()
-        .then(async (raw) => {
-          const oauth = asRecord(asRecord(JSON.parse(raw))?.claudeAiOauth);
-          this.claudeAuth = claudeAuth(oauth);
-          this.claude = await fetchClaude(oauth);
-        })
-        .catch((cause: unknown) => {
-          // Keep the last good figures and say why they are not refreshed.
-          this.claude = { ...this.claude, error: errorMessage(cause) };
-          this.claudeAuth ??= {
-            loginExpiresAt: null,
-            accessExpiresAt: null,
-            renewedAt: null,
-            error: errorMessage(cause),
-          };
-        })
-        .finally(() => {
-          this.claudePending = null;
-        });
-    }
-    if (this.claudePending !== null) await this.claudePending;
+    await this.refreshClaude(now);
+    const accounts = listClaudeAccounts();
+    const claude = accounts.map((account) => {
+      const state = this.claudeState(account);
+      return {
+        ...state.usage,
+        auth: state.auth,
+        ...(accounts.length > 1 ? { account: { id: account.id, label: account.label } } : {}),
+      };
+    });
 
     if (now - this.codexReadAt >= CODEX_MIN_INTERVAL_MS) {
       this.codexReadAt = now;
@@ -372,18 +493,40 @@ export class UsageTracker {
     }
     if (this.geminiPending !== null) await this.geminiPending;
 
-    const auth: Record<Agent, AgentAuth | null> = {
-      claude: this.claudeAuth,
-      codex: this.codexAuth,
-      grok: this.grokAuth,
-      gemini: null,
-    };
-    const all =
-      this.gemini === null ? [this.claude, this.codex, GROK_USAGE] : [this.claude, this.codex, GROK_USAGE, this.gemini];
-    return all.map((usage) => ({
+    const others = [
+      { ...this.codex, auth: this.codexAuth },
+      { ...GROK_USAGE, auth: this.grokAuth },
+      ...(this.gemini === null ? [] : [{ ...this.gemini, auth: null }]),
+    ];
+    return [...claude, ...others].map((usage) => ({
       ...usage,
-      auth: auth[usage.agent],
       windows: usage.windows.map((w) => freshen(w, now)),
     }));
   }
+}
+
+/** One tracker per server: the gauges and the account choice share its figures and its rate limit. */
+export const usageTracker = new UsageTracker();
+
+// [SPEC Comptes Claude › Choix automatique]
+const CLAUDE_ACCOUNT_WAIT_MS = 3_000;
+
+/**
+ * Account for a new Claude conversation: the least loaded one, after waiting at most 3 s for figures under 2 min
+ * old. `running` counts the Claude sessions in progress per account, to break ties.
+ */
+export async function chooseClaudeAccount(
+  running: ReadonlyMap<string | null, number> = new Map(),
+  tracker: UsageTracker = usageTracker,
+): Promise<string | null> {
+  if (listClaudeAccounts().length < 2) return null;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    tracker.refreshClaude(),
+    new Promise<void>((done) => {
+      timer = setTimeout(done, CLAUDE_ACCOUNT_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  return pickClaudeAccount(tracker.claudeLoads(), running);
 }

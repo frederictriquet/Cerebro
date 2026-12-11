@@ -16,11 +16,13 @@ import type { Socket } from 'node:net';
 import { delimiter, join } from 'node:path';
 import type { SerializeAddon } from '@xterm/addon-serialize';
 import { withoutCerebroVariables } from './agent-env.ts';
+import { claudeAccountEnv, requireClaudeAccount } from './claude-accounts.ts';
+import { chooseClaudeAccount } from './usage.ts';
 import { trustSessionFolders } from './folder-trust.ts';
 import { cleanupSessionExtensions, prepareSessionExtensions } from './mcp.ts';
 import { assertValidSkillExtensions } from './skills.ts';
 import { secretMatches } from './secret-compare.ts';
-import { buildAgentCommand, workspaceArgs, type Tuning } from './agents.ts';
+import { buildAgentCommand, claudePeerName, workspaceArgs, type Tuning } from './agents.ts';
 import { ATTACHMENTS_DIR, INTERNAL_URL, KILL_ON_EXIT, LOG_DIR, ROOT, SESSIONS_DIR } from './config.ts';
 import {
   CerebroDatabase,
@@ -85,6 +87,8 @@ export interface CreateSessionOptions {
   extensionIds?: string[];
   /** Claude only: code mode and Chrome checked at launch; absent, ~/.claude settings apply. */
   claudeOptions?: ClaudeOptions;
+  /** [SPEC Comptes Claude › Session] Claude only: absent, chosen automatically; null, the main account. */
+  claudeAccount?: string | null;
 }
 
 interface LaunchOptions {
@@ -103,6 +107,8 @@ interface LaunchOptions {
   context?: WorkspaceContext | null;
   extensionIds?: string[];
   claudeOptions?: ClaudeOptions | null;
+  /** Absent: chosen automatically (new Claude conversation); null: the main account. */
+  claudeAccount?: string | null;
 }
 
 interface Runtime {
@@ -411,8 +417,19 @@ export class SessionManager {
         context,
         extensionIds: selectedExtensionIds,
         claudeOptions: options.claudeOptions,
+        ...(options.claudeAccount === undefined ? {} : { claudeAccount: options.claudeAccount }),
       },
     );
+  }
+
+  /** [SPEC Comptes Claude › Choix automatique] Ties go to the account running the fewest Claude sessions. */
+  private async chooseClaudeAccount(): Promise<string | null> {
+    const running = new Map<string | null, number>();
+    for (const session of this.db.listSessions()) {
+      if (session.agent === 'claude' && session.status !== 'exited')
+        running.set(session.claudeAccount, (running.get(session.claudeAccount) ?? 0) + 1);
+    }
+    return chooseClaudeAccount(running);
   }
 
   private resumePausedProject(project: Project): Project {
@@ -454,6 +471,8 @@ export class SessionManager {
       existingId: oldSession.id,
       extensionIds: oldSession.extensionIds,
       claudeOptions: oldSession.claudeOptions,
+      // [SPEC Comptes Claude › Session] Claude Code resumes a conversation only under the account that started it.
+      claudeAccount: oldSession.claudeAccount,
     });
   }
 
@@ -475,8 +494,30 @@ export class SessionManager {
     const claudeOptions = agent === 'claude' ? (options.claudeOptions ?? null) : null;
     const id = existingId ?? randomUUID();
     if (this.deleting.has(id)) throw new Error('Suppression en cours pour cette session');
+    const claudeAccount =
+      agent === 'claude'
+        ? requireClaudeAccount(
+            options.claudeAccount !== undefined
+              ? options.claudeAccount
+              : // [SPEC Comptes Claude › Choix automatique] The Chrome extension is signed in to the main account.
+                claudeOptions?.chrome
+                ? null
+                : await this.chooseClaudeAccount(),
+          )
+        : null;
     const advisorModel = agent === 'claude' ? this.db.getAdvisorModel() : null;
-    const command = buildAgentCommand(agent, mode, prompt, id, resumeSessionId, tuning, advisorModel, claudeOptions);
+    const peerName = agent === 'claude' ? claudePeerName(project.name, id) : null;
+    const command = buildAgentCommand(
+      agent,
+      mode,
+      prompt,
+      id,
+      resumeSessionId,
+      tuning,
+      advisorModel,
+      claudeOptions,
+      peerName,
+    );
     const token = this.db.getHookToken(id) ?? randomBytes(32).toString('hex');
     const resolvedExtensions = this.db.getStoredExtensionsByIds(extensionIds);
     assertValidSkillExtensions(resolvedExtensions.filter((ext): ext is StoredSkillExtension => ext.kind === 'skill'));
@@ -495,6 +536,7 @@ export class SessionManager {
           agentSessionId: command.agentSessionId,
           extensionIds: resolvedExtensions.map((ext) => ext.id),
           claudeOptions,
+          claudeAccount: claudeAccount?.id ?? null,
         },
         token,
         epicId,
@@ -531,7 +573,7 @@ export class SessionManager {
         throw new Error('Session supprimée pendant son lancement');
       this.cleanupHolderArtifacts(id);
       const trustFolders = this.db.getTrustFolders();
-      const projectTrustedDirs = trustFolders ? trustSessionFolders(agent, cwd, root) : [];
+      const projectTrustedDirs = trustFolders ? trustSessionFolders(agent, cwd, root, claudeAccount) : [];
       const prepared = prepareSessionExtensions(
         agent,
         this.db.getStoredExtensionsByIds(extensionIds),
@@ -546,7 +588,11 @@ export class SessionManager {
           ...command.args,
         ],
         cwd,
-        env: { ...ptyEnvironment(id, token, agent), ...prepared.env },
+        env: {
+          ...ptyEnvironment(id, token, agent),
+          ...(claudeAccount === null ? {} : claudeAccountEnv(claudeAccount)),
+          ...prepared.env,
+        },
         cols: 120,
         rows: 32,
       };

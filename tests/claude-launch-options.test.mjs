@@ -163,3 +163,19 @@ test('API : options transmises au lancement, gardées pour la reprise, validées
     db.close();
   }
 });
+
+// [SPEC Lancement des agents] Nom de pair court imposé par --name, stable d'une reprise à l'autre.
+test('claudePeerName : slug du projet et 4 caractères de la session ; --name seulement quand il est donné', async () => {
+  const { claudePeerName } = await import('../server/agents.ts');
+  assert.equal(claudePeerName('Cerebro', 'e5a1b2c3-0000-4000-8000-000000000000'), 'cerebro-e5a1');
+  assert.equal(claudePeerName('Équipe Données & IA', 'ab12'), 'equipe-donne-ab12');
+  assert.equal(claudePeerName('***', '9f8e7d'), 'session-9f8e');
+  const tuning = { model: null, effort: null };
+  const named = buildAgentCommand('claude', 'auto', '', 'id', null, tuning, null, null, 'cerebro-e5a1');
+  assert.deepEqual(named.args.slice(named.args.indexOf('--name'), named.args.indexOf('--name') + 2), [
+    '--name',
+    'cerebro-e5a1',
+  ]);
+  assert.ok(!buildAgentCommand('claude', 'auto', '', 'id', null, tuning).args.includes('--name'));
+  assert.ok(!buildAgentCommand('codex', 'auto', '', 'id', null, tuning, null, null, 'x').args.includes('--name'));
+});

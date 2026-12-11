@@ -162,6 +162,26 @@ function codexConfigArgs(): string[] {
   return args;
 }
 
+/**
+ * [SPEC Lancement des agents] Short name other Claude sessions use to write to this one (SendMessage): project
+ * slug and the start of the Cerebro session id, stable across resumes. Without --name, Claude Code names the
+ * session after its prompt, a long label.
+ */
+export function claudePeerName(projectName: string, sessionId: string): string {
+  const slug = projectName
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 12)
+    .replace(/-+$/, '');
+  return `${slug || 'session'}-${sessionId
+    .replace(/[^0-9a-f]/gi, '')
+    .slice(0, 4)
+    .toLowerCase()}`;
+}
+
 export function buildAgentCommand(
   agent: Agent,
   mode: Mode,
@@ -173,6 +193,8 @@ export function buildAgentCommand(
   advisorModel: string | null = null,
   // Claude seulement ; null laisse le mode code et Chrome aux réglages de ~/.claude.
   claudeOptions: ClaudeOptions | null = null,
+  // Claude seulement : nom de pair imposé par --name (voir claudePeerName) ; null laisse Claude Code le choisir.
+  peerName: string | null = null,
 ): AgentCommand {
   const args: string[] = [];
   let agentSessionId: string | null = null;
@@ -191,6 +213,7 @@ export function buildAgentCommand(
       ...tuningArgs(agent, tuning),
     );
     if (claudeOptions !== null) args.push(claudeOptions.chrome ? '--chrome' : '--no-chrome');
+    if (peerName !== null) args.push('--name', peerName);
     if (advisorModel !== null) args.push('--advisor', advisorModel);
     args.push('--append-system-prompt', AGENT_INSTRUCTIONS);
     if (resumeSessionId === null && prompt !== '') args.push(prompt);

@@ -124,6 +124,7 @@ interface SessionRow {
   open_subtasks: number;
   extension_ids: string | null;
   claude_options: string | null;
+  claude_account: string | null;
 }
 
 interface TaskRow {
@@ -468,6 +469,7 @@ function sessionFromRow(row: SessionRow): Session {
     openSubtasks: Number(row.open_subtasks),
     extensionIds: parseStringIds(row.extension_ids),
     claudeOptions: readClaudeOptions(row.claude_options),
+    claudeAccount: row.claude_account,
   };
 }
 
@@ -653,6 +655,8 @@ export class CerebroDatabase {
     this.addColumnIfMissing('sessions', 'attention_detail', 'TEXT');
     this.addColumnIfMissing('sessions', 'extension_ids', 'TEXT');
     this.addColumnIfMissing('sessions', 'claude_options', 'TEXT');
+    // [SPEC Comptes Claude › Session] null: main account.
+    this.addColumnIfMissing('sessions', 'claude_account', 'TEXT');
     for (const column of ['model', 'effort']) this.addColumnIfMissing('sessions', column, 'TEXT');
     const epicColumns = ['epic_id', 'epic_title'];
     if (epicColumns.some((name) => !this.hasColumn('sessions', name))) {
@@ -1385,7 +1389,7 @@ export class CerebroDatabase {
     input: Pick<
       Session,
       'id' | 'projectId' | 'agent' | 'mode' | 'model' | 'effort' | 'prompt' | 'title' | 'status' | 'agentSessionId'
-    > & { extensionIds?: string[]; claudeOptions?: ClaudeOptions | null },
+    > & { extensionIds?: string[]; claudeOptions?: ClaudeOptions | null; claudeAccount?: string | null },
     hookToken: string,
     epicId: string | null = null,
   ): Session {
@@ -1410,14 +1414,15 @@ export class CerebroDatabase {
       openSubtasks: 0,
       extensionIds,
       claudeOptions: input.claudeOptions ?? null,
+      claudeAccount: input.claudeAccount ?? null,
     };
     this.connection
       .prepare(
         `
       INSERT INTO sessions (
         id, project_id, agent, mode, prompt, title, status, attention,
-        attention_reason, agent_session_id, exit_code, hook_token, created_at, updated_at, model, effort, epic_id, epic_title, extension_ids, claude_options
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        attention_reason, agent_session_id, exit_code, hook_token, created_at, updated_at, model, effort, epic_id, epic_title, extension_ids, claude_options, claude_account
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       )
       .run(
@@ -1441,6 +1446,7 @@ export class CerebroDatabase {
         session.epic?.title ?? null,
         JSON.stringify(session.extensionIds),
         session.claudeOptions === null ? null : JSON.stringify(session.claudeOptions),
+        session.claudeAccount,
       );
     return session;
   }

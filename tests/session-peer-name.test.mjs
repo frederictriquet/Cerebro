@@ -13,6 +13,10 @@ mkdirSync(process.env.CEREBRO_DATA_DIR, { recursive: true });
 process.env.CODEX_HOME = join(root, 'codex');
 const claudeRoot = join(root, 'claude');
 process.env.CLAUDE_CONFIG_DIR = claudeRoot;
+// [SPEC Comptes Claude › Session] Extra account whose own sessions/ registry is not linked to the main one.
+const accountRoot = join(root, '.claude-accounts', 'second');
+process.env.CEREBRO_CLAUDE_ACCOUNTS_DIR = join(root, '.claude-accounts');
+mkdirSync(accountRoot, { recursive: true });
 delete process.env.CEREBRO_BIND_TOKEN;
 delete process.env.CEREBRO_SLACK_TOKEN;
 delete process.env.CEREBRO_SLACK_USER;
@@ -72,7 +76,7 @@ test('returns null without a registry, or when no running process has the sessio
 test('API returns the peer name of a running Claude session and a 404 explaining why otherwise', async () => {
   const db = new CerebroDatabase();
   const project = db.createProject('API', root);
-  const create = (agent, agentSessionId) =>
+  const create = (agent, agentSessionId, claudeAccount = null) =>
     db.createSession(
       {
         id: randomUUID(),
@@ -85,6 +89,7 @@ test('API returns the peer name of a running Claude session and a 404 explaining
         title: 'Conversation',
         status: 'running',
         agentSessionId,
+        claudeAccount,
       },
       'test-token',
     ).id;
@@ -93,8 +98,11 @@ test('API returns the peer name of a running Claude session and a 404 explaining
   const stopped = create('claude', randomUUID());
   const unnamed = create('claude', null);
   const codex = create('codex', randomUUID());
+  const secondId = randomUUID();
+  const onSecond = create('claude', secondId, 'second');
   db.close();
   register(claudeRoot, `${livePid}.json`, { pid: livePid, sessionId: runningId, name: 'api-ef', updatedAt: 1 });
+  register(accountRoot, `${livePid}.json`, { pid: livePid, sessionId: secondId, name: 'second-01', updatedAt: 1 });
 
   const app = await buildServer();
   try {
@@ -102,6 +110,7 @@ test('API returns the peer name of a running Claude session and a 404 explaining
     const found = await get(running);
     assert.equal(found.statusCode, 200);
     assert.deepEqual(found.json(), { name: 'api-ef' });
+    assert.deepEqual((await get(onSecond)).json(), { name: 'second-01' }, 'registre du compte de la session');
 
     const notRunning = await get(stopped);
     assert.equal(notRunning.statusCode, 404);

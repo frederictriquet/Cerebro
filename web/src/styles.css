@@ -523,6 +523,13 @@ body.sidebar-resizing .main {
   color: var(--text);
 }
 
+/* [SPEC Comptes Claude › Jauges] Account of a Claude entry, beside the logo. */
+.usage-account {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--faint);
+}
+
 .usage-updated,
 .gauge-reset,
 .usage-error {

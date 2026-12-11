@@ -1,3 +1,4 @@
+import { listClaudeAccounts } from './claude-accounts.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type WebSocket from 'ws';
 import type { CommandExecutor } from './commands.ts';
@@ -86,6 +87,22 @@ export function parseClaudeLaunch(
   return { ok: true, value: options };
 }
 
+/**
+ * [SPEC Comptes Claude › Session] `claudeAccount` of a launch body: absent, chosen automatically; null, the main
+ * account; otherwise the name of an account under ~/.claude-accounts.
+ */
+export function parseClaudeAccount(
+  body: Record<string, unknown> | null,
+): { ok: true; value: string | null | undefined } | { ok: false; message: string } {
+  if (body === null || body.claudeAccount === undefined) return { ok: true, value: undefined };
+  const id = body.claudeAccount;
+  if (id !== null && typeof id !== 'string')
+    return { ok: false, message: 'claudeAccount attend un nom de compte ou null' };
+  if (!listClaudeAccounts().some((account) => account.id === id))
+    return { ok: false, message: `Compte Claude inconnu : ${String(id)}` };
+  return { ok: true, value: id };
+}
+
 export function parseSessionDefaults(
   catalog: Catalog,
   defaults: SessionDefaults,
@@ -165,6 +182,8 @@ export function createRouteContext(services: RouteServices) {
     }
     const claude = parseClaudeLaunch(body);
     if (!claude.ok) return error(reply, 400, claude.message);
+    const account = parseClaudeAccount(body);
+    if (!account.ok) return error(reply, 400, account.message);
     const remembered = remember === undefined ? null : parseSessionDefaults(catalog, project.sessionDefaults, remember);
     try {
       const session = await sessions.create(project, defaults, {
@@ -175,6 +194,7 @@ export function createRouteContext(services: RouteServices) {
         rememberPrompt: false,
         extensionIds,
         claudeOptions: claude.value,
+        ...(account.value === undefined ? {} : { claudeAccount: account.value }),
       });
       if (remembered !== null) {
         const { prompt: _prompt, ...settings } = remembered;

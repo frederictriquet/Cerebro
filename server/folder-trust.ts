@@ -4,12 +4,8 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Agent } from '../shared/types.ts';
 import { tomlKey } from './mcp.ts';
+import { claudeStateFile, type ClaudeAccount } from './claude-accounts.ts';
 import { errorMessage, isRecord } from './util.ts';
-
-function claudeStateFile(): string {
-  const configDir = process.env.CLAUDE_CONFIG_DIR;
-  return configDir ? join(configDir, '.claude.json') : join(homedir(), '.claude.json');
-}
 
 function grokTrustedFoldersFile(): string {
   const grokHome = process.env.GROK_HOME ?? join(homedir(), '.grok');
@@ -232,9 +228,15 @@ export function trustGrokFolders(
  * Persists folder trust for agents without a session-scoped CLI flag (`claude`, `grok`) and returns the resolved
  * workspace paths (`cwd`, worktree root and `realpath` targets) for CLI-configured agents (`codex`, `gemini`).
  */
-export function trustSessionFolders(agent: Agent, cwd: string, root?: string | null): string[] {
+export function trustSessionFolders(
+  agent: Agent,
+  cwd: string,
+  root?: string | null,
+  // [SPEC Comptes Claude › Session] Trust goes to the .claude.json of the session's account.
+  claudeAccount: ClaudeAccount | null = null,
+): string[] {
   const paths = resolveTrustedPaths(cwd, root);
-  if (agent === 'claude') trustClaudeFolders(paths);
+  if (agent === 'claude') trustClaudeFolders(paths, claudeStateFile(claudeAccount));
   else if (agent === 'grok') trustGrokFolders(paths);
   return paths;
 }

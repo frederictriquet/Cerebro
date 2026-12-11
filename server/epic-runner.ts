@@ -836,7 +836,7 @@ export class EpicRunner {
         ? this.initialSingleSessionPrompt(run, epic, next)
         : `[CEREBRO_EPIC_STEP ${run.id} ${next.id}]\nTraite uniquement cette étape de l’epic « ${epic.title} ».\n${epic.description}\n\n${next.text}${review}\n\nIdentifiant : ${next.id}\nRéalise et vérifie cette tâche, puis exécute cerebro-backlog --done ${next.id} uniquement si elle est terminée. En cas d’échec utilise cerebro-backlog --fail <id> "raison" ; en cas de blocage utilise --block ; pour une validation nécessaire utilise --await-validation. Explique le résultat et termine ton tour. Le serveur pilote l’enchaînement : ne traite aucune autre tâche.\n\nInstructions supplémentaires : ${run.options.prompt}`;
     this.changeTask(next.id, { status: 'started', sessionId: null });
-    const { extensionIds, claudeOptions, ...launchDefaults } = run.options;
+    const { extensionIds, claudeOptions, claudeAccount, ...launchDefaults } = run.options;
     const session = await this.sessions.create(
       project,
       { ...launchDefaults, prompt },
@@ -867,6 +867,8 @@ export class EpicRunner {
         epicId: epic.id,
         extensionIds,
         claudeOptions,
+        // [SPEC Comptes Claude › Session] Absent: each step picks the least loaded account.
+        ...(claudeAccount === undefined ? {} : { claudeAccount }),
       },
     );
     run.sessionId = session.id;

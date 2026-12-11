@@ -51,6 +51,14 @@ export interface SessionLaunchSpec extends SessionDefaults {
   extensionIds?: string[];
   // Claude seulement, choisi à chaque lancement (jamais mémorisé). [SPEC UI web › Vue projet]
   claudeOptions?: ClaudeOptions;
+  // [SPEC Comptes Claude › Session] Absent : choix automatique ; null : compte principal.
+  claudeAccount?: string | null;
+}
+
+/** [SPEC Comptes Claude] A Claude Code account: id null is the main configuration. */
+export interface ClaudeAccountInfo {
+  id: string | null;
+  label: string;
 }
 
 // Options d'une session Claude cochées au lancement ; une session sans elles suit les réglages de ~/.claude.
@@ -449,6 +457,8 @@ export interface Session {
   extensionIds: string[];
   // Options cochées au lancement (reprises comprises) ; null : réglages de l'utilisateur.
   claudeOptions: ClaudeOptions | null;
+  // [SPEC Comptes Claude › Session] Compte Claude de la session (reprises comprises) ; null : compte principal.
+  claudeAccount: string | null;
 }
 
 export interface SessionEpic {
@@ -1059,6 +1069,8 @@ export function parseSession(v: unknown): Session | null {
       : [],
     // Absent des serveurs antérieurs aux options de lancement Claude.
     claudeOptions: parseClaudeOptions(v.claudeOptions),
+    // Absent des serveurs antérieurs aux comptes Claude : compte principal.
+    claudeAccount: typeof v.claudeAccount === 'string' ? v.claudeAccount : null,
   };
 }
 

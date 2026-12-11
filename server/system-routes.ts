@@ -2,7 +2,8 @@ import { getAgentAvailability } from './agents.ts';
 import { incompatibleMessage, syncPayloadFrom } from './peers.ts';
 import { TokenUsageTracker } from './token-usage.ts';
 import { UpdateManager } from './updates.ts';
-import { UsageTracker } from './usage.ts';
+import { usageTracker } from './usage.ts';
+import { listClaudeAccounts } from './claude-accounts.ts';
 import { compatibility, VERSION_INFO } from './version.ts';
 import { isAgent } from '../shared/types.ts';
 import { asRecord } from './util.ts';
@@ -72,8 +73,9 @@ export function registerSystemRoutes(ctx: RouteContext): void {
     return availability.map((info) => ({ ...info, ...catalogs[info.agent] }));
   });
 
-  const usage = new UsageTracker();
-  app.get('/api/usage', async () => usage.get());
+  app.get('/api/usage', async () => usageTracker.get());
+  // [SPEC Comptes Claude › Comptes]
+  app.get('/api/claude-accounts', async () => listClaudeAccounts().map(({ id, label }) => ({ id, label })));
   const tokenUsage = new TokenUsageTracker();
   app.get('/api/usage/tokens', async () => tokenUsage.get(db.listSessions()));
 

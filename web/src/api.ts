@@ -3,6 +3,7 @@ import {
   parseAgentUpdate,
   parseAgentUpdates,
   parseAgentUsages,
+  parseClaudeAccounts,
   parseCalendarStatus,
   parseGeneralSlackStatus,
   parseMachinesInfo,
@@ -39,6 +40,7 @@ import {
   parsePersonaList,
   parseSession,
   type Agent,
+  type ClaudeAccountInfo,
   type CouncilImage,
   type CouncilOutcome,
   type CouncilRun,
@@ -283,6 +285,16 @@ export function markOperationSeen(id: string): void {
 
 export async function dismissPeerNotice(id: string): Promise<void> {
   await api(apiPath`/api/peer/notices/${id}/dismiss`, { method: 'POST' });
+}
+
+// [SPEC Comptes Claude › Comptes] A machine running an earlier version has no such route: a single account.
+export async function getClaudeAccounts(): Promise<ClaudeAccountInfo[]> {
+  try {
+    return await apiParsed('/api/claude-accounts', parseClaudeAccounts);
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return [];
+    throw cause;
+  }
 }
 
 export function getUsage(): Promise<AgentUsage[]> {

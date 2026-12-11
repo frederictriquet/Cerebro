@@ -12,6 +12,7 @@ import { conflictResolutionPrompt } from './conflict-resolution.ts';
 import { councilSessionPrompt, exportMarkdown } from './council.ts';
 import { MAX_CONTEXT_LENGTH } from './council-runner.ts';
 import { findPeerName } from './peer-name.ts';
+import { claudeConfigDir, listClaudeAccounts } from './claude-accounts.ts';
 import { interpretAnswer } from './questions.ts';
 import { answerQuestions, typeIntoSession } from './session-input.ts';
 import { getSessionTask, sessionTaskPrompt } from './session-tasks.ts';
@@ -173,7 +174,12 @@ export function registerSessionRoutes(ctx: RouteContext): void {
     if (session.agent !== 'claude' || session.agentSessionId === null) {
       return error(reply, 404, 'Seules les sessions Claude peuvent recevoir un message d’une autre session.');
     }
-    const name = await findPeerName(defaultTranscriptRoots().claude, session.agentSessionId);
+    // [SPEC Comptes Claude › Session] Claude Code registers the session under its account's configuration.
+    const account = listClaudeAccounts().find((candidate) => candidate.id === session.claudeAccount);
+    const roots = new Set([account ? claudeConfigDir(account) : null, defaultTranscriptRoots().claude]);
+    let name: string | null = null;
+    for (const root of roots)
+      if (root !== null && name === null) name = await findPeerName(root, session.agentSessionId);
     return name === null ? error(reply, 404, 'Nom introuvable : la session n’est pas en cours d’exécution.') : { name };
   });
 

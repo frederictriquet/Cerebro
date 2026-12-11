@@ -141,6 +141,7 @@ Hook relay : `HOOK = ['node', HOOK_SCRIPT]`.
 }}
 ```
 Modes : default → rien ; acceptEdits → `--permission-mode acceptEdits` ; plan → `--permission-mode plan` ; bypass → `--dangerously-skip-permissions`.
+Nom de pair : `--name <slug du projet, 12 caractères au plus>-<4 premiers caractères hexadécimaux de l'id Cerebro>` (`claudePeerName`), au lancement comme à la reprise. C'est le nom que les autres sessions donnent à `SendMessage` et que copie le bouton « @ » ; sans lui, Claude Code nomme la session d'après son prompt.
 
 **grok** : `grok --session-id <uuid> [mode] [prompt]` ; resume : `grok --resume <agentSessionId> [mode]`.
 Modes via `--permission-mode` : default → rien ; acceptEdits → `acceptEdits` ; plan → `plan` ; bypass → `bypassPermissions`.
@@ -662,3 +663,37 @@ Avertit l'utilisateur de ses rendez-vous Outlook dans un widget « Agenda » de 
 - La lecture de `GET /api/calendar` continue onglet caché, pour que les signaux partent à l'heure ; le navigateur peut alors retarder l'horloge du widget jusqu'à une minute.
 - Erreur de lecture du flux : ligne rouge avec le message et l'heure de la dernière lecture réussie, les rendez-vous connus restant affichés. Échec de la requête elle-même : « Agenda indisponible : <message> ».
 - Le widget est masqué avec la barre latérale ; la vue mobile n'en a pas.
+
+# Comptes Claude
+
+Plusieurs abonnements Claude servent les sessions Claude sans que l'utilisateur ait à choisir.
+
+## Comptes (`server/claude-accounts.ts`)
+
+- Compte principal : la configuration habituelle (`~/.claude`, ou `CLAUDE_CONFIG_DIR` du serveur). Son identifiant est `null`.
+- Comptes supplémentaires : chaque sous-dossier `~/.claude-accounts/<nom>/` (nom : `[a-z0-9-]+`) est un `CLAUDE_CONFIG_DIR`. `node scripts/claude-account.mjs <nom>` le crée : liens symboliques vers `~/.claude` pour ce qui reste commun (`projects/` donc historiques et mémoire, `sessions/` donc le registre des sessions en cours que lisent `SendMessage` et le bouton « @ », `settings.json`, `CLAUDE.md`, `skills/`, `plugins/`, `hooks/`, `scripts/`…), fichiers propres pour les identifiants, `.claude.json` (amorcé avec les clés de premier lancement) et les fichiers d'organisation ; puis `CLAUDE_CONFIG_DIR=<dossier> claude auth login`.
+- Libellé d'un compte : `oauthAccount.emailAddress` de son `.claude.json`, à défaut son nom (« principal » pour le compte principal).
+- `GET /api/claude-accounts` → `[{id: string|null, label}]`.
+
+## Session
+
+- `sessions.claude_account` (TEXT, null = principal) ; `Session.claudeAccount`.
+- Lancement Claude : `claudeAccount` du corps de lancement (absent = choix automatique, `null` = principal, nom = ce compte ; compte inconnu → 400). Une reprise garde le compte de la session : sous un autre compte, Claude Code 2.1.345 ouvre en interactif l'écran « This session belongs to another account » (quitter, changer de connexion ou copier la conversation vers ce compte) au lieu de reprendre.
+- Environnement du PTY : `CLAUDE_CONFIG_DIR=<dossier>` pour un compte supplémentaire, rien pour le principal. Un compte dont le dossier a disparu fait échouer le lancement avec un message.
+- Confiance des dossiers : écrite dans le `.claude.json` du compte de la session.
+- Appels headless Claude (`server/headless.ts`) : même choix automatique. Les questions Slack (`server/ask.ts`) et la découverte du catalogue restent sur le compte principal.
+
+## Choix automatique
+
+- Charge d'un compte = pourcentage le plus haut de ses fenêtres (5 h, semaine, semaine par modèle), d'après les derniers chiffres connus, une fenêtre dont la date de réinitialisation est passée valant 0.
+- Comptes écartés : non connectés (identifiants absents, `refreshTokenExpiresAt` passé, HTTP 401 de l'API d'usage). Compte sans chiffres connus : charge 0, pour qu'une session renouvelle son jeton.
+- Une session lancée avec Chrome coché et sans compte imposé part sur le compte principal, auquel l'extension Chrome est connectée.
+- On prend la plus petite charge ; à égalité, le compte qui a le moins de sessions Claude en cours ; puis l'ordre de la liste.
+- Avant de choisir, le lancement attend au plus 3 s un relevé de moins de 2 min.
+- Les derniers chiffres de chaque compte sont conservés dans `<DATA_DIR>/claude-usage.json` : un compte dont le jeton d'accès a expiré (aucune session ne l'a renouvelé) garde sa charge connue après un redémarrage.
+
+## Jauges
+
+- `GET /api/usage` renvoie une entrée Claude par compte, avec `account: {id, label}` (absent pour les autres agents et les serveurs antérieurs). Chaque compte est relevé au plus toutes les 2 min.
+- L'interface affiche le libellé du compte à côté du logo Claude quand il y a plusieurs comptes.
+- Le formulaire de lancement propose « Compte : auto » et chaque compte quand il y en a plusieurs.
