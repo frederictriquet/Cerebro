@@ -5,7 +5,7 @@ import type { Epic } from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error } from './routes-util.ts';
 import { parseExtensionIds } from './extension-routes.ts';
-import { conflict, parseSessionDefaults, type RouteContext } from './route-context.ts';
+import { conflict, parseClaudeLaunch, parseSessionDefaults, type RouteContext } from './route-context.ts';
 import { DUE_DATE_ERROR, MAX_TASK_LENGTH, parseDueDate } from './task-routes.ts';
 
 const MAX_EPIC_TITLE_LENGTH = 200;
@@ -193,12 +193,16 @@ export function registerEpicRoutes(ctx: RouteContext): void {
       if (!parsed.ok) return error(reply, 400, parsed.message);
       extensionIds = parsed.ids;
     }
+    const claude = parseClaudeLaunch(body);
+    if (!claude.ok) return error(reply, 400, claude.message);
+    const launch = {
+      ...options,
+      ...(extensionIds === undefined ? {} : { extensionIds }),
+      ...(claude.value === undefined ? {} : { claudeOptions: claude.value }),
+    };
     return conflict.attempt(
       reply,
-      () =>
-        epicRunner.start(epic.id, extensionIds === undefined ? options : { ...options, extensionIds }, {
-          singleSession: body.singleSession === true,
-        }),
+      () => epicRunner.start(epic.id, launch, { singleSession: body.singleSession === true }),
       202,
     );
   });
@@ -224,6 +228,8 @@ export function registerEpicRoutes(ctx: RouteContext): void {
       if (!parsed.ok) return error(reply, 400, parsed.message);
       extensionIds = parsed.ids;
     }
+    const claude = parseClaudeLaunch(body);
+    if (!claude.ok) return error(reply, 400, claude.message);
     const reviewScope = await conflict.orError(reply, () => {
       const workspace = epicWorkspaces.current(epic.id);
       if (workspace) epicWorkspaces.assert(workspace);
@@ -242,6 +248,7 @@ export function registerEpicRoutes(ctx: RouteContext): void {
           rememberDefaults: false,
           epicId: epic.id,
           extensionIds,
+          claudeOptions: claude.value,
         },
       );
       return reply.code(201).send(session);

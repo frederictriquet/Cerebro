@@ -49,6 +49,22 @@ export interface SessionDefaults {
 // Paramètres d'un lancement : les défauts mémorisables du projet + une sélection ponctuelle éventuelle d'extensions.
 export interface SessionLaunchSpec extends SessionDefaults {
   extensionIds?: string[];
+  // Claude seulement, choisi à chaque lancement (jamais mémorisé). [SPEC UI web › Vue projet]
+  claudeOptions?: ClaudeOptions;
+}
+
+// Options d'une session Claude cochées au lancement ; une session sans elles suit les réglages de ~/.claude.
+export interface ClaudeOptions {
+  // Mode code expérimental (CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).
+  codeMode: boolean;
+  // Claude in Chrome (--chrome / --no-chrome) : ses outils n'existent qu'hors mode code.
+  chrome: boolean;
+}
+
+export function parseClaudeOptions(v: unknown): ClaudeOptions | null {
+  return isRecord(v) && typeof v.codeMode === 'boolean' && typeof v.chrome === 'boolean'
+    ? { codeMode: v.codeMode, chrome: v.chrome }
+    : null;
 }
 
 export const DEFAULT_SESSION_DEFAULTS: Readonly<SessionDefaults> = {
@@ -431,6 +447,8 @@ export interface Session {
   openSubtasks: number;
   // Identifiants des extensions activées pour cette session (reprises comprises).
   extensionIds: string[];
+  // Options cochées au lancement (reprises comprises) ; null : réglages de l'utilisateur.
+  claudeOptions: ClaudeOptions | null;
 }
 
 export interface SessionEpic {
@@ -1039,6 +1057,8 @@ export function parseSession(v: unknown): Session | null {
     extensionIds: Array.isArray(v.extensionIds)
       ? v.extensionIds.filter((item): item is string => typeof item === 'string')
       : [],
+    // Absent des serveurs antérieurs aux options de lancement Claude.
+    claudeOptions: parseClaudeOptions(v.claudeOptions),
   };
 }
 

@@ -18,9 +18,11 @@ import {
   DEFAULT_SESSION_DEFAULTS,
   normalizeMode,
   parseAttentionDetail,
+  parseClaudeOptions,
   parsePersonaNeeds,
   type Agent,
   type AttentionDetail,
+  type ClaudeOptions,
   type CouncilRun,
   type CouncilSettings,
   type Effort,
@@ -121,6 +123,7 @@ interface SessionRow {
   pending_findings: number;
   open_subtasks: number;
   extension_ids: string | null;
+  claude_options: string | null;
 }
 
 interface TaskRow {
@@ -464,7 +467,18 @@ function sessionFromRow(row: SessionRow): Session {
     pendingFindings: row.pending_findings,
     openSubtasks: Number(row.open_subtasks),
     extensionIds: parseStringIds(row.extension_ids),
+    claudeOptions: readClaudeOptions(row.claude_options),
   };
+}
+
+function readClaudeOptions(value: string | null): ClaudeOptions | null {
+  if (value === null) return null;
+  try {
+    return parseClaudeOptions(JSON.parse(value));
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }
 
 export class CerebroDatabase {
@@ -638,6 +652,7 @@ export class CerebroDatabase {
     // Questions, outil à autoriser ou dernier message du tour, en JSON (AttentionDetail).
     this.addColumnIfMissing('sessions', 'attention_detail', 'TEXT');
     this.addColumnIfMissing('sessions', 'extension_ids', 'TEXT');
+    this.addColumnIfMissing('sessions', 'claude_options', 'TEXT');
     for (const column of ['model', 'effort']) this.addColumnIfMissing('sessions', column, 'TEXT');
     const epicColumns = ['epic_id', 'epic_title'];
     if (epicColumns.some((name) => !this.hasColumn('sessions', name))) {
@@ -1370,7 +1385,7 @@ export class CerebroDatabase {
     input: Pick<
       Session,
       'id' | 'projectId' | 'agent' | 'mode' | 'model' | 'effort' | 'prompt' | 'title' | 'status' | 'agentSessionId'
-    > & { extensionIds?: string[] },
+    > & { extensionIds?: string[]; claudeOptions?: ClaudeOptions | null },
     hookToken: string,
     epicId: string | null = null,
   ): Session {
@@ -1394,14 +1409,15 @@ export class CerebroDatabase {
       pendingFindings: 0,
       openSubtasks: 0,
       extensionIds,
+      claudeOptions: input.claudeOptions ?? null,
     };
     this.connection
       .prepare(
         `
       INSERT INTO sessions (
         id, project_id, agent, mode, prompt, title, status, attention,
-        attention_reason, agent_session_id, exit_code, hook_token, created_at, updated_at, model, effort, epic_id, epic_title, extension_ids
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        attention_reason, agent_session_id, exit_code, hook_token, created_at, updated_at, model, effort, epic_id, epic_title, extension_ids, claude_options
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       )
       .run(
@@ -1424,6 +1440,7 @@ export class CerebroDatabase {
         session.epic?.id ?? null,
         session.epic?.title ?? null,
         JSON.stringify(session.extensionIds),
+        session.claudeOptions === null ? null : JSON.stringify(session.claudeOptions),
       );
     return session;
   }

@@ -36,7 +36,16 @@ import { createWorkspace, createWorkspaceInContext, joinWorkspace, workspaceAt, 
 import type { Services } from './services.ts';
 import { isDormant } from '../shared/sessions.ts';
 import { findProcessesByArgument, isAlive, processTree, signalProcesses, type ProcessInfo } from './proc.ts';
-import type { Agent, AttentionDetail, Mode, Project, Session, SessionDefaults, Task } from '../shared/types.ts';
+import type {
+  Agent,
+  AttentionDetail,
+  ClaudeOptions,
+  Mode,
+  Project,
+  Session,
+  SessionDefaults,
+  Task,
+} from '../shared/types.ts';
 import type { Workspace, WorkspaceContext } from '../shared/git.ts';
 import { appendHolderLog, createTerminal, encodeMessage, holderPaths } from './holder-protocol.ts';
 import type { ClientMessage, ExitRecord, HolderConfig } from './holder-protocol.ts';
@@ -74,6 +83,8 @@ export interface CreateSessionOptions {
   workspace?: WorkspaceContext;
   /** Extensions activées pour cette session ; par défaut, celles configurées sur le projet. */
   extensionIds?: string[];
+  /** Claude only: code mode and Chrome checked at launch; absent, ~/.claude settings apply. */
+  claudeOptions?: ClaudeOptions;
 }
 
 interface LaunchOptions {
@@ -91,6 +102,7 @@ interface LaunchOptions {
   epicId?: string | null;
   context?: WorkspaceContext | null;
   extensionIds?: string[];
+  claudeOptions?: ClaudeOptions | null;
 }
 
 interface Runtime {
@@ -398,6 +410,7 @@ export class SessionManager {
         epicId,
         context,
         extensionIds: selectedExtensionIds,
+        claudeOptions: options.claudeOptions,
       },
     );
   }
@@ -440,6 +453,7 @@ export class SessionManager {
       resumeSessionId: oldSession.agentSessionId,
       existingId: oldSession.id,
       extensionIds: oldSession.extensionIds,
+      claudeOptions: oldSession.claudeOptions,
     });
   }
 
@@ -458,10 +472,11 @@ export class SessionManager {
       context = null,
       extensionIds = [],
     } = options;
+    const claudeOptions = agent === 'claude' ? (options.claudeOptions ?? null) : null;
     const id = existingId ?? randomUUID();
     if (this.deleting.has(id)) throw new Error('Suppression en cours pour cette session');
     const advisorModel = agent === 'claude' ? this.db.getAdvisorModel() : null;
-    const command = buildAgentCommand(agent, mode, prompt, id, resumeSessionId, tuning, advisorModel);
+    const command = buildAgentCommand(agent, mode, prompt, id, resumeSessionId, tuning, advisorModel, claudeOptions);
     const token = this.db.getHookToken(id) ?? randomBytes(32).toString('hex');
     const resolvedExtensions = this.db.getStoredExtensionsByIds(extensionIds);
     assertValidSkillExtensions(resolvedExtensions.filter((ext): ext is StoredSkillExtension => ext.kind === 'skill'));
@@ -479,6 +494,7 @@ export class SessionManager {
           status: 'starting',
           agentSessionId: command.agentSessionId,
           extensionIds: resolvedExtensions.map((ext) => ext.id),
+          claudeOptions,
         },
         token,
         epicId,

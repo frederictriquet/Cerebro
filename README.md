@@ -492,6 +492,8 @@ reste propre à la session et ne remplit pas le formulaire « Nouvelle session �
 son prompt vide ou son brouillon sont préservés. Reprendre une ancienne session
 conserve ses propres réglages.
 
+Pour Claude, le formulaire propose deux cases, valables pour ce lancement seulement : « Mode code » (cochée par défaut) et « Chrome » (Claude in Chrome, décochée). Cocher l'une décoche l'autre, car Claude n'a pas d'outils Chrome en mode code. Une reprise garde les choix du lancement. Les sessions lancées sans ce formulaire (Slack, epics automatiques) suivent les réglages de `~/.claude`.
+
 ## Captures d'écran
 
 Collez une image (Ctrl+V) dans le terminal ou dans le champ de message, ou

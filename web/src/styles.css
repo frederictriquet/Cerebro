@@ -3366,6 +3366,28 @@ a.btn:hover {
   white-space: nowrap;
 }
 
+/* Cases Claude du formulaire de lancement : mode code et Chrome. */
+.claude-launch-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.claude-launch-options label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.claude-launch-options input {
+  width: auto;
+  margin: 0;
+}
+
 .tuning-empty {
   display: flex;
   flex-wrap: wrap;

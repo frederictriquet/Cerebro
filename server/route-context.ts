@@ -21,6 +21,8 @@ import type { SessionGit } from './session-git.ts';
 import {
   isAgent,
   isMode,
+  parseClaudeOptions,
+  type ClaudeOptions,
   type Epic,
   type Project,
   type Session,
@@ -68,6 +70,21 @@ export interface RouteServices {
 }
 
 export type RouteContext = ReturnType<typeof createRouteContext>;
+
+/**
+ * `claudeOptions` of a launch body [SPEC UI web › Vue projet]: absent, ~/.claude settings apply. Claude in Chrome
+ * has no tools in code mode, so both checked together are refused.
+ */
+export function parseClaudeLaunch(
+  body: Record<string, unknown> | null,
+): { ok: true; value: ClaudeOptions | undefined } | { ok: false; message: string } {
+  if (body === null || body.claudeOptions === undefined) return { ok: true, value: undefined };
+  const options = parseClaudeOptions(body.claudeOptions);
+  if (options === null) return { ok: false, message: 'claudeOptions attend { codeMode: booléen, chrome: booléen }' };
+  if (options.codeMode && options.chrome)
+    return { ok: false, message: 'Claude in Chrome est indisponible en mode code : décochez l’un des deux.' };
+  return { ok: true, value: options };
+}
 
 export function parseSessionDefaults(
   catalog: Catalog,
@@ -125,6 +142,7 @@ export function createRouteContext(services: RouteServices) {
   };
 
   // Omitted fields inherit the project's last choices; null resets to the Cerebro default (parseTuning).
+  // `claudeOptions` only applies to Claude and is never remembered.
   // `remember` replaces rawBody as the form settings to keep when the prompt embeds generated instructions.
   // The launched prompt is not remembered: only the project's « Nouvelle session » form edits it (PATCH).
   const launchSession = async (
@@ -145,6 +163,8 @@ export function createRouteContext(services: RouteServices) {
       if (!parsedExtensions.ok) return error(reply, 400, parsedExtensions.message);
       extensionIds = parsedExtensions.ids;
     }
+    const claude = parseClaudeLaunch(body);
+    if (!claude.ok) return error(reply, 400, claude.message);
     const remembered = remember === undefined ? null : parseSessionDefaults(catalog, project.sessionDefaults, remember);
     try {
       const session = await sessions.create(project, defaults, {
@@ -154,6 +174,7 @@ export function createRouteContext(services: RouteServices) {
         rememberDefaults: remember === undefined,
         rememberPrompt: false,
         extensionIds,
+        claudeOptions: claude.value,
       });
       if (remembered !== null) {
         const { prompt: _prompt, ...settings } = remembered;

@@ -6,7 +6,7 @@ import { modeArgs, tuningArgs, type Tuning } from './agent-args.ts';
 import { readCodexString } from './codex-config.ts';
 import { HOOK_SCRIPT, SLACK_ENABLED, SLACK_WATCH_ENABLED } from './config.ts';
 import { tomlKey } from './mcp.ts';
-import { AGENT_COMMAND, AGENTS, type Agent, type Mode } from '../shared/types.ts';
+import { AGENT_COMMAND, AGENTS, type Agent, type ClaudeOptions, type Mode } from '../shared/types.ts';
 
 export type { Tuning } from './agent-args.ts';
 
@@ -171,6 +171,8 @@ export function buildAgentCommand(
   tuning: Tuning = { model: null, effort: null },
   // Réglage global `advisor` : ne concerne que Claude (`claude --advisor <modèle>`).
   advisorModel: string | null = null,
+  // Claude seulement ; null laisse le mode code et Chrome aux réglages de ~/.claude.
+  claudeOptions: ClaudeOptions | null = null,
 ): AgentCommand {
   const args: string[] = [];
   let agentSessionId: string | null = null;
@@ -179,12 +181,16 @@ export function buildAgentCommand(
     agentSessionId = resumeSessionId ?? generatedSessionId;
     if (resumeSessionId === null) args.push('--session-id', agentSessionId);
     else args.push('--resume', resumeSessionId);
+    // [SPEC UI web › Vue projet] The env block of --settings takes precedence over the one of ~/.claude/settings.json.
+    const env =
+      claudeOptions === null ? {} : { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: claudeOptions.codeMode ? '1' : '0' } };
     args.push(
       '--settings',
-      JSON.stringify(hookSettings('claude')),
+      JSON.stringify({ ...hookSettings('claude'), ...env }),
       ...modeArgs(agent, mode),
       ...tuningArgs(agent, tuning),
     );
+    if (claudeOptions !== null) args.push(claudeOptions.chrome ? '--chrome' : '--no-chrome');
     if (advisorModel !== null) args.push('--advisor', advisorModel);
     args.push('--append-system-prompt', AGENT_INSTRUCTIONS);
     if (resumeSessionId === null && prompt !== '') args.push(prompt);

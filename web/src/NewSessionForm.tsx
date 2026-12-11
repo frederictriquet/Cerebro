@@ -96,6 +96,10 @@ export function NewSessionForm({
   const [effort, setEffort] = useState<Effort | null>(defaults.effort);
   const [extensionIds, setExtensionIds] = useState<string[]>(projectExtensionIds);
   const [extensionsEdited, setExtensionsEdited] = useState(false);
+  // Claude seulement, pour ce lancement : mode code coché par défaut ; Chrome n'a pas d'outils en mode code,
+  // cocher l'un décoche l'autre. [SPEC UI web › Vue projet]
+  const [codeMode, setCodeMode] = useState(true);
+  const [chrome, setChrome] = useState(false);
   const [draft] = useState(() => (draftKey === undefined ? null : readDraft(draftKey)));
   const [prompt, setPrompt] = useState(() => draft?.prompt ?? promptFor?.(agent) ?? initialPrompt ?? defaults.prompt);
   const [promptEdited, setPromptEdited] = useState(draft !== null);
@@ -237,6 +241,7 @@ export function NewSessionForm({
         effort,
         prompt: images.expand(prompt),
         extensionIds: activeExtensionIds,
+        ...(agent === 'claude' ? { claudeOptions: { codeMode, chrome } } : {}),
       };
       await onLaunch(spec);
       const draftFailure = draftKey === undefined ? null : writeDraft(draftKey, { prompt: '', images: [] });
@@ -246,6 +251,8 @@ export function NewSessionForm({
       setPrompt('');
       setExtensionsEdited(false);
       setExtensionIds(projectExtensionIds);
+      setCodeMode(true);
+      setChrome(false);
       // Garder la main sur le champ : les défauts mémorisés contiennent encore le dernier
       // prompt saisi. L'effacer aussi évite de le restaurer au prochain montage.
       setPromptEdited(true);
@@ -311,6 +318,37 @@ export function NewSessionForm({
             }}
           />
         </div>
+        {agent === 'claude' ? (
+          <div className="tuning">
+            <span className="field-label">Claude</span>
+            <div className="claude-launch-options" role="group" aria-label="Options Claude pour cette session">
+              <label title="Mode code expérimental de Claude Code (outils REPL et Poll)">
+                <input
+                  type="checkbox"
+                  checked={codeMode}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setCodeMode(e.target.checked);
+                    if (e.target.checked) setChrome(false);
+                  }}
+                />
+                Mode code
+              </label>
+              <label title="Claude in Chrome : indisponible en mode code, qui est alors décoché">
+                <input
+                  type="checkbox"
+                  checked={chrome}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setChrome(e.target.checked);
+                    if (e.target.checked) setCodeMode(false);
+                  }}
+                />
+                Chrome
+              </label>
+            </div>
+          </div>
+        ) : null}
         <ExtensionLaunchPicker
           projectExtensionIds={projectExtensionIds}
           value={extensionIds}

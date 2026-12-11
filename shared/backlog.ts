@@ -1,6 +1,6 @@
 // Backlog contracts read by the web UI: epic runs and their copy, review findings, project commands, session tasks.
 import { array, boolean, literal, nullable, number, object, optional, parser, record, string } from './parse.ts';
-import { AGENTS, EFFORTS, MODES, type SessionLaunchSpec } from './types.ts';
+import { AGENTS, EFFORTS, MODES, type ClaudeOptions, type SessionLaunchSpec } from './types.ts';
 import { workspaceContextSchema, type WorkspaceContext } from './git.ts';
 
 export interface EpicRun {
@@ -145,6 +145,7 @@ const epicRun = object<EpicRun>({
     effort: nullable(literal(...EFFORTS)),
     prompt: string,
     extensionIds: optional(strings),
+    claudeOptions: optional(object<ClaudeOptions>({ codeMode: boolean, chrome: boolean })),
   }),
   error: nullable(string),
   startedAt: number,
