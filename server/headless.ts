@@ -85,6 +85,16 @@ function interpret(parsed: any): unknown {
   return parsed;
 }
 
+/** Error text an agent printed on stdout before a non-zero exit (Claude's JSON `result` record), or null. */
+export function stdoutError(stdout: string): string | null {
+  for (const record of jsonlFromEnd(stdout)) {
+    const result = record as { type?: unknown; result?: unknown } | null;
+    if (result?.type === 'result' && typeof result.result === 'string' && result.result.trim())
+      return result.result.trim();
+  }
+  return null;
+}
+
 /** Subset of JSON Schema used by Cerebro's own schemas: type, enum, properties, required, additionalProperties:false, items, min/max. */
 export interface JsonSchema {
   type?: string | readonly string[];
@@ -408,7 +418,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<unknown> {
       child.on('close', (code) => {
         cleanup();
         if (failure) reject(failure);
-        else if (code !== 0) reject(new Error(`${agent} ${messages.failed} : ${stderr || `code ${code}`}`));
+        else if (code !== 0)
+          reject(new Error(`${agent} ${messages.failed} : ${stderr || stdoutError(stdout) || `code ${code}`}`));
         else accept(stdout);
       });
       child.stdin.on('error', () => {});
