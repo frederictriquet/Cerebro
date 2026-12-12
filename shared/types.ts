@@ -89,9 +89,10 @@ export interface CommitSettings {
   effort: Effort | null;
   strategy: 'single' | 'atomic';
 }
+// Commit messages need no frontier model: Sonnet instead of the account default (possibly a credit-only model).
 export const DEFAULT_COMMIT_SETTINGS: Readonly<CommitSettings> = {
   agent: 'claude',
-  model: null,
+  model: 'sonnet',
   effort: null,
   strategy: 'single',
 };
@@ -837,9 +838,15 @@ export function parseProject(v: unknown): Project | null {
     prompt: typeof saved.prompt === 'string' ? saved.prompt : '',
   };
   const commit = isRecord(v.commitSettings) ? v.commitSettings : {};
+  const commitAgent = isAgent(commit.agent) ? commit.agent : sessionDefaults.agent;
   const commitSettings: CommitSettings = {
-    agent: isAgent(commit.agent) ? commit.agent : sessionDefaults.agent,
-    model: typeof commit.model === 'string' ? commit.model : null,
+    agent: commitAgent,
+    model:
+      typeof commit.model === 'string'
+        ? commit.model
+        : !('model' in commit) && commitAgent === 'claude'
+          ? DEFAULT_COMMIT_SETTINGS.model
+          : null,
     effort: isEffort(commit.effort) ? commit.effort : null,
     strategy: commit.strategy === 'atomic' ? 'atomic' : 'single',
   };
