@@ -205,8 +205,10 @@ test('session Claude : compte choisi, CLAUDE_CONFIG_DIR, reprise sous le même c
     assert.equal((await nextCapture()).CLAUDE_CONFIG_DIR, undefined);
 
     const chrome = await launch({ claudeOptions: { codeMode: false, chrome: true } });
-    assert.equal(chrome.claudeAccount, null, 'Chrome coché : compte principal, celui de l’extension');
-    assert.equal((await nextCapture()).CLAUDE_CONFIG_DIR, undefined);
+    assert.equal(chrome.claudeAccount, 'second', 'Chrome coché : choix automatique, comme sans Chrome');
+    const chromeEnv = await nextCapture();
+    assert.equal(chromeEnv.CLAUDE_CONFIG_DIR, second);
+    assert.ok(chromeEnv.ARGV.includes('--chrome'));
 
     await assert.rejects(launch({ claudeAccount: 'absent' }), /introuvable/);
   } finally {

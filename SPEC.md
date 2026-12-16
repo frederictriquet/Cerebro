@@ -687,7 +687,7 @@ Plusieurs abonnements Claude servent les sessions Claude sans que l'utilisateur 
 
 - Charge d'un compte = pourcentage le plus haut de ses fenêtres (5 h, semaine, semaine par modèle), d'après les derniers chiffres connus, une fenêtre dont la date de réinitialisation est passée valant 0.
 - Comptes écartés : non connectés (identifiants absents, `refreshTokenExpiresAt` passé, HTTP 401 de l'API d'usage). Compte sans chiffres connus : charge 0, pour qu'une session renouvelle son jeton.
-- Une session lancée avec Chrome coché et sans compte imposé part sur le compte principal, auquel l'extension Chrome est connectée.
+- Chrome coché ne change pas le choix du compte : une session Chrome peut partir sur n'importe quel compte.
 - On prend la plus petite charge ; à égalité, le compte qui a le moins de sessions Claude en cours ; puis l'ordre de la liste.
 - Avant de choisir, le lancement attend au plus 3 s un relevé de moins de 2 min.
 - Les derniers chiffres de chaque compte sont conservés dans `<DATA_DIR>/claude-usage.json` : un compte dont le jeton d'accès a expiré (aucune session ne l'a renouvelé) garde sa charge connue après un redémarrage.

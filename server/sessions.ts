@@ -497,12 +497,8 @@ export class SessionManager {
     const claudeAccount =
       agent === 'claude'
         ? requireClaudeAccount(
-            options.claudeAccount !== undefined
-              ? options.claudeAccount
-              : // [SPEC Comptes Claude › Choix automatique] The Chrome extension is signed in to the main account.
-                claudeOptions?.chrome
-                ? null
-                : await this.chooseClaudeAccount(),
+            // [SPEC Comptes Claude › Choix automatique] Chrome does not constrain the account.
+            options.claudeAccount !== undefined ? options.claudeAccount : await this.chooseClaudeAccount(),
           )
         : null;
     const advisorModel = agent === 'claude' ? this.db.getAdvisorModel() : null;
