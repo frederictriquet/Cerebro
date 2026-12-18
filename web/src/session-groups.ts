@@ -1,22 +1,13 @@
 import { sessionTitle } from './format.ts';
-import type { Epic, Session, SessionEpic, Task } from '../../shared/types.ts';
+import type { Epic, Session, SessionEpic } from '../../shared/types.ts';
 
 export type SessionGroup =
   { kind: 'session'; session: Session } | { kind: 'epic'; epic: SessionEpic; projectId: string; sessions: Session[] };
 
-export function sessionEpic(session: Session, tasks: Task[], epics: Epic[]): SessionEpic | null {
-  let origin = session.epic;
-  if (!origin) {
-    // Compatibilité avec les serveurs antérieurs. Une session qui a créé le backlog
-    // n'est pas une session qui l'a traité ; seul sessionId représente l'affectation.
-    const ids = new Set(
-      tasks
-        .filter((task) => task.projectId === session.projectId && task.sessionId === session.id && task.epicId)
-        .map((task) => task.epicId),
-    );
-    if (ids.size !== 1) return null;
-    origin = epics.find((epic) => epic.projectId === session.projectId && ids.has(epic.id)) ?? null;
-  }
+// Only the epic stored on the session counts: a session that claimed backlog tasks (cerebro-backlog --claim)
+// stays a standalone session, even when those tasks belong to an epic.
+export function sessionEpic(session: Session, epics: Epic[]): SessionEpic | null {
+  const origin = session.epic;
   if (!origin) return null;
   const current = epics.find((epic) => epic.id === origin.id && epic.projectId === session.projectId);
   return { id: origin.id, title: current?.title ?? origin.title };
@@ -24,11 +15,11 @@ export function sessionEpic(session: Session, tasks: Task[], epics: Epic[]): Ses
 
 // Conserve l'ordre de création fourni par le store. Un groupe occupe la place de
 // sa session la plus récente ; l'activité et le repli ne déplacent aucun élément.
-export function groupSessions(sessions: Session[], tasks: Task[], epics: Epic[]): SessionGroup[] {
+export function groupSessions(sessions: Session[], epics: Epic[]): SessionGroup[] {
   const groups: SessionGroup[] = [];
   const byEpic = new Map<string, Extract<SessionGroup, { kind: 'epic' }>>();
   for (const session of sessions) {
-    const epic = sessionEpic(session, tasks, epics);
+    const epic = sessionEpic(session, epics);
     if (!epic) {
       groups.push({ kind: 'session', session });
       continue;

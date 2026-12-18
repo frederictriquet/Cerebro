@@ -25,12 +25,12 @@ export function SessionList({
   showProject?: boolean;
   onError: (message: string) => void;
 }) {
-  const { tasks, epics } = useStore();
+  const { epics } = useStore();
   const scope = useMemo(() => ({ now, showProject, onError }), [now, showProject, onError]);
   return (
     <SessionListContext.Provider value={scope}>
       <ul className="session-table">
-        {groupSessions(sessions, tasks, epics).map((group) =>
+        {groupSessions(sessions, epics).map((group) =>
           group.kind === 'session' ? (
             <SessionRow key={group.session.id} session={group.session} />
           ) : (

@@ -128,7 +128,7 @@ test('grouping preserves creation order, separates IDs and projects, and survive
     { id: 'old', projectId: 'p1', epic, status: 'exited', createdAt: 2 },
     { id: 'remote', projectId: 'p2', epic, status: 'exited', createdAt: 1 },
   ];
-  const groups = groupSessions(sessions, [], []);
+  const groups = groupSessions(sessions, []);
   assert.deepEqual(
     groups.map((group) => (group.kind === 'session' ? group.session.id : group.sessions.map((s) => s.id))),
     [['new', 'old'], 'loose', ['other'], ['remote']],
@@ -137,31 +137,27 @@ test('grouping preserves creation order, separates IDs and projects, and survive
     groupSessions(
       sessions.map((s) => ({ ...s, status: 'waiting', updatedAt: Date.now() })),
       [],
-      [],
     ).map((group) => (group.kind === 'session' ? group.session.id : group.sessions.map((s) => s.id))),
     [['new', 'old'], 'loose', ['other'], ['remote']],
   );
-  assert.equal(groupSessions(sessions, [], [{ ...epic, title: 'Nouveau nom' }])[0].epic.title, 'Nouveau nom');
+  assert.equal(groupSessions(sessions, [{ ...epic, title: 'Nouveau nom' }])[0].epic.title, 'Nouveau nom');
 });
 
-test('legacy payloads use only unambiguous assigned tasks; stored origin takes precedence', () => {
+test('only the stored epic groups a session; claimed epic tasks leave it standalone', () => {
   const db = new CerebroDatabase(':memory:');
   try {
     const project = db.createProject('Projet', root);
     const first = db.createEpic(project.id, 'Premier', '', null);
     const second = db.createEpic(project.id, 'Second', '', null);
     const session = createSession(db, project, first.id);
-    const task = db.createTask(project.id, 'Étape', null, second.id);
-    db.updateTask(task.id, { sessionId: session.id });
+    const loose = createSession(db, project, null);
+    for (const target of [session, loose])
+      db.updateTask(db.createTask(project.id, 'Étape', null, second.id).id, { sessionId: target.id });
     const epics = db.listEpics();
-    assert.equal(sessionEpic(session, db.listTasks(), epics).id, first.id);
+    assert.equal(sessionEpic(session, epics).id, first.id);
+    assert.equal(sessionEpic(loose, epics), null);
     const { epic, ...oldPayload } = session;
-    const parsed = parseSession(oldPayload);
-    assert.equal(parsed.epic, null);
-    assert.equal(sessionEpic(parsed, db.listTasks(), epics).id, second.id);
-    db.updateTask(db.createTask(project.id, 'Ambiguë', null, first.id).id, { sessionId: session.id });
-    assert.equal(sessionEpic(parsed, db.listTasks(), epics), null);
-    assert.equal(sessionEpic(parsed, [{ ...task, sourceSessionId: session.id, sessionId: null }], epics), null);
+    assert.equal(sessionEpic(parseSession(oldPayload), epics), null);
   } finally {
     db.close();
   }
