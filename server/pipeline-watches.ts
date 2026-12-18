@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { PipelineWatchInfo } from '../shared/machine.ts';
 import type { WatchDelivery, WatchEndedDelivery } from '../shared/types.ts';
 import { DATA_DIR } from './config.ts';
 import type { CerebroDatabase } from './db.ts';
@@ -40,6 +41,8 @@ export interface PipelineWatch {
   expiresAt: number;
   /** Last state read, as shown by `cerebro-pipeline-watch list`. */
   state: string | null;
+  /** [SPEC-PW-6] Web page of the pipeline or run followed, when there is exactly one. */
+  link: string | null;
   /** Consecutive failed reads. */
   failures: number;
   lastError: string | null;
@@ -198,6 +201,7 @@ function watchFrom(value: unknown): PipelineWatch | null {
     createdAt,
     expiresAt,
     state: typeof state === 'string' ? state : null,
+    link: typeof value.link === 'string' ? value.link : null,
     failures: typeof failures === 'number' && Number.isInteger(failures) && failures >= 0 ? failures : 0,
     lastError: typeof lastError === 'string' ? lastError : null,
     failureReported: value.failureReported === true,
@@ -273,6 +277,9 @@ export class PipelineWatcher {
   private readonly polledAt = new Map<string, number>();
   // Web host → API host where glab is authenticated (GitLab web links may use another host than the API).
   private readonly apiHosts = new Map<string, string>();
+  // Told when the watches shown by the web UI change (added, removed, read further).
+  private readonly onChange: () => void;
+  private shownSignature = '';
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private stopped = false;
@@ -281,7 +288,7 @@ export class PipelineWatcher {
     db: CerebroDatabase,
     sessions: SessionManager,
     delivery: PipelineDelivery,
-    options: { run?: ToolRunner; intervalMs?: number; file?: string } = {},
+    options: { run?: ToolRunner; intervalMs?: number; file?: string; onChange?: () => void } = {},
   ) {
     this.db = db;
     this.sessions = sessions;
@@ -289,7 +296,9 @@ export class PipelineWatcher {
     this.run = options.run ?? execTool;
     this.intervalMs = options.intervalMs ?? PIPELINE_POLL_INTERVAL_MS;
     this.file = options.file ?? STATE_FILE;
+    this.onChange = options.onChange ?? (() => {});
     this.load();
+    this.shownSignature = JSON.stringify(this.all());
   }
 
   start(): void {
@@ -302,6 +311,11 @@ export class PipelineWatcher {
     this.stopped = true;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /** [SPEC-PW-6] Watches of every session, for the web UI. */
+  all(): PipelineWatchInfo[] {
+    return this.watches.map(pipelineWatchInfo);
   }
 
   list(sessionId: string): PipelineWatch[] {
@@ -330,6 +344,7 @@ export class PipelineWatcher {
       existing.expiresAt = now + PIPELINE_WATCH_TTL_MS;
       if (label !== '') existing.label = label;
       existing.state = stateText(observation);
+      existing.link = linkOf(observation);
       this.polledAt.set(existing.id, now);
       this.save();
       return { finished: false, watch: existing, renewed: true };
@@ -348,6 +363,7 @@ export class PipelineWatcher {
       createdAt: now,
       expiresAt: now + PIPELINE_WATCH_TTL_MS,
       state: stateText(observation),
+      link: linkOf(observation),
       failures: 0,
       lastError: null,
       failureReported: false,
@@ -417,6 +433,7 @@ export class PipelineWatcher {
     watch.lastError = null;
     watch.failureReported = false;
     watch.state = stateText(observation);
+    watch.link = linkOf(observation);
     if (observation.finished) {
       this.drop(watch);
       this.save();
@@ -751,7 +768,36 @@ export class PipelineWatcher {
     } catch (error) {
       console.error(`[pipelines] écriture de ${this.file} impossible :`, errorMessage(error));
     }
+    const signature = JSON.stringify(this.all());
+    if (signature === this.shownSignature) return;
+    this.shownSignature = signature;
+    this.onChange();
   }
+}
+
+/** The page to open for a watch: the single pipeline or run followed, if any. */
+function linkOf(observation: Observation): string | null {
+  return observation.units.length === 1 && observation.units[0].url !== '' ? observation.units[0].url : null;
+}
+
+export function pipelineWatchInfo(watch: PipelineWatch): PipelineWatchInfo {
+  const { target } = watch;
+  return {
+    id: watch.id,
+    sessionId: watch.sessionId,
+    url: watch.url,
+    link: watch.link,
+    ...(watch.label === undefined ? {} : { label: watch.label }),
+    provider: target.provider,
+    project: target.project,
+    kind: target.kind,
+    number: target.number,
+    state: watch.state,
+    failures: watch.failures,
+    lastError: watch.lastError,
+    createdAt: watch.createdAt,
+    expiresAt: watch.expiresAt,
+  };
 }
 
 function waiting(reason: string): Observation {

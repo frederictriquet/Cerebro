@@ -113,10 +113,15 @@ export async function buildServer(
   };
   const peers = new PeerSync(db, () => broadcast({ type: 'peers' }));
   const notifier = new SlackNotifier(sessions, db, peers, () => broadcast({ type: 'slack-watches' }));
-  const pipelines = new PipelineWatcher(db, sessions, {
-    modes: (sessionId) => notifier.pipelineDeliveries(sessionId),
-    post: (sessionId, mode, text) => notifier.postPipelineMessage(sessionId, mode, text),
-  });
+  const pipelines = new PipelineWatcher(
+    db,
+    sessions,
+    {
+      modes: (sessionId) => notifier.pipelineDeliveries(sessionId),
+      post: (sessionId, mode, text) => notifier.postPipelineMessage(sessionId, mode, text),
+    },
+    { onChange: () => broadcast({ type: 'pipeline-watches' }) },
+  );
   pipelines.start();
   const vscode = new VscodeServer();
   // Au-delà de 30 jours, résultats d’opérations et runs terminés ne servent plus : la purge borne les tables.

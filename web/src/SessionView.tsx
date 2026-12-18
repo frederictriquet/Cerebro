@@ -21,6 +21,7 @@ import { SessionGitActions } from './GitActions.tsx';
 import { SessionActions } from './SessionActions.tsx';
 import { SessionCouncilButton } from './SessionCouncil.tsx';
 import { SlackWatchesPanel, slackWatchSummary, useSlackWatchList } from './SlackWatches.tsx';
+import { PipelineWatchesPanel, sessionPipelineWatches, usePipelineWatchList } from './PipelineWatches.tsx';
 import { ModeText } from './ModeIcon.tsx';
 import { SessionMeta, attentionTone } from './SessionMeta.tsx';
 import { SessionPeerName } from './SessionPeerName.tsx';
@@ -40,7 +41,7 @@ import { SessionEpicBadge } from './SessionEpicBadge.tsx';
 import { parseSavedReports, type SavedReport } from '../../shared/backlog.ts';
 import { parseProvenance, type Provenance } from '../../shared/git.ts';
 
-type SessionDrawer = 'provenance' | 'findings' | 'tasks' | 'backlog' | 'slack' | null;
+type SessionDrawer = 'provenance' | 'findings' | 'tasks' | 'backlog' | 'slack' | 'pipelines' | null;
 
 function useFindingsReports(sessionId: string) {
   const [reports, setReports] = useState<SavedReport[]>([]);
@@ -439,6 +440,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
   const taskState = sessionTasksState(sessionTasks.tasks);
   const backlogTasks = useSessionBacklogTasks(sessionId);
   const slackWatches = useSlackWatchList();
+  const pipelineWatches = usePipelineWatchList();
   const [drawer, setDrawer] = useState<SessionDrawer>(null);
   const showDrawer = (next: SessionDrawer): void => {
     const route = parseHash(window.location.hash);
@@ -497,6 +499,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
 
   const shown = displayStatus(session, now);
   const slack = slackWatchSummary(slackWatches, [session]);
+  const pipelines = sessionPipelineWatches(pipelineWatches, session.id);
   const copyNotice = removedCopyNotice(session.worktree);
 
   return (
@@ -575,6 +578,18 @@ export function SessionView({ sessionId }: { sessionId: string }) {
                     >
                       Fils Slack · {slack.shown.length}
                       {slackWatches.error ? ' · indisponible' : ''}
+                    </button>
+                  ) : null}
+                  {pipelines.length > 0 ? (
+                    <button
+                      type="button"
+                      className={`pill pill-toggle${drawer === 'pipelines' ? ' active' : ''}`}
+                      aria-expanded={drawer === 'pipelines'}
+                      title="Pipelines GitLab et runs GitHub Actions surveillés pour cette session (cerebro-pipeline-watch)"
+                      onClick={() => toggleDrawer('pipelines')}
+                    >
+                      Pipelines · {pipelines.length}
+                      {pipelines.some((watch) => watch.failures > 0) ? ' · erreur' : ''}
                     </button>
                   ) : null}
                 </>
@@ -668,7 +683,8 @@ export function SessionView({ sessionId }: { sessionId: string }) {
       {drawer === 'tasks' ||
       drawer === 'provenance' ||
       drawer === 'backlog' ||
-      (drawer === 'slack' && slack.visible) ? (
+      (drawer === 'slack' && slack.visible) ||
+      (drawer === 'pipelines' && pipelines.length > 0) ? (
         <section className="session-drawer">
           <button
             type="button"
@@ -685,6 +701,8 @@ export function SessionView({ sessionId }: { sessionId: string }) {
               <SessionBacklogPanel session={session} tasks={backlogTasks} />
             ) : drawer === 'slack' ? (
               <SlackWatchesPanel state={slackWatches} sessions={[session]} showSession={false} inDrawer />
+            ) : drawer === 'pipelines' ? (
+              <PipelineWatchesPanel state={pipelineWatches} sessionId={session.id} />
             ) : (
               <ProvenancePanel {...provenance} />
             )}

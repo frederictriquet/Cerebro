@@ -632,7 +632,7 @@ Toute modification (ajout, retrait, remise, lecture qui avance `lastTs`, expirat
 
 Pipelines GitLab et runs GitHub Actions lus pour une session par le serveur, sans modèle, avec l'authentification locale de `glab` et `gh` ; la fin du pipeline est remise à la session comme une réponse Slack surveillée. Remplace les relectures `glab api …/pipelines/<id>`, `gh run view`/`watch` et les boucles `sleep` des agents (jetons consommés à chaque relecture, arrêt avec la session).
 
-Fichiers : `server/pipeline-url.ts` (`parsePipelineUrl`), `server/pipeline-watches.ts` (`PipelineWatcher` : lecture, persistance, remise ; `PipelineWatchError`), `server/hook-routes.ts` (routes), `bin/cerebro-pipeline-watch`. Tests : `tests/pipeline-watch.test.mjs` (glab et gh simulés sur le PATH).
+Fichiers : `server/pipeline-url.ts` (`parsePipelineUrl`), `server/pipeline-watches.ts` (`PipelineWatcher` : lecture, persistance, remise ; `PipelineWatchError`), `server/hook-routes.ts` (routes des sessions), `server/system-routes.ts` (routes de l'interface), `bin/cerebro-pipeline-watch` ; `shared/machine.ts` (`PipelineWatchInfo`, `parsePipelineWatchList`), `web/src/PipelineWatches.tsx` (`usePipelineWatchList`, `PipelineWatchesPanel`). Tests : `tests/pipeline-watch.test.mjs` (glab et gh simulés sur le PATH).
 
 ## [SPEC-PW-1] Cibles
 
@@ -661,7 +661,8 @@ interface PipelineWatch {
   label?: string;        // 200 caractères au plus
   createdAt: number;
   expiresAt: number;     // createdAt + 24 h, repoussé par un nouvel ajout
-  state: string | null;  // dernier état lu (« pipeline #135960 : running »)
+  state: string | null;  // dernier état lu (« pipeline #135960 : en cours »)
+  link: string | null;   // page du pipeline ou du run suivi quand il y en a un seul (MR : son pipeline de tête)
   failures: number;      // lectures en échec consécutives
   lastError: string | null;
   failureReported: boolean;
@@ -689,7 +690,14 @@ interface PipelineWatch {
 
 Routes exclues de la protection par `CEREBRO_BIND_TOKEN` (jeton de session, comme `/api/slack-watch/`).
 
+Interface web (protégées par `CEREBRO_BIND_TOKEN` comme les autres) : `GET /api/pipelines/watches` → `PipelineWatchList` `{watches: PipelineWatchInfo[]}` de toutes les sessions (vue à plat : `provider`, `project`, `kind`, `number`, `link`, `state`, `failures`, `lastError`…) ; `DELETE /api/pipelines/watches/:sessionId/:watchId` → `{removed}`, 404 sinon. Tout changement de cette vue (ajout, retrait, état lu, erreur, fin) diffuse `{type:'pipeline-watches'}` sur `/ws/events` ; l'interface relit alors la liste, et aussi à chaque reconnexion.
+
 `cerebro-pipeline-watch add <url> [--label "Texte"]`, `list [--json]`, `remove <id|url>`. `AGENT_INSTRUCTIONS` ajoute toujours la consigne : attendre un pipeline ou un run avec `cerebro-pipeline-watch add <url>`, jamais par une boucle ou `sleep`, ni en relisant son état.
+
+## [SPEC-PW-6] Interface
+
+- Vue session : pastille « Pipelines · N » après « Fils Slack · N », affichée seulement si la session a au moins une surveillance ; « · erreur » s'ajoute quand une lecture est en échec. Elle ouvre le tiroir `pipelines` (`PipelineWatchesPanel`), une ligne par surveillance : libellé (à défaut la cible), fournisseur et projet (« GitLab edop/edop-app »), cible en lien vers `link ?? url` dans un nouvel onglet (« pipeline #…, MR !…, run #…, PR #… ↗ »), état lu, échéance (« expire dans … », date en infobulle), bouton picto corbeille « Ne plus surveiller » (action différée de 5 s), et sous la ligne, en rouge, « N lectures en échec : <erreur> ». En dessous de 760 px, les éléments d'une ligne passent à la ligne.
+- Pas de pastille dans la vue mobile (les fils Slack n'y en ont pas). Pas d'ajout depuis l'interface : la surveillance se crée par `cerebro-pipeline-watch add`.
 
 # Calendrier Outlook
 

@@ -79,6 +79,8 @@ export interface Store {
   peersVersion: number;
   // Incrémenté à chaque changement des surveillances Slack (ajout, retrait, lecture, expiration).
   slackWatchesVersion: number;
+  // Incrémenté à chaque changement des surveillances de pipelines (ajout, retrait, lecture, fin).
+  pipelineWatchesVersion: number;
   // Incrémenté quand un remote ou un pull/push fait bouger l'état Git distant d'un projet.
   gitSyncVersion: number;
   // Commits distants absents localement (`behind`) par identifiant de projet.
@@ -217,6 +219,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [runEvents, setRunEvents] = useState<boolean | null>(null);
   const [peersVersion, setPeersVersion] = useState(0);
   const [slackWatchesVersion, setSlackWatchesVersion] = useState(0);
+  const [pipelineWatchesVersion, setPipelineWatchesVersion] = useState(0);
   const [gitSyncVersion, setGitSyncVersion] = useState(0);
   const [projectBehind, setProjectBehind] = useState<Record<string, number>>({});
   const reportProjectBehind = useCallback((projectId: string, behind: number) => {
@@ -352,6 +355,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             break;
           case 'slack-watches':
             setSlackWatchesVersion((n) => n + 1);
+            break;
+          case 'pipeline-watches':
+            setPipelineWatchesVersion((n) => n + 1);
             break;
           case 'git-sync':
             setGitSyncVersion((n) => n + 1);
@@ -797,6 +803,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       runPollMs,
       peersVersion,
       slackWatchesVersion,
+      pipelineWatchesVersion,
       gitSyncVersion,
       projectBehind,
       reportProjectBehind,
@@ -859,6 +866,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       runPollMs,
       peersVersion,
       slackWatchesVersion,
+      pipelineWatchesVersion,
       gitSyncVersion,
       projectBehind,
       reportProjectBehind,

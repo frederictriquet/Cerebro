@@ -113,6 +113,32 @@ export interface SlackWatchInfo {
   label?: string;
 }
 
+/** [SPEC-PW-6] A pipeline or Actions run watched for a session (`cerebro-pipeline-watch`), as shown by the web UI. */
+export interface PipelineWatchInfo {
+  id: string;
+  sessionId: string;
+  /** URL given to `cerebro-pipeline-watch add`. */
+  url: string;
+  /** Page of the pipeline or run being followed, when there is exactly one; null otherwise. */
+  link: string | null;
+  label?: string;
+  provider: 'gitlab' | 'github';
+  project: string;
+  kind: 'pipeline' | 'merge_request' | 'run' | 'pull_request';
+  number: number;
+  /** Last state read by the server (« pipeline #12 : en cours »), null before the first read. */
+  state: string | null;
+  /** Consecutive failed reads, with the last error. */
+  failures: number;
+  lastError: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface PipelineWatchList {
+  watches: PipelineWatchInfo[];
+}
+
 /** Watches of every session; enabled is false without the user token. */
 export interface SlackWatchList {
   enabled: boolean;
@@ -287,6 +313,28 @@ export const parseSlackWatchList = parser(
         expiresAt: number,
         deliver: optional(array(literal(...WATCH_DELIVERIES))),
         label: optional(string),
+      }),
+    ),
+  }),
+);
+export const parsePipelineWatchList = parser(
+  object<PipelineWatchList>({
+    watches: array(
+      object<PipelineWatchInfo>({
+        id: string,
+        sessionId: string,
+        url: string,
+        link: nullableString,
+        label: optional(string),
+        provider: literal('gitlab', 'github'),
+        project: string,
+        kind: literal('pipeline', 'merge_request', 'run', 'pull_request'),
+        number: number,
+        state: nullableString,
+        failures: number,
+        lastError: nullableString,
+        createdAt: number,
+        expiresAt: number,
       }),
     ),
   }),

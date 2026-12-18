@@ -12,6 +12,7 @@ import {
   parseSessionTokenUsages,
   parseSlackStatus,
   parseSlackWatchList,
+  parsePipelineWatchList,
   parseTrustFoldersSettings,
   type AdvisorSettings,
   type AgentUpdate,
@@ -25,6 +26,7 @@ import {
   type SlackSettings,
   type SlackStatus,
   type SlackWatchList,
+  type PipelineWatchList,
   type TrustFoldersSettings,
   type WatchDelivery,
 } from '../../shared/machine.ts';
@@ -217,6 +219,15 @@ export function getSlackStatus(): Promise<SlackStatus> {
 
 export function updateSlackSettings(patch: Partial<SlackSettings>): Promise<SlackStatus> {
   return apiParsed('/api/slack', parseSlackStatus, { method: 'PATCH', body: JSON.stringify(patch) });
+}
+
+// [SPEC-PW-6] Watched pipelines and Actions runs of every session.
+export function getPipelineWatches(): Promise<PipelineWatchList> {
+  return apiParsed('/api/pipelines/watches', parsePipelineWatchList);
+}
+
+export async function removePipelineWatch(sessionId: string, watchId: string): Promise<void> {
+  await api(apiPath`/api/pipelines/watches/${sessionId}/${watchId}`, { method: 'DELETE' });
 }
 
 export function getSlackWatches(): Promise<SlackWatchList> {

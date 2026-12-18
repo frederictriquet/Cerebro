@@ -9,6 +9,7 @@ import { isAgent } from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error, routeErrors, statusCodeOf } from './routes-util.ts';
 import { orError, type RouteContext } from './route-context.ts';
+import { pipelineWatchInfo } from './pipeline-watches.ts';
 import { WatchError } from './slack.ts';
 import { deliveryModes, WATCH_LABEL_MAX, watchRequestFrom } from './slack-state.ts';
 import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
@@ -30,7 +31,7 @@ const GEMINI_NOT_INSTALLED: AgentUsage = {
 
 // Routes propres à la machine : opérations, synchronisation entre machines, agents, quotas, mises à jour, Slack.
 export function registerSystemRoutes(ctx: RouteContext): void {
-  const { app, db, peers, notifier, catalog } = ctx;
+  const { app, db, peers, notifier, pipelines, catalog } = ctx;
   registerTodoRoutes(app, db);
 
   app.get<{ Querystring: { projectId?: string } }>('/api/operations', async (request) =>
@@ -127,6 +128,18 @@ export function registerSystemRoutes(ctx: RouteContext): void {
     if (body === null || typeof body.auto !== 'boolean') return error(reply, 400, 'auto (booléen) attendu');
     return reply.send(updates.setAuto(request.params.agent, body.auto));
   });
+
+  // [SPEC-PW-6] Watched pipelines and runs of every session; the web UI filters them by session.
+  app.get('/api/pipelines/watches', async () => ({ watches: pipelines.all() }));
+
+  app.delete<{ Params: { sessionId: string; watchId: string } }>(
+    '/api/pipelines/watches/:sessionId/:watchId',
+    async (request, reply) => {
+      const watch = pipelines.list(request.params.sessionId).find(({ id }) => id === request.params.watchId);
+      if (watch === undefined) return error(reply, 404, 'Surveillance de pipeline introuvable');
+      return reply.send({ removed: pipelines.remove(watch.sessionId, watch.id).map(pipelineWatchInfo) });
+    },
+  );
 
   app.get('/api/slack', async () => notifier.status());
 

@@ -180,7 +180,8 @@ test('les quatre formes d’URL sont reconnues, les autres refusées', () => {
 
 test('un pipeline GitLab suivi jusqu’à son échec : état, durée, jobs en échec et liens remis à la session', async () => {
   setFixture({ [glab('pipelines/7')]: pipeline(7, 'running') });
-  const pipelines = watcher();
+  let changes = 0;
+  const pipelines = watcher({ onChange: () => (changes += 1) });
   const added = await pipelines.add(sessionIds.live, {
     url: 'https://git-ci.test/grp/app/-/pipelines/7',
     label: 'G131',
@@ -191,9 +192,12 @@ test('un pipeline GitLab suivi jusqu’à son échec : état, durée, jobs en é
   assert.equal(added.watch.target.apiHost, 'git.test');
   assert.equal(added.watch.state, 'pipeline #7 : en cours');
   assert.ok(calls().includes('glab auth status'));
+  assert.equal(changes, 1);
 
   await pipelines.poll();
   assert.deepEqual(typed, []);
+  // Même état relu : rien de nouveau pour l'interface.
+  assert.equal(changes, 1);
 
   patchFixture({
     [glab('pipelines/7')]: pipeline(7, 'failed', { duration: 125 }),
@@ -239,6 +243,7 @@ test('un pipeline GitLab suivi jusqu’à son échec : état, durée, jobs en é
     ].join('\n'),
   );
   // Fini : la surveillance est retirée, aussi du fichier.
+  assert.equal(changes, 2);
   assert.deepEqual(pipelines.list(sessionIds.live), []);
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'watches.json'), 'utf8')), { watches: [], pending: [] });
   await pipelines.poll();
@@ -510,6 +515,30 @@ test('routes et CLI : ajout, liste, retrait, erreurs affichées ; le jeton de se
       added.stdout,
       /^Surveillance ajoutée : \w{8} {2}https:\/\/git-ci.test\/grp\/app\/-\/pipelines\/30 « G131 » : pipeline #30 : en cours, jusqu'au /,
     );
+    // [SPEC-PW-6] Interface web : liste de toutes les sessions, protégée par le jeton de liaison.
+    const browser = (method, url) => app.inject({ method, url, headers: { authorization: 'Bearer browser-token' } });
+    assert.equal((await app.inject({ method: 'GET', url: '/api/pipelines/watches' })).statusCode, 401);
+    const shown = (await browser('GET', '/api/pipelines/watches')).json().watches;
+    assert.equal(shown.length, 1);
+    assert.deepEqual(
+      { ...shown[0], id: undefined, createdAt: undefined, expiresAt: undefined },
+      {
+        id: undefined,
+        sessionId: session.id,
+        url: 'https://git-ci.test/grp/app/-/pipelines/30',
+        link: 'https://git-ci.test/grp/app/-/pipelines/30',
+        label: 'G131',
+        provider: 'gitlab',
+        project: 'grp/app',
+        kind: 'pipeline',
+        number: 30,
+        state: 'pipeline #30 : en cours',
+        failures: 0,
+        lastError: null,
+        createdAt: undefined,
+        expiresAt: undefined,
+      },
+    );
     const listed = await cli('list', '--json');
     assert.equal(JSON.parse(listed.stdout)[0].target.apiHost, 'git.test');
     const done = await cli('add', 'https://git-ci.test/grp/app/-/pipelines/31');
@@ -541,9 +570,16 @@ test('routes et CLI : ajout, liste, retrait, erreurs affichées ; le jeton de se
     const removedDeep = await cli('remove', deepUrl);
     assert.equal(removedDeep.code, 0, removedDeep.stderr);
     assert.match(removedDeep.stdout, /merge_requests\/12/);
+    assert.equal((await browser('DELETE', `/api/pipelines/watches/${session.id}/nope`)).statusCode, 404);
     const removed = await cli('remove', 'https://git-ci.test/grp/app/-/pipelines/30');
     assert.match(removed.stdout, /^Surveillance retirée : /);
     assert.equal((await cli('list')).stdout, 'Aucune surveillance de pipeline pour cette session.\n');
+    assert.equal((await cli('add', 'https://git-ci.test/grp/app/-/pipelines/30')).code, 0);
+    const [again] = (await browser('GET', '/api/pipelines/watches')).json().watches;
+    const deleted = await browser('DELETE', `/api/pipelines/watches/${session.id}/${again.id}`);
+    assert.equal(deleted.statusCode, 200);
+    assert.equal(deleted.json().removed[0].id, again.id);
+    assert.deepEqual((await browser('GET', '/api/pipelines/watches')).json().watches, []);
     assert.equal((await cli('remove', 'abc')).code, 1);
 
     const list = (token) =>

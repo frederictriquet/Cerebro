@@ -580,6 +580,7 @@ export type EventsMessage =
   | { type: 'findings-available'; session: Session }
   | { type: 'peers' }
   | { type: 'slack-watches' }
+  | { type: 'pipeline-watches' }
   | { type: 'git-sync' }
   | { type: 'epic-run'; run: EpicRun }
   | { type: 'command-run'; run: Omit<CommandRun, 'output'> };
@@ -1388,6 +1389,8 @@ export function parseEventsMessage(v: unknown): EventsMessage | null {
       return { type: 'peers' };
     case 'slack-watches':
       return { type: 'slack-watches' };
+    case 'pipeline-watches':
+      return { type: 'pipeline-watches' };
     case 'git-sync':
       return { type: 'git-sync' };
     // Runs d'epic et de commande : le serveur et cette interface partagent leur type.

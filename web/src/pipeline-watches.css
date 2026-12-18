@@ -1,0 +1,80 @@
+/* [SPEC-PW-6] Pipelines surveillés, dans le panneau de la vue session. */
+.pipeline-watches h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 11px;
+}
+
+.pipeline-watch-list {
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+  column-gap: 14px;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.pipeline-watch {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 1px 0;
+  border-top: 1px solid var(--line);
+}
+
+.pipeline-watch:first-child {
+  border-top: 0;
+}
+
+.pipeline-watch > * {
+  white-space: nowrap;
+}
+
+.pipeline-watch .meta {
+  font-size: 11px;
+}
+
+.pipeline-watch-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pipeline-watch-state {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pipeline-watch-error {
+  grid-column: 1 / -1;
+  margin: 0 0 2px;
+  white-space: normal;
+}
+
+/* Écran étroit : les éléments d'une surveillance passent à la ligne au lieu de déborder. */
+@media (max-width: 760px) {
+  .pipeline-watch-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pipeline-watch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 12px;
+  }
+
+  .pipeline-watch-main {
+    flex: 1 1 100%;
+  }
+
+  .pipeline-watch-state {
+    max-width: 100%;
+  }
+}
