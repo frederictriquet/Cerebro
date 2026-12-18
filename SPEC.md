@@ -694,6 +694,7 @@ Plusieurs abonnements Claude servent les sessions Claude sans que l'utilisateur 
 
 ## Jauges
 
+- Fenêtres d'un compte, lues dans l'API d'usage OAuth : `five_hour`, `seven_day`, `seven_day_opus` et `seven_day_sonnet`, puis une fenêtre « Semaine <modèle> » par entrée de `limits` de `kind: "weekly_scoped"` qui nomme un modèle (`scope.model.display_name`, « Fable » observé le 2026-12-18), sauf modèle déjà couvert. Elles comptent toutes dans la charge du choix automatique. Les compteurs de réinitialisations offertes (« Full reset », « Fable reset » de la page d'usage de claude.ai) ne sont pas dans cette API : Cerebro ne les affiche pas.
 - `GET /api/usage` renvoie une entrée Claude par compte, avec `account: {id, label}` (absent pour les autres agents et les serveurs antérieurs). Chaque compte est relevé au plus toutes les 2 min.
 - L'interface affiche le libellé du compte à côté du logo Claude quand il y a plusieurs comptes.
 - Le formulaire de lancement propose « Compte : auto » et chaque compte quand il y en a plusieurs.

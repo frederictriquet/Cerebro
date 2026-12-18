@@ -183,7 +183,16 @@ async function fetchClaude(oauth: Record<string, unknown> | null): Promise<Agent
   });
   if (res.status === 401) throw new NotSignedIn('Connexion Claude refusée (HTTP 401) : reconnectez ce compte');
   if (!res.ok) throw new Error(`API Claude : HTTP ${res.status}`);
-  const body = asRecord(await res.json());
+  const windows = parseClaudeUsage(await res.json());
+  return { agent: 'claude', windows, auth: null, updatedAt: new Date().toISOString(), error: null };
+}
+
+/**
+ * [SPEC Comptes Claude › Jauges] Windows of the OAuth usage endpoint: the fixed keys, then one weekly window per
+ * model-scoped entry of `limits` (Fable) whose model has no window yet.
+ */
+export function parseClaudeUsage(json: unknown): UsageWindow[] {
+  const body = asRecord(json);
   const windows: UsageWindow[] = [];
   for (const [key, label, minutes] of CLAUDE_WINDOWS) {
     const entry = asRecord(body?.[key]);
@@ -195,7 +204,21 @@ async function fetchClaude(oauth: Record<string, unknown> | null): Promise<Agent
       resetsAt: typeof entry.resets_at === 'string' ? entry.resets_at : null,
     });
   }
-  return { agent: 'claude', windows, auth: null, updatedAt: new Date().toISOString(), error: null };
+  for (const value of Array.isArray(body?.limits) ? body.limits : []) {
+    const limit = asRecord(value);
+    if (limit?.kind !== 'weekly_scoped' || typeof limit.percent !== 'number') continue;
+    const model = asRecord(asRecord(limit.scope)?.model)?.display_name;
+    if (typeof model !== 'string' || model === '') continue;
+    const label = `Semaine ${model}`;
+    if (windows.some((w) => w.label === label)) continue;
+    windows.push({
+      label,
+      percent: clampPercent(limit.percent),
+      minutes: 10_080,
+      resetsAt: typeof limit.resets_at === 'string' ? limit.resets_at : null,
+    });
+  }
+  return windows;
 }
 
 /** Runs a filesystem read, returning null when the entry vanished in the meantime (ENOENT). */
