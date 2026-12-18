@@ -80,22 +80,65 @@ export interface AccountLoad {
   id: string | null;
   /** Highest window percent; null when the account is not signed in. */
   load: number | null;
+  /** Next reset of the account-wide weekly window (epoch ms); null when unknown. */
+  weeklyResetAt?: number | null;
 }
 
+/** [SPEC Comptes Claude › Choix automatique] At or above this load, an account is only used when none is below it. */
+export const ACCOUNT_SATURATION_PERCENT = 90;
+
+const HOUR_MS = 3_600_000;
+
 /**
- * [SPEC Comptes Claude › Choix automatique] Least loaded signed-in account; ties go to the one running the fewest
- * Claude sessions, then to list order. Falls back to the main account when none qualifies.
+ * [SPEC Comptes Claude › Choix automatique] Among signed-in accounts under the saturation threshold, the one whose
+ * weekly window resets first (to the hour; unknown last), since weekly quota left at its reset is lost; then the least
+ * loaded, the one running the fewest Claude sessions, list order. Without any account under the threshold, the least
+ * loaded. Falls back to the main account when none is signed in.
  */
 export function pickClaudeAccount(
   loads: readonly AccountLoad[],
   running: ReadonlyMap<string | null, number>,
 ): string | null {
-  let best: { id: string | null; load: number; running: number } | null = null;
-  for (const { id, load } of loads) {
-    if (load === null) continue;
-    const count = running.get(id) ?? 0;
-    if (best === null || load < best.load || (load === best.load && count < best.running))
-      best = { id, load, running: count };
-  }
-  return best?.id ?? null;
+  const signedIn = loads.flatMap(({ id, load, weeklyResetAt }, order) =>
+    load === null
+      ? []
+      : [
+          {
+            id,
+            load,
+            order,
+            running: running.get(id) ?? 0,
+            resetHour: weeklyResetAt == null ? Infinity : Math.floor(weeklyResetAt / HOUR_MS),
+          },
+        ],
+  );
+  const room = signedIn.filter((account) => account.load < ACCOUNT_SATURATION_PERCENT);
+  const candidates = room.length > 0 ? room : signedIn;
+  candidates.sort(
+    (a, b) =>
+      (room.length > 0 && a.resetHour !== b.resetHour ? a.resetHour - b.resetHour : 0) ||
+      a.load - b.load ||
+      a.running - b.running ||
+      a.order - b.order,
+  );
+  return candidates[0]?.id ?? null;
+}
+
+/**
+ * [SPEC Comptes Claude › Session] Account for a resumed conversation: its own while signed in and under the
+ * saturation threshold (another account loses the prompt cache), otherwise the automatic choice.
+ */
+export function pickResumeClaudeAccount(
+  current: string | null,
+  loads: readonly AccountLoad[],
+  running: ReadonlyMap<string | null, number>,
+): string | null {
+  const own = loads.find((account) => account.id === current);
+  if (own?.load != null && own.load < ACCOUNT_SATURATION_PERCENT) return current;
+  return pickClaudeAccount(loads, running);
+}
+
+/** [SPEC Comptes Claude › Jauges] Command that signs an account in again. */
+export function claudeReloginCommand(id: string | null): string {
+  return id === null ? 'claude auth login' : `node scripts/claude-account.mjs ${id} --login`;
 }

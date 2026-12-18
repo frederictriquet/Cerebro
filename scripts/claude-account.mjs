@@ -16,6 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -67,9 +68,13 @@ const SEEDED_STATE_KEYS = [
   'mcpServers',
 ];
 
-const name = process.argv[2];
-if (name === undefined || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-  console.error('Usage : node scripts/claude-account.mjs <nom>   (minuscules, chiffres et tirets)');
+const args = process.argv.slice(2);
+const forceLogin = args.includes('--login');
+const names = args.filter((arg) => arg !== '--login');
+const name = names[0];
+if (names.length !== 1 || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+  console.error('Usage : node scripts/claude-account.mjs <nom> [--login]   (minuscules, chiffres et tirets)');
+  console.error('        --login : reconnecte le compte même s\'il a déjà une connexion (connexion expirée).');
   process.exit(2);
 }
 const source = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
@@ -120,6 +125,27 @@ if (added.length > 0) {
   console.log(`état     ${statePath} (${added.join(', ')})`);
 }
 
-console.log(`\nConnexion du compte : CLAUDE_CONFIG_DIR=${target} claude auth login`);
-console.log(`Vérification       : CLAUDE_CONFIG_DIR=${target} claude auth status --text`);
+// Sign the account in when it never was (or on --login), as long as someone is at the terminal to finish it.
+const email = state.oauthAccount?.emailAddress;
+const loginCommand = `CLAUDE_CONFIG_DIR=${target} claude auth login`;
+if (email !== undefined && !forceLogin) {
+  console.log(`\nCompte connecté : ${email} (reconnexion : node scripts/claude-account.mjs ${name} --login)`);
+} else if (process.stdin.isTTY) {
+  console.log('\nConnexion du compte. Le navigateur ouvert est souvent connecté à un autre compte claude.ai :');
+  console.log("copiez l'URL affichée dans une fenêtre de navigation privée et connectez-y le compte voulu.\n");
+  const login = spawnSync('claude', ['auth', 'login'], {
+    stdio: 'inherit',
+    env: { ...process.env, CLAUDE_CONFIG_DIR: target },
+  });
+  if (login.error !== undefined) {
+    console.error(`ERREUR   claude auth login : ${login.error.message}`);
+    failed = true;
+  } else if (login.status !== 0) {
+    console.error(`ERREUR   claude auth login a échoué (code ${login.status})`);
+    failed = true;
+  }
+} else {
+  console.log(`\nConnexion du compte : ${loginCommand}`);
+}
+console.log(`Vérification : CLAUDE_CONFIG_DIR=${target} claude auth status --text`);
 if (failed) process.exit(1);

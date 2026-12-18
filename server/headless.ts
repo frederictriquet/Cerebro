@@ -361,7 +361,11 @@ export async function runHeadless(options: HeadlessOptions): Promise<unknown> {
     const env = withoutCerebroVariables();
     delete env.CLAUDECODE;
     // [SPEC Comptes Claude › Session] Headless Claude calls draw on the least loaded account too.
-    if (agent === 'claude') Object.assign(env, claudeAccountEnv(requireClaudeAccount(await chooseClaudeAccount())));
+    if (agent === 'claude') {
+      Object.assign(env, claudeAccountEnv(requireClaudeAccount(await chooseClaudeAccount())));
+      // A `--resume` of a conversation started under another account carries on instead of stopping.
+      env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '1';
+    }
     const text = await new Promise<string>((accept, reject) => {
       signal.throwIfAborted();
       const child = spawn(AGENT_COMMAND[agent], args, {

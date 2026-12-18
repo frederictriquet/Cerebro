@@ -23,11 +23,11 @@ export function sessionPath(resource) {
   return `/api/${resource}/${encodeURIComponent(CEREBRO_SESSION_ID)}`;
 }
 
-// `init.body` est encodé en JSON. Une réponse en erreur lève une Error portant le message `error` du
+// `init.body` est encodé en JSON ; `init.timeoutMs` remplace le délai par défaut. Une réponse en erreur lève une Error portant le message `error` du
 // serveur (sinon le statut HTTP, ou `tooLarge` pour un 413) ; une réponse 204 renvoie null. Un proxy
 // peut répondre en HTML : une réponse illisible lève une erreur qui garde le statut HTTP. Sans réponse
 // dans le délai : ServerTimeoutError.
-export async function request(path, { method = 'GET', body, tooLarge } = {}) {
+export async function request(path, { method = 'GET', body, tooLarge, timeoutMs = TIMEOUT_MS } = {}) {
   requireSession();
   let response;
   let text = '';
@@ -39,12 +39,12 @@ export async function request(path, { method = 'GET', body, tooLarge } = {}) {
         'x-cerebro-token': CEREBRO_TOKEN,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status !== 204) text = await response.text();
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError')
-      throw new ServerTimeoutError(`le serveur Cerebro n'a pas répondu en ${TIMEOUT_MS / 1_000} s`, { cause: error });
+      throw new ServerTimeoutError(`le serveur Cerebro n'a pas répondu en ${timeoutMs / 1_000} s`, { cause: error });
     throw error;
   }
   if (response.status === 204) return null;

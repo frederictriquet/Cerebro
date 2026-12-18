@@ -571,6 +571,10 @@ puis tiens ce suivi à jour. Conserve aussi les éléments terminés et explicit
 incertitudes ou blocages. » Les variables d'environnement nécessaires sont déjà
 présentes dans les sessions Cerebro.
 
+## Quotas depuis une session
+
+`cerebro-usage`, dans le `PATH` des sessions, affiche les quotas que montrent les jauges : chaque compte Claude, Codex, Gemini et Grok, avec pour chaque limite le pourcentage utilisé et la date de réinitialisation. Le compte de la session courante porte la mention « (cette session) ». `cerebro-usage --json` renvoie la réponse de `GET /api/session-usage/:sessionId` (en-tête `x-cerebro-token: $CEREBRO_TOKEN`). Les agents reçoivent la consigne de l'utiliser pour connaître leurs quotas.
+
 ## Backlog
 
 Chaque projet a un backlog de tâches, affiché sur sa page, à confier une par une
@@ -725,15 +729,16 @@ utilisé que dans un environnement maîtrisé.
 Chaque machine qui doit utiliser un compte Claude supplémentaire le déclare une fois :
 
 ```bash
-node scripts/claude-account.mjs compte-2
-CLAUDE_CONFIG_DIR=~/.claude-accounts/compte-2 claude auth login
+node scripts/claude-account.mjs compte-2            # crée le compte puis lance claude auth login
+node scripts/claude-account.mjs compte-2 --login    # reconnecte un compte dont la connexion a expiré
 CLAUDE_CONFIG_DIR=~/.claude-accounts/compte-2 claude auth status --text
 ```
 
 - Le script crée `~/.claude-accounts/compte-2/`, qui partage par liens symboliques les historiques, la mémoire, le registre des sessions en cours (les sessions des deux comptes peuvent s'écrire), `settings.json`, `CLAUDE.md`, les skills, plugins et hooks de `~/.claude`. Le compte garde ses propres identifiants et son `.claude.json`. On peut le relancer sans risque, par exemple après une mise à jour de Claude Code qui ajoute un écran de premier lancement.
 - La connexion ouvre le navigateur par défaut, souvent connecté au premier compte : il faut copier l'URL affichée dans une fenêtre de navigation privée connectée au second compte.
-- Le serveur repère les comptes à chaque lancement, sans redémarrage. Une nouvelle session Claude part sur le compte le moins chargé (fenêtre 5 h ou semaine), sauf si le formulaire en impose un. Une reprise reste sur le compte d'origine : sous un autre compte, Claude Code s'arrête sur un écran « This session belongs to another account » au lieu de reprendre.
-- Si `claude auth status` signale une connexion expirée, il faut se reconnecter avec la même commande `claude auth login`.
+- Le serveur repère les comptes à chaque lancement, sans redémarrage. Une nouvelle session Claude part, parmi les comptes sous 90 % (fenêtre 5 h ou semaine), sur celui dont la semaine se réinitialise la première, pour ne pas perdre de quota ; sauf si le formulaire en impose un. Si tous dépassent 90 %, elle part sur le moins chargé.
+- Une reprise reste sur le compte d'origine tant qu'il est sous 90 % et connecté ; sinon elle passe sur un autre compte et continue la même conversation.
+- Quand une connexion expire, la jauge du compte affiche la commande de reconnexion.
 
 ## Plusieurs machines
 

@@ -147,6 +147,7 @@ export async function buildServer(
         !path.startsWith('/api/hook/') &&
         !path.startsWith('/api/notify/') &&
         !path.startsWith('/api/session-tasks/') &&
+        !path.startsWith('/api/session-usage/') &&
         !path.startsWith('/api/slack-watch/') &&
         !path.startsWith('/api/backlog/')) ||
       path.startsWith('/ws/') ||

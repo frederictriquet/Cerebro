@@ -48,7 +48,7 @@ const { CerebroDatabase } = await import('../server/db.ts');
 (await import('../server/config.ts')).ensureDataDirs();
 const { SessionManager } = await import('../server/sessions.ts');
 const { createServices } = await import('../server/services.ts');
-const { listClaudeAccounts, pickClaudeAccount } = await import('../server/claude-accounts.ts');
+const { listClaudeAccounts, pickClaudeAccount, pickResumeClaudeAccount } = await import('../server/claude-accounts.ts');
 const { UsageTracker } = await import('../server/usage.ts');
 
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -121,6 +121,79 @@ test('pickClaudeAccount : charge la plus basse, puis le moins de sessions en cou
   );
 });
 
+test('pickClaudeAccount : sous 90 %, la semaine qui se réinitialise la première (à l’heure près, inconnue en dernier)', () => {
+  const none = new Map();
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const day = 86_400_000;
+  assert.equal(
+    pickClaudeAccount(
+      [
+        { id: null, load: 50, weeklyResetAt: now + day },
+        { id: 'b', load: 10, weeklyResetAt: now + 5 * day },
+      ],
+      none,
+    ),
+    null,
+    'la semaine du principal se perd plus tôt',
+  );
+  assert.equal(
+    pickClaudeAccount(
+      [
+        { id: null, load: 92, weeklyResetAt: now + day },
+        { id: 'b', load: 10, weeklyResetAt: now + 5 * day },
+      ],
+      none,
+    ),
+    'b',
+    'principal saturé',
+  );
+  assert.equal(
+    pickClaudeAccount(
+      [
+        { id: null, load: 95, weeklyResetAt: now + day },
+        { id: 'b', load: 92, weeklyResetAt: now + 5 * day },
+      ],
+      none,
+    ),
+    'b',
+    'tous saturés : le moins chargé',
+  );
+  assert.equal(
+    pickClaudeAccount(
+      [
+        { id: null, load: 40, weeklyResetAt: now + day },
+        { id: 'b', load: 20, weeklyResetAt: now + day + 600_000 },
+      ],
+      none,
+    ),
+    'b',
+    'même heure de réinitialisation : le moins chargé',
+  );
+  assert.equal(
+    pickClaudeAccount(
+      [
+        { id: null, load: 10, weeklyResetAt: null },
+        { id: 'b', load: 50, weeklyResetAt: now + 3 * day },
+      ],
+      none,
+    ),
+    'b',
+    'réinitialisation inconnue en dernier',
+  );
+});
+
+test('pickResumeClaudeAccount : garde le compte de la session sauf s’il est saturé, déconnecté ou disparu', () => {
+  const none = new Map();
+  const loads = (own) => [
+    { id: null, load: 5 },
+    { id: 'b', load: own },
+  ];
+  assert.equal(pickResumeClaudeAccount('b', loads(50), none), 'b');
+  assert.equal(pickResumeClaudeAccount('b', loads(90), none), null);
+  assert.equal(pickResumeClaudeAccount('b', loads(null), none), null);
+  assert.equal(pickResumeClaudeAccount('gone', loads(50), none), null);
+});
+
 test('listClaudeAccounts : principal puis les dossiers de ~/.claude-accounts, libellé = adresse du compte', () => {
   mkdirSync(join(accounts, 'Not_valid'));
   assert.deepEqual(
@@ -137,9 +210,9 @@ test('UsageTracker.claudeLoads : non connecté ou connexion expirée → null, j
   const tracker = new UsageTracker(null);
   await tracker.refreshClaude();
   assert.deepEqual(tracker.claudeLoads(), [
-    { id: null, load: null },
-    { id: 'second', load: 0 },
-    { id: 'third', load: null },
+    { id: null, load: null, weeklyResetAt: null },
+    { id: 'second', load: 0, weeklyResetAt: null },
+    { id: 'third', load: null, weeklyResetAt: null },
   ]);
   const usage = await tracker.get();
   const claude = usage.filter((entry) => entry.agent === 'claude');
@@ -152,6 +225,7 @@ test('UsageTracker.claudeLoads : non connecté ou connexion expirée → null, j
     ],
   );
   assert.match(claude[1].error, /expiré/);
+  assert.equal(claude[0].error, 'Non connecté. Reconnexion : claude auth login');
 });
 
 async function nextCapture() {
@@ -196,6 +270,7 @@ test('session Claude : compte choisi, CLAUDE_CONFIG_DIR, reprise sous le même c
     await manager.resume(auto.id);
     const resumed = await nextCapture();
     assert.equal(resumed.CLAUDE_CONFIG_DIR, second, 'la reprise garde le compte');
+    assert.equal(resumed.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, '1', 'pas d’écran « belongs to another account »');
     const name = resumed.ARGV[resumed.ARGV.indexOf('--name') + 1];
     assert.match(name, /^projet-[0-9a-f]{4}$/, 'nom de pair court, repris à l’identique');
     assert.equal(db.getSession(auto.id).claudeAccount, 'second');
@@ -209,6 +284,13 @@ test('session Claude : compte choisi, CLAUDE_CONFIG_DIR, reprise sous le même c
     const chromeEnv = await nextCapture();
     assert.equal(chromeEnv.CLAUDE_CONFIG_DIR, second);
     assert.ok(chromeEnv.ARGV.includes('--chrome'));
+
+    const lapsed = await launch({ claudeAccount: 'third' });
+    assert.equal((await nextCapture()).CLAUDE_CONFIG_DIR, third);
+    await exited(db, lapsed.id);
+    await manager.resume(lapsed.id);
+    assert.equal((await nextCapture()).CLAUDE_CONFIG_DIR, second, 'connexion expirée : la reprise change de compte');
+    assert.equal(db.getSession(lapsed.id).claudeAccount, 'second', 'nouveau compte enregistré');
 
     await assert.rejects(launch({ claudeAccount: 'absent' }), /introuvable/);
   } finally {

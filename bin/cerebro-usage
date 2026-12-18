@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+
+import { request, requireSession, run, sessionPath } from './cerebro-client.mjs';
+
+const HELP = `Usage : cerebro-usage [--json]
+
+Quotas des agents de cette machine, relevés par le serveur Cerebro :
+Claude (chaque compte), Codex, Gemini et Grok. Pour chaque limite :
+pourcentage utilisé et date de réinitialisation. « (cette session) »
+marque le compte qui fait tourner la session courante.
+
+  --json      réponse brute du serveur
+  --help, -h  cette aide
+
+Claude est relevé au plus toutes les 2 min, Gemini toutes les 2 min,
+Codex d'après sa dernière session (ses chiffres datent de son dernier
+lancement). Grok ne publie pas de quota pour un compte d'équipe.
+`;
+
+const AGENT_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok' };
+const ORDER = Object.keys(AGENT_NAMES);
+
+process.stdout.on('error', (error) => {
+  if (error.code === 'EPIPE') process.exit(0);
+  throw error;
+});
+
+function when(iso) {
+  return new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+// [SPEC API REST › GET /api/session-usage/:id]
+function format({ agent, claudeAccount, usage }) {
+  const entries = [...usage].sort((a, b) => ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent));
+  const lines = [];
+  for (const entry of entries) {
+    const current = entry.agent === agent && (entry.account === undefined || entry.account.id === claudeAccount);
+    const account = entry.account === undefined ? '' : ` · compte ${entry.account.label}`;
+    lines.push(`${AGENT_NAMES[entry.agent] ?? entry.agent}${account}${current ? ' (cette session)' : ''}`);
+    for (const window of entry.windows) {
+      const reset = window.resetsAt === null ? '' : `, réinitialisation ${when(window.resetsAt)}`;
+      lines.push(`  ${window.label} : ${Math.round(window.percent)} % utilisés${reset}`);
+    }
+    if (entry.windows.length === 0 && entry.error === null) lines.push('  aucune limite relevée');
+    if (entry.error !== null)
+      lines.push(`  ${entry.windows.length > 0 ? 'relevé non actualisé' : 'indisponible'} : ${entry.error}`);
+    if (entry.updatedAt !== null) lines.push(`  relevé le ${when(entry.updatedAt)}`);
+    if (entry.auth?.error) lines.push(`  connexion : ${entry.auth.error}`);
+    else if (entry.auth?.loginExpiresAt)
+      lines.push(`  reconnexion requise avant le ${when(entry.auth.loginExpiresAt)}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    process.stdout.write(HELP);
+    return;
+  }
+  const json = args[0] === '--json';
+  if (args.length > (json ? 1 : 0))
+    throw new Error(`Arguments inattendus : ${args.join(' ')}. Consultez cerebro-usage --help.`);
+  requireSession();
+  // A cold read waits for the Claude API (10 s at most per account) then `agy -p /usage` (30 s at most).
+  const result = await request(sessionPath('session-usage'), { timeoutMs: 45_000 });
+  process.stdout.write(json ? `${JSON.stringify(result, null, 2)}\n` : format(result));
+}
+
+await run('cerebro-usage', main);

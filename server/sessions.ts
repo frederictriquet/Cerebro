@@ -17,7 +17,7 @@ import { delimiter, join } from 'node:path';
 import type { SerializeAddon } from '@xterm/addon-serialize';
 import { withoutCerebroVariables } from './agent-env.ts';
 import { claudeAccountEnv, requireClaudeAccount } from './claude-accounts.ts';
-import { chooseClaudeAccount } from './usage.ts';
+import { chooseClaudeAccount, chooseResumeClaudeAccount } from './usage.ts';
 import { trustSessionFolders } from './folder-trust.ts';
 import { cleanupSessionExtensions, prepareSessionExtensions } from './mcp.ts';
 import { assertValidSkillExtensions } from './skills.ts';
@@ -232,6 +232,9 @@ function ptyEnvironment(sessionId: string, token: string, agent: Agent): Record<
     // Agent launched by Cerebro in this terminal: a CLI started from inside it (an `agy` run by a Claude session)
     // inherits the session's variables, but not this agent.
     CEREBRO_AGENT: agent,
+    // [SPEC Comptes Claude › Session] A conversation resumed under another account carries on instead of stopping on
+    // « This session belongs to another account ».
+    ...(agent === 'claude' ? { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } : {}),
     CEREBRO_TOKEN: token,
     CEREBRO_URL: INTERNAL_URL,
     CEREBRO_NOTIFY: join(binPath, 'cerebro-notify'),
@@ -422,14 +425,17 @@ export class SessionManager {
     );
   }
 
-  /** [SPEC Comptes Claude › Choix automatique] Ties go to the account running the fewest Claude sessions. */
-  private async chooseClaudeAccount(): Promise<string | null> {
+  /**
+   * [SPEC Comptes Claude › Choix automatique] Ties go to the account running the fewest Claude sessions. With
+   * `resumed` (the account of a resumed conversation), that account unless it is saturated or signed out.
+   */
+  private async chooseClaudeAccount(resumed?: string | null): Promise<string | null> {
     const running = new Map<string | null, number>();
     for (const session of this.db.listSessions()) {
       if (session.agent === 'claude' && session.status !== 'exited')
         running.set(session.claudeAccount, (running.get(session.claudeAccount) ?? 0) + 1);
     }
-    return chooseClaudeAccount(running);
+    return resumed === undefined ? chooseClaudeAccount(running) : chooseResumeClaudeAccount(resumed, running);
   }
 
   private resumePausedProject(project: Project): Project {
@@ -471,8 +477,12 @@ export class SessionManager {
       existingId: oldSession.id,
       extensionIds: oldSession.extensionIds,
       claudeOptions: oldSession.claudeOptions,
-      // [SPEC Comptes Claude › Session] Claude Code resumes a conversation only under the account that started it.
-      claudeAccount: oldSession.claudeAccount,
+      // [SPEC Comptes Claude › Session] Another account takes over when the session's own is saturated or signed
+      // out: CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG lets Claude Code carry on with the conversation.
+      claudeAccount:
+        oldSession.agent === 'claude'
+          ? await this.chooseClaudeAccount(oldSession.claudeAccount)
+          : oldSession.claudeAccount,
     });
   }
 
@@ -545,6 +555,7 @@ export class SessionManager {
         attentionReason: null,
         attentionDetail: null,
         exitCode: null,
+        ...(agent === 'claude' ? { claudeAccount: claudeAccount?.id ?? null } : {}),
       });
       if (updated === null) throw new Error('Session introuvable');
       session = updated;

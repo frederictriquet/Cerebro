@@ -13,8 +13,10 @@ import { readJsonlTail } from './jsonl.ts';
 import { asRecord, errorMessage, isEnoent } from './util.ts';
 import {
   claudeConfigDir,
+  claudeReloginCommand,
   listClaudeAccounts,
   pickClaudeAccount,
+  pickResumeClaudeAccount,
   type AccountLoad,
   type ClaudeAccount,
 } from './claude-accounts.ts';
@@ -27,9 +29,10 @@ const CODEX_MIN_INTERVAL_MS = 30_000;
 const CODEX_MAX_FILES = 30;
 const CODEX_TAIL_BYTES = 512 * 1024;
 
+const WEEKLY_LABEL = 'Semaine';
 const CLAUDE_WINDOWS: readonly [key: string, label: string, minutes: number][] = [
   ['five_hour', '5 h', 300],
-  ['seven_day', 'Semaine', 10_080],
+  ['seven_day', WEEKLY_LABEL, 10_080],
   ['seven_day_opus', 'Semaine Opus', 10_080],
   ['seven_day_sonnet', 'Semaine Sonnet', 10_080],
 ];
@@ -181,7 +184,7 @@ async function fetchClaude(oauth: Record<string, unknown> | null): Promise<Agent
     headers: { authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20' },
     signal: AbortSignal.timeout(10_000),
   });
-  if (res.status === 401) throw new NotSignedIn('Connexion Claude refusée (HTTP 401) : reconnectez ce compte');
+  if (res.status === 401) throw new NotSignedIn('Connexion Claude refusée (HTTP 401)');
   if (!res.ok) throw new Error(`API Claude : HTTP ${res.status}`);
   const windows = parseClaudeUsage(await res.json());
   return { agent: 'claude', windows, auth: null, updatedAt: new Date().toISOString(), error: null };
@@ -442,9 +445,11 @@ export class UsageTracker {
             this.storeFigures();
           })
           .catch((cause: unknown) => {
-            if (cause instanceof NotSignedIn || isEnoent(cause)) state.signedIn = false;
-            // Keep the last good figures and say why they are not refreshed.
-            const message = isEnoent(cause) ? 'Non connecté' : errorMessage(cause);
+            const signedOut = cause instanceof NotSignedIn || isEnoent(cause);
+            if (signedOut) state.signedIn = false;
+            // Keep the last good figures and say why they are not refreshed, with the command that signs back in.
+            const reason = isEnoent(cause) ? 'Non connecté' : errorMessage(cause);
+            const message = signedOut ? `${reason}. Reconnexion : ${claudeReloginCommand(account.id)}` : reason;
             state.usage = { ...state.usage, error: message };
             state.auth ??= { loginExpiresAt: null, accessExpiresAt: null, renewedAt: null, error: message };
           })
@@ -461,11 +466,17 @@ export class UsageTracker {
   claudeLoads(now = Date.now()): AccountLoad[] {
     return listClaudeAccounts().map((account) => {
       const state = this.claudeState(account);
-      const load = Math.max(0, ...state.usage.windows.map((w) => freshen(w, now).percent));
+      const windows = state.usage.windows.map((w) => freshen(w, now));
+      const load = Math.max(0, ...windows.map((w) => w.percent));
+      const weeklyReset = windows.find((w) => w.label === WEEKLY_LABEL)?.resetsAt ?? null;
       // A lapsed login cannot run a session: every launch would stop on its sign-in screen.
       const loginEnd = state.auth?.loginExpiresAt;
       const lapsed = loginEnd != null && Date.parse(loginEnd) <= now;
-      return { id: account.id, load: state.signedIn && !lapsed ? load : null };
+      return {
+        id: account.id,
+        load: state.signedIn && !lapsed ? load : null,
+        weeklyResetAt: weeklyReset === null ? null : Date.parse(weeklyReset),
+      };
     });
   }
 
@@ -534,15 +545,8 @@ export const usageTracker = new UsageTracker();
 // [SPEC Comptes Claude › Choix automatique]
 const CLAUDE_ACCOUNT_WAIT_MS = 3_000;
 
-/**
- * Account for a new Claude conversation: the least loaded one, after waiting at most 3 s for figures under 2 min
- * old. `running` counts the Claude sessions in progress per account, to break ties.
- */
-export async function chooseClaudeAccount(
-  running: ReadonlyMap<string | null, number> = new Map(),
-  tracker: UsageTracker = usageTracker,
-): Promise<string | null> {
-  if (listClaudeAccounts().length < 2) return null;
+/** Waits at most 3 s for figures under 2 min old. */
+async function freshLoads(tracker: UsageTracker): Promise<AccountLoad[]> {
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([
     tracker.refreshClaude(),
@@ -551,5 +555,28 @@ export async function chooseClaudeAccount(
     }),
   ]);
   clearTimeout(timer);
-  return pickClaudeAccount(tracker.claudeLoads(), running);
+  return tracker.claudeLoads();
+}
+
+/**
+ * Account for a new Claude conversation (see `pickClaudeAccount`). `running` counts the Claude sessions in
+ * progress per account, to break ties.
+ */
+export async function chooseClaudeAccount(
+  running: ReadonlyMap<string | null, number> = new Map(),
+  tracker: UsageTracker = usageTracker,
+): Promise<string | null> {
+  if (listClaudeAccounts().length < 2) return null;
+  return pickClaudeAccount(await freshLoads(tracker), running);
+}
+
+/** [SPEC Comptes Claude › Session] Account for a resumed Claude conversation (see `pickResumeClaudeAccount`). */
+export async function chooseResumeClaudeAccount(
+  current: string | null,
+  running: ReadonlyMap<string | null, number> = new Map(),
+  tracker: UsageTracker = usageTracker,
+): Promise<string | null> {
+  const accounts = listClaudeAccounts();
+  if (accounts.length < 2) return accounts.some((account) => account.id === current) ? current : null;
+  return pickResumeClaudeAccount(current, await freshLoads(tracker), running);
 }

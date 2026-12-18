@@ -12,12 +12,21 @@ import { orError, type RouteContext } from './route-context.ts';
 import { WatchError } from './slack.ts';
 import { deliveryModes, WATCH_LABEL_MAX, watchRequestFrom } from './slack-state.ts';
 import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
-import { normalizeAdvisorModel, WATCH_DELIVERIES } from '../shared/machine.ts';
+import { normalizeAdvisorModel, WATCH_DELIVERIES, type AgentUsage } from '../shared/machine.ts';
 import { registerTodoRoutes } from './todo-routes.ts';
 import { CalendarFeed } from './calendar.ts';
 import { CALENDAR_ICS_URL } from './config.ts';
 
 const { orError: watchOrError } = routeErrors(statusCodeOf(WatchError, 500));
+
+// The gauges leave Gemini out where agy is missing; cerebro-usage says so instead.
+const GEMINI_NOT_INSTALLED: AgentUsage = {
+  agent: 'gemini',
+  windows: [],
+  auth: null,
+  updatedAt: null,
+  error: 'agy (Gemini) non installé sur cette machine',
+};
 
 // Routes propres à la machine : opérations, synchronisation entre machines, agents, quotas, mises à jour, Slack.
 export function registerSystemRoutes(ctx: RouteContext): void {
@@ -74,6 +83,18 @@ export function registerSystemRoutes(ctx: RouteContext): void {
   });
 
   app.get('/api/usage', async () => usageTracker.get());
+  // [SPEC API REST › GET /api/session-usage/:id] Quotas for an agent of this machine (cerebro-usage): every account
+  // of every agent, with the calling session's agent and Claude account so it can find its own.
+  app.get<{ Params: { id: string } }>('/api/session-usage/:id', async (request, reply) => {
+    const session = ctx.tokenSession(request, reply);
+    if (!session.ok) return session.reply;
+    const usage = await usageTracker.get();
+    return {
+      agent: session.value.agent,
+      claudeAccount: session.value.agent === 'claude' ? session.value.claudeAccount : null,
+      usage: usage.some((entry) => entry.agent === 'gemini') ? usage : [...usage, GEMINI_NOT_INSTALLED],
+    };
+  });
   // [SPEC Comptes Claude › Comptes]
   app.get('/api/claude-accounts', async () => listClaudeAccounts().map(({ id, label }) => ({ id, label })));
   const tokenUsage = new TokenUsageTracker();

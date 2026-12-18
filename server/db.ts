@@ -1468,7 +1468,14 @@ export class CerebroDatabase {
     changes: Partial<
       Pick<
         Session,
-        'title' | 'status' | 'attention' | 'attentionReason' | 'attentionDetail' | 'agentSessionId' | 'exitCode'
+        | 'title'
+        | 'status'
+        | 'attention'
+        | 'attentionReason'
+        | 'attentionDetail'
+        | 'agentSessionId'
+        | 'exitCode'
+        | 'claudeAccount'
       >
     >,
   ): Session | null {
@@ -1479,7 +1486,7 @@ export class CerebroDatabase {
       .prepare(
         `
       UPDATE sessions SET title = ?, status = ?, attention = ?, attention_reason = ?, attention_detail = ?,
-        agent_session_id = ?, exit_code = ?, updated_at = ? WHERE id = ?
+        agent_session_id = ?, exit_code = ?, claude_account = ?, updated_at = ? WHERE id = ?
     `,
       )
       .run(
@@ -1490,6 +1497,7 @@ export class CerebroDatabase {
         next.attentionDetail === null ? null : JSON.stringify(next.attentionDetail),
         next.agentSessionId,
         next.exitCode,
+        next.claudeAccount,
         next.updatedAt,
         id,
       );
