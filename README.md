@@ -449,6 +449,23 @@ expiration, le dernier message lu, une éventuelle remise propre et un bouton
   programmé n'a pas encore de `ts` et n'est pas surveillé. Les autres agents
   utilisent `cerebro-slack-watch`.
 
+## Pipelines GitLab et GitHub Actions surveillés
+
+Une session qui attend la fin d'un pipeline n'a pas à relire son état avec `glab` ou `gh`, ni à boucler avec `sleep` : chaque relecture consomme des tokens, et la boucle s'arrête avec la session. Elle lance `cerebro-pipeline-watch add <url>` puis termine son tour. Le serveur Cerebro lit l'état toutes les 30 s, sans modèle, avec l'authentification locale de `glab` et `gh`, et remet à la session l'état final, la durée et, pour un échec, le nom et le lien de chaque job en échec.
+
+| URL | Suivi |
+|---|---|
+| `https://<gitlab>/<projet>/-/pipelines/<id>` | ce pipeline |
+| `https://<gitlab>/<projet>/-/merge_requests/<iid>` | le pipeline du dernier commit de la MR, y compris après un nouveau push |
+| `https://github.com/<owner>/<repo>/actions/runs/<id>` | ce run |
+| `https://github.com/<owner>/<repo>/pull/<n>` | tous les runs du dernier commit de la PR |
+
+`glab` et `gh` doivent être installés et connectés (`glab auth login --hostname <hôte>`, `gh auth login`) pour l'utilisateur qui fait tourner Cerebro. Quand les liens web GitLab utilisent un autre hôte que celui où `glab` est connecté (`esturgeon-ci.btgroup.io` pour `esturgeon.btgroup.io`), Cerebro retrouve l'hôte connecté qui sert le projet.
+
+L'ajout lit le pipeline tout de suite : URL non reconnue, outil absent ou non connecté, pipeline introuvable sont refusés avec un message. Un pipeline déjà terminé est résumé sans créer de surveillance. Trois lectures en échec de suite sont signalées une fois à la session, et la lecture continue. Une surveillance s'arrête à la fin du pipeline, ou au bout de 24 h avec un message.
+
+La remise suit les réglages des fils Slack surveillés : tapé comme prochain message par défaut, jamais par-dessus une question ou un message en cours de saisie, en DM ou en notification Slack selon les réglages et une fois la session terminée. Sans jeton bot Slack, le message est seulement tapé, et il est perdu (journalisé) si la session est terminée. `cerebro-pipeline-watch list` affiche les surveillances de la session, `remove <id|url>` en retire une.
+
 ## Détection de l'attente
 
 Cerebro combine plusieurs signaux, car les quatre agents ne publient pas les mêmes

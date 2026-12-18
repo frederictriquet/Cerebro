@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+
+import { request, requireSession, run, sessionPath } from './cerebro-client.mjs';
+
+const HELP = `Usage : cerebro-pipeline-watch <commande>
+
+Surveillance par Cerebro d'un pipeline GitLab ou d'un run GitHub Actions pour la
+session courante, sans modèle ni boucle : à la fin, l'état final, la durée et les
+jobs en échec sont remis selon les réglages Slack de Cerebro (par défaut tapés
+comme prochain message de la session). glab et gh sont lancés par le serveur
+avec leur authentification locale.
+
+  add <url> [--label "Texte"]   surveille :
+        https://<gitlab>/<projet>/-/pipelines/<id>
+        https://<gitlab>/<projet>/-/merge_requests/<iid>   (dernier pipeline)
+        https://github.com/<owner>/<repo>/actions/runs/<id>
+        https://github.com/<owner>/<repo>/pull/<n>         (runs du dernier commit)
+      Déjà terminé : l'état final est affiché, sans surveillance.
+  list [--json]                 surveillances de la session
+  remove <id|url>               retire une surveillance
+  --help, -h                    cette aide
+
+Lecture toutes les 30 s ; une surveillance s'arrête à la fin du pipeline, ou
+après 24 h. Ajouter à nouveau la même URL la renouvelle.`;
+
+function describe(watch) {
+  const label = watch.label === undefined ? '' : ` « ${watch.label} »`;
+  const state = watch.state === null ? '' : ` : ${watch.state}`;
+  const failing = watch.failures > 0 ? ` (${watch.failures} lecture(s) en échec : ${watch.lastError})` : '';
+  const expires = new Date(watch.expiresAt).toLocaleString('fr-FR');
+  return `${watch.id}  ${watch.url}${label}${state}${failing}, jusqu'au ${expires}`;
+}
+
+await run('cerebro-pipeline-watch', async () => {
+  const args = process.argv.slice(2);
+  const command = args.shift();
+  if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+    process.stdout.write(`${HELP}\n`);
+    return;
+  }
+  requireSession();
+  if (command === 'add') {
+    const index = args.indexOf('--label');
+    let label;
+    if (index !== -1) {
+      label = args[index + 1];
+      if (label === undefined || label.startsWith('--')) throw new Error('--label attend une valeur');
+      args.splice(index, 2);
+    }
+    const unknown = args.find((arg) => arg.startsWith('--'));
+    if (unknown !== undefined) throw new Error(`option inconnue : ${unknown}`);
+    if (args.length !== 1) throw new Error('add <url> [--label "Texte"]');
+    // Reading the pipeline at once can take several glab or gh calls (GitLab host lookup included).
+    const result = await request(sessionPath('pipeline-watch'), {
+      method: 'POST',
+      body: { url: args[0], ...(label === undefined ? {} : { label }) },
+      timeoutMs: 90_000,
+    });
+    if (result.finished) process.stdout.write(`Déjà terminé, aucune surveillance ajoutée :\n${result.summary}\n`);
+    else
+      process.stdout.write(
+        `${result.renewed ? 'Surveillance renouvelée' : 'Surveillance ajoutée'} : ${describe(result.watch)}\n`,
+      );
+    return;
+  }
+  if (command === 'list') {
+    const { watches } = await request(sessionPath('pipeline-watch'));
+    if (args.includes('--json')) process.stdout.write(`${JSON.stringify(watches, null, 2)}\n`);
+    else if (watches.length === 0) process.stdout.write('Aucune surveillance de pipeline pour cette session.\n');
+    else process.stdout.write(`${watches.map(describe).join('\n')}\n`);
+    return;
+  }
+  if (command === 'remove') {
+    if (args.length !== 1) throw new Error('remove <id|url>');
+    const { removed } = await request(`${sessionPath('pipeline-watch')}/${encodeURIComponent(args[0])}`, {
+      method: 'DELETE',
+    });
+    process.stdout.write(`Surveillance retirée : ${removed.map(describe).join('\n')}\n`);
+    return;
+  }
+  throw new Error(`commande inconnue : ${command} (voir --help)`);
+});

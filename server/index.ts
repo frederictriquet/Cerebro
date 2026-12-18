@@ -46,6 +46,7 @@ import { registerClaimRoutes } from './claim-routes.ts';
 import { registerDelegationRoutes } from './delegation-routes.ts';
 import { registerGlobalBacklogRoutes } from './global-backlog-routes.ts';
 import { registerHookRoutes } from './hook-routes.ts';
+import { PipelineWatcher } from './pipeline-watches.ts';
 import { registerSystemRoutes } from './system-routes.ts';
 import { registerTranscriptRoutes } from './transcript-routes.ts';
 import { registerWeeklyMetricsRoutes } from './weekly-metrics.ts';
@@ -112,6 +113,11 @@ export async function buildServer(
   };
   const peers = new PeerSync(db, () => broadcast({ type: 'peers' }));
   const notifier = new SlackNotifier(sessions, db, peers, () => broadcast({ type: 'slack-watches' }));
+  const pipelines = new PipelineWatcher(db, sessions, {
+    modes: (sessionId) => notifier.pipelineDeliveries(sessionId),
+    post: (sessionId, mode, text) => notifier.postPipelineMessage(sessionId, mode, text),
+  });
+  pipelines.start();
   const vscode = new VscodeServer();
   // Au-delà de 30 jours, résultats d’opérations et runs terminés ne servent plus : la purge borne les tables.
   const purgeHistory = (): void => {
@@ -149,6 +155,7 @@ export async function buildServer(
         !path.startsWith('/api/session-tasks/') &&
         !path.startsWith('/api/session-usage/') &&
         !path.startsWith('/api/slack-watch/') &&
+        !path.startsWith('/api/pipeline-watch/') &&
         !path.startsWith('/api/backlog/')) ||
       path.startsWith('/ws/') ||
       path.startsWith('/m/') ||
@@ -178,6 +185,7 @@ export async function buildServer(
     eventHeartbeat.stop();
     peers.stop();
     notifier.stop();
+    pipelines.stop();
     unsubscribePush();
     unsubscribePull();
     autoPush.stop();
@@ -374,6 +382,7 @@ export async function buildServer(
     sessions,
     commands,
     notifier,
+    pipelines,
     peers,
     vscode,
     epicRunner,

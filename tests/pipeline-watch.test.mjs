@@ -1,0 +1,562 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
+import { delimiter, join } from 'node:path';
+import { after, before, beforeEach, mock, test } from 'node:test';
+
+// [SPEC-PW] glab et gh simulés : scripts en tête du PATH qui répondent selon un fichier de fixtures
+// (« outil arg1 arg2… » → JSON rendu, ou {__exit, stdout, stderr}) ; une commande absente répond 404.
+const root = mkdtempSync(join(os.tmpdir(), 'cerebro-pipeline-watch-'));
+const bin = join(root, 'bin');
+const fixtureFile = join(root, 'fixture.json');
+const callLog = join(root, 'calls.log');
+mkdirSync(bin);
+mkdirSync(join(root, 'data'));
+const fake = `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require('node:fs');
+const { basename } = require('node:path');
+const tool = basename(process.argv[1]);
+const key = [tool, ...process.argv.slice(2)].join(' ');
+appendFileSync(process.env.FAKE_CI_LOG, key + '\\n');
+const entry = JSON.parse(readFileSync(process.env.FAKE_CI_FIXTURE, 'utf8'))[key];
+if (entry === undefined) {
+  process.stdout.write('{"message":"404 Not found"}');
+  process.stderr.write(tool + ': 404 Not found (HTTP 404)\\n');
+  process.exit(1);
+}
+if (entry !== null && typeof entry === 'object' && '__exit' in entry) {
+  process.stdout.write(entry.stdout ?? '');
+  process.stderr.write(entry.stderr ?? '');
+  process.exit(entry.__exit);
+}
+process.stdout.write(JSON.stringify(entry));
+`;
+for (const tool of ['glab', 'gh']) {
+  writeFileSync(join(bin, tool), fake);
+  chmodSync(join(bin, tool), 0o755);
+}
+process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
+process.env.FAKE_CI_FIXTURE = fixtureFile;
+process.env.FAKE_CI_LOG = callLog;
+process.env.CEREBRO_DATA_DIR = join(root, 'data');
+process.env.CEREBRO_BIND_TOKEN = 'browser-token';
+for (const name of [
+  'CEREBRO_SLACK_TOKEN',
+  'CEREBRO_SLACK_USER',
+  'CEREBRO_SLACK_USER_TOKEN',
+  'CEREBRO_SESSION_ID',
+  'CEREBRO_TOKEN',
+  'CEREBRO_URL',
+])
+  delete process.env[name];
+mock.method(os, 'homedir', () => root);
+syncBuiltinESMExports();
+
+const { CerebroDatabase } = await import('../server/db.ts');
+const { UpdateManager } = await import('../server/updates.ts');
+const { PeerSync } = await import('../server/peers.ts');
+const { buildServer } = await import('../server/index.ts');
+const { PipelineWatcher, execTool, PIPELINE_FAILURE_THRESHOLD } = await import('../server/pipeline-watches.ts');
+const { parsePipelineUrl } = await import('../server/pipeline-url.ts');
+mock.method(UpdateManager.prototype, 'start', () => {});
+mock.method(PeerSync.prototype, 'sync', async function () {
+  this.markReady();
+  this.markSynced();
+});
+
+const GITLAB_AUTH = {
+  'glab auth status': {
+    __exit: 0,
+    stderr:
+      'git.test\n  ✓ Logged in to git.test as fred (keyring)\n  ✓ API calls for git.test are made over https protocol.\n',
+  },
+  // Liens web sur git-ci.test, glab connecté à git.test : le projet privé répond 404 sur l'hôte web.
+  'glab api --hostname git.test projects/grp%2Fapp': { id: 1, web_url: 'https://git-ci.test/grp/app' },
+};
+let fixture = {};
+const setFixture = (entries) => {
+  fixture = { ...GITLAB_AUTH, ...entries };
+  writeFileSync(fixtureFile, JSON.stringify(fixture));
+};
+const patchFixture = (entries) => setFixture({ ...fixture, ...entries });
+const calls = () => readFileSync(callLog, 'utf8').trim().split('\n');
+
+let db;
+const sessionIds = {};
+// SessionManager réduit à ce qu'utilise la remise : saisie, brouillon, dialogue.
+const typed = [];
+const drafts = new Set();
+const sessions = {
+  writeInput: (sessionId, data) => {
+    if (data !== '\r') typed.push({ sessionId, data });
+    return true;
+  },
+  hasDraft: (sessionId) => drafts.has(sessionId),
+  setPendingQuestions: () => {},
+};
+const posts = [];
+let modes = { live: ['inject'], ended: [] };
+const delivery = {
+  modes: () => modes,
+  post: async (sessionId, mode, text) => {
+    posts.push({ sessionId, mode, text });
+  },
+};
+const watcher = (options = {}) =>
+  new PipelineWatcher(db, sessions, delivery, { intervalMs: 0, file: join(root, 'watches.json'), ...options });
+
+function createSession(status) {
+  const project = db.listProjects()[0] ?? db.createProject('Demo', root);
+  return db.createSession(
+    {
+      id: randomUUID(),
+      projectId: project.id,
+      agent: 'claude',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: status,
+      status,
+      agentSessionId: 'fake',
+    },
+    'token',
+  );
+}
+
+before(() => {
+  db = new CerebroDatabase();
+  sessionIds.live = createSession('idle').id;
+});
+
+beforeEach(() => {
+  typed.length = 0;
+  posts.length = 0;
+  drafts.clear();
+  modes = { live: ['inject'], ended: [] };
+  rmSync(join(root, 'watches.json'), { force: true });
+  setFixture({});
+});
+
+after(() => {
+  db.close();
+  mock.restoreAll();
+  syncBuiltinESMExports();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const pipeline = (id, status, extra = {}) => ({
+  id,
+  status,
+  web_url: `https://git-ci.test/grp/app/-/pipelines/${id}`,
+  created_at: '2026-12-18T10:00:00Z',
+  ...extra,
+});
+const glab = (path) => `glab api --hostname git.test projects/grp%2Fapp/${path}`;
+const gh = (path) => `gh api --hostname github.com repos/o/r/${path}`;
+
+test('les quatre formes d’URL sont reconnues, les autres refusées', () => {
+  assert.deepEqual(parsePipelineUrl('https://git-ci.test/grp/sub/app/-/pipelines/7/failures'), {
+    provider: 'gitlab',
+    webHost: 'git-ci.test',
+    project: 'grp/sub/app',
+    kind: 'pipeline',
+    number: 7,
+  });
+  assert.equal(parsePipelineUrl('https://git-ci.test/grp/app/-/merge_requests/3/diffs?view=x').kind, 'merge_request');
+  assert.equal(parsePipelineUrl('https://github.com/o/r/actions/runs/55/job/9').number, 55);
+  assert.equal(parsePipelineUrl('https://github.com/o/r/pull/9/checks').kind, 'pull_request');
+  for (const url of [
+    'https://github.com/o/r',
+    'https://git-ci.test/grp/app/-/pipelines/abc',
+    'pipeline 7',
+    'ftp://h/a/-/pipelines/1',
+  ])
+    assert.equal(parsePipelineUrl(url), null, url);
+});
+
+test('un pipeline GitLab suivi jusqu’à son échec : état, durée, jobs en échec et liens remis à la session', async () => {
+  setFixture({ [glab('pipelines/7')]: pipeline(7, 'running') });
+  const pipelines = watcher();
+  const added = await pipelines.add(sessionIds.live, {
+    url: 'https://git-ci.test/grp/app/-/pipelines/7',
+    label: 'G131',
+  });
+  assert.equal(added.finished, false);
+  assert.equal(added.renewed, false);
+  // L'hôte d'API est celui où glab est connecté, qui sert bien les liens de git-ci.test.
+  assert.equal(added.watch.target.apiHost, 'git.test');
+  assert.equal(added.watch.state, 'pipeline #7 : en cours');
+  assert.ok(calls().includes('glab auth status'));
+
+  await pipelines.poll();
+  assert.deepEqual(typed, []);
+
+  patchFixture({
+    [glab('pipelines/7')]: pipeline(7, 'failed', { duration: 125 }),
+    [glab('pipelines/7/jobs?scope[]=failed&per_page=100')]: [
+      {
+        name: 'unit',
+        stage: 'test',
+        status: 'failed',
+        allow_failure: false,
+        web_url: 'https://git-ci.test/grp/app/-/jobs/1',
+      },
+      {
+        name: 'lint',
+        stage: 'test',
+        status: 'failed',
+        allow_failure: true,
+        web_url: 'https://git-ci.test/grp/app/-/jobs/2',
+      },
+    ],
+    [glab('pipelines/7/bridges?per_page=100')]: [
+      {
+        name: 'deploy',
+        stage: 'deploy',
+        status: 'failed',
+        allow_failure: false,
+        web_url: 'https://git-ci.test/grp/app/-/jobs/3',
+        downstream_pipeline: { id: 70, web_url: 'https://git-ci.test/grp/child/-/pipelines/70' },
+      },
+      { name: 'docs', stage: 'deploy', status: 'success', allow_failure: false, web_url: 'https://git-ci.test/x' },
+    ],
+  });
+  await pipelines.poll();
+  assert.equal(typed.length, 1);
+  assert.equal(typed[0].sessionId, sessionIds.live);
+  assert.equal(
+    typed[0].data,
+    [
+      '[Pipeline GitLab grp/app · pipeline #7 · G131] échec en 2 min 5 s',
+      'https://git-ci.test/grp/app/-/pipelines/7',
+      'Jobs en échec :',
+      '- unit (test) https://git-ci.test/grp/app/-/jobs/1',
+      '- deploy (deploy) https://git-ci.test/grp/child/-/pipelines/70',
+    ].join('\n'),
+  );
+  // Fini : la surveillance est retirée, aussi du fichier.
+  assert.deepEqual(pipelines.list(sessionIds.live), []);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'watches.json'), 'utf8')), { watches: [], pending: [] });
+  await pipelines.poll();
+  assert.equal(typed.length, 1);
+});
+
+test('un pipeline déjà terminé est résumé sans créer de surveillance ; la même URL renouvelle', async () => {
+  setFixture({ [glab('pipelines/8')]: pipeline(8, 'success', { duration: 3_725 }) });
+  const pipelines = watcher();
+  const result = await pipelines.add(sessionIds.live, { url: 'https://git-ci.test/grp/app/-/pipelines/8' });
+  assert.deepEqual(result, {
+    finished: true,
+    summary: '[Pipeline GitLab grp/app · pipeline #8] réussi en 1 h 02 min\nhttps://git-ci.test/grp/app/-/pipelines/8',
+  });
+  assert.deepEqual(pipelines.list(sessionIds.live), []);
+
+  setFixture({ [glab('pipelines/9')]: pipeline(9, 'pending') });
+  const first = await pipelines.add(sessionIds.live, { url: 'https://git-ci.test/grp/app/-/pipelines/9' });
+  const again = await pipelines.add(sessionIds.live, { url: 'https://git-ci.test/grp/app/-/pipelines/9/', label: 'X' });
+  assert.equal(again.renewed, true);
+  assert.equal(again.watch.id, first.watch.id);
+  assert.equal(again.watch.label, 'X');
+  assert.equal(pipelines.list(sessionIds.live).length, 1);
+  assert.equal(pipelines.remove(sessionIds.live, 'https://git-ci.test/grp/app/-/pipelines/9')[0].id, first.watch.id);
+  assert.deepEqual(pipelines.remove(sessionIds.live, first.watch.id), []);
+});
+
+test('une merge request suit le pipeline de son dernier commit', async () => {
+  setFixture({
+    [glab('merge_requests/3')]: {
+      iid: 3,
+      sha: 'new0000000',
+      head_pipeline: { id: 10, sha: 'old0000000', status: 'failed' },
+    },
+  });
+  const pipelines = watcher();
+  const added = await pipelines.add(sessionIds.live, { url: 'https://git-ci.test/grp/app/-/merge_requests/3' });
+  // Le pipeline de tête est celui de l'ancien commit : on attend celui du nouveau, sans remettre l'ancien échec.
+  assert.equal(added.finished, false);
+  assert.equal(added.watch.state, 'aucun pipeline pour le commit new00000');
+  await pipelines.poll();
+  assert.deepEqual(typed, []);
+
+  patchFixture({
+    [glab('merge_requests/3')]: { iid: 3, sha: 'new0000000', head_pipeline: { id: 11, sha: 'new0000000' } },
+    [glab('pipelines/11')]: pipeline(11, 'running'),
+  });
+  await pipelines.poll();
+  assert.equal(pipelines.list(sessionIds.live)[0].state, 'pipeline #11 : en cours');
+  patchFixture({ [glab('pipelines/11')]: pipeline(11, 'success', { duration: 42 }) });
+  await pipelines.poll();
+  assert.equal(
+    typed[0].data,
+    '[Pipeline GitLab grp/app · MR !3 · pipeline #11] réussi en 42 s\nhttps://git-ci.test/grp/app/-/pipelines/11',
+  );
+});
+
+test('un run GitHub annulé, puis une pull request dont un des runs échoue', async () => {
+  const run = (id, status, conclusion, name = 'CI') => ({
+    id,
+    name,
+    status,
+    conclusion,
+    html_url: `https://github.com/o/r/actions/runs/${id}`,
+    run_started_at: '2026-12-18T10:00:00Z',
+    updated_at: '2026-12-18T10:03:20Z',
+  });
+  setFixture({ [gh('actions/runs/55')]: run(55, 'in_progress', null) });
+  const pipelines = watcher();
+  await pipelines.add(sessionIds.live, { url: 'https://github.com/o/r/actions/runs/55' });
+  patchFixture({ [gh('actions/runs/55')]: run(55, 'completed', 'cancelled') });
+  await pipelines.poll();
+  assert.equal(
+    typed[0].data,
+    '[GitHub Actions o/r · run #55] annulé en 3 min 20 s\nhttps://github.com/o/r/actions/runs/55',
+  );
+
+  const sha = 'abcdef1234567890';
+  setFixture({
+    [gh('pulls/9')]: { number: 9, head: { sha } },
+    [gh(`actions/runs?head_sha=${sha}&per_page=100`)]: { total_count: 0, workflow_runs: [] },
+  });
+  const added = await pipelines.add(sessionIds.live, { url: 'https://github.com/o/r/pull/9' });
+  assert.equal(added.watch.state, 'aucun run GitHub Actions pour le commit abcdef12');
+  patchFixture({
+    [gh(`actions/runs?head_sha=${sha}&per_page=100`)]: {
+      workflow_runs: [run(1, 'completed', 'failure'), run(2, 'in_progress', null, 'Lint')],
+    },
+  });
+  await pipelines.poll();
+  assert.equal(typed.length, 1);
+  assert.equal(pipelines.list(sessionIds.live)[0].state, 'commit abcdef12 (2 runs), 1 terminé : en cours');
+  patchFixture({
+    [gh(`actions/runs?head_sha=${sha}&per_page=100`)]: {
+      workflow_runs: [run(1, 'completed', 'failure'), run(2, 'completed', 'success', 'Lint')],
+    },
+    [gh('actions/runs/1/jobs?filter=latest&per_page=100')]: {
+      jobs: [
+        { name: 'build', conclusion: 'failure', html_url: 'https://github.com/o/r/actions/runs/1/job/11' },
+        { name: 'test', conclusion: 'success', html_url: 'https://github.com/o/r/actions/runs/1/job/12' },
+      ],
+    },
+  });
+  await pipelines.poll();
+  assert.equal(
+    typed[1].data,
+    [
+      '[GitHub Actions o/r · PR #9 · commit abcdef12 (2 runs)] échec en 3 min 20 s',
+      'https://github.com/o/r/pull/9',
+      '- CI (run 1) : échec https://github.com/o/r/actions/runs/1',
+      '  Jobs en échec :',
+      '  - build https://github.com/o/r/actions/runs/1/job/11',
+      '- Lint (run 2) : réussi https://github.com/o/r/actions/runs/2',
+    ].join('\n'),
+  );
+});
+
+test('URL invalide, outil non authentifié, outil absent ou pipeline introuvable sont refusés à l’ajout', async () => {
+  const pipelines = watcher();
+  const refused = async (body, status, pattern, target = pipelines) => {
+    await assert.rejects(target.add(sessionIds.live, body), (error) => {
+      assert.equal(error.statusCode, status, error.message);
+      assert.match(error.message, pattern);
+      return true;
+    });
+  };
+  await refused({ url: 'https://github.com/o/r' }, 400, /URL non reconnue/);
+  await refused({}, 400, /url attendue/);
+  await refused({ url: 'https://github.com/o/r/pull/1', label: 'x'.repeat(201) }, 400, /Libellé invalide/);
+  setFixture({
+    [gh('actions/runs/77')]: {
+      __exit: 1,
+      stderr: 'gh: Requires authentication (HTTP 401)\nTry authenticating with:  gh auth login\n',
+    },
+  });
+  await refused(
+    { url: 'https://github.com/o/r/actions/runs/77' },
+    503,
+    /gh n'est pas authentifié sur github.com : lance « gh auth login --hostname github.com »/,
+  );
+  // Projet privé sur un hôte où glab n'est pas connecté : 404 partout, signalé comme un défaut d'authentification.
+  await refused(
+    { url: 'https://other.test/grp/app/-/pipelines/1' },
+    503,
+    /glab n'est pas authentifié sur other.test.*\(git.test\).*glab auth login --hostname other.test/,
+  );
+  await refused({ url: 'https://git-ci.test/grp/app/-/pipelines/404' }, 404, /Introuvable sur git.test/);
+  const missing = watcher({ run: (tool, args) => execTool(`cerebro-test-missing-${tool}`, args) });
+  await refused({ url: 'https://github.com/o/r/actions/runs/1' }, 503, /est introuvable sur cette machine/, missing);
+  await refused(
+    { url: 'https://git-ci.test/grp/app/-/pipelines/1' },
+    503,
+    /est introuvable sur cette machine/,
+    missing,
+  );
+  assert.deepEqual(pipelines.list(sessionIds.live), []);
+});
+
+test('des lectures en échec répétées sont signalées une fois à la session, puis réarmées après un succès', async () => {
+  const running = { id: 60, name: 'CI', status: 'in_progress', html_url: 'https://github.com/o/r/actions/runs/60' };
+  setFixture({ [gh('actions/runs/60')]: running });
+  const pipelines = watcher();
+  const { watch } = await pipelines.add(sessionIds.live, { url: 'https://github.com/o/r/actions/runs/60' });
+  patchFixture({ [gh('actions/runs/60')]: { __exit: 1, stderr: 'gh: HTTP 502: Bad Gateway\n' } });
+  for (let poll = 1; poll < PIPELINE_FAILURE_THRESHOLD; poll += 1) await pipelines.poll();
+  assert.deepEqual(typed, []);
+  await pipelines.poll();
+  assert.equal(typed.length, 1);
+  assert.match(
+    typed[0].data,
+    /^\[GitHub Actions o\/r\] lecture impossible 3 fois de suite : gh api .*HTTP 502: Bad Gateway/,
+  );
+  assert.match(typed[0].data, new RegExp(`cerebro-pipeline-watch remove ${watch.id}`));
+  await pipelines.poll();
+  assert.equal(typed.length, 1);
+  assert.equal(pipelines.list(sessionIds.live)[0].failures, PIPELINE_FAILURE_THRESHOLD + 1);
+
+  patchFixture({ [gh('actions/runs/60')]: running });
+  await pipelines.poll();
+  assert.equal(pipelines.list(sessionIds.live)[0].failures, 0);
+  patchFixture({ [gh('actions/runs/60')]: { __exit: 1, stderr: 'gh: HTTP 502: Bad Gateway\n' } });
+  for (let poll = 0; poll < PIPELINE_FAILURE_THRESHOLD; poll += 1) await pipelines.poll();
+  assert.equal(typed.length, 2);
+});
+
+test('remise : attend un dialogue ou un brouillon, survit à un redémarrage, passe par Slack une fois la session terminée', async () => {
+  const waiting = createSession('waiting');
+  setFixture({ [glab('pipelines/20')]: pipeline(20, 'running') });
+  const first = watcher();
+  await first.add(waiting.id, { url: 'https://git-ci.test/grp/app/-/pipelines/20' });
+  patchFixture({ [glab('pipelines/20')]: pipeline(20, 'success', { duration: 1 }) });
+  await first.poll();
+  // Dialogue ouvert : rien n'est tapé, le message attend dans le fichier.
+  assert.deepEqual(typed, []);
+  const saved = JSON.parse(readFileSync(join(root, 'watches.json'), 'utf8'));
+  assert.deepEqual(saved.watches, []);
+  assert.equal(saved.pending.length, 1);
+
+  // Redémarrage : le nouveau lecteur reprend le message ; un brouillon le retient encore.
+  first.stop();
+  const second = watcher();
+  db.updateSession(waiting.id, { status: 'idle' });
+  drafts.add(waiting.id);
+  await second.poll();
+  assert.deepEqual(typed, []);
+  drafts.delete(waiting.id);
+  await second.poll();
+  assert.equal(typed.length, 1);
+  assert.match(typed[0].data, /^\[Pipeline GitLab grp\/app · pipeline #20\] réussi en 1 s/);
+
+  // Session terminée : modes de fin de session (DM Slack) ; sans Slack, message journalisé comme perdu.
+  const ended = createSession('exited');
+  setFixture({ [glab('pipelines/21')]: pipeline(21, 'running') });
+  await second.add(ended.id, { url: 'https://git-ci.test/grp/app/-/pipelines/21' });
+  await second.add(ended.id, { url: 'https://git-ci.test/grp/app/-/pipelines/21' });
+  patchFixture({ [glab('pipelines/21')]: pipeline(21, 'canceled') });
+  modes = { live: ['inject'], ended: ['dm'] };
+  await second.poll();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typed.length, 1);
+  assert.deepEqual(
+    posts.map(({ sessionId, mode }) => [sessionId, mode]),
+    [[ended.id, 'dm']],
+  );
+  assert.match(posts[0].text, /pipeline #21\] annulé/);
+
+  const errors = mock.method(console, 'error', () => {});
+  try {
+    setFixture({ [glab('pipelines/22')]: pipeline(22, 'running') });
+    await second.add(ended.id, { url: 'https://git-ci.test/grp/app/-/pipelines/22' });
+    patchFixture({ [glab('pipelines/22')]: pipeline(22, 'manual') });
+    modes = { live: ['inject'], ended: [] };
+    await second.poll();
+    assert.equal(posts.length, 1);
+    assert.ok(errors.mock.calls.some(({ arguments: [text] }) => /aucune remise pour la session/.test(String(text))));
+  } finally {
+    errors.mock.restore();
+  }
+});
+
+test('routes et CLI : ajout, liste, retrait, erreurs affichées ; le jeton de session suffit avec un jeton de liaison', async () => {
+  const app = await buildServer();
+  try {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const session = createSession('idle');
+    const { port } = app.server.address();
+    const cli = (...args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ['bin/cerebro-pipeline-watch', ...args], {
+          env: {
+            ...process.env,
+            CEREBRO_SESSION_ID: session.id,
+            CEREBRO_TOKEN: 'token',
+            CEREBRO_URL: `http://127.0.0.1:${port}`,
+          },
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (chunk) => (stdout += chunk));
+        child.stderr.on('data', (chunk) => (stderr += chunk));
+        child.on('error', reject);
+        child.on('close', (code) => resolve({ code, stdout, stderr }));
+      });
+    setFixture({ [glab('pipelines/30')]: pipeline(30, 'running'), [glab('pipelines/31')]: pipeline(31, 'skipped') });
+
+    const added = await cli('add', 'https://git-ci.test/grp/app/-/pipelines/30', '--label', 'G131');
+    assert.equal(added.code, 0, added.stderr);
+    assert.match(
+      added.stdout,
+      /^Surveillance ajoutée : \w{8} {2}https:\/\/git-ci.test\/grp\/app\/-\/pipelines\/30 « G131 » : pipeline #30 : en cours, jusqu'au /,
+    );
+    const listed = await cli('list', '--json');
+    assert.equal(JSON.parse(listed.stdout)[0].target.apiHost, 'git.test');
+    const done = await cli('add', 'https://git-ci.test/grp/app/-/pipelines/31');
+    assert.equal(
+      done.stdout,
+      'Déjà terminé, aucune surveillance ajoutée :\n[Pipeline GitLab grp/app · pipeline #31] ignoré\nhttps://git-ci.test/grp/app/-/pipelines/31\n',
+    );
+    const invalid = await cli('add', 'https://github.com/o/r');
+    assert.equal(invalid.code, 1);
+    assert.match(invalid.stderr, /^cerebro-pipeline-watch : URL non reconnue : https:\/\/github.com\/o\/r/);
+    patchFixture({
+      [gh('pulls/4')]: { __exit: 4, stderr: 'To get started with GitHub CLI, please run:  gh auth login\n' },
+    });
+    const unauthenticated = await cli('add', 'https://github.com/o/r/pull/4');
+    assert.equal(unauthenticated.code, 1);
+    assert.match(unauthenticated.stderr, /gh n'est pas authentifié sur github.com/);
+    // Une URL longue, encodée en paramètre de route, retrouve sa surveillance (maxParamLength de Fastify).
+    const deep = 'terraform/aws/projects/platform/development-environment';
+    const deepUrl = `https://git-ci.test/${deep}/-/merge_requests/12`;
+    patchFixture({
+      [`glab api --hostname git.test projects/${encodeURIComponent(deep)}`]: { web_url: `https://git-ci.test/${deep}` },
+      [`glab api --hostname git.test projects/${encodeURIComponent(deep)}/merge_requests/12`]: {
+        sha: 'a1',
+        head_pipeline: null,
+      },
+    });
+    assert.equal((await cli('add', deepUrl)).code, 0);
+    assert.ok(encodeURIComponent(deepUrl).length > 100);
+    const removedDeep = await cli('remove', deepUrl);
+    assert.equal(removedDeep.code, 0, removedDeep.stderr);
+    assert.match(removedDeep.stdout, /merge_requests\/12/);
+    const removed = await cli('remove', 'https://git-ci.test/grp/app/-/pipelines/30');
+    assert.match(removed.stdout, /^Surveillance retirée : /);
+    assert.equal((await cli('list')).stdout, 'Aucune surveillance de pipeline pour cette session.\n');
+    assert.equal((await cli('remove', 'abc')).code, 1);
+
+    const list = (token) =>
+      app.inject({ method: 'GET', url: `/api/pipeline-watch/${session.id}`, headers: { 'x-cerebro-token': token } });
+    assert.equal((await list('token')).statusCode, 200);
+    assert.equal((await list('wrong')).statusCode, 403);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/slack/watches' })).statusCode, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test('la consigne des agents renvoie vers cerebro-pipeline-watch', async () => {
+  const { AGENT_INSTRUCTIONS } = await import('../server/agents.ts');
+  assert.match(AGENT_INSTRUCTIONS, /cerebro-pipeline-watch add <url>/);
+});

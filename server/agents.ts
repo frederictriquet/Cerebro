@@ -21,11 +21,15 @@ const USAGE_INSTRUCTIONS =
   'Pour connaître les quotas restants des comptes Claude, Codex, Gemini et Grok de cette machine (pourcentage utilisé par limite, date de réinitialisation, compte de cette session), lance `cerebro-usage` (aide : `cerebro-usage --help`).';
 const SLACK_WATCH_INSTRUCTIONS =
   'Par défaut, Cerebro surveille les fils Slack où cette session poste avec le connecteur Slack : les réponses des autres y arrivent seules comme prochain message. Ne lance donc aucune boucle pour surveiller Slack. Pour suivre un fil ou un canal existant, utilise `cerebro-slack-watch add <permalien>` (aide : `cerebro-slack-watch --help`).';
+// [SPEC-PW-5] Toujours donnée : glab et gh sont vérifiés à l'ajout, avec un message d'erreur pour l'agent.
+const PIPELINE_WATCH_INSTRUCTIONS =
+  "Pour attendre la fin d'un pipeline GitLab ou d'un run GitHub Actions, utilise `cerebro-pipeline-watch add <url>` (pipeline, merge request, run ou pull request ; aide : `cerebro-pipeline-watch --help`) puis termine ton tour : Cerebro lit son état sans modèle et t'envoie l'état final, la durée et les jobs en échec comme prochain message. Ne relis pas son état en boucle avec glab ou gh et n'attends pas avec sleep.";
 // Le suivi et le backlog fonctionnent toujours ; cerebro-notify seulement si Slack est configuré, la surveillance
 // Slack seulement avec le jeton utilisateur.
 export const AGENT_INSTRUCTIONS = [
   SLACK_ENABLED ? NOTIFY_INSTRUCTIONS : 'Tu tournes dans Cerebro.',
   ...(SLACK_WATCH_ENABLED ? [SLACK_WATCH_INSTRUCTIONS] : []),
+  PIPELINE_WATCH_INSTRUCTIONS,
   BACKLOG_INSTRUCTIONS,
   SESSION_TASK_INSTRUCTIONS,
   USAGE_INSTRUCTIONS,

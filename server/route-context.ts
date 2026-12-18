@@ -9,6 +9,7 @@ import type { EpicRunner } from './epic-runner.ts';
 import type { EpicWorkspaces } from './epic-workspace.ts';
 import { saveReport } from './findings.ts';
 import type { PeerSync } from './peers.ts';
+import type { PipelineWatcher } from './pipeline-watches.ts';
 import type { SessionManager } from './sessions.ts';
 import type { SlackNotifier } from './slack.ts';
 import type { VscodeServer } from './vscode.ts';
@@ -55,6 +56,7 @@ export interface RouteServices {
   sessions: SessionManager;
   commands: CommandExecutor;
   notifier: SlackNotifier;
+  pipelines: PipelineWatcher;
   peers: PeerSync;
   vscode: VscodeServer;
   epicRunner: EpicRunner;

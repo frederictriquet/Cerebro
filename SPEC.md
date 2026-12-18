@@ -30,7 +30,7 @@ shared/*.ts               contrat serveur ↔ UI ↔ autres machines : types, pa
                           dépendance Node ni navigateur (le serveur n'importe rien de web/, l'UI rien de server/) ;
                           l'UI valide chaque réponse de l'API avec un parseur de shared/ (api() renvoie unknown, apiParsed valide)
 bin/cerebro-hook.mjs      relais de hook (JS pur, sans dépendance)
-bin/cerebro-client.mjs    client HTTP commun de cerebro-backlog/-notify/-findings/-tasks/-slack-watch (JS pur, sans dépendance)
+bin/cerebro-client.mjs    client HTTP commun de cerebro-backlog/-notify/-findings/-tasks/-slack-watch/-pipeline-watch (JS pur, sans dépendance)
 web/vite.config.ts        root = web/, build -> web/dist, proxy /api et /ws (ws: true) vers 127.0.0.1:4317
 web/index.html
 web/src/*.tsx|ts|css      UI React ; store.tsx porte l'état temps réel (projets, sessions, tâches, epics) et ses
@@ -627,6 +627,69 @@ Toute modification (ajout, retrait, remise, lecture qui avance `lastTs`, expirat
 - `SlackNotifier.settingsFor(projectId)` les fournit à `SlackAlerts` (alertes automatiques et leur délai, par projet de la session), à `OperationResults.wanted` (par `result.projectId`, null hors projet) et à `SlackWatcher` (remise, par session). `agentMessagesRefusal(sessionId)` → motif du 503 de `cerebro-notify` (« pour ce projet » si le projet a ses propres réglages). `WatchHooks.posting(sessionId)` est faux pour un projet `off` : la remise propre d'une surveillance (`watch.deliver`) est alors ignorée.
 - Non concernés : réponses relayées dans le fil d'une commande Slack (`relayTurnEnd`), réponses aux commandes du DM, messages entre machines.
 - Interface : bouton « Slack[ : coupé | : personnalisé] » de l'en-tête projet → `ProjectSlackDialog` (Réglages généraux / Aucun envoi / Personnalisé ; valeurs initiales d'un réglage personnalisé : celles de la machine). La carte « Fils Slack surveillés » prend la remise du projet comme défaut (« par défaut (projet) ») et grise les cases d'un projet `off` (« Slack coupé pour ce projet »).
+
+# Surveillance des pipelines
+
+Pipelines GitLab et runs GitHub Actions lus pour une session par le serveur, sans modèle, avec l'authentification locale de `glab` et `gh` ; la fin du pipeline est remise à la session comme une réponse Slack surveillée. Remplace les relectures `glab api …/pipelines/<id>`, `gh run view`/`watch` et les boucles `sleep` des agents (jetons consommés à chaque relecture, arrêt avec la session).
+
+Fichiers : `server/pipeline-url.ts` (`parsePipelineUrl`), `server/pipeline-watches.ts` (`PipelineWatcher` : lecture, persistance, remise ; `PipelineWatchError`), `server/hook-routes.ts` (routes), `bin/cerebro-pipeline-watch`. Tests : `tests/pipeline-watch.test.mjs` (glab et gh simulés sur le PATH).
+
+## [SPEC-PW-1] Cibles
+
+`parsePipelineUrl(url)` → `{provider, webHost, project, kind, number}` ou null :
+- GitLab, reconnu au segment `/-/` : `https://<hôte>/<groupe>/…/<projet>/-/pipelines/<id>[/…]` (`kind:'pipeline'`), `…/-/merge_requests/<iid>[/…]` (`kind:'merge_request'`).
+- GitHub : `https://<hôte>/<owner>/<repo>/actions/runs/<id>[/attempts/<n>|/job/<id>|…]` (`kind:'run'`), `https://<hôte>/<owner>/<repo>/pull/<n>[/…]` (`kind:'pull_request'`).
+- Requête et fragment ignorés ; autre forme → null (400 « URL non reconnue »).
+
+## [SPEC-PW-2] Lecture
+
+- Outils lancés par `execFile` (sans shell, `cwd` = dossier temporaire pour que glab ne déduise pas l'hôte d'un dépôt, délai 20 s) : `glab api --hostname <hôte d'API> <chemin>`, `gh api --hostname <hôte> <chemin>`. Erreurs classées : outil absent (`ENOENT`) → 503 « glab est introuvable… » ; sortie mentionnant 401, `auth login`, « not logged » ou « no token » → 503 « glab n'est pas authentifié sur <hôte> : lance glab auth login --hostname <hôte> » ; 404 → 404 « introuvable » ; autre → 502 avec le message de l'outil.
+- Hôte d'API GitLab : l'hôte de l'URL peut différer de celui où glab est connecté (`esturgeon-ci.btgroup.io` dans les liens web, `esturgeon.btgroup.io` pour glab). Candidats : l'hôte de l'URL puis les hôtes de `glab auth status` (`Logged in to <hôte> as`) ; retenu le premier où `projects/<chemin encodé>` répond avec un `web_url` sur l'hôte de l'URL. Mémorisé dans la surveillance (`apiHost`) et en cache.
+- Pipeline GitLab : `projects/<p>/pipelines/<id>`. États finaux : `success`, `failed`, `canceled`, `skipped`, `manual` (bloqué sur un job manuel : sinon la surveillance ne finirait jamais). Jobs en échec : `pipelines/<id>/jobs?scope[]=failed&per_page=100` et `pipelines/<id>/bridges?per_page=100` (statut `failed`), sans ceux en `allow_failure`, lus seulement pour un état `failed`. Durée : `duration`, à défaut `finished_at − (started_at ?? created_at)`.
+- Merge request GitLab : `projects/<p>/merge_requests/<iid>` ; suivi de `head_pipeline` s'il porte le `sha` de la MR ou une ref `refs/merge-requests/<iid>/merge` (pipeline de résultat fusionné) ; sinon « aucun pipeline pour le commit <sha court> », on attend. Relu à chaque passage : un nouveau push fait suivre le nouveau pipeline.
+- Run GitHub : `repos/<o>/<r>/actions/runs/<id>`, fini quand `status = completed` (toutes les valeurs de `conclusion`). Jobs en échec (`failure`, `timed_out`, `startup_failure`) : `runs/<id>/jobs?filter=latest&per_page=100`, nom et `html_url`. Durée : `updated_at − run_started_at`.
+- Pull request GitHub : `repos/<o>/<r>/pulls/<n>` → `head.sha`, puis `actions/runs?head_sha=<sha>&per_page=100` ; fini quand il existe au moins un run et que tous sont `completed`. État global : échec si un run échoue, sinon annulé si un run est annulé, sinon réussi. Aucun run : on attend. Un nouveau `head.sha` fait suivre ses runs.
+
+## [SPEC-PW-3] Modèle, persistance, cycle de vie
+
+```ts
+interface PipelineWatch {
+  id: string;            // 8 caractères aléatoires
+  sessionId: string;
+  url: string;           // telle que donnée
+  target: PipelineTarget; // provider, webHost, apiHost, project, kind, number
+  label?: string;        // 200 caractères au plus
+  createdAt: number;
+  expiresAt: number;     // createdAt + 24 h, repoussé par un nouvel ajout
+  state: string | null;  // dernier état lu (« pipeline #135960 : running »)
+  failures: number;      // lectures en échec consécutives
+  lastError: string | null;
+  failureReported: boolean;
+}
+```
+- Fichier `DATA_DIR/pipeline-watches.json` (`{watches: PipelineWatch[]}`), réécrit à chaque changement, relu au démarrage : entrée invalide journalisée et ignorée, surveillance d'une session supprimée écartée, d'une session terminée conservée.
+- Minuteur de 5 s, sans lecture concurrente : vidage des remises en attente, puis lecture de chaque surveillance lue depuis plus de `PIPELINE_POLL_INTERVAL_MS` (30 s ; toutes au démarrage).
+- Ajout : lecture immédiate (validation de l'URL, de l'outil, de l'authentification et de l'existence). Déjà fini → aucune surveillance créée, réponse `{finished: true, summary}` affichée par la CLI. En cours → surveillance créée (201) ou renouvelée pour la même cible (200, `renewed`). Au plus 20 par session (409).
+- Fin : message remis, surveillance retirée. Expiration (24 h) : message « surveillance arrêtée après 24 h », surveillance retirée. Session supprimée : surveillance retirée sans message.
+- Lectures en échec : à la 3ᵉ consécutive (`PIPELINE_FAILURE_THRESHOLD`), un message unique à la session avec l'erreur ; la lecture continue, une lecture réussie remet le compteur à zéro et réarme le signalement.
+
+## [SPEC-PW-4] Remise
+
+- Texte : `[Pipeline GitLab <projet> · MR !<iid> · pipeline #<id> · <libellé>] <état> en <durée>`, l'URL web, puis pour un échec `Jobs en échec :` et une ligne `- <nom> (<stage>) <url>` par job (pont : URL du pipeline enfant). GitHub : `[GitHub Actions <o>/<r> · run #<id>|PR #<n> …]`, et pour une PR une ligne par run (`- <workflow> (run <id>) : <état> <url>`) suivie de ses jobs en échec.
+- Modes selon les réglages Slack de la session (`SlackNotifier.settingsFor` de son projet), comme une réponse Slack surveillée : session non `exited` → `watchDeliveryLive` (défaut `inject`), sinon `watchDeliveryEnded`. Sans jeton bot (`SLACK_ENABLED` faux) : `inject` seulement, et rien pour une session terminée (journalisé).
+- `inject` : file par session, tapée par `typeIntoSession` quand la session n'est ni `starting` ni `waiting` et sans brouillon (`hasDraft`) ; session terminée ou saisie échouée → modes de `watchDeliveryEnded`. `dm`/`notify` : `SlackAlerts.watchMessage` (via `SlackNotifier.postWatchMessage`).
+
+## [SPEC-PW-5] Routes et CLI
+
+| Méthode | Route | Corps / réponse |
+|---|---|---|
+| GET | /api/pipeline-watch/:id | jeton de la session → `{watches}` |
+| POST | /api/pipeline-watch/:id | `{url, label?}` → 201 `{watch, renewed:false}`, 200 `{watch, renewed:true}`, 200 `{finished:true, summary}` ; erreurs de [SPEC-PW-2], 400 URL ou libellé invalide, 409 au-delà de 20 |
+| DELETE | /api/pipeline-watch/:id/:ref | `ref` = id ou URL de la cible → `{removed}` ; 404 |
+
+Routes exclues de la protection par `CEREBRO_BIND_TOKEN` (jeton de session, comme `/api/slack-watch/`).
+
+`cerebro-pipeline-watch add <url> [--label "Texte"]`, `list [--json]`, `remove <id|url>`. `AGENT_INSTRUCTIONS` ajoute toujours la consigne : attendre un pipeline ou un run avec `cerebro-pipeline-watch add <url>`, jamais par une boucle ou `sleep`, ni en relisant son état.
 
 # Calendrier Outlook
 

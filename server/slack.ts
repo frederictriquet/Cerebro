@@ -1,4 +1,4 @@
-import type { ProjectSlackSettings, Session } from '../shared/types.ts';
+import type { ProjectSlackSettings, Session, WatchEndedDelivery } from '../shared/types.ts';
 import type { SlackStatus, SlackWatchList } from '../shared/machine.ts';
 import { SLACK_ENABLED, SLACK_WATCH_ENABLED, SLACK_WATCH_UNCONFIGURED } from './config.ts';
 import type { CouncilRuns } from './council-runner.ts';
@@ -11,7 +11,7 @@ import { postedWatchRequest } from './slack-auto-watch.ts';
 import { SlackClient, SlackTransport, slackUserTransport, type SlackMessage, type SlackResponse } from './slack-api.ts';
 import { injectDmMessage, SlackDmCommands } from './slack-commands.ts';
 import { POLL_INTERVAL_MS, SlackPoller } from './slack-polling.ts';
-import { laterThan } from './slack-format.ts';
+import { escapeMrkdwn, laterThan } from './slack-format.ts';
 import {
   DAY_MS,
   newWatch,
@@ -172,6 +172,21 @@ export class SlackNotifier {
 
   private projectOf(sessionId: string): string | null {
     return this.db.getSession(sessionId)?.projectId ?? null;
+  }
+
+  /**
+   * [SPEC-PW-4] Delivery modes for another watcher's messages (pipelines), as for a watched Slack thread: the
+   * session's project settings; without the bot token, typed into the session only, nothing once it has ended.
+   */
+  pipelineDeliveries(sessionId: string): { live: WatchDelivery[]; ended: WatchEndedDelivery[] } {
+    if (!SLACK_ENABLED || this.client.stopped) return { live: ['inject'], ended: [] };
+    const settings = this.settingsFor(this.projectOf(sessionId));
+    return { live: settings.watchDeliveryLive, ended: settings.watchDeliveryEnded };
+  }
+
+  /** Posts a pipeline watch's plain-text message like a watched thread's (`SlackAlerts.watchMessage`). */
+  postPipelineMessage(sessionId: string, mode: WatchEndedDelivery, text: string): Promise<void> {
+    return this.alerts.watchMessage(sessionId, mode, escapeMrkdwn(text));
   }
 
   /** null when the session's agent messages may be posted, otherwise why not. */

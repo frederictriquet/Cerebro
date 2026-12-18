@@ -1,6 +1,7 @@
 import { SLACK_ENABLED } from './config.ts';
 import { appendHookLog } from './hook-log.ts';
 import { handleHook, isHookPayload } from './hooks.ts';
+import { PipelineWatchError } from './pipeline-watches.ts';
 import { WatchError } from './slack.ts';
 import { watchRequestFrom } from './slack-state.ts';
 import { isAgent } from '../shared/types.ts';
@@ -9,10 +10,11 @@ import { error, routeErrors, statusCodeOf } from './routes-util.ts';
 import type { RouteContext } from './route-context.ts';
 
 const { orError: watchOrError } = routeErrors(statusCodeOf(WatchError, 500));
+const { orError: pipelineOrError } = routeErrors(statusCodeOf(PipelineWatchError, 500));
 
 // Routes appelées par les agents (hooks, cerebro-notify), authentifiées par le jeton de la session.
 export function registerHookRoutes(ctx: RouteContext): void {
-  const { app, sessions, notifier, requireSession, sessionTokenValid, tokenSession } = ctx;
+  const { app, sessions, notifier, pipelines, requireSession, sessionTokenValid, tokenSession } = ctx;
 
   app.post<{ Params: { id: string } }>('/api/notify/:id', async (request, reply) => {
     const checked = tokenSession(request, reply);
@@ -79,6 +81,31 @@ export function registerHookRoutes(ctx: RouteContext): void {
     if (!removed.ok) return removed.reply;
     if (removed.value.length === 0) return error(reply, 404, 'Surveillance introuvable pour cette session');
     return reply.send({ removed: removed.value });
+  });
+
+  // [SPEC-PW-5] Pipelines and Actions runs watched for the session (`cerebro-pipeline-watch`), read with glab and gh.
+  app.get<{ Params: { id: string } }>('/api/pipeline-watch/:id', async (request, reply) => {
+    const checked = tokenSession(request, reply);
+    if (!checked.ok) return checked.reply;
+    return reply.send({ watches: pipelines.list(checked.value.id) });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/pipeline-watch/:id', async (request, reply) => {
+    const checked = tokenSession(request, reply);
+    if (!checked.ok) return checked.reply;
+    const body = asRecord(request.body);
+    if (body === null) return error(reply, 400, 'Corps JSON attendu');
+    const added = await pipelineOrError(reply, () => pipelines.add(checked.value.id, body));
+    if (!added.ok) return added.reply;
+    return reply.code(!added.value.finished && !added.value.renewed ? 201 : 200).send(added.value);
+  });
+
+  app.delete<{ Params: { id: string; ref: string } }>('/api/pipeline-watch/:id/:ref', async (request, reply) => {
+    const checked = tokenSession(request, reply);
+    if (!checked.ok) return checked.reply;
+    const removed = pipelines.remove(checked.value.id, request.params.ref);
+    if (removed.length === 0) return error(reply, 404, 'Surveillance de pipeline introuvable pour cette session');
+    return reply.send({ removed });
   });
 
   app.post<{ Params: { id: string } }>('/api/hook/:id', async (request, reply) => {
