@@ -156,9 +156,10 @@
 }
 
 .st-line {
+  --st-line-gap: 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--st-line-gap);
   min-width: 0;
 }
 

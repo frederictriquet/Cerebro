@@ -296,7 +296,7 @@
 }
 
 .home-sessions .st-col-project {
-  width: 112px;
+  width: 104px;
 }
 
 .home-sessions .st-col-suivi,
@@ -306,6 +306,42 @@
 
 .home-sessions .st-title {
   min-width: 4.5em;
+}
+
+/*
+ * Title first. The badge keeps its icon and its number only (the word stays for screen readers and in the tooltip), and
+ * a mention gets what the title leaves: a text that does not fit whole is hidden, not cut. The mention is a wrapping
+ * flex line of one row: its empty first item, as tall as the row, makes the text move to a second row, which the fixed
+ * height clips, as soon as the text is wider than the room. Without that height the empty first row would be flat and
+ * the text would show, cut, where the first row is.
+ */
+.home-sessions .findings-link .findings-word,
+.home-sessions .findings-link .findings-arrow {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.home-sessions .st-reason {
+  display: flex;
+  flex-flow: row wrap;
+  align-content: flex-start;
+  /* The gap before a mention is taken back while it is hidden: a hidden mention takes no room from the title. */
+  margin-left: calc(-1 * var(--st-line-gap));
+  padding-left: var(--st-line-gap);
+  height: 1.4em;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+.home-sessions .st-reason::before {
+  content: '';
+  height: 1.4em;
 }
 
 /* A narrow panel drops the Suivi column (the Sessions space keeps it) rather than push the badges out of their cell. */

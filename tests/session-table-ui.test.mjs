@@ -199,7 +199,7 @@ test('a session that waits shows what it waits for, its answer keys and the find
   assert.match(html, />Échap</);
   assert.doesNotMatch(html, /Marquer comme lu/);
   assert.match(html, /class="findings-link compact"[^>]*href="#\/s\/ask\/findings"/);
-  assert.match(html, />3 findings</);
+  assert.match(html, /<span>3<span class="findings-word"> findings<\/span><\/span>/);
   assert.doesNotMatch(html, /de review à traiter/);
   assert.match(
     html,
