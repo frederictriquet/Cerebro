@@ -60,6 +60,26 @@ export function ResizeIcon() {
   );
 }
 
+/** Sessions of the project, as the column at the left of the session view. */
+export function ListPanelIcon() {
+  return (
+    <Icon>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16M5.5 9h1.5M5.5 12h1.5M5.5 15h1.5" />
+    </Icon>
+  );
+}
+
+/** Inspector of the session, as the column at the right of the session view. */
+export function InspectorPanelIcon() {
+  return (
+    <Icon>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16M17.5 9H19M17.5 12H19M17.5 15H19" />
+    </Icon>
+  );
+}
+
 /** « Fichiers » panel: a page with a folded corner and text lines. */
 export function FilesIcon() {
   return (

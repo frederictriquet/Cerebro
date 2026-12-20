@@ -21,13 +21,14 @@ import { ModeText } from '../ModeIcon.tsx';
 import { SessionActions } from '../SessionActions.tsx';
 import { SessionCouncilButton } from '../SessionCouncil.tsx';
 import { SessionEpicBadge } from '../SessionEpicBadge.tsx';
-import { FilesIcon, MoreIcon, ResizeIcon } from '../SessionIcons.tsx';
+import { FilesIcon, InspectorPanelIcon, ListPanelIcon, MoreIcon, ResizeIcon } from '../SessionIcons.tsx';
 import { SessionPeerName } from '../SessionPeerName.tsx';
 import { SessionPin } from '../SessionPin.tsx';
 import { SessionProtection } from '../SessionProtection.tsx';
 import { StatusDot } from '../StatusDot.tsx';
 import { useStore } from '../store.tsx';
 import { WorktreeLabel } from '../WorktreeLabel.tsx';
+import type { Drawer } from './drawers.ts';
 import './session-view.css';
 
 export interface ProvenanceState {
@@ -260,7 +261,8 @@ export function sessionDetails(
  * [SPEC-UI-5] The one-line header of the session view: renamable title, stop or resume, then the facts of the session
  * (agent, model, effort, mode, account, folder and branch, start), its task, and the tools (protect, pin, files, code
  * review, commit / push, council, resize). What does not fit is dropped by priority (`sv-p1` stays, `sv-p4` goes
- * first, see session-view.css) and the « Détails de la session » popover lists it all.
+ * first, see session-view.css) and the « Détails de la session » popover lists it all. In a narrow window the list and
+ * the inspector leave the grid, and a button of the header opens each as a drawer over the terminal.
  */
 export function SessionHeader({
   session,
@@ -272,6 +274,8 @@ export function SessionHeader({
   canResize,
   onResize,
   onOpenBacklog,
+  drawer,
+  onDrawer,
   onKill,
   onResume,
   onError,
@@ -286,6 +290,9 @@ export function SessionHeader({
   canResize: boolean;
   onResize: () => void;
   onOpenBacklog: () => void;
+  // The drawer that is open and the toggle of each one: a button shows only while its panel is out of the grid.
+  drawer: Drawer | null;
+  onDrawer: (which: Drawer) => void;
   onKill: () => void;
   onResume: () => void;
   onError: (message: string | null) => void;
@@ -304,6 +311,16 @@ export function SessionHeader({
   const details = sessionDetails(session, modelLabel, workspace, branch, started);
   return (
     <header className="sv-head">
+      <button
+        type="button"
+        className={`icon-btn sv-drawer-btn sv-list-btn${drawer === 'list' ? ' active' : ''}`}
+        aria-label="Sessions du projet"
+        aria-expanded={drawer === 'list'}
+        title="Sessions du projet : ouvrir la liste par-dessus le terminal"
+        onClick={() => onDrawer('list')}
+      >
+        <ListPanelIcon />
+      </button>
       <div className="sv-title">
         <StatusDot status={shown} title={STATUS_LABEL[shown]} />
         <TitleEditor key={session.id} sessionId={session.id} title={session.title} />
@@ -460,6 +477,16 @@ export function SessionHeader({
           </button>
         ) : null}
       </div>
+      <button
+        type="button"
+        className={`icon-btn sv-drawer-btn sv-inspector-btn${drawer === 'inspector' ? ' active' : ''}`}
+        aria-label="Inspecteur de la session"
+        aria-expanded={drawer === 'inspector'}
+        title="Inspecteur : suivi, backlog, Slack, CI et findings, par-dessus le terminal"
+        onClick={() => onDrawer('inspector')}
+      >
+        <InspectorPanelIcon />
+      </button>
     </header>
   );
 }

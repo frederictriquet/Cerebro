@@ -10,6 +10,7 @@ import { AttachmentStrip, useAttachedField } from './attachments.tsx';
 import { AddTaskDialog, LaunchSessionDialog } from './Dialog.tsx';
 import { errorMessage, SESSION_TASKS_STATE_LABEL } from './format.ts';
 import { SlackWatchesPanel, slackWatchSummary, useSlackWatchList } from './SlackWatches.tsx';
+import { useDrawers } from './session-view/drawers.ts';
 import { SessionHeader, useProvenance } from './session-view/SessionHeader.tsx';
 import { Inspector, type InspectorTab, type InspectorTabInfo } from './session-view/Inspector.tsx';
 import { SessionListPanel } from './session-view/SessionListPanel.tsx';
@@ -223,6 +224,8 @@ export function SessionView({ sessionId }: { sessionId: string }) {
     if (text !== '') setSelectionAction({ kind, text });
   };
   const provenance = useProvenance(sessionId);
+  // [SPEC-UI-5] In a narrow window the list and the inspector open as drawers over the terminal.
+  const drawers = useDrawers(sessionId);
   const findings = useFindingsReports(sessionId);
   const sessionTasks = useSessionTasks(sessionId);
   const taskState = sessionTasksState(sessionTasks.tasks);
@@ -331,7 +334,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
   };
 
   return (
-    <div className="pane session-pane session-screen">
+    <div ref={drawers.screen} className="pane session-pane session-screen" data-drawer={drawers.open ?? undefined}>
       <SessionListPanel
         sessions={projectSessions}
         epics={epics}
@@ -352,6 +355,8 @@ export function SessionView({ sessionId }: { sessionId: string }) {
             if (!termApi.current?.refreshSize()) setError('Terminal non connecté : dimensions non rafraîchies');
           }}
           onOpenBacklog={() => selectTab('backlog')}
+          drawer={drawers.open}
+          onDrawer={drawers.toggle}
           onKill={() => void act(() => killSession(session.id))}
           onResume={() => void act(() => resumeSession(session.id))}
           onError={setError}
@@ -443,6 +448,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
           )}
         </ErrorBoundary>
       </Inspector>
+      {drawers.open !== null ? <div className="sv-drawer-backdrop" aria-hidden="true" onClick={drawers.close} /> : null}
       {selectionAction?.kind === 'session' ? (
         <LaunchSessionDialog
           title="Nouvelle session depuis la sélection"

@@ -10,6 +10,7 @@ import * as attentionItems from '../web/src/attention-items.ts';
 import * as format from '../web/src/format.ts';
 import * as sessionGroups from '../web/src/session-groups.ts';
 import * as model from '../web/src/sessions/model.ts';
+import * as drawers from '../web/src/session-view/drawers.ts';
 
 // [SPEC-UI-5] The session view (list of the scope, one-line header, inspector) rendered in memory with the Vite
 // transformer: no DOM, no server.
@@ -119,7 +120,13 @@ const { SessionHeader, sessionDetails } = await (
   '../SessionActions.tsx': { SessionActions: marker('actions') },
   '../SessionCouncil.tsx': { SessionCouncilButton: marker('council') },
   '../SessionEpicBadge.tsx': { SessionEpicBadge: () => null },
-  '../SessionIcons.tsx': { FilesIcon: () => h('svg'), MoreIcon: () => h('svg'), ResizeIcon: () => h('svg') },
+  '../SessionIcons.tsx': {
+    FilesIcon: () => h('svg'),
+    InspectorPanelIcon: () => h('svg'),
+    ListPanelIcon: () => h('svg'),
+    MoreIcon: () => h('svg'),
+    ResizeIcon: () => h('svg'),
+  },
   '../SessionPeerName.tsx': { SessionPeerName: marker('peer') },
   '../SessionPin.tsx': { SessionPin: marker('pin') },
   '../SessionProtection.tsx': { SessionProtection: marker('protection') },
@@ -336,6 +343,8 @@ const headerProps = (overrides = {}) => ({
   canResize: true,
   onResize() {},
   onOpenBacklog() {},
+  drawer: null,
+  onDrawer() {},
   onKill() {},
   onResume() {},
   onError() {},
@@ -366,6 +375,50 @@ test('l’en-tête tient sur une ligne avec tout ce que la spec y met', () => {
   assert.match(html, /data-part="git" data-flags="">commit</);
   assert.match(html, /aria-label="Fichiers"/);
   assert.match(html, /aria-label="Redimensionner"/);
+});
+
+test('[SPEC-UI-5] en fenêtre étroite, l’en-tête ouvre la liste et l’inspecteur en tiroirs', async () => {
+  const html = header();
+  assert.match(
+    html,
+    /<button type="button" class="icon-btn sv-drawer-btn sv-list-btn" aria-label="Sessions du projet" aria-expanded="false"/,
+  );
+  assert.match(
+    html,
+    /<button type="button" class="icon-btn sv-drawer-btn sv-inspector-btn" aria-label="Inspecteur de la session" aria-expanded="false"/,
+  );
+  // The button of the drawer that is open says so.
+  assert.match(header({ drawer: 'list' }), /sv-list-btn active" aria-label="Sessions du projet" aria-expanded="true"/);
+  assert.match(
+    header({ drawer: 'inspector' }),
+    /sv-inspector-btn active" aria-label="Inspecteur de la session" aria-expanded="true"/,
+  );
+
+  // A drawer is shown only while its panel is out of the grid.
+  const narrow = (list, inspector) => ({ list, inspector });
+  assert.equal(drawers.visibleDrawer('list', narrow(true, false)), 'list');
+  assert.equal(drawers.visibleDrawer('list', narrow(false, false)), null, 'the list is back in the grid');
+  assert.equal(drawers.visibleDrawer('inspector', narrow(true, false)), null);
+  assert.equal(drawers.visibleDrawer('inspector', narrow(true, true)), 'inspector');
+  assert.equal(drawers.visibleDrawer(null, narrow(true, true)), null);
+
+  // The widths of the two media queries are those of the stylesheet, which draws the drawers.
+  const css = await readFile(new URL('../web/src/session-view/session-view.css', import.meta.url), 'utf8');
+  for (const query of Object.values(drawers.DRAWER_QUERY)) assert.ok(css.includes(`@media ${query} {`), query);
+  assert.match(css, /\.session-screen\[data-drawer='list'\] \.session-list \{[^}]*position: absolute/);
+  assert.match(css, /\.session-screen\[data-drawer='inspector'\] \.inspector \{[^}]*position: absolute/);
+  // Each button shows only below the width where its panel leaves the grid.
+  // The header prefix keeps `.icon-btn` (styles.css, as specific as one class) from winning whatever the load order.
+  assert.match(css, /\.sv-head \.sv-drawer-btn \{[^}]*display: none/);
+  assert.match(css, /@media \(max-width: 1200px\) \{[^@]*\.sv-head \.sv-list-btn \{\s*display: inline-flex/);
+  assert.match(css, /@media \(max-width: 800px\) \{[^@]*\.sv-head \.sv-inspector-btn \{\s*display: inline-flex/);
+});
+
+test('[SPEC-UI-5] les onglets de l’inspecteur passent à la ligne au lieu d’être coupés au bord', async () => {
+  const css = await readFile(new URL('../web/src/session-view/session-view.css', import.meta.url), 'utf8');
+  const rule = /\.inspector-tabs \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(rule, /flex-wrap: wrap/);
+  assert.doesNotMatch(rule, /overflow/, 'no strip that scrolls with its scrollbar hidden');
 });
 
 test('le popover de détails énumère tout ce que l’en-tête retire faute de place', () => {

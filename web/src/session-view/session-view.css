@@ -2,6 +2,7 @@
 
 /* Two classes: `.pane` (a flex column, declared in styles.css) must not win over the grid whatever the load order. */
 .pane.session-screen {
+  position: relative;
   display: grid;
   grid-template-columns: clamp(216px, 15vw, 260px) minmax(0, 1fr) clamp(280px, 21vw, 380px);
   grid-template-rows: minmax(0, 1fr);
@@ -455,20 +456,20 @@
   background: var(--bg-1);
 }
 
+/* Wrapped, never cut at the edge: a sixth tab (Topics) or a narrow inspector gives a second row. */
 .inspector-tabs {
   display: flex;
   flex: none;
-  overflow-x: auto;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
-  scrollbar-width: none;
 }
 
 .inspector-tab {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  padding: 9px 11px 8px;
+  gap: 5px;
+  padding: 9px 9px 8px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -516,6 +517,23 @@
   padding: 12px;
 }
 
+/*
+ * Narrow window ([SPEC-UI-5]): a panel that leaves the grid is not lost, a button of the header opens it as a drawer over
+ * the terminal (session-view/drawers.ts closes it on Escape and on a click outside). The widths below are
+ * DRAWER_QUERY in drawers.ts.
+ */
+.sv-head .sv-drawer-btn {
+  display: none;
+  flex: none;
+}
+
+.sv-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  background: rgba(0, 0, 0, 0.45);
+}
+
 /* Below this width the terminal would be squeezed: the list gives its column back, the inspector stays. */
 @media (max-width: 1200px) {
   .pane.session-screen {
@@ -524,6 +542,21 @@
 
   .session-list {
     display: none;
+  }
+
+  .sv-head .sv-list-btn {
+    display: inline-flex;
+  }
+
+  .session-screen[data-drawer='list'] .session-list {
+    position: absolute;
+    z-index: 30;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    width: min(320px, 90%);
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -535,5 +568,20 @@
 
   .inspector {
     display: none;
+  }
+
+  .sv-head .sv-inspector-btn {
+    display: inline-flex;
+  }
+
+  .session-screen[data-drawer='inspector'] .inspector {
+    position: absolute;
+    z-index: 30;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    width: min(380px, 94%);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.4);
   }
 }
