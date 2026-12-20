@@ -1,16 +1,14 @@
+import { AttentionPanel } from '../attention/AttentionPanel.tsx';
 import { attentionCounts, needsAttention, plural } from '../format.ts';
-import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
-import { AttentionList } from './AttentionList.tsx';
 import { Popover } from './Popover.tsx';
 
 /**
- * [SPEC-UI-3] Bell of the top bar: sessions of every project that stop for the user. A question tints it orange; the
- * panel lists them with their direct answers.
+ * [SPEC-UI-3] Bell of the top bar: sessions of every project that stop for the user. A question tints it orange; it
+ * opens the « À traiter » panel (the one of the home) with the direct answers.
  */
 export function BellButton({ activeSessionId }: { activeSessionId: string | null }) {
   const { sessions } = useStore();
-  const now = useNow();
   const attention = sessions.filter(needsAttention);
   const { waiting } = attentionCounts(sessions);
   const tone = waiting > 0 ? 'waiting' : 'idle';
@@ -51,19 +49,7 @@ export function BellButton({ activeSessionId }: { activeSessionId: string | null
         </button>
       )}
     >
-      {(close) => (
-        <section className="popover-section">
-          <h2>
-            À traiter
-            {attention.length > 0 ? <span className="count">{attention.length}</span> : null}
-          </h2>
-          {attention.length === 0 ? (
-            <p className="empty-hint">Rien pour le moment</p>
-          ) : (
-            <AttentionList sessions={attention} activeSessionId={activeSessionId} now={now} onNavigate={close} />
-          )}
-        </section>
-      )}
+      {(close) => <AttentionPanel activeSessionId={activeSessionId} onNavigate={close} />}
     </Popover>
   );
 }

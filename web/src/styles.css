@@ -663,8 +663,7 @@ textarea {
   font-size: 11px;
 }
 
-.session-link,
-.attention-link {
+.session-link {
   display: grid;
   grid-template-columns: 10px 1fr;
   column-gap: 8px;
@@ -675,20 +674,17 @@ textarea {
   text-decoration: none;
 }
 
-.session-link:hover,
-.attention-link:hover {
+.session-link:hover {
   text-decoration: none;
   background: var(--bg-hover);
 }
 
 .session-link.active,
-.attention-link.active,
 .project-row.active .project-name {
   color: var(--text);
 }
 
-.session-link.active,
-.attention-link.active {
+.session-link.active {
   background: var(--bg-hover);
 }
 
@@ -696,25 +692,6 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.attention-link {
-  grid-template-columns: 10px 1fr;
-  border-left: 2px solid transparent;
-  margin-bottom: 2px;
-}
-
-.attention-link .meta {
-  grid-column: 2;
-  font-size: 11px;
-}
-
-.attention-link.waiting {
-  border-left-color: var(--waiting);
-}
-
-.attention-link.idle {
-  border-left-color: var(--idle);
 }
 
 .dot {
@@ -1627,40 +1604,6 @@ label.block {
   color: var(--idle);
 }
 
-.attention-item {
-  position: relative;
-  margin-bottom: 4px;
-  border-radius: var(--radius);
-}
-
-/* The whole item opens the session: the link stretches over it, controls stay above. */
-.attention-item .attention-link::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-
-.attention-extra :is(a, button, input, select, textarea, pre) {
-  position: relative;
-  z-index: 1;
-}
-
-.attention-item:not(.colored):hover,
-.attention-item:not(.colored):has(.attention-link.active) {
-  background: var(--bg-hover);
-}
-
-.attention-item:not(.colored) .attention-link:hover,
-.attention-item:not(.colored) .attention-link.active {
-  background: transparent;
-}
-
-.attention-project {
-  color: var(--text);
-  font-weight: 500;
-}
-
 /* Détail d'attention : questions de l'agent, outil à autoriser, dernier message (file « À traiter », listes). */
 .attention-detail {
   display: flex;
@@ -1758,34 +1701,6 @@ label.block {
   margin-right: 6px;
   font-family: var(--font-mono);
   color: var(--faint);
-}
-
-.attention-item.colored {
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--project-color) 34%, var(--bg-1));
-}
-
-.attention-item.colored:hover,
-.attention-item.colored:has(.attention-link.active) {
-  background: color-mix(in srgb, var(--project-color) 42%, var(--bg-1));
-}
-
-.attention-item.colored .attention-link,
-.attention-item.colored .attention-link:hover,
-.attention-item.colored .attention-link.active {
-  background: transparent;
-}
-
-.attention-item.colored .meta {
-  color: color-mix(in srgb, var(--text) 82%, var(--muted));
-}
-
-.attention-extra {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 0 8px 6px 28px;
 }
 
 /* Fenêtre des dernières lignes de l'écran, ouverte au survol d'une ligne : elle ne prend jamais le pointeur à la ligne. */
@@ -2775,11 +2690,6 @@ a.btn:hover {
   white-space: nowrap;
 }
 
-.attention-link > .session-epic-badge {
-  grid-column: 2;
-  justify-self: start;
-}
-
 .epic-progress > span {
   display: block;
   height: 100%;
@@ -3289,12 +3199,6 @@ a.btn:hover {
   margin: 0;
   flex-shrink: 0;
   color: var(--muted);
-}
-
-.attention-worktree {
-  grid-column: 2;
-  display: flex;
-  min-width: 0;
 }
 
 .term-link {

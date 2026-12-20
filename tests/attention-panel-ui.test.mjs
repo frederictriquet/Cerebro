@@ -1,0 +1,288 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as react from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import * as jsx from 'react/jsx-runtime';
+import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as backlog from '../shared/backlog.ts';
+import * as attentionItems from '../web/src/attention-items.ts';
+import * as format from '../web/src/format.ts';
+import * as routeModule from '../web/src/route.ts';
+
+// [SPEC-UI-3] The « À traiter » panel (bell and home) rendered in memory with the Vite transformer: no DOM, no server.
+async function compile(name) {
+  const url = new URL(`../web/src/${name}.tsx`, import.meta.url);
+  const source = await readFile(url, 'utf8');
+  const { code } = await transformWithOxc(source, url.pathname, { jsx: { runtime: 'automatic' } });
+  const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
+  return async (modules) => {
+    const exports = {};
+    await execute(
+      (id) => {
+        assert.ok(Object.hasOwn(modules, id), `Import inattendu : ${id}`);
+        return modules[id];
+      },
+      (exported, get) => Object.defineProperty(exports, exported, { get }),
+    );
+    return exports;
+  };
+}
+
+const h = react.createElement;
+const now = 1_800_000_000_000;
+const minutes = (count) => count * 60_000;
+globalThis.window = { location: { hash: '' } };
+
+const projects = [
+  { id: 'fournil', name: 'Fournil', path: '/fournil', color: '#e5484d' },
+  { id: 'potager', name: 'Potager', path: '/potager', color: null },
+];
+const epic = { id: 'ep', title: 'Tournées de livraison' };
+
+function session(id, patch = {}) {
+  return {
+    id,
+    projectId: 'fournil',
+    agent: 'claude',
+    title: `Session ${id}`,
+    status: 'idle',
+    attention: false,
+    attentionReason: null,
+    attentionDetail: null,
+    pendingFindings: 0,
+    epic: null,
+    updatedAt: now,
+    worktree: null,
+    ...patch,
+  };
+}
+
+const sessions = [
+  session('tour', {
+    attention: true,
+    attentionReason: 'Tour terminé',
+    attentionDetail: { kind: 'turn', message: 'La fiche est prête : trois sections et deux tableaux.' },
+    updatedAt: now - minutes(60),
+  }),
+  session('revue', { pendingFindings: 3, updatedAt: now - minutes(30) }),
+  session('autorisation', {
+    status: 'waiting',
+    attentionDetail: { kind: 'permission', tool: 'Bash', summary: 'npm run build' },
+    updatedAt: now - minutes(10),
+  }),
+  session('question', {
+    projectId: 'potager',
+    status: 'waiting',
+    attentionDetail: {
+      kind: 'questions',
+      questions: [
+        {
+          question: 'Quelle exposition pour les tomates ?',
+          header: 'Exposition',
+          multiSelect: false,
+          options: [
+            { label: 'Plein soleil', description: 'Six heures ou plus.', preview: null },
+            { label: 'Mi-ombre', description: 'Entre trois et six heures.', preview: null },
+          ],
+        },
+      ],
+    },
+    updatedAt: now - minutes(5),
+  }),
+  session('etape', { epic, attention: true, updatedAt: now - minutes(1) }),
+  session('actif', { status: 'running' }),
+];
+const stepRun = {
+  id: 'run1',
+  epicId: 'ep',
+  status: 'waiting-validation',
+  sessionId: 'etape',
+  currentTaskId: 'task-1',
+  validationReason: '42 tests passent.',
+  waitingSince: now - minutes(3),
+};
+
+let current = sessions;
+let runs = new Map([['ep', stepRun]]);
+let runsError = null;
+let runsLoaded = true;
+const store = {
+  get sessions() {
+    return current;
+  },
+  projects,
+  markSeen: async () => {},
+  sendSessionInput: async () => {},
+  answerSessionQuestions: async () => {},
+  importFindings: async () => {},
+  updateTask: async () => ({}),
+};
+
+const { ChoiceGroup } = await (await compile('ChoiceGroup'))({ 'react/jsx-runtime': jsx });
+const { StatusDot } = await (await compile('StatusDot'))({ 'react/jsx-runtime': jsx, './format.ts': format });
+const AgentLabel = ({ agent }) => h('span', { className: 'agent-label' }, agent);
+const { PermissionKeys, QuestionsForm, ValidateStepButton } = await (
+  await compile('AttentionDetail')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  './epic-runs.ts': { useEpicRun: () => ({ run: null, refresh: async () => {} }) },
+  './format.ts': format,
+  './store.tsx': { useStore: () => store },
+});
+const { AttentionRow } = await (
+  await compile('attention/AttentionRow')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../AgentLabel.tsx': { AgentLabel },
+  '../AttentionDetail.tsx': { PermissionKeys, QuestionsForm, ValidateStepButton },
+  '../api.ts': { apiParsed: async () => [], apiPath: String.raw },
+  '../attention-items.ts': attentionItems,
+  '../format.ts': format,
+  '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
+  '../StatusDot.tsx': { StatusDot },
+  '../store.tsx': { useStore: () => store },
+  '../../../shared/backlog.ts': backlog,
+});
+const { AttentionPanel } = await (
+  await compile('attention/AttentionPanel')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../ChoiceGroup.tsx': { ChoiceGroup },
+  '../epic-runs.ts': {
+    useEpicRuns: () => ({ runs, error: runsError, loaded: runsLoaded, refresh: async () => {} }),
+  },
+  '../format.ts': format,
+  '../polling.tsx': { useNow: () => now },
+  '../store.tsx': { useStore: () => store },
+  '../attention-items.ts': attentionItems,
+  './AttentionRow.tsx': { AttentionRow },
+  './attention.css': {},
+});
+
+const panel = (props = {}) => renderToStaticMarkup(h(AttentionPanel, { onNavigate() {}, ...props }));
+const rows = (html) => [...html.matchAll(/<li class="at-row[^"]*"[^>]*data-kind="([a-z-]+)"[\s\S]*?<\/li>/g)];
+const rowOf = (html, kind) => rows(html).find((match) => match[1] === kind)?.[0] ?? '';
+const labels = (markup) =>
+  [...markup.matchAll(/<(?:button|a)[^>]*class="btn[^"]*"[^>]*>([^<]*)<\/(?:button|a)>/g)].map((match) => match[1]);
+
+test('le panneau liste les sessions comptées, bloquantes d’abord puis de la plus ancienne à la plus récente', () => {
+  current = sessions;
+  const html = panel();
+  assert.deepEqual(
+    rows(html).map((match) => match[1]),
+    ['permission', 'question', 'epic-step', 'turn', 'findings'],
+  );
+  assert.match(html, /<h2>À traiter<span class="count">5<\/span><\/h2>/);
+  assert.doesNotMatch(html, /Session actif/, 'une session qui travaille n’est pas à traiter');
+  assert.match(
+    html,
+    /Session autorisation[\s\S]*Session question[\s\S]*Session etape[\s\S]*Session tour[\s\S]*Session revue/,
+  );
+});
+
+test('le contrôle de filtre porte Tout, Questions et Relectures avec leurs décomptes', () => {
+  current = sessions;
+  const html = panel();
+  assert.match(html, /role="radiogroup" aria-label="Éléments à afficher"/);
+  assert.match(html, /aria-checked="true"[^>]*>Tout<\/button>/);
+  assert.match(html, />Questions 2<\/button>/);
+  assert.match(html, />Relectures 3<\/button>/);
+});
+
+test('chaque type de ligne porte ses réponses directes et « Ouvrir »', () => {
+  current = sessions;
+  const html = panel();
+  const permission = rowOf(html, 'permission');
+  assert.deepEqual(labels(permission), ['Accepter ⏎', 'Refuser ⎋', 'Ouvrir']);
+  assert.match(permission, /<p class="at-quote mono"[^>]*>Bash · npm run build<\/p>/);
+  assert.match(permission, /Autorisation<\/span>/);
+
+  const question = rowOf(html, 'question');
+  assert.match(question, /Quelle exposition pour les tomates \?/);
+  assert.match(question, /Plein soleil/);
+  assert.match(question, /Mi-ombre/);
+  assert.deepEqual(labels(question), ['Ouvrir']);
+  assert.match(question, /Potager/);
+
+  const step = rowOf(html, 'epic-step');
+  assert.deepEqual(labels(step), ['Valider l’étape et poursuivre', 'Voir le diff', 'Ouvrir']);
+  assert.match(step, /href="#\/p\/fournil\/git"[^>]*>Voir le diff/);
+  assert.match(step, /42 tests passent\./);
+  assert.match(step, /epic Tournées de livraison/);
+  assert.match(step, /Étape à valider<\/span>/);
+
+  const review = rowOf(html, 'findings');
+  assert.deepEqual(labels(review), ['Voir les findings', 'Importer dans le backlog', 'Ouvrir']);
+  assert.match(review, /href="#\/s\/revue\/findings"[^>]*>Voir les findings/);
+  assert.match(review, /3 findings non importés/);
+
+  const turn = rowOf(html, 'turn');
+  assert.deepEqual(labels(turn), ['Relire', 'Répondre…', 'Acquitter', 'Ouvrir']);
+  assert.match(turn, /La fiche est prête/);
+  assert.match(turn, /aria-expanded="false"[^>]*>Relire/);
+  for (const open of html.matchAll(/class="btn at-open" href="(#\/s\/[^"]+)"/g)) assert.match(open[1], /^#\/s\//);
+  assert.equal([...html.matchAll(/class="btn at-open"/g)].length, 5, '« Ouvrir » sur chaque ligne');
+});
+
+test('ce qui dépend d’un lot à venir n’est pas affiché', () => {
+  current = sessions;
+  const html = panel();
+  for (const hidden of ['Relancer', 'Annuler', 'Lancer', 'Sauter']) {
+    assert.doesNotMatch(html, new RegExp(`>${hidden}<`), hidden);
+  }
+  assert.doesNotMatch(html, /<select/, 'aucun menu déroulant dans le panneau');
+});
+
+test('sans étape d’epic connue, la ligne est un tour terminé ; une lecture en échec est dite', () => {
+  current = sessions;
+  runs = new Map();
+  runsError = 'HTTP 500';
+  const html = panel();
+  assert.deepEqual(
+    rows(html).map((match) => match[1]),
+    ['permission', 'question', 'turn', 'findings', 'turn'],
+    'l’étape devient un tour terminé, rangée parmi les non bloquants',
+  );
+  assert.match(html, /<p class="form-error at-error">État des étapes d’epic indisponible : HTTP 500\./);
+  runs = new Map([['ep', stepRun]]);
+  runsError = null;
+});
+
+test('tant que l’état des epics n’est pas lu, la liste attend : une étape à valider ne change pas de place après l’ouverture', () => {
+  current = sessions;
+  runsLoaded = false;
+  try {
+    const html = panel();
+    assert.equal(rows(html).length, 0, 'aucune ligne avant la lecture des runs');
+    assert.match(html, /<p class="empty-hint at-empty" role="status">Chargement…<\/p>/);
+    assert.match(html, /<h2>À traiter<span class="count">5<\/span><\/h2>/, 'le décompte ne dépend pas des runs');
+    assert.match(html, />Relectures 3<\/button>/);
+  } finally {
+    runsLoaded = true;
+  }
+  const loaded = panel();
+  assert.doesNotMatch(loaded, /Chargement…/, 'lus, les runs laissent la place à la liste');
+  assert.equal(rows(loaded).length, 5);
+});
+
+test('rien à traiter : le panneau le dit', () => {
+  current = [session('actif', { status: 'running' })];
+  const html = panel();
+  assert.match(html, /<p class="empty-hint at-empty">Rien à traiter\.<\/p>/);
+  assert.doesNotMatch(html, /<li class="at-row/);
+  assert.doesNotMatch(html, /class="count"/);
+});
+
+test('la session ouverte est marquée et le popover de la cloche est plus large que les autres', async () => {
+  current = sessions;
+  const html = panel({ activeSessionId: 'tour' });
+  assert.match(rowOf(html, 'turn'), /^<li class="at-row turn active( colored)?"/);
+  const css = await readFile(new URL('../web/src/attention/attention.css', import.meta.url), 'utf8');
+  assert.match(css, /\.bell \.popover-panel \{[^}]*width: min\(540px/);
+});

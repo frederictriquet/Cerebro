@@ -6,8 +6,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as asyncAction from '../web/src/async-action.ts';
+import * as attentionItems from '../web/src/attention-items.ts';
 import * as format from '../web/src/format.ts';
 import * as scope from '../web/src/frame/scope.ts';
+import * as routeModule from '../web/src/route.ts';
+import * as backlog from '../shared/backlog.ts';
 
 // Composants rendus en mémoire avec le transformateur Vite : aucun DOM ni serveur.
 async function compile(name) {
@@ -43,7 +46,10 @@ const sessions = [
     title: 'Session rouge',
     status: 'waiting',
     attention: true,
+    attentionDetail: null,
+    attentionReason: null,
     pendingFindings: 0,
+    epic: null,
     updatedAt: now,
     worktree: null,
   },
@@ -54,7 +60,10 @@ const sessions = [
     title: 'Session neutre',
     status: 'idle',
     attention: true,
+    attentionDetail: null,
+    attentionReason: null,
     pendingFindings: 0,
+    epic: null,
     updatedAt: now,
     worktree: null,
   },
@@ -71,6 +80,9 @@ const store = {
   desktopNotif: false,
   setDesktopNotif() {},
   reorderProjects: async () => {},
+  markSeen: async () => {},
+  sendSessionInput: async () => {},
+  importFindings: async () => {},
 };
 
 const { ScopeTabs } = await (
@@ -87,32 +99,40 @@ const { ScopeTabs } = await (
   './scope.ts': scope,
 });
 
-const { AttentionList } = await (
-  await compile('frame/AttentionList')
+const { AttentionRow } = await (
+  await compile('attention/AttentionRow')
 )({
   react,
   'react/jsx-runtime': jsx,
   '../AgentLabel.tsx': { AgentLabel: ({ agent }) => agent },
+  '../AttentionDetail.tsx': { PermissionKeys: stub, QuestionsForm: stub, ValidateStepButton: stub },
+  '../api.ts': { apiParsed: async () => [], apiPath: String.raw },
+  '../attention-items.ts': attentionItems,
   '../format.ts': format,
-  '../route.ts': { href: (path) => path },
-  '../SessionEpicBadge.tsx': { SessionEpicBadge: stub },
-  '../SessionMeta.tsx': {
-    attentionTone: (session) => (session.status === 'waiting' ? 'waiting' : 'idle'),
-    SessionAttention: stub,
-  },
+  '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot: stub },
   '../store.tsx': { useStore: () => store },
-  '../WorktreeLabel.tsx': { WorktreeLabel: stub },
+  '../../../shared/backlog.ts': backlog,
 });
 
-test('la liste À traiter et l’onglet du projet portent la couleur du projet', () => {
-  const attention = renderToStaticMarkup(
-    react.createElement(AttentionList, { sessions, activeSessionId: null, now, onNavigate() {} }),
-  );
-  assert.match(attention, /<li class="attention-item colored" style="--project-color:#e5484d">/);
-  assert.match(attention, /Session rouge/);
-  assert.match(attention, /<li class="attention-item">/);
-  assert.match(attention, /Session neutre/);
+test('le panneau À traiter et l’onglet du projet portent la couleur du projet', () => {
+  const row = (session) =>
+    renderToStaticMarkup(
+      react.createElement(AttentionRow, {
+        item: { session, kind: 'turn', run: null, since: session.updatedAt },
+        project: projects.find((project) => project.id === session.projectId),
+        now,
+        active: false,
+        onNavigate() {},
+        onStepValidated: async () => {},
+      }),
+    );
+  const red = row(sessions[0]);
+  assert.match(red, /<li class="at-row turn colored" style="--project-color:#e5484d" data-kind="turn">/);
+  assert.match(red, /Session rouge/);
+  const plain = row(sessions[1]);
+  assert.match(plain, /<li class="at-row turn" data-kind="turn">/);
+  assert.match(plain, /Session neutre/);
 
   const tabs = renderToStaticMarkup(react.createElement(ScopeTabs, { route: { kind: 'project', projectId: 'red' } }));
   assert.match(
@@ -146,8 +166,8 @@ test('un onglet de portée garde l’espace affiché et « Tous » ouvre le mêm
 });
 
 test('le fond teinté de la liste et la couleur de l’onglet lisent la même variable de couleur', async () => {
-  const css = await readFile(new URL('../web/src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.attention-item\.colored \{[^}]*var\(--project-color\)/);
+  const panel = await readFile(new URL('../web/src/attention/attention.css', import.meta.url), 'utf8');
+  assert.match(panel, /\.at-row\.colored \{[^}]*var\(--project-color\)/);
   const frame = await readFile(new URL('../web/src/frame/frame.css', import.meta.url), 'utf8');
   assert.match(frame, /\.scope-tab-swatch \{[^}]*background:\s*var\(--project-color\)/);
   assert.match(frame, /\.scope-tab\.active \{[^}]*inset 0 -2px 0 var\(--project-color, var\(--accent\)\)/);

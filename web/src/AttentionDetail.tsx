@@ -53,7 +53,8 @@ export function AttentionDetail({
   );
 }
 
-function QuestionsForm({ session, questions }: { session: Session; questions: AgentQuestion[] }) {
+/** Une option par bouton ; une seule question à choix unique se répond d'un clic, sinon on coche puis « Répondre ». */
+export function QuestionsForm({ session, questions }: { session: Session; questions: AgentQuestion[] }) {
   const { answerSessionQuestions } = useStore();
   const [picks, setPicks] = useState<number[][]>(() => questions.map(() => []));
   const [pending, setPending] = useState(false);
@@ -126,17 +127,22 @@ function QuestionsForm({ session, questions }: { session: Session; questions: Ag
 
 /** Étape d'epic terminée par cette session et en attente de validation : se valide depuis la liste. */
 export function EpicStepValidation({ session, epicId }: { session: Session; epicId: string }) {
-  const { updateTask } = useStore();
   const { run, refresh } = useEpicRun(epicId);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const taskId = run?.status === 'waiting-validation' && run.sessionId === session.id ? run.currentTaskId : null;
   if (!taskId) return null;
+  return <ValidateStepButton taskId={taskId} onValidated={refresh} />;
+}
+
+/** « Valider l'étape et poursuivre » : la tâche de l'étape passe à terminée, l'epic enchaîne sur la suivante. */
+export function ValidateStepButton({ taskId, onValidated }: { taskId: string; onValidated: () => Promise<void> }) {
+  const { updateTask } = useStore();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const validate = (): void => {
     setPending(true);
     setError(null);
     void updateTask(taskId, { status: 'done' })
-      .then(() => refresh())
+      .then(() => onValidated())
       .catch((cause: unknown) => setError(errorMessage(cause, 'Validation impossible')))
       .finally(() => setPending(false));
   };
@@ -150,8 +156,19 @@ export function EpicStepValidation({ session, epicId }: { session: Session; epic
   );
 }
 
-/** Entrée accepte la proposition sélectionnée du dialogue d'autorisation, Échap le refuse. */
-function PermissionKeys({ sessionId, explicit }: { sessionId: string; explicit: boolean }) {
+/**
+ * Entrée accepte la proposition sélectionnée du dialogue d'autorisation, Échap le refuse. `explicit` : « Accepter
+ * (Entrée) » (vue mobile) ; `glyph` : « Accepter ⏎ » (panneau « À traiter » du bureau) ; sinon les noms des touches.
+ */
+export function PermissionKeys({
+  sessionId,
+  explicit = false,
+  glyph = false,
+}: {
+  sessionId: string;
+  explicit?: boolean;
+  glyph?: boolean;
+}) {
   const { sendSessionInput } = useStore();
   const [error, setError] = useState<string | null>(null);
   const send = (data: string): void => {
@@ -161,11 +178,11 @@ function PermissionKeys({ sessionId, explicit }: { sessionId: string; explicit: 
   return (
     <>
       <span className="row-actions">
-        <button type="button" className="btn" onClick={() => send('\r')}>
-          {explicit ? 'Accepter (Entrée)' : 'Entrée'}
+        <button type="button" className={`btn${glyph ? ' primary' : ''}`} onClick={() => send('\r')}>
+          {glyph ? 'Accepter ⏎' : explicit ? 'Accepter (Entrée)' : 'Entrée'}
         </button>
         <button type="button" className="btn" onClick={() => send('\x1b')}>
-          {explicit ? 'Refuser (Échap)' : 'Échap'}
+          {glyph ? 'Refuser ⎋' : explicit ? 'Refuser (Échap)' : 'Échap'}
         </button>
       </span>
       {error ? <p className="form-error">{error}</p> : null}

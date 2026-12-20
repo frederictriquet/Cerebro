@@ -24,9 +24,6 @@
   outline: 2px solid var(--waiting);
   outline-offset: 2px;
 }
-.attention-extra > .findings-link {
-  align-self: stretch;
-}
 .findings-panel {
   max-width: 1200px;
   margin: 0 auto;

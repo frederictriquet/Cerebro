@@ -1,0 +1,278 @@
+/* [SPEC-UI-3] « À traiter » panel: the bell opens it, the home shows it full height. */
+
+.bell .popover-panel {
+  width: min(540px, calc(100vw - 16px));
+  max-height: min(78vh, 720px);
+}
+
+.at-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.at-panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.at-panel-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.at-order {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-panel > .choice-group {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.at-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.at-empty {
+  margin: 4px 0;
+}
+
+.at-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.at-row.permission,
+.at-row.question {
+  border-left-color: var(--waiting);
+}
+
+.at-row.epic-step {
+  border-left-color: var(--accent);
+}
+
+.at-row.findings {
+  border-left-color: var(--review);
+}
+
+.at-row.turn {
+  border-left-color: var(--idle);
+}
+
+.at-row.active {
+  background: var(--bg-hover);
+}
+
+/* The project's color tints its rows, as it does its scope tab. */
+.at-row.colored {
+  background: color-mix(in srgb, var(--project-color) 30%, var(--bg-1));
+}
+
+.at-row.colored.active {
+  background: color-mix(in srgb, var(--project-color) 40%, var(--bg-1));
+}
+
+.at-row.colored .at-meta {
+  color: color-mix(in srgb, var(--text) 82%, var(--muted));
+}
+
+.at-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.at-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-title:hover {
+  text-decoration: underline;
+}
+
+.at-kind {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.at-kind.permission,
+.at-kind.question {
+  color: var(--waiting);
+}
+
+.at-kind.epic-step {
+  color: var(--accent);
+}
+
+.at-kind.findings {
+  color: var(--review);
+}
+
+.at-kind.turn {
+  color: var(--idle);
+}
+
+.at-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.at-project {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--project-color, var(--line-strong)) 28%, var(--bg-1));
+  color: var(--text);
+}
+
+.at-epic {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-quote {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.at-quote.open {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+
+.at-quote.mono {
+  padding: 4px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.at-quote.italic {
+  font-style: italic;
+}
+
+.at-quote.accent {
+  color: var(--accent);
+}
+
+.at-quote.review {
+  color: var(--review);
+}
+
+.at-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.at-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.at-actions .row-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.at-open {
+  margin-left: auto;
+}
+
+.at-reply {
+  display: flex;
+  flex: 1 0 100%;
+  gap: 6px;
+}
+
+.at-reply input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.at-error {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* The numbered options of a question are compact buttons side by side, as in the panel's mockup. */
+.at-row .attention-detail {
+  gap: 4px;
+}
+
+.at-row .attention-detail > :not(.reason-line) {
+  max-width: 100%;
+  margin-left: 0;
+}
+
+.at-row .attention-options {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.at-row .attention-option {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.at-row .attention-option .meta {
+  display: none;
+}
