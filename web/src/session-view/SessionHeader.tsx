@@ -77,7 +77,8 @@ function ProvenancePanel({ data, error, refresh }: ProvenanceState) {
       {data ? (
         <>
           <p>
-            {data.workspace.path} — branche {data.workspace.branch ?? 'partagée'}
+            {data.workspace.path}
+            {data.workspace.branch ? ` — branche ${data.workspace.branch}` : ''}
           </p>
           {data.workspace.mode === 'shared' ? (
             <p>
@@ -244,7 +245,8 @@ export function sessionDetails(
   if (session.claudeAccount !== null) rows.push(['Compte Claude', session.claudeAccount]);
   if (workspace !== undefined) {
     rows.push(['Dossier', `${WORKSPACE_PILL[workspace.mode].label} · ${workspace.path}`]);
-    rows.push(['Branche', branch ?? 'partagée']);
+    // « Dossier » already says whether the folder is shared: a branch is listed only when it is known.
+    if (branch !== null) rows.push(['Branche', branch]);
   }
   rows.push(['Démarrage', started]);
   if (session.worktree !== null) rows.push(['Copie de travail', session.worktree.name]);

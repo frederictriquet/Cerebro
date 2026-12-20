@@ -388,11 +388,18 @@ test('le popover de détails énumère tout ce que l’en-tête retire faute de 
     ['Agent', 'Modèle', 'Effort', 'Mode', 'Démarrage'],
   );
   assert.deepEqual(sessionDetails(bare, null, undefined, null, 'hier')[1], ['Modèle', 'par défaut']);
-  // Shared folder: the branch is the project's.
-  assert.deepEqual(sessionDetails(bare, null, { ...workspace, mode: 'shared' }, null, 'hier').slice(-2), [
-    ['Branche', 'partagée'],
+  // Shared folder: the folder row says it, and the branch row exists only when the branch is known.
+  const shared = { ...workspace, mode: 'shared' };
+  assert.deepEqual(sessionDetails(bare, null, shared, null, 'hier').slice(-2), [
+    ['Dossier', 'dossier partagé · /demo/copie'],
     ['Démarrage', 'hier'],
   ]);
+  assert.deepEqual(sessionDetails(bare, null, shared, 'main', 'hier').slice(-3), [
+    ['Dossier', 'dossier partagé · /demo/copie'],
+    ['Branche', 'main'],
+    ['Démarrage', 'hier'],
+  ]);
+  assert.ok(!sessionDetails(bare, null, shared, null, 'hier').some(([name]) => name === 'Branche'));
   // What the header shows as pills of its own (copy, epic, extensions, exit code) is listed too.
   const rich = session('s4', {
     status: 'exited',
