@@ -719,7 +719,7 @@ Interface web (protégées par `CEREBRO_BIND_TOKEN` comme les autres) : `GET /ap
 
 ## [SPEC-PW-6] Interface
 
-- Vue session : onglet CI de l’inspecteur, toujours présent ; son badge compte les surveillances de la session et passe à l’orange quand l’une d’elles a des lectures en échec. `PipelineWatchesPanel` y affiche une ligne par surveillance : libellé (à défaut la cible), fournisseur et projet (« GitLab edop/edop-app »), cible en lien vers `link ?? url` dans un nouvel onglet (« pipeline #…, MR !…, run #…, PR #… ↗ »), état lu, échéance (« expire dans … », date en infobulle), bouton picto corbeille « Ne plus surveiller » (action différée de 5 s), et sous la ligne, en rouge, « N lectures en échec : <erreur> ». En dessous de 760 px, les éléments d'une ligne passent à la ligne.
+- Vue session : onglet CI de l’inspecteur, toujours présent ; son badge compte les surveillances de la session et passe à l’orange quand l’une d’elles a des lectures en échec. `PipelineWatchesPanel` y affiche une ligne par surveillance : libellé (à défaut la cible), fournisseur et projet (« GitLab atelier/fournil »), cible en lien vers `link ?? url` dans un nouvel onglet (« pipeline #…, MR !…, run #…, PR #… ↗ »), état lu, échéance (« expire dans … », date en infobulle), bouton picto corbeille « Ne plus surveiller » (action différée de 5 s), et sous la ligne, en rouge, « N lectures en échec : <erreur> ». En dessous de 760 px, les éléments d'une ligne passent à la ligne.
 - Refonte : toutes les surveillances se lisent dans Git › Pipelines surveillés au lot 2, étape C ([SPEC-UI-8]).
 - Pas de pastille dans la vue mobile (les fils Slack n'y en ont pas). Pas d'ajout depuis l'interface : la surveillance se crée par `cerebro-pipeline-watch add`.
 
