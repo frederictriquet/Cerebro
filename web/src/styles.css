@@ -1761,46 +1761,6 @@ a.btn:hover {
   text-decoration: none;
 }
 
-.stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.stat {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  background: var(--bg-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 4px 9px;
-}
-
-.stat b {
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat span {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.stat.running b {
-  color: var(--running);
-}
-
-.stat.waiting b {
-  color: var(--waiting);
-}
-
-.stat.idle b {
-  color: var(--idle);
-}
-
 .home-create {
   max-width: 480px;
 }
@@ -1900,12 +1860,6 @@ a.btn:hover {
   flex-shrink: 0;
   min-width: 0;
 }
-.home-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-}
 .home .view-tab-panel > section {
   min-width: 0;
   container-type: inline-size;
@@ -1989,10 +1943,6 @@ a.btn:hover {
   .home.pane.padded {
     padding: 12px;
     gap: 10px;
-  }
-  .home-head {
-    align-items: flex-start;
-    flex-direction: column;
   }
 }
 

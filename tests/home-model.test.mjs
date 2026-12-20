@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  agendaPlan,
+  behindRows,
+  byActivity,
+  eventPhase,
+  homeIndicators,
+  scopedWatches,
+} from '../web/src/home/model.ts';
+
+// [SPEC-UI-4] What the indicator strip counts and what the panels of the home list.
+
+// Sunday 20 December 2026, 10:00, local time (the model reads the days of the machine's clock).
+const now = new Date(2026, 11, 20, 10, 0, 0).getTime();
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute, 0).getTime();
+const minutes = (count) => count * 60_000;
+
+function session(id, patch = {}) {
+  return {
+    id,
+    projectId: 'p',
+    status: 'idle',
+    attention: false,
+    attentionReason: null,
+    attentionDetail: null,
+    pendingFindings: 0,
+    epic: null,
+    updatedAt: now,
+    ...patch,
+  };
+}
+
+test('the strip counts the lines of the lists it leads to, and leaves the dormant sessions out', () => {
+  const sessions = [
+    session('run1', { status: 'running' }),
+    session('run2', { status: 'starting' }),
+    session('ask', { status: 'waiting' }),
+    session('turn', { status: 'idle', attention: true }),
+    session('findings', { status: 'exited', pendingFindings: 2 }),
+    session('idle1'),
+    session('idle2', { status: 'exited' }),
+    session('old', { status: 'idle', updatedAt: now - 3 * 3_600_000 }),
+    // Working but with an unread alert: the bell counts it, so it is not « en cours ».
+    session('busy', { status: 'running', attention: true }),
+  ];
+  assert.deepEqual(homeIndicators(sessions, now), { running: 2, attention: 4, questions: 1, inactive: 2 });
+  assert.deepEqual(homeIndicators([], now), { running: 0, attention: 0, questions: 0, inactive: 0 });
+});
+
+test('the sessions of the panel come by activity, the most recent first', () => {
+  const sessions = [
+    session('b', { updatedAt: now - minutes(5) }),
+    session('c', { updatedAt: now }),
+    session('a', { updatedAt: now - minutes(5) }),
+  ];
+  assert.deepEqual(
+    byActivity(sessions).map((item) => item.id),
+    ['c', 'a', 'b'],
+  );
+  assert.deepEqual(
+    sessions.map((item) => item.id),
+    ['b', 'c', 'a'],
+    'the list given is not reordered',
+  );
+});
+
+const event = (title, start, end) => ({ title, start, end });
+
+test('the agenda gives today, then the following days, without what has ended', () => {
+  const plan = agendaPlan(
+    [
+      event('Demain tôt', at(21, 8), at(21, 9)),
+      event('Revue du soir', at(20, 17), at(20, 18)),
+      event('Terminé', at(20, 8), at(20, 9, 30)),
+      event('Point en cours', at(20, 9, 30), at(20, 10, 30)),
+      event('Veille tardive', at(19, 23), at(20, 10, 15)),
+      event('Mardi', at(22, 11), at(22, 12)),
+    ],
+    now,
+  );
+  assert.deepEqual(
+    plan.today.map((item) => item.title),
+    ['Veille tardive', 'Point en cours', 'Revue du soir'],
+    'a meeting in progress is today’s, even when it started the day before',
+  );
+  assert.deepEqual(
+    plan.following.map((day) => [day.label, day.events.map((item) => item.title)]),
+    [
+      ['Demain', ['Demain tôt']],
+      [
+        new Date(2026, 11, 22).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }),
+        ['Mardi'],
+      ],
+    ],
+  );
+  assert.match(plan.following[1].label, /^mardi 22 décembre$/);
+  assert.deepEqual(agendaPlan([], now), { today: [], following: [] });
+});
+
+test('a day with meetings only tomorrow leaves today empty and keeps tomorrow', () => {
+  const plan = agendaPlan([event('Demain', at(21, 14), at(21, 15))], now);
+  assert.deepEqual(plan.today, []);
+  assert.equal(plan.following.length, 1);
+  assert.equal(plan.following[0].label, 'Demain');
+});
+
+test('a meeting says that it is in progress, or counts down within the hour', () => {
+  assert.deepEqual(eventPhase(event('a', now - minutes(10), now + minutes(20)), now), {
+    label: 'en cours',
+    tone: 'current',
+  });
+  assert.deepEqual(eventPhase(event('b', now, now + minutes(30)), now), { label: 'en cours', tone: 'current' });
+  assert.deepEqual(eventPhase(event('c', now + minutes(12), now + minutes(40)), now), {
+    label: 'dans 12 min',
+    tone: 'soon',
+  });
+  assert.deepEqual(eventPhase(event('d', now + minutes(30) - 20_000, now + minutes(60)), now), {
+    label: 'dans 30 min',
+    tone: 'soon',
+  });
+  assert.equal(eventPhase(event('e', now + 2 * 3_600_000, now + 3 * 3_600_000), now), null);
+});
+
+const projects = [
+  { id: 'a', name: 'Atelier', color: '#e5484d', paused: false },
+  { id: 'b', name: 'Boutique', color: null, paused: true },
+  { id: 'c', name: 'Cave', color: null, paused: false },
+  { id: 'd', name: 'Dépôt', color: null, paused: false },
+];
+
+test('the Git panel lists the projects of the scope that have commits to pull, paused ones aside', () => {
+  const behind = { a: 2, b: 5, c: 0 };
+  assert.deepEqual(
+    behindRows(projects, behind, null).map((row) => [row.project.id, row.behind]),
+    [['a', 2]],
+  );
+  assert.deepEqual(behindRows(projects, behind, 'c'), []);
+  assert.deepEqual(behindRows(projects, behind, 'b'), []);
+  assert.deepEqual(
+    behindRows(projects, { ...behind, d: 1 }, 'd').map((row) => row.project.id),
+    ['d'],
+  );
+  assert.deepEqual(behindRows(projects, {}, null), []);
+});
+
+test('the watched pipelines of a project are those its sessions follow', () => {
+  const watches = [
+    { id: 'w1', sessionId: 's1' },
+    { id: 'w2', sessionId: 's2' },
+    { id: 'w3', sessionId: 'gone' },
+  ];
+  const sessions = [session('s1', { projectId: 'a' }), session('s2', { projectId: 'c' })];
+  assert.deepEqual(
+    scopedWatches(watches, sessions, null).map((watch) => watch.id),
+    ['w1', 'w2', 'w3'],
+  );
+  assert.deepEqual(
+    scopedWatches(watches, sessions, 'a').map((watch) => watch.id),
+    ['w1'],
+  );
+  assert.deepEqual(scopedWatches(watches, sessions, 'd'), []);
+});

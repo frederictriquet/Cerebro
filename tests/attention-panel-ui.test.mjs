@@ -279,6 +279,52 @@ test('rien à traiter : le panneau le dit', () => {
   assert.doesNotMatch(html, /class="count"/);
 });
 
+test('l’accueil d’un projet ne liste que les éléments de ce projet, et ses décomptes suivent', () => {
+  current = sessions;
+  const potager = panel({ projectId: 'potager' });
+  assert.deepEqual(
+    rows(potager).map((match) => match[1]),
+    ['question'],
+  );
+  assert.match(potager, /<h2>À traiter<span class="count">1<\/span><\/h2>/);
+  assert.match(potager, />Questions 1<\/button>/);
+  assert.match(potager, />Relectures 0<\/button>/);
+
+  const fournil = panel({ projectId: 'fournil' });
+  assert.deepEqual(
+    rows(fournil).map((match) => match[1]),
+    ['permission', 'epic-step', 'turn', 'findings'],
+  );
+  assert.match(fournil, /<h2>À traiter<span class="count">4<\/span><\/h2>/);
+  assert.match(fournil, />Questions 1<\/button>/);
+  assert.match(fournil, />Relectures 3<\/button>/);
+
+  assert.match(panel({ projectId: 'sans-session' }), /<p class="empty-hint at-empty">Rien à traiter\.<\/p>/);
+  // Without a project the panel lists everything, as the bell does.
+  assert.equal(rows(panel({ projectId: null })).length, 5);
+});
+
+test('l’accueil pilote le filtre du panneau, qui devient une colonne pouvant recevoir le focus', () => {
+  current = sessions;
+  const questions = panel({ filter: 'questions', onFilterChange() {} });
+  assert.deepEqual(
+    rows(questions).map((match) => match[1]),
+    ['permission', 'question'],
+  );
+  assert.match(questions, /aria-checked="true"[^>]*>Questions 2<\/button>/);
+  assert.match(questions, /aria-checked="false"[^>]*>Tout<\/button>/);
+
+  const reviews = panel({ filter: 'reviews', onFilterChange() {} });
+  assert.deepEqual(
+    rows(reviews).map((match) => match[1]),
+    ['epic-step', 'turn', 'findings'],
+  );
+
+  // The bell keeps its own filter and its popover chrome; the home asks for the column variant.
+  assert.match(panel(), /<section class="at-panel" aria-label="À traiter">/);
+  assert.match(panel({ variant: 'home' }), /<section class="at-panel at-home" aria-label="À traiter" tabindex="-1">/);
+});
+
 test('la session ouverte est marquée et le popover de la cloche est plus large que les autres', async () => {
   current = sessions;
   const html = panel({ activeSessionId: 'tour' });

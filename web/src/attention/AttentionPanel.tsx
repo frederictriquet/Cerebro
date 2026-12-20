@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type Ref } from 'react';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { useEpicRuns } from '../epic-runs.ts';
 import { needsAttention } from '../format.ts';
@@ -29,13 +29,32 @@ const EMPTY_HINT: Record<AttentionFilter, string> = {
 export function AttentionPanel({
   activeSessionId = null,
   onNavigate,
+  projectId = null,
+  filter: controlledFilter,
+  onFilterChange,
+  variant = 'popover',
+  panelRef,
 }: {
   activeSessionId?: string | null;
   onNavigate?: () => void;
+  /** The home of a project lists the items of that project only; the bell and the home of « Tous » list them all. */
+  projectId?: string | null;
+  /** The home drives the filter from its indicators; without them the panel keeps its own. */
+  filter?: AttentionFilter;
+  onFilterChange?: (filter: AttentionFilter) => void;
+  /** `home`: the panel is a column of the home grid and can take the focus from the indicator strip. */
+  variant?: 'popover' | 'home';
+  panelRef?: Ref<HTMLElement>;
 }) {
-  const { sessions, projects } = useStore();
+  const { sessions: allSessions, projects } = useStore();
   const now = useNow();
-  const [filter, setFilter] = useState<AttentionFilter>('all');
+  const [ownFilter, setOwnFilter] = useState<AttentionFilter>('all');
+  const filter = controlledFilter ?? ownFilter;
+  const setFilter = onFilterChange ?? setOwnFilter;
+  const sessions = useMemo(
+    () => (projectId === null ? allSessions : allSessions.filter((session) => session.projectId === projectId)),
+    [allSessions, projectId],
+  );
   const epicIds = useMemo(
     () => sessions.filter(needsAttention).flatMap((session) => (session.epic === null ? [] : [session.epic.id])),
     [sessions],
@@ -51,7 +70,12 @@ export function AttentionPanel({
   const shown = filterAttentionItems(items, filter);
 
   return (
-    <section className="at-panel" aria-label="À traiter">
+    <section
+      className={`at-panel${variant === 'home' ? ' at-home' : ''}`}
+      aria-label="À traiter"
+      tabIndex={variant === 'home' ? -1 : undefined}
+      ref={panelRef}
+    >
       <div className="at-panel-head">
         <h2>
           À traiter

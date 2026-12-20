@@ -7,6 +7,7 @@ import { Worktrees } from './worktrees/Worktrees.tsx';
 import { GitStatus } from './GitStatus.tsx';
 import { ProjectSettings } from './ProjectSettings.tsx';
 import { CouncilLaunch } from './CouncilLaunch.tsx';
+import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { href, type Space } from './route.ts';
 import { useNow, usePolling } from './polling.tsx';
@@ -69,8 +70,9 @@ function SlackLead({ projectId }: { projectId: string }) {
 }
 
 /**
- * [SPEC-UI-1] Screen of the scope of one project: the home (header and sessions) without a space, then the space
- * picked in the rail. The project header and its functions stay on the home until Git and the settings take them.
+ * [SPEC-UI-1] Screen of the scope of one project: the home (header, indicators and panels of [SPEC-UI-4], filtered by
+ * the project) without a space, then the space picked in the rail. The project header and its functions stay on the
+ * home until Git and the settings take them.
  */
 export function ProjectView({ projectId, space }: { projectId: string; space?: Space }) {
   const { projects, sessions } = useStore();
@@ -99,7 +101,7 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
   if (codeOpen) return <CodeEditor project={project} onClose={() => setCodeOpen(false)} />;
 
   return (
-    <div className="pane padded">
+    <div className={`pane padded${space === undefined ? ' home' : ''}`}>
       {space === undefined ? (
         <header
           className={project.color ? 'pane-head project-head colored' : 'pane-head project-head'}
@@ -139,35 +141,41 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
 
       {error ? <p className="form-error">{error}</p> : null}
 
-      <div className="view-tab-panel">
-        {space === 'tasks' ? (
-          <ErrorBoundary zone="Backlog" resetKey={project.id}>
-            <Backlog projectId={project.id} />
-          </ErrorBoundary>
-        ) : space === 'git' ? (
-          <ErrorBoundary zone="Copies de travail" resetKey={project.id}>
-            <Worktrees key={`worktrees-${project.id}`} projectId={project.id} workspaceMode={project.workspaceMode} />
-          </ErrorBoundary>
-        ) : space === 'council' ? (
-          <section className="card project-panel" aria-label="Council">
-            <h2>Council</h2>
-            <p className="hint">Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.</p>
-            <ErrorBoundary zone="Council" resetKey={project.id}>
-              <CouncilLaunch projectId={project.id} />
+      {space === undefined ? (
+        <HomeBoard projectId={project.id} />
+      ) : (
+        <div className="view-tab-panel">
+          {space === 'tasks' ? (
+            <ErrorBoundary zone="Backlog" resetKey={project.id}>
+              <Backlog projectId={project.id} />
             </ErrorBoundary>
-          </section>
-        ) : space === 'stats' ? (
-          <ErrorBoundary zone="Statistiques" resetKey={project.id}>
-            <LlmUsageStats sessions={projectSessions} now={now} />
-          </ErrorBoundary>
-        ) : space === 'settings' ? (
-          <ErrorBoundary zone="Réglages" resetKey={project.id}>
-            <ProjectSettings key={project.id} project={project} hasProtectedSessions={hasProtectedSessions} />
-          </ErrorBoundary>
-        ) : (
-          <SessionsSpace project={project} />
-        )}
-      </div>
+          ) : space === 'git' ? (
+            <ErrorBoundary zone="Copies de travail" resetKey={project.id}>
+              <Worktrees key={`worktrees-${project.id}`} projectId={project.id} workspaceMode={project.workspaceMode} />
+            </ErrorBoundary>
+          ) : space === 'council' ? (
+            <section className="card project-panel" aria-label="Council">
+              <h2>Council</h2>
+              <p className="hint">
+                Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.
+              </p>
+              <ErrorBoundary zone="Council" resetKey={project.id}>
+                <CouncilLaunch projectId={project.id} />
+              </ErrorBoundary>
+            </section>
+          ) : space === 'stats' ? (
+            <ErrorBoundary zone="Statistiques" resetKey={project.id}>
+              <LlmUsageStats sessions={projectSessions} now={now} />
+            </ErrorBoundary>
+          ) : space === 'settings' ? (
+            <ErrorBoundary zone="Réglages" resetKey={project.id}>
+              <ProjectSettings key={project.id} project={project} hasProtectedSessions={hasProtectedSessions} />
+            </ErrorBoundary>
+          ) : (
+            <SessionsSpace project={project} />
+          )}
+        </div>
+      )}
     </div>
   );
 }

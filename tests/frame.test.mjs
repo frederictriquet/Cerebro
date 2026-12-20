@@ -230,32 +230,36 @@ const homeModules = (state) => ({
   './polling.tsx': { useNow: () => 0 },
   './store.tsx': { useStore: () => state },
   './ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('div', { 'data-zone': zone }, children) },
+  // The indicators and panels of the home are tested with their own components ([SPEC-UI-4]).
+  './home/HomeBoard.tsx': {
+    HomeBoard: ({ projectId }) => h('i', { 'data-part': 'home-board', 'data-project': String(projectId) }),
+  },
   './sessions/SessionsSpace.tsx': { SessionsSpace: part('sessions') },
   './ProjectChooser.tsx': { ProjectChooser: part('chooser') },
 });
 
-test('l’accueil de « Tous » garde ses compteurs, et chaque espace monte son écran', async () => {
+test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte son écran', async () => {
   const state = { projects, hasData: true, sessions };
   const { HomeView } = await (await compile('HomeView'))(homeModules(state));
   const parts = (space) =>
     [...renderToStaticMarkup(h(HomeView, { space })).matchAll(/data-part="([a-z-]+)"/g)].map((match) => match[1]);
 
   const home = renderToStaticMarkup(h(HomeView, {}));
-  assert.match(home, /<b>1<\/b><span>En cours<\/span>/);
-  assert.match(home, /<b>1<\/b><span>En attente<\/span>/);
-  assert.match(home, /<b>1<\/b><span>Inactives<\/span>/);
-  // The list of sessions is the Sessions space ([SPEC-UI-5]), tested with its table.
-  assert.match(home, /data-part="sessions"/);
+  // The board is the whole home: the counters of the former header are gone, and a hidden title names the screen.
+  assert.match(home, /<h1 class="sr-only">Accueil<\/h1>/);
+  assert.match(home, /data-part="home-board" data-project="null"/);
+  assert.doesNotMatch(home, /<span>En cours<\/span>|<span>En attente<\/span>|class="stats"/);
   assert.doesNotMatch(home, /first-project/);
 
+  assert.deepEqual(parts(undefined), ['home-board']);
   assert.deepEqual(parts('sessions'), ['sessions']);
   assert.deepEqual(parts('tasks'), ['backlog']);
   assert.deepEqual(parts('git'), ['worktrees']);
   assert.deepEqual(parts('council'), ['council-launch']);
   assert.deepEqual(parts('stats'), ['stats', 'weekly']);
   assert.deepEqual(parts('settings'), ['chooser']);
-  // A space screen has no counters: they belong to the home.
-  assert.doesNotMatch(renderToStaticMarkup(h(HomeView, { space: 'git' })), /En cours/);
+  // A space screen has neither the board nor the title of the home.
+  assert.doesNotMatch(renderToStaticMarkup(h(HomeView, { space: 'git' })), /home-board|Accueil/);
 });
 
 test('sans projet, l’accueil propose le premier, mais pas avant le premier instantané', async () => {

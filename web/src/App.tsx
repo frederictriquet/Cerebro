@@ -13,6 +13,7 @@ import { SessionView } from './SessionView.tsx';
 import { MachineCompatNotice, MachineWatchProvider } from './MachineSwitcher.tsx';
 import { isMobilePath } from './mobile/redirect.ts';
 import { StoreProvider, useStore } from './store.tsx';
+import { TodosProvider } from './todos-state.tsx';
 import { useMachine, useRoute } from './route.ts';
 import { NowProvider, usePolling } from './polling.tsx';
 import { usePrefetchWorktreeInventory } from './worktrees/useWorktreeInventory.ts';
@@ -181,7 +182,9 @@ export function App() {
               <MobileShell />
             </Suspense>
           ) : (
-            <Shell />
+            <TodosProvider>
+              <Shell />
+            </TodosProvider>
           )}
         </StoreProvider>
       </MachineWatchProvider>

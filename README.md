@@ -95,10 +95,7 @@ fichier, une seule par fichier ; un nouveau fichier les écrit en anglais.
 
 ## Statistiques d’utilisation des LLM
 
-L’accueil affiche une barre de répartition des sessions entre Claude, Codex,
-Grok et Gemini, avec des filtres sur 7 jours, 30 jours ou tout l’historique conservé. La
-période sélectionne les sessions par leur date de création ; les tokens affichés
-sont les cumuls de ces sessions principales, hors sous-agents.
+L’espace Stats (entrée « Stats » du rail) affiche une barre de répartition des sessions entre Claude, Codex, Grok et Gemini, avec des filtres sur 7 jours, 30 jours ou tout l’historique conservé. La période sélectionne les sessions par leur date de création ; les tokens affichés sont les cumuls de ces sessions principales, hors sous-agents.
 
 Les compteurs d’entrée et de sortie proviennent des journaux locaux des agents,
 rafraîchis toutes les 30 secondes. Les tokens de cache sont inclus dans l’entrée

@@ -13,8 +13,10 @@
   min-height: 0;
 }
 
+/* The header and the filter keep their height: only the list gives way when the panel is short. */
 .at-panel-head {
   display: flex;
+  flex: none;
   align-items: baseline;
   gap: 8px;
 }
@@ -39,6 +41,7 @@
 }
 
 .at-panel > .choice-group {
+  flex: none;
   align-self: flex-start;
   max-width: 100%;
 }
