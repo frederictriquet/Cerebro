@@ -32,7 +32,7 @@ async function fixture(run) {
   git(repo, 'add', '.');
   git(repo, 'commit', '-m', 'base');
   const db = new CerebroDatabase(join(directory, 'db.sqlite'));
-  const project = db.createProject('Project', repo);
+  const project = db.createProject('Project', repo, 'isolated');
   const id = randomUUID();
   db.createSession(
     {

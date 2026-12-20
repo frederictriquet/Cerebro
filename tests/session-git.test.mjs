@@ -27,7 +27,7 @@ writeFileSync(join(repo, 'initial'), 'preexisting\n');
 git(repo, 'add', 'initial');
 const db = new CerebroDatabase(':memory:');
 const { sessionGit, git: planner } = createServices(db);
-const project = db.createProject('Demo', repo);
+const project = db.createProject('Demo', repo, 'isolated');
 for (const id of ['a', 'b', 'old'])
   db.createSession(
     {

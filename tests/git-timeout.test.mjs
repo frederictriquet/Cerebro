@@ -170,7 +170,7 @@ test('an automatic commit blocked by a hook fails and lets shutdown finish', asy
 test('a hanging hook during a worktree merge releases the worktree lease', async () => {
   const repo = repository();
   const db = new CerebroDatabase(join(repo, '..', 'db.sqlite'));
-  const project = db.createProject('Project', repo);
+  const project = db.createProject('Project', repo, 'isolated');
   const id = randomUUID();
   db.createSession(
     {

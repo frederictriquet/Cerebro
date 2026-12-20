@@ -39,7 +39,7 @@ async function fixture(run) {
   git(repo, 'add', '.');
   git(repo, 'commit', '-m', 'base');
   const db = new CerebroDatabase(join(directory, 'db.sqlite'));
-  const project = db.createProject('Project', repo);
+  const project = db.createProject('Project', repo, 'isolated');
   let services = createServices(db);
   let manager = new AutomaticCommits(db, services);
   let calls = 0;

@@ -57,7 +57,7 @@ test('project API stores independent commit settings and one-click execution use
   let app = await buildServer();
   const send = (method, url, payload) => app.inject({ method, url, ...(payload === undefined ? {} : { payload }) });
   try {
-    const created = await send('POST', '/api/projects', { name: 'Automatic', path: repo });
+    const created = await send('POST', '/api/projects', { name: 'Automatic', path: repo, workspaceMode: 'isolated' });
     assert.equal(created.statusCode, 201);
     const project = created.json();
     const url = `/api/projects/${project.id}`;

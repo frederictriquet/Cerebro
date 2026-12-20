@@ -221,7 +221,7 @@ test('two individual first steps share one epic worktree while independent sessi
   const app = await buildServer();
   const send = (method, url, payload) => app.inject({ method, url, payload });
   try {
-    const p = db.createProject('Premières étapes', repo);
+    const p = db.createProject('Premières étapes', repo, 'isolated');
     const epic = db.createEpic(p.id, 'Contexte unique', '', null);
     const a = db.createTask(p.id, 'A', null, epic.id);
     const b = db.createTask(p.id, 'B', null, epic.id);
@@ -249,7 +249,7 @@ test('ambiguous epics expose their copies and accept only an explicit available 
   const app = await buildServer();
   const send = (method, url, payload) => app.inject({ method, url, ...(payload === undefined ? {} : { payload }) });
   try {
-    const p = db.createProject('Dossiers ambigus', repo);
+    const p = db.createProject('Dossiers ambigus', repo, 'isolated');
     const epic = db.createEpic(p.id, 'À réconcilier', '', null);
     const source = (title) =>
       db.createSession(
@@ -396,7 +396,7 @@ writeFileSync(join(repo, 'file'), 'base\n');
 git(repo, 'add', '.');
 git(repo, 'commit', '-m', 'base');
 const db = new CerebroDatabase();
-const project = db.createProject('API Project', repo);
+const project = db.createProject('API Project', repo, 'isolated');
 const stepSession = randomUUID();
 db.createSession(
   {

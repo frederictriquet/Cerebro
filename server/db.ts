@@ -951,7 +951,9 @@ export class CerebroDatabase {
     return row === undefined ? null : projectFromRow(row);
   }
 
-  createProject(name: string, path: string, workspaceMode: WorkspaceMode = 'isolated'): Project {
+  // [SPEC-WS-1] A new project starts in the project folder ('shared'); 'isolated' is chosen explicitly. The SQL column
+  // default stays 'isolated' (rows written before the column existed), and no stored project changes mode.
+  createProject(name: string, path: string, workspaceMode: WorkspaceMode = 'shared'): Project {
     const project: Project = {
       id: randomUUID(),
       name,

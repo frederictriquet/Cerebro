@@ -157,7 +157,8 @@ test('resuming a shared conversation keeps its directory even after the project 
   }));
 test('migration preserves isolation by default and unrelated project settings never reset the shared choice', async () =>
   fixture(async (f) => {
-    assert.equal(f.project.workspaceMode, 'isolated');
+    // [SPEC-WS-1] A new project starts shared, while the column added to an older database defaults to isolated.
+    assert.equal(f.project.workspaceMode, 'shared');
     f.db.connection.exec('ALTER TABLE projects DROP COLUMN workspace_mode');
     f.restart();
     assert.equal(f.db.getProject(f.project.id).workspaceMode, 'isolated');
@@ -168,7 +169,7 @@ test('migration preserves isolation by default and unrelated project settings ne
     });
     f.restart();
     assert.equal(f.db.getProject(f.project.id).workspaceMode, 'shared');
-    assert.equal(f.db.createProject('Other', f.repo).workspaceMode, 'isolated');
+    assert.equal(f.db.createProject('Other', f.repo).workspaceMode, 'shared');
   }));
 
 test('new epic sessions keep their original cwd after a preference change and restart (fake CLI)', async () => {

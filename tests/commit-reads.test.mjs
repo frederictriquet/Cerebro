@@ -39,7 +39,7 @@ test('an automatic commit of an isolated session reads the worktree once per che
   git(repo, 'add', '.');
   git(repo, 'commit', '-m', 'base');
   const db = new CerebroDatabase(join(root, 'db.sqlite'));
-  const project = db.createProject('Project', repo);
+  const project = db.createProject('Project', repo, 'isolated');
   const services = createServices(db);
   const manager = new AutomaticCommits(db, services);
   try {

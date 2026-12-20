@@ -58,7 +58,7 @@ for (const way of ['remove', 'release'])
     const db = new CerebroDatabase(join(root, `${way}.sqlite`));
     const manager = new WorktreeManager(db, createServices(db));
     try {
-      const project = db.createProject('Project', repo);
+      const project = db.createProject('Project', repo, 'isolated');
       const first = session(db, project, 'First step');
       const workspace = await createWorkspace(db, first, project);
       assert.ok(workspace.root.startsWith(join(root, 'data')));

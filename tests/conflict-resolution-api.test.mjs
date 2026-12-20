@@ -68,7 +68,7 @@ writeFileSync(join(repo, 'file'), 'base\n');
 git(repo, 'add', '.');
 git(repo, 'commit', '-m', 'base');
 const db = new CerebroDatabase();
-const project = db.createProject('Conflits', repo);
+const project = db.createProject('Conflits', repo, 'isolated');
 db.updateProject(project.id, {
   resolutionSettings: { agent: 'codex', mode: 'acceptEdits', model: null, effort: 'high' },
 });

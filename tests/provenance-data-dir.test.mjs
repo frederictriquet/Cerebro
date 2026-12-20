@@ -24,7 +24,7 @@ writeFileSync(join(repo, 'file'), 'original\n');
 git(repo, 'add', '.');
 git(repo, 'commit', '-m', 'base');
 const db = new CerebroDatabase(join(root, 'test.db'));
-const project = db.createProject('Demo', repo);
+const project = db.createProject('Demo', repo, 'isolated');
 after(() => {
   db.close();
   rmSync(root, { recursive: true, force: true });

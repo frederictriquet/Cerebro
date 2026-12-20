@@ -92,7 +92,7 @@ async function fixture(run, initialDirty = false) {
   if (initialDirty === 'untracked-too') writeFileSync(join(repo, 'extra'), 'untracked in project\n');
   if (typeof initialDirty === 'function') initialDirty(repo);
   let db = new CerebroDatabase(join(directory, 'db.sqlite'));
-  const project = db.createProject('Project', repo);
+  const project = db.createProject('Project', repo, 'isolated');
   const id = randomUUID();
   db.createSession(
     {
@@ -694,12 +694,12 @@ test('two projects in one repository: copies go to their own project, the others
   const db = new CerebroDatabase(join(directory, 'db.sqlite'));
   const manager = new WorktreeManager(db, createServices(db));
   try {
-    const first = db.createProject('First', join(repo, 'a'));
+    const first = db.createProject('First', join(repo, 'a'), 'isolated');
     const external = join(directory, 'external');
     git(repo, 'worktree', 'add', '-b', 'external', external);
     // Discovered while the repository had one project: credited to it.
     assert.equal((await manager.list()).worktrees.find((w) => w.path === external).projectId, first.id);
-    const second = db.createProject('Second', join(repo, 'b'));
+    const second = db.createProject('Second', join(repo, 'b'), 'isolated');
     const id = randomUUID();
     db.createSession(
       {

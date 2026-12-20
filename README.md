@@ -1041,8 +1041,8 @@ dans le worktree. Le push seul, sur un dépôt propre, ne lance aucune session.
 
 Dans l'en-tête du projet, le réglage **Travail des conversations** permet à chaque projet de choisir entre :
 
-- **Copie isolée par conversation** (défaut) : un worktree et une branche par nouvelle conversation, puis intégration du travail au projet.
-- **Dossier du projet** : les nouvelles conversations utilisent le chemin du projet et la branche qui y est déjà sélectionnée, sans créer de worktree, de branche ou de copie des fichiers. Ce mode convient aux tests liés à un chemin précis et au développement séquentiel sur une branche de longue durée.
+- **Copie isolée par conversation** : un worktree et une branche par nouvelle conversation, puis intégration du travail au projet.
+- **Dossier du projet** (défaut d'un nouveau projet ; un projet déjà enregistré garde son mode) : les nouvelles conversations utilisent le chemin du projet et la branche qui y est déjà sélectionnée, sans créer de worktree, de branche ou de copie des fichiers. Ce mode convient aux tests liés à un chemin précis et au développement séquentiel sur une branche de longue durée.
 
 En mode **Dossier du projet**, Cerebro ne change pas la branche et ne la supprime
 pas quand une conversation est supprimée. Plusieurs conversations peuvent

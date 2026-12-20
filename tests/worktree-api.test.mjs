@@ -40,7 +40,7 @@ writeFileSync(join(repo, 'file'), 'base\n');
 git(repo, 'add', '.');
 git(repo, 'commit', '-m', 'base');
 const db = new CerebroDatabase();
-const project = db.createProject('API Project', repo);
+const project = db.createProject('API Project', repo, 'isolated');
 const id = randomUUID();
 db.createSession(
   {

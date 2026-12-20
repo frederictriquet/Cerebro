@@ -69,7 +69,7 @@ git(repo, 'commit', '-m', 'base');
 writeFileSync(join(repo, 'doc'), document({ 2: 'project edit' }));
 writeFileSync(join(repo, 'extra'), 'untracked in project\n');
 const db = new CerebroDatabase();
-const project = db.createProject('Résolution', repo);
+const project = db.createProject('Résolution', repo, 'isolated');
 const conversation = db.createSession(
   {
     id: randomUUID(),

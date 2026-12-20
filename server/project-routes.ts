@@ -151,10 +151,11 @@ export function registerProjectRoutes(ctx: RouteContext): void {
     if (!validDirectory(projectPath)) return error(reply, 400, "Le répertoire n'existe pas ou n'est pas un répertoire");
     if ('workspaceMode' in body && body.workspaceMode !== 'isolated' && body.workspaceMode !== 'shared')
       return error(reply, 400, 'Mode de travail invalide');
+    // [SPEC-WS-1] Without a mode the project starts in the project folder; an unknown value was refused above.
     const project = db.createProject(
       body.name.trim(),
       projectPath,
-      body.workspaceMode === 'shared' ? 'shared' : 'isolated',
+      body.workspaceMode === 'isolated' ? 'isolated' : 'shared',
     );
     broadcastProjects();
     autoFetch.poke();

@@ -51,7 +51,7 @@ mkdirSync(join(repo, 'graphify-out'));
 writeFileSync(join(repo, 'graphify-out', 'graph.json'), '{"nodes":[]}\n');
 writeFileSync(join(repo, 'graphify-out', '.graphify_root'), `${repo}\n`);
 let db = new CerebroDatabase(join(root, 'test.db'));
-const project = db.createProject('Demo', repo);
+const project = db.createProject('Demo', repo, 'isolated');
 function session(id) {
   return db.createSession(
     {
@@ -190,7 +190,7 @@ test('permissions Git does not track do not block the copy, an executable bit st
   chmodSync(join(modes, 'private'), 0o600);
   chmodSync(join(modes, 'shared'), 0o664);
   chmodSync(join(modes, 'script'), 0o700);
-  const modesProject = db.createProject('Modes', modes);
+  const modesProject = db.createProject('Modes', modes, 'isolated');
   db.createSession(
     {
       id: 'modes',
@@ -230,7 +230,7 @@ test('a project registered through a symbolic link runs inside its copy, never b
     ['via-link', join(links, 'link'), ''],
     ['via-nested-link', join(links, 'app'), join('packages', 'app')],
   ]) {
-    const linked = db.createProject(id, path);
+    const linked = db.createProject(id, path, 'isolated');
     db.createSession(
       {
         id,
@@ -268,7 +268,7 @@ test('a commit touching a non-ASCII file modified before the session stays uncer
   git(accents, 'add', '.');
   git(accents, 'commit', '-m', 'base');
   writeFileSync(join(accents, 'café.txt'), 'human edit\n');
-  const accentsProject = db.createProject('Accents', accents);
+  const accentsProject = db.createProject('Accents', accents, 'isolated');
   db.createSession(
     {
       id: 'accents',
@@ -302,7 +302,7 @@ test('a branch of 300 commits is attributed with a bounded number of Git process
   git(long, 'add', '.');
   git(long, 'commit', '-m', 'base');
   writeFileSync(join(long, 'dirty.txt'), 'human edit\n');
-  const longProject = db.createProject('Long', long);
+  const longProject = db.createProject('Long', long, 'isolated');
   db.createSession(
     {
       id: 'long',
