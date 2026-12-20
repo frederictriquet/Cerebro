@@ -112,6 +112,21 @@ test('une surveillance terminée plus vieille que les 48 h gardées par le serve
   );
 });
 
+test('une cible garde le libellé que sa surveillance la plus récente lui donne, ou aucun', () => {
+  const labelled = latestTargets({ watches: [watch({ label: 'Déploiement' })], finished: [] }, now);
+  assert.equal(labelled[0].label, 'Déploiement');
+  const ended = latestTargets({ watches: [], finished: [finished({ label: 'Remise sur le panier' })] }, now);
+  assert.equal(ended[0].label, 'Remise sur le panier');
+  // Without a label, or with an empty one, the target has none.
+  assert.equal(latestTargets({ watches: [watch()], finished: [] }, now)[0].label, null);
+  assert.equal(latestTargets({ watches: [watch({ label: '' })], finished: [] }, now)[0].label, null);
+  assert.equal(latestTargets({ watches: [], finished: [finished({ label: '' })] }, now)[0].label, null);
+  // The most recent watch decides: a retry without label does not keep the label of the failure.
+  const retry = watch({ createdAt: now - minutes(10) });
+  const failed = finished({ createdAt: now - hours(3), label: 'Remise sur le panier' });
+  assert.equal(latestTargets({ watches: [retry], finished: [failed] }, now)[0].label, null);
+});
+
 test('« expirée » et « autre » ne sont pas des échecs', () => {
   const expired = finished({ outcome: 'expired', state: 'MR !12 : en cours' });
   const cancelled = finished({ number: 5, outcome: 'other', state: 'MR !5 : annulé' });

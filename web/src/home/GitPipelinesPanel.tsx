@@ -97,10 +97,10 @@ export function GitPipelinesPanel({
                 <a
                   className="home-watch-main"
                   href={href(`#/s/${target.sessionId}`)}
-                  title={`${origin}, ${targetRef(target)} : ouvrir la session qui le surveillait`}
+                  title={`${target.label || origin}, ${targetRef(target)} : ouvrir la session qui le surveillait`}
                 >
-                  <span className="home-mini-text">{origin}</span>
-                  <span className="meta">{targetRef(target)}</span>
+                  <span className="home-mini-text">{target.label || origin}</span>
+                  <span className="meta">{target.label ? `${origin} · ${targetRef(target)}` : targetRef(target)}</span>
                 </a>
                 <span className="pill status failed" title="Terminé en échec depuis moins de 48 h">
                   en échec

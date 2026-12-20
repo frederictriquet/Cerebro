@@ -18,6 +18,8 @@ export interface CiTarget {
   number: number;
   /** Page to open: the pipeline or run followed when there is one, else the address that was given. */
   page: string;
+  /** What the session called it when it asked to follow the target, if it did. */
+  label: string | null;
 }
 
 export function targetKey(watch: Pick<PipelineWatchInfo, 'provider' | 'project' | 'kind' | 'number'>): string {
@@ -59,6 +61,7 @@ export function latestTargets(list: PipelineWatchList | null, now: number): CiTa
       kind: watch.kind,
       number: watch.number,
       page: watch.link ?? watch.url,
+      label: watch.label || null,
     });
   }
   for (const entry of list?.finished ?? []) {
@@ -73,6 +76,7 @@ export function latestTargets(list: PipelineWatchList | null, now: number): CiTa
       kind: entry.kind,
       number: entry.number,
       page: entry.link ?? entry.url,
+      label: entry.label || null,
     });
   }
   return [...latest.values()];

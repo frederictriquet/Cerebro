@@ -378,6 +378,7 @@ const failedTarget = (number, patch = {}) => ({
   kind: 'pipeline',
   number,
   page: `https://example.test/pipelines/${number}`,
+  label: null,
   ...patch,
 });
 
@@ -417,6 +418,12 @@ test('the Git panel lists the copies to integrate and the failed pipelines: the 
   assert.match(
     html,
     /href="#\/s\/semis"[^>]*><span class="home-mini-text">GitLab atelier\/fournil<\/span><span class="meta">pipeline #40/,
+  );
+  // A pipeline that its session labelled puts its label first and its origin and reference under it.
+  const labelled = renderGit({ failing: [failedTarget(12, { label: 'Remise sur le panier' })] });
+  assert.match(
+    labelled,
+    /<a class="home-watch-main" href="#\/s\/pain" title="Remise sur le panier, pipeline #12 : ouvrir la session qui le surveillait"><span class="home-mini-text">Remise sur le panier<\/span><span class="meta">GitLab atelier\/fournil · pipeline #12<\/span><\/a>/,
   );
   // The copies come first, then the failures, then the pipelines still followed.
   assert.ok(html.indexOf('Grille hebdomadaire') < html.indexOf('pipeline #12'));
