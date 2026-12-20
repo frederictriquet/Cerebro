@@ -278,7 +278,7 @@ export type WatchEndedDelivery = (typeof WATCH_ENDED_DELIVERIES)[number];
 /**
  * What Cerebro posts to Slack about one project, in place of the machine's Slack settings. `off`: nothing (alerts,
  * agent messages, operation results, watched messages are only typed into the session); `custom`: these values.
- * Replies to a command sent from Slack still answer in its thread.
+ * The turn end that follows a reply typed in a session thread still comes back in that thread.
  */
 export interface ProjectSlackSettings {
   mode: 'off' | 'custom';

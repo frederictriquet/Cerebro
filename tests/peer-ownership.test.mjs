@@ -117,7 +117,7 @@ test('a payload from an older machine that still carries the general claim is re
   }
 });
 
-test('the notices of a shared project say which machine sends the Slack results of its operations', async () => {
+test('the notices of a shared project say which machine sends the Slack results of the operations it runs', async () => {
   const { db, project, peers, posted, payload } = sharedProject();
   try {
     // The project appeared here after it did on the other machine: Cerebro leaves the lead to the other one.
@@ -126,7 +126,7 @@ test('the notices of a shared project say which machine sends the Slack results 
     assert.deepEqual(
       peers.notices().map((notice) => notice.text),
       [
-        `« Shared » existe aussi sur ${OTHER_NAME} (même dépôt) : Cerebro lui a confié l'envoi sur Slack des résultats de ses opérations, cette machine ne les envoie pas.`,
+        `« Shared » existe aussi sur ${OTHER_NAME} (même dépôt) : Cerebro lui a donné la main. Les résultats des opérations lancées sur cette machine ne sont pas envoyés sur Slack.`,
       ],
     );
     await new Promise((resolve) => setImmediate(resolve));
@@ -143,7 +143,7 @@ test('the notices of a shared project say which machine sends the Slack results 
       local.payload({ projects: [{ name: 'Shared', origin: ORIGIN, appearedAt: local.project.createdAt - 10_000 }] }),
     );
     assert.equal(local.peers.owns('Shared'), true);
-    const text = `« Shared » existe aussi sur ${OTHER_NAME} (même dépôt) : Cerebro a choisi ${MACHINE_NAME} pour envoyer sur Slack les résultats de ses opérations.`;
+    const text = `« Shared » existe aussi sur ${OTHER_NAME} (même dépôt) : Cerebro a donné la main à ${MACHINE_NAME}. Les résultats des opérations lancées sur ${MACHINE_NAME} sont envoyés sur Slack ; ceux des opérations lancées sur ${OTHER_NAME} ne le sont pas.`;
     assert.deepEqual(
       local.peers.notices().map((notice) => notice.text),
       [text],
@@ -161,7 +161,7 @@ test('the notices of a shared project say which machine sends the Slack results 
     assert.equal(local.peers.owns('Shared'), false);
     assert.equal(
       local.peers.notices()[0].text,
-      `${OTHER_NAME} a pris la main sur « Shared » : cette machine n'envoie plus sur Slack les résultats de ses opérations.`,
+      `${OTHER_NAME} a pris la main sur « Shared » : les résultats des opérations lancées sur cette machine ne sont plus envoyés sur Slack.`,
     );
   } finally {
     local.peers.stop();

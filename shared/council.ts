@@ -1,6 +1,5 @@
-// Partagé par le serveur (lancement depuis Slack, server/slack-format.ts ; compte-rendu, server/council.ts) et
-// l'interface (catalogue des personas, lancement et rapport, web/src/PersonasDialog.tsx, web/src/CouncilLaunch.tsx et
-// web/src/CouncilRunView.tsx).
+// Partagé par le serveur (compte-rendu, server/council.ts) et l'interface (catalogue des personas, lancement et
+// rapport, web/src/PersonasDialog.tsx, web/src/CouncilLaunch.tsx et web/src/CouncilRunView.tsx).
 import type { CouncilVerdict, PersonaNeed } from './types.ts';
 
 // Accès qu'un council donne à ses conseillers.

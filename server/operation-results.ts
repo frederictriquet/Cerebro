@@ -1,5 +1,5 @@
 import type { CerebroDatabase } from './db.ts';
-// projectId null : opération lancée hors projet (council depuis l’accueil ou Slack).
+// projectId null : opération lancée hors projet (council depuis l’accueil).
 export interface OperationResult {
   id: string;
   projectId: string | null;

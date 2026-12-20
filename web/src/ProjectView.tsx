@@ -53,10 +53,10 @@ function SlackLead({ projectId }: { projectId: string }) {
   const local = status.owner === 'local';
 
   const state = local
-    ? `Cette machine envoie les résultats des opérations de ce projet sur Slack (projet aussi présent sur ${status.peerMachine ?? 'une autre machine'}). On ne rend pas la main : prends-la depuis l'autre machine.`
+    ? `Cette machine a la main sur ce projet (aussi présent sur ${status.peerMachine ?? 'une autre machine'}) : elle envoie sur Slack les résultats des opérations lancées ici. Celles lancées sur ${status.peerMachine ?? 'l’autre machine'} ne donnent pas de message Slack. On ne rend pas la main : prends-la depuis l’autre machine.`
     : status.owner === 'remote'
-      ? `Les résultats des opérations de ce projet sont envoyés sur Slack par ${status.ownerMachine ?? status.peerMachine ?? 'une autre machine'}. Cocher pour les envoyer depuis cette machine.`
-      : 'Attribution en cours… Cocher pour envoyer depuis cette machine les résultats des opérations de ce projet sur Slack.';
+      ? `${status.ownerMachine ?? status.peerMachine ?? 'Une autre machine'} a la main sur ce projet : les résultats des opérations lancées ici ne sont pas envoyés sur Slack. Cocher pour prendre la main.`
+      : 'Attribution en cours… Cocher pour prendre la main sur ce projet : les résultats des opérations lancées ici seront alors envoyés sur Slack.';
   return (
     <div className="slack-lead">
       <label className="slack-toggle" title={state}>

@@ -545,7 +545,7 @@ export class PeerSync {
     if (owner === this.instanceId) {
       // Prise de main manuelle : l'utilisateur vient de cliquer, inutile de le lui dire.
       if (!claim.auto) return;
-      const text = `« ${project.name} » existe aussi sur ${peerMachine} (même dépôt) : Cerebro a choisi ${MACHINE_NAME} pour envoyer sur Slack les résultats de ses opérations.`;
+      const text = `« ${project.name} » existe aussi sur ${peerMachine} (même dépôt) : Cerebro a donné la main à ${MACHINE_NAME}. Les résultats des opérations lancées sur ${MACHINE_NAME} sont envoyés sur Slack ; ceux des opérations lancées sur ${peerMachine} ne le sont pas.`;
       this.addNotice(project.name, text);
       void this.slackPoster?.(`:twisted_rightwards_arrows: ${text}`).catch((error: unknown) => this.logError(error));
       return;
@@ -554,8 +554,8 @@ export class PeerSync {
     this.addNotice(
       project.name,
       claim.auto
-        ? `« ${project.name} » existe aussi sur ${ownerMachine} (même dépôt) : Cerebro lui a confié l'envoi sur Slack des résultats de ses opérations, cette machine ne les envoie pas.`
-        : `${ownerMachine} a pris la main sur « ${project.name} » : cette machine n'envoie plus sur Slack les résultats de ses opérations.`,
+        ? `« ${project.name} » existe aussi sur ${ownerMachine} (même dépôt) : Cerebro lui a donné la main. Les résultats des opérations lancées sur cette machine ne sont pas envoyés sur Slack.`
+        : `${ownerMachine} a pris la main sur « ${project.name} » : les résultats des opérations lancées sur cette machine ne sont plus envoyés sur Slack.`,
     );
   }
 
