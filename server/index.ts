@@ -138,8 +138,13 @@ export async function buildServer(
   const purgeTimer = setInterval(purgeHistory, 86_400_000);
   purgeTimer.unref();
 
-  installGrokHook();
-  installGeminiHook();
+  // [SPEC-DEV-5] ~/.grok/hooks/cerebro.json and ~/.gemini/config/plugins/cerebro/ are shared by every instance of the
+  // machine: an instance that must not rewrite them (the refonte test instance) defines CEREBRO_SKIP_AGENT_HOOKS,
+  // whatever its value. Read here, not at import, so a test can switch it between two builds.
+  if (process.env.CEREBRO_SKIP_AGENT_HOOKS === undefined) {
+    installGrokHook();
+    installGeminiHook();
+  }
   await sessions.initialize();
   await app.register(fastifyWebsocket);
 
