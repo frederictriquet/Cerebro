@@ -16,8 +16,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
-import { MARKER, SCENARIO, deletableState, parseArguments } from '../scripts/refonte-test-base.mjs';
+import {
+  MARKER,
+  SCENARIO,
+  SESSION_PREFIX,
+  SESSION_SCENARIO,
+  deletableState,
+  parseArguments,
+} from '../scripts/refonte-test-base.mjs';
 import { Refusal } from '../scripts/refonte-guard.mjs';
+import { parseEpicRun } from '../shared/backlog.ts';
+import { parseAttentionDetail } from '../shared/types.ts';
 
 // [SPEC-DEV-5] scripts/refonte-test-base.mjs rebuilds ~/.cerebro-refonte: a fresh database filled with test projects on
 // throwaway repositories, and an env file with the calendar URL only. Every run here has a scratch home, so the real
@@ -234,7 +243,201 @@ test('deletable states and flags', () => {
     dataDir: '/x',
     port: 9,
     yes: true,
+    addSessions: false,
   });
-  assert.deepEqual(parseArguments([], home), { dataDir, port: 4318, yes: false });
+  assert.deepEqual(parseArguments([], home), { dataDir, port: 4318, yes: false, addSessions: false });
+  assert.equal(parseArguments(['--add-sessions'], home).addSessions, true);
   assert.throws(() => parseArguments(['--force'], home), /argument inconnu/);
+});
+
+// The invented sessions of --add-sessions: rows only, added to a base that exists, replaced by the next call.
+const sessionExpected = {
+  sessions: SESSION_SCENARIO.sessions.length,
+  subtasks: SESSION_SCENARIO.sessions.reduce((sum, session) => sum + (session.subtasks?.length ?? 0), 0),
+  reports: SESSION_SCENARIO.sessions.filter((session) => session.findings !== undefined).length,
+  findings: SESSION_SCENARIO.sessions.reduce((sum, session) => sum + (session.findings?.length ?? 0), 0),
+  runs: SESSION_SCENARIO.sessions.filter((session) => session.step !== undefined).length,
+};
+
+function rebuiltBase() {
+  const home = scratchHome();
+  assert.equal(withDefaults(home).status, 0);
+  return { home, dataDir: join(home, '.cerebro-refonte') };
+}
+
+function readSessionState(dataDir) {
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  try {
+    return {
+      sessions: db.prepare('SELECT * FROM sessions ORDER BY id').all(),
+      subtasks: count(db, 'session_tasks'),
+      reports: db.prepare('SELECT * FROM review_reports').all(),
+      imports: count(db, 'finding_imports'),
+      runs: db.prepare('SELECT * FROM epic_runs').all(),
+      tasks: db.prepare('SELECT id, text, status, session_id FROM tasks ORDER BY text').all(),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+test('the invented sessions are consistent with the scenario of the base', () => {
+  const keys = SESSION_SCENARIO.sessions.map((session) => session.key);
+  assert.equal(new Set(keys).size, keys.length, 'unique keys');
+  const statuses = ['starting', 'running', 'waiting', 'idle', 'exited'];
+  const subtaskStatuses = ['todo', 'in_progress', 'blocked', 'done', 'cancelled'];
+  for (const session of SESSION_SCENARIO.sessions) {
+    const project = SCENARIO.projects.find((candidate) => candidate.name === session.project);
+    assert.ok(project, `${session.key}: project ${session.project}`);
+    assert.ok(statuses.includes(session.status), `${session.key}: status`);
+    assert.ok(session.created > session.updated, `${session.key}: created before it was last updated`);
+    if (session.epic !== undefined)
+      assert.ok(
+        project.epics.some((epic) => epic.key === session.epic),
+        session.key,
+      );
+    if (session.task !== undefined) {
+      const task = project.tasks.find((candidate) => candidate.key === session.task);
+      assert.ok(task, `${session.key}: task ${session.task}`);
+      assert.equal(task.epic, session.epic, `${session.key}: the task belongs to the epic of the session`);
+    }
+    if (session.attention !== undefined) {
+      assert.ok(['waiting', 'idle'].includes(session.status), `${session.key}: only a waiting or idle session asks`);
+      assert.notEqual(parseAttentionDetail(session.attention.detail), null, `${session.key}: readable detail`);
+    }
+    if (session.status === 'exited') assert.notEqual(session.exitCode, undefined, `${session.key}: exit code`);
+    for (const [title, status] of session.subtasks ?? []) {
+      assert.ok(title.length > 0 && subtaskStatuses.includes(status), `${session.key}: subtask ${title}`);
+    }
+    if (session.step !== undefined) {
+      assert.ok(session.epic !== undefined && session.task !== undefined, `${session.key}: a step of an epic`);
+      const expectedStatus = { running: 'running', 'waiting-validation': 'idle' }[session.step];
+      assert.equal(session.status, expectedStatus, `${session.key}: the session matches the state of the run`);
+      assert.equal(session.taskStatus, 'started', `${session.key}: the current step is started`);
+    }
+  }
+  const stepsByEpic = SESSION_SCENARIO.sessions.filter((session) => session.step !== undefined).map((s_) => s_.epic);
+  assert.equal(new Set(stepsByEpic).size, stepsByEpic.length, 'one current step per epic');
+  const projectsWithSessions = new Set(SESSION_SCENARIO.sessions.map((session) => session.project));
+  assert.ok(projectsWithSessions.size >= 3, 'every test project has a session, the paused one included');
+  const minutes = (key) => SESSION_SCENARIO.sessions.find((session) => session.key === key).updated;
+  const dormant = SESSION_SCENARIO.sessions.filter(
+    (session) => ['idle', 'exited'].includes(session.status) && session.updated >= 60 && session.findings === undefined,
+  );
+  assert.ok(dormant.length >= 2, 'some sessions are dormant');
+  assert.ok(minutes('planches') < 60, 'an inactive session that is not dormant');
+});
+
+test('--add-sessions writes the invented sessions into the base, with what hangs on them', () => {
+  const { home, dataDir } = rebuiltBase();
+  const before = mainState(home);
+  const result = run(home, '--add-sessions');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(mainState(home), before, 'the main data directory is untouched');
+  assert.ok(!result.stdout.includes('ics-secret-sentinel'));
+
+  const state = readSessionState(dataDir);
+  assert.equal(state.sessions.length, sessionExpected.sessions);
+  assert.ok(state.sessions.every((row) => row.id.startsWith(SESSION_PREFIX)));
+  assert.equal(state.subtasks, sessionExpected.subtasks);
+  assert.equal(state.reports.length, sessionExpected.reports);
+  assert.equal(
+    state.reports.reduce((sum, row) => sum + row.finding_count, 0),
+    sessionExpected.findings,
+  );
+  assert.equal(state.imports, 0, 'the findings are waiting to be imported');
+  assert.equal(state.runs.length, sessionExpected.runs);
+
+  const byId = new Map(state.sessions.map((row) => [row.id, row]));
+  const now = Date.now();
+  for (const spec of SESSION_SCENARIO.sessions) {
+    const row = byId.get(`${SESSION_PREFIX}${spec.key}`);
+    assert.equal(row.status, spec.status, spec.key);
+    assert.equal(row.agent, spec.agent, spec.key);
+    assert.equal(row.title, spec.prompt, spec.key);
+    assert.equal(row.attention, spec.attention === undefined ? 0 : 1, spec.key);
+    assert.equal(row.attention_reason, spec.attention?.reason ?? null, spec.key);
+    assert.ok(
+      Math.abs(now - spec.updated * 60_000 - row.updated_at) < 120_000,
+      `${spec.key}: updated ${spec.updated} min ago`,
+    );
+    assert.ok(row.created_at < row.updated_at, spec.key);
+    assert.equal(row.epic_id !== null, spec.epic !== undefined, `${spec.key}: epic`);
+  }
+
+  // Each stored run follows the contract the interface reads and stops at the step of its session.
+  for (const row of state.runs) {
+    const stored = parseEpicRun(JSON.parse(row.data));
+    assert.notEqual(stored, null, `${row.id}: readable by the shared parser`);
+    assert.ok(['running', 'waiting-validation'].includes(stored.status), row.id);
+    assert.equal(stored.autoValidate, false, `${row.id}: nothing validates a step by itself`);
+    assert.deepEqual(
+      { agent: stored.options.agent, mode: stored.options.mode, model: stored.options.model },
+      { agent: 'claude', mode: 'plan', model: 'haiku' },
+      `${row.id}: a step validated by mistake would launch the cheapest model, read-only`,
+    );
+    const current = state.tasks.find((task) => task.id === stored.currentTaskId);
+    assert.equal(current.session_id, stored.sessionId, row.id);
+    assert.equal(current.status, 'started', row.id);
+    assert.equal(byId.get(stored.sessionId).status, stored.status === 'running' ? 'running' : 'idle', row.id);
+    const position = stored.order.indexOf(stored.currentTaskId);
+    assert.ok(position > 0 && position < stored.order.length - 1, `${row.id}: steps before and after the current one`);
+    for (const id of stored.order.slice(0, position)) {
+      assert.equal(state.tasks.find((task) => task.id === id).status, 'done', `${row.id}: the steps before are done`);
+    }
+    assert.deepEqual([...stored.members].sort(), [...stored.order].sort(), row.id);
+  }
+  const linked = state.tasks.filter((task) => task.session_id !== null);
+  assert.equal(linked.length, SESSION_SCENARIO.sessions.filter((session) => session.task !== undefined).length);
+});
+
+test('--add-sessions replaces its own sessions and leaves the rest of the base as it was', () => {
+  const { home, dataDir } = rebuiltBase();
+  assert.equal(run(home, '--add-sessions').status, 0);
+  const first = readSessionState(dataDir);
+  // A session of the person using the instance, and a task they closed, must survive.
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+  const project = db.prepare('SELECT id FROM projects WHERE name = ?').get('Potager');
+  db.prepare(
+    `INSERT INTO sessions (id, project_id, agent, mode, prompt, title, status, attention, created_at, updated_at)
+     VALUES ('mine', ?, 'claude', 'auto', 'À moi', 'À moi', 'exited', 0, 1, 2)`,
+  ).run(project.id);
+  db.close();
+
+  const second = run(home, '--add-sessions');
+  assert.equal(second.status, 0, second.stderr);
+  const state = readSessionState(dataDir);
+  assert.equal(state.sessions.length, sessionExpected.sessions + 1, 'no duplicate, and the other session is kept');
+  assert.ok(state.sessions.some((row) => row.id === 'mine'));
+  assert.equal(state.subtasks, sessionExpected.subtasks);
+  assert.equal(state.reports.length, sessionExpected.reports);
+  assert.equal(state.runs.length, sessionExpected.runs);
+  assert.deepEqual(
+    state.tasks.map(({ text, status, session_id: session }) => [text, status, session]),
+    first.tasks.map(({ text, status, session_id: session }) => [text, status, session]),
+    'the tasks linked to the sessions come back as they were',
+  );
+});
+
+test('--add-sessions refuses a missing base, a foreign directory and the main data directory', () => {
+  const home = scratchHome();
+  const before = mainState(home);
+  const missing = run(home, '--add-sessions');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /refus : .*pas une base de test/);
+  assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
+
+  const main = run(home, '--add-sessions', '--data-dir', join(home, '.cerebro'));
+  assert.equal(main.status, 1);
+  assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
+
+  const foreign = join(home, 'documents');
+  mkdirSync(foreign);
+  writeFileSync(join(foreign, 'thesis.txt'), 'not a test base');
+  const other = run(home, '--add-sessions', '--data-dir', foreign);
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /refus : .*pas une base de test/);
+  assert.deepEqual(readdirSync(foreign), ['thesis.txt']);
+  assert.deepEqual(mainState(home), before);
 });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Rebuilds the data of the refonte test instance from nothing, never in place. [SPEC-DEV-5]
 //   node scripts/refonte-test-base.mjs [--yes] [--data-dir <directory>] [--port <n>]
+//   node scripts/refonte-test-base.mjs --add-sessions [--data-dir <directory>]
 // It deletes ~/.cerebro-refonte (after a confirmation, or with --yes), creates a fresh database with the code of this
 // worktree, then fills it with test projects that point at throwaway Git repositories under <data>/repos/, and with
 // the epics, tasks and dependencies of SCENARIO below, which follow the structure of the mockups under invented names.
@@ -8,9 +9,11 @@
 // threads), only CEREBRO_CALENDAR_ICS_URL, copied from ~/.cerebro/env, which is only read. The URL is never printed.
 // The test instance holds no project that points at a real folder: its background tasks (automatic push, copy
 // cleaning, scheduler) would act on it. Run it again after each change of server/db.ts.
+// --add-sessions does not rebuild: it adds invented sessions to the existing base (see SESSION_SCENARIO).
 // Not done yet: the low caps (one simultaneous session). They are columns and settings of [SPEC-PL-5], which the
 // schema does not have before lot 5; the lot that adds them adds the call here.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -37,7 +40,9 @@ import {
 
 /** Written in a data directory by this script: another directory is only deleted when it carries it. */
 export const MARKER = '.refonte-test-base';
-const USAGE = 'Usage : node scripts/refonte-test-base.mjs [--yes] [--data-dir <dossier>] [--port <n>]';
+const USAGE =
+  'Usage : node scripts/refonte-test-base.mjs [--yes] [--data-dir <dossier>] [--port <n>]\n' +
+  '        node scripts/refonte-test-base.mjs --add-sessions [--data-dir <dossier>]';
 
 // Invented names only: no real project, person or channel. `after` lists the tasks to finish first (same project).
 export const SCENARIO = {
@@ -165,13 +170,286 @@ export const SCENARIO = {
   ],
 };
 
+/**
+ * Invented sessions for the screens that list them, added by --add-sessions. They are rows only: no agent process
+ * stands behind them, and the server closes every session that is not `exited` and has no process when it starts
+ * (SessionManager.initialize). They are therefore added once the instance is up, and added again after a restart.
+ * Ages are minutes before the moment the script runs; a session idle or exited for an hour or more is dormant.
+ * Subtasks are [title, status]. `task` attaches a backlog task of SCENARIO (same project) to the session.
+ * Every id starts with SESSION_PREFIX: that is what a new run replaces.
+ */
+export const SESSION_PREFIX = 'demo-';
+export const SESSION_SCENARIO = {
+  sessions: [
+    {
+      key: 'hydratation',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+      prompt: 'Ajuster l’hydratation de la pâte',
+      status: 'waiting',
+      attention: {
+        reason: 'Autorisation demandée',
+        detail: { kind: 'permission', tool: 'Bash', summary: 'npm run build' },
+      },
+      created: 50,
+      updated: 4,
+      subtasks: [
+        ['Mesurer la farine', 'done'],
+        ['Fixer le taux d’eau', 'done'],
+        ['Tester trois pâtons', 'in_progress'],
+        ['Noter les résultats', 'todo'],
+      ],
+    },
+    {
+      key: 'levain',
+      project: 'Fournil',
+      agent: 'codex',
+      mode: 'auto',
+      prompt: 'Rédiger la fiche du levain',
+      status: 'idle',
+      attention: {
+        reason: 'Tour terminé',
+        detail: { kind: 'turn', message: 'La fiche est prête : trois sections et deux tableaux.' },
+      },
+      created: 90,
+      updated: 12,
+      subtasks: [
+        ['Lister les sources', 'done'],
+        ['Rédiger les trois sections', 'done'],
+        ['Ajouter les deux tableaux', 'done'],
+      ],
+    },
+    {
+      key: 'farines',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'plan',
+      prompt: 'Comparer les farines locales',
+      status: 'running',
+      created: 20,
+      updated: 1,
+    },
+    {
+      key: 'revue-panier',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Relire le code du panier',
+      status: 'idle',
+      created: 150,
+      updated: 35,
+      findings: [
+        {
+          id: 'f1',
+          title: 'Le total ignore la remise',
+          severity: 'high',
+          file: 'src/panier.js',
+          line: 42,
+          problem: 'Le total du panier additionne les prix sans appliquer la remise du jour.',
+          scenario: 'Un client ajoute deux baguettes un jour de promotion : le total affiché reste au plein tarif.',
+          expectedFix: 'Appliquer la remise avant de calculer le total et ajouter un test.',
+        },
+        {
+          id: 'f2',
+          title: 'Quantité négative acceptée',
+          severity: 'medium',
+          file: 'src/panier.js',
+          line: 17,
+          problem: 'Retirer plus d’articles que le panier n’en contient donne une quantité négative.',
+          scenario: 'Un clic de trop sur « Retirer » fait passer une ligne à -1 et diminue le total.',
+          expectedFix: 'Borner la quantité à zéro et supprimer la ligne vide.',
+        },
+        {
+          id: 'f3',
+          title: 'Nom du produit non échappé',
+          severity: 'low',
+          file: 'src/index.js',
+          line: 3,
+          problem: 'Le nom du produit est inséré tel quel dans la page.',
+          scenario: 'Un produit nommé avec une balise casse l’affichage de la liste.',
+          expectedFix: 'Échapper le nom avant de l’insérer.',
+        },
+      ],
+    },
+    {
+      key: 'brouillons',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Nettoyer les brouillons',
+      status: 'exited',
+      exitCode: 0,
+      created: 300,
+      updated: 240,
+    },
+    {
+      key: 'semis',
+      project: 'Potager',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Planifier les semis',
+      status: 'waiting',
+      attention: {
+        reason: 'Question posée',
+        detail: {
+          kind: 'questions',
+          questions: [
+            {
+              question: 'Quelle exposition pour les tomates ?',
+              header: 'Exposition',
+              multiSelect: false,
+              options: [
+                { label: 'Plein soleil', description: 'Six heures de soleil direct ou plus.', preview: null },
+                { label: 'Mi-ombre', description: 'Entre trois et six heures.', preview: null },
+                { label: 'Ombre claire', description: 'Moins de trois heures.', preview: null },
+              ],
+            },
+          ],
+        },
+      },
+      created: 35,
+      updated: 3,
+    },
+    {
+      key: 'planches',
+      project: 'Potager',
+      agent: 'claude',
+      mode: 'acceptEdits',
+      prompt: 'Cartographier les planches',
+      status: 'idle',
+      created: 180,
+      updated: 40,
+    },
+    {
+      key: 'style',
+      project: 'Cadran',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Calculer l’inclinaison du style',
+      status: 'exited',
+      exitCode: 0,
+      created: 2000,
+      updated: 1900,
+    },
+    // Two epics with a run each: « Commandes en ligne » works on its third step, « Tournées de livraison » stopped after
+    // the second one, whose session ended its turn and waits for the validation. `step` marks the session of the run's
+    // current step; the tasks before it are done.
+    {
+      key: 'cmd-modele',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Modèle de commande : produits, quantités, retrait',
+      status: 'exited',
+      exitCode: 0,
+      epic: 'commandes',
+      task: 'cmd-modele',
+      created: 400,
+      updated: 330,
+      subtasks: [
+        ['Définir les champs', 'done'],
+        ['Écrire les tests du modèle', 'done'],
+      ],
+    },
+    {
+      key: 'cmd-panier',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Panier : ajout, retrait et total',
+      status: 'exited',
+      exitCode: 0,
+      epic: 'commandes',
+      task: 'cmd-panier',
+      taskStatus: 'done',
+      created: 320,
+      updated: 200,
+      subtasks: [
+        ['Calculer le total', 'done'],
+        ['Gérer le retrait', 'done'],
+        ['Tester le panier vide', 'cancelled'],
+      ],
+    },
+    {
+      key: 'cmd-paiement',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Page de paiement',
+      status: 'running',
+      epic: 'commandes',
+      task: 'cmd-paiement',
+      taskStatus: 'started',
+      step: 'running',
+      created: 25,
+      updated: 2,
+      subtasks: [
+        ['Formulaire de carte', 'done'],
+        ['Page de confirmation', 'in_progress'],
+        ['Gestion des erreurs', 'todo'],
+      ],
+    },
+    {
+      key: 'tour-distance',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Calcul de la distance entre deux adresses',
+      status: 'exited',
+      exitCode: 0,
+      epic: 'tournees',
+      task: 'tour-distance',
+      taskStatus: 'done',
+      created: 380,
+      updated: 350,
+      subtasks: [
+        ['Formule de la distance', 'done'],
+        ['Tests aux limites', 'done'],
+      ],
+    },
+    {
+      key: 'tour-quartiers',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Regroupement des commandes par quartier',
+      status: 'idle',
+      attention: {
+        reason: 'Tour terminé',
+        detail: {
+          kind: 'turn',
+          message: 'Les commandes sont regroupées en quatre quartiers ; il reste les adresses sans code postal.',
+        },
+      },
+      epic: 'tournees',
+      task: 'tour-quartiers',
+      taskStatus: 'started',
+      step: 'waiting-validation',
+      created: 70,
+      updated: 14,
+      subtasks: [
+        ['Découper les quartiers', 'done'],
+        ['Gérer les adresses incomplètes', 'in_progress'],
+        ['Écrire les tests', 'todo'],
+      ],
+    },
+  ],
+};
+
 /** The flags: --yes skips the confirmation, --data-dir and --port exist for the tests. */
 export function parseArguments(argv, home = homedir()) {
-  const options = { dataDir: refonteDataDirectory(home), port: REFONTE_PORT, yes: false };
+  const options = { dataDir: refonteDataDirectory(home), port: REFONTE_PORT, yes: false, addSessions: false };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === '--yes') {
       options.yes = true;
+      continue;
+    }
+    if (flag === '--add-sessions') {
+      options.addSessions = true;
       continue;
     }
     if (flag !== '--data-dir' && flag !== '--port') throw new Refusal(`argument inconnu : ${flag}\n${USAGE}`);
@@ -354,10 +632,209 @@ export async function rebuild({ dataDir, port, yes }, home = homedir(), ask = as
   return { dataDir: target, calendar: writeTestEnvironment(target, home), ...counts };
 }
 
+/**
+ * The tasks of an epic in an order where each follows what it waits for. The ones in `first` (the steps already done,
+ * then the current one) come as early as their dependencies allow, so that a run stopped at a step has every step
+ * before it done.
+ */
+function planOrder(tasks, first) {
+  const ordered = [];
+  const remaining = [...tasks];
+  const ready = (task) => (task.after ?? []).every((key) => ordered.some((placed) => placed.key === key));
+  while (remaining.length > 0) {
+    const next = remaining.findIndex((task) => first.has(task.key) && ready(task));
+    const any = next === -1 ? remaining.findIndex(ready) : next;
+    if (any === -1) throw new Error('SCENARIO : dépendances circulaires dans un epic');
+    ordered.push(...remaining.splice(any, 1));
+  }
+  return ordered;
+}
+
+// The signature the epic runner compares to notice that a task changed (server/epic-runner.ts, `version`).
+const taskVersion = (task) =>
+  createHash('sha256')
+    .update(JSON.stringify([task.text, task.dependsOn.slice().sort(), task.execution, task.epicId]))
+    .digest('hex');
+
+/** Replaces the invented sessions of a previous run, with what hangs on them: subtasks, reports, run, task links. */
+function removeInventedSessions(db) {
+  const like = `${SESSION_PREFIX}%`;
+  for (const task of db.listTasks()) {
+    if (!task.sessionId?.startsWith(SESSION_PREFIX)) continue;
+    const project = db.listProjects().find((candidate) => candidate.id === task.projectId);
+    const spec = SCENARIO.projects
+      .find((candidate) => candidate.name === project?.name)
+      ?.tasks.find((candidate) => candidate.text === task.text);
+    db.updateTask(task.id, { sessionId: null, status: spec?.status ?? 'todo' });
+  }
+  const sql = db.connection;
+  sql
+    .prepare('DELETE FROM finding_imports WHERE report_id IN (SELECT id FROM review_reports WHERE session_id LIKE ?)')
+    .run(like);
+  sql.prepare('DELETE FROM review_reports WHERE session_id LIKE ?').run(like);
+  sql.prepare('DELETE FROM epic_runs WHERE id LIKE ?').run(like);
+  sql.prepare('DELETE FROM sessions WHERE id LIKE ?').run(like);
+}
+
+/** Writes SESSION_SCENARIO into an open database; the modules are loaded by the caller, once the environment is set. */
+function insertInventedSessions(db, { insertSessionTask, saveReport }, now) {
+  const counts = { sessions: 0, subtasks: 0, reports: 0, findings: 0, runs: 0 };
+  const projects = new Map(db.listProjects().map((project) => [project.name, project]));
+  removeInventedSessions(db);
+  for (const spec of SESSION_SCENARIO.sessions) {
+    const project = lookup(projects, spec.project, `SESSION_SCENARIO (${spec.key})`);
+    const projectSpec = SCENARIO.projects.find((candidate) => candidate.name === spec.project);
+    const epicSpec = spec.epic === undefined ? undefined : projectSpec.epics.find((epic) => epic.key === spec.epic);
+    const epic =
+      epicSpec === undefined
+        ? null
+        : db.listEpics().find((candidate) => candidate.projectId === project.id && candidate.title === epicSpec.title);
+    const id = `${SESSION_PREFIX}${spec.key}`;
+    db.createSession(
+      {
+        id,
+        projectId: project.id,
+        agent: spec.agent,
+        mode: spec.mode,
+        model: spec.model ?? null,
+        effort: spec.effort ?? null,
+        prompt: spec.prompt,
+        title: spec.prompt,
+        status: spec.status,
+        agentSessionId: null,
+      },
+      'demo-token',
+      epic?.id ?? null,
+    );
+    db.connection
+      .prepare(
+        `UPDATE sessions SET created_at = ?, updated_at = ?, attention = ?, attention_reason = ?, attention_detail = ?,
+          exit_code = ? WHERE id = ?`,
+      )
+      .run(
+        now - spec.created * 60_000,
+        now - spec.updated * 60_000,
+        spec.attention === undefined ? 0 : 1,
+        spec.attention?.reason ?? null,
+        spec.attention === undefined ? null : JSON.stringify(spec.attention.detail),
+        spec.exitCode ?? null,
+        id,
+      );
+    counts.sessions += 1;
+    for (const [title, status] of spec.subtasks ?? []) {
+      insertSessionTask(db, id, { title, status });
+      counts.subtasks += 1;
+    }
+    if (spec.findings !== undefined) {
+      const findings = spec.findings.map((finding) => ({ ...finding, dependsOn: [], taskDependencies: [] }));
+      saveReport(db, id, { title: `Relecture : ${spec.prompt}`, findings });
+      counts.reports += 1;
+      counts.findings += findings.length;
+    }
+    if (spec.task !== undefined) {
+      const taskSpec = lookup(new Map(projectSpec.tasks.map((task) => [task.key, task])), spec.task, spec.key);
+      const task = db
+        .listTasks()
+        .find((candidate) => candidate.projectId === project.id && candidate.text === taskSpec.text);
+      db.updateTask(task.id, { sessionId: id, status: spec.taskStatus ?? task.status });
+    }
+    if (spec.step !== undefined) {
+      // The step the epic's run is at. Nothing validates it by itself, and the session has no process to answer.
+      const epicTasks = projectSpec.tasks.filter((task) => task.epic === spec.epic);
+      const sessionsOfEpic = SESSION_SCENARIO.sessions.filter((other) => other.epic === spec.epic);
+      const isDone = (task) =>
+        task.status === 'done' ||
+        sessionsOfEpic.some((other) => other.task === task.key && other.taskStatus === 'done');
+      const first = new Set([...epicTasks.filter(isDone).map((task) => task.key), spec.task]);
+      const members = planOrder(epicTasks, first);
+      const tasks = members.map((member) =>
+        db.listTasks().find((candidate) => candidate.projectId === project.id && candidate.text === member.text),
+      );
+      const currentIndex = members.findIndex((member) => member.key === spec.task);
+      if (!members.slice(0, currentIndex).every(isDone))
+        throw new Error(`SCENARIO : ${spec.key} suit une étape non terminée`);
+      const record = {
+        id: `${SESSION_PREFIX}run-${spec.epic}`,
+        epicId: epic.id,
+        projectId: project.id,
+        status: spec.step,
+        order: tasks.map((task) => task.id),
+        members: tasks.map((task) => task.id),
+        versions: Object.fromEntries(tasks.map((task) => [task.id, taskVersion(db.getTask(task.id))])),
+        results: Object.fromEntries(tasks.slice(0, currentIndex).map((task) => [task.id, 'validated'])),
+        currentTaskId: tasks[currentIndex].id,
+        sessionId: id,
+        commandRunId: null,
+        stepStartedAt: now - spec.created * 60_000,
+        contextRoot: project.path,
+        // What the next step would launch if someone validated this one by mistake: the cheapest model, read-only.
+        options: { agent: 'claude', mode: 'plan', model: 'haiku', effort: 'low', prompt: 'Réponds en un mot.' },
+        error: null,
+        startedAt: now - 400 * 60_000,
+        updatedAt: now - spec.updated * 60_000,
+        waitingSince: null,
+        validationReason:
+          spec.step === 'waiting-validation' ? 'Tour terminé sans clôture explicite de la tâche.' : null,
+        autoValidate: false,
+        singleSession: false,
+        epicSessionId: null,
+        blockReason: null,
+        baseHead: null,
+      };
+      db.connection
+        .prepare('INSERT INTO epic_runs (id, epic_id, data) VALUES (?, ?, ?)')
+        .run(record.id, record.epicId, JSON.stringify(record));
+      counts.runs += 1;
+    }
+  }
+  return counts;
+}
+
+const isLocked = (error) => /database is locked|SQLITE_BUSY/i.test(String(error?.message));
+
+/**
+ * Adds SESSION_SCENARIO to the existing test base, replacing what an earlier call added. The instance may be running:
+ * the write is one transaction that takes the lock first, tried again a few times when the instance holds it.
+ */
+export async function addSessions({ dataDir }, home = homedir(), now = Date.now()) {
+  const target = assertRefonteDataDirectory(dataDir, home);
+  if (!existsSync(join(target, MARKER)) || !existsSync(join(target, 'cerebro.db'))) {
+    throw new Refusal(`${target} n'est pas une base de test (pas de ${MARKER}) : reconstruisez-la d'abord`);
+  }
+  for (let attempt = 1; ; attempt += 1) {
+    let db;
+    try {
+      db = await openDatabase(target);
+      const modules = {
+        ...(await import(new URL('../server/session-tasks.ts', import.meta.url).href)),
+        ...(await import(new URL('../server/findings.ts', import.meta.url).href)),
+      };
+      return { dataDir: target, ...db.transaction(() => insertInventedSessions(db, modules, now), 'IMMEDIATE') };
+    } catch (error) {
+      if (!isLocked(error) || attempt === 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } finally {
+      db?.close();
+    }
+  }
+}
+
 async function main() {
   try {
-    const result = await rebuild(parseArguments(process.argv.slice(2)));
+    const options = parseArguments(process.argv.slice(2));
     const say = (line) => console.log(`[refonte] ${line}`);
+    if (options.addSessions) {
+      const added = await addSessions(options);
+      say(`sessions inventées ajoutées dans ${added.dataDir}`);
+      say(
+        `  ${added.sessions} sessions, ${added.subtasks} sous-tâches, ${added.reports} rapport de review (${added.findings} findings), ${added.runs} exécutions d’epic`,
+      );
+      say(
+        '  aucun processus derrière elles : le serveur les ferme à son démarrage, relancez cette commande après un redémarrage',
+      );
+      return;
+    }
+    const result = await rebuild(options);
     say(`base de test recréée dans ${result.dataDir}`);
     say(
       `  ${result.projects} projets, ${result.epics} epics, ${result.tasks} tâches, ${result.dependencies} dépendances, ${result.todos} todos`,
