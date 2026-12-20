@@ -126,6 +126,14 @@ test('the strip leads each number to its list and draws nothing for data that ha
   assert.doesNotMatch(calm, /dont|attention active/);
   assert.match(calm, /<b>0<\/b><span>à traiter<\/span>/);
   assert.match(render({ indicators: { running: 0, attention: 1, questions: 1, inactive: 0 } }), /dont 1 question</);
+
+  // The label agrees with the number: one or none is singular, as in French.
+  assert.match(
+    render({ indicators: { running: 0, attention: 0, questions: 0, inactive: 1 } }),
+    /<b>1<\/b><span>inactive<\/span>/,
+  );
+  assert.match(calm, /<b>0<\/b><span>inactive<\/span>/);
+  assert.doesNotMatch(calm, /<span>inactives<\/span>/);
 });
 
 const { TodayView } = await (
@@ -400,7 +408,7 @@ test('the home puts the strip over three columns of panels, each in its own erro
   assert.match(html, /<b>2<\/b><span>en cours<\/span>/);
   assert.match(html, /<b>1<\/b><span>à traiter<\/span>/);
   assert.match(html, /dont 1 question</);
-  assert.match(html, /<b>1<\/b><span>inactives<\/span>/);
+  assert.match(html, /<b>1<\/b><span>inactive<\/span>/);
   assert.deepEqual(attentionCalls.at(-1), { projectId: null, filter: 'all', variant: 'home' });
 });
 
@@ -412,7 +420,7 @@ test('the home of a project gives its panels and its numbers that project only',
   assert.match(html, /data-part="git" data-project="potager" data-sessions="semis,repos"/);
   assert.match(html, /<b>1<\/b><span>en cours<\/span>/);
   assert.match(html, /<b>0<\/b><span>à traiter<\/span>/);
-  assert.match(html, /<b>1<\/b><span>inactives<\/span>/);
+  assert.match(html, /<b>1<\/b><span>inactive<\/span>/);
   assert.doesNotMatch(html, /dont/);
   assert.match(html, /href="#\/p\/potager\/sessions"/);
 });

@@ -3,7 +3,7 @@ import { AgentLabel } from '../AgentLabel.tsx';
 import { PermissionKeys, QuestionsForm, ValidateStepButton } from '../AttentionDetail.tsx';
 import { apiParsed, apiPath } from '../api.ts';
 import { ATTENTION_KIND_LABEL, attentionQuote, type AttentionItem } from '../attention-items.ts';
-import { errorMessage, relativeTime, sessionTitle } from '../format.ts';
+import { errorMessage, plural, relativeTime, sessionTitle } from '../format.ts';
 import { href, scopeHash } from '../route.ts';
 import { StatusDot } from '../StatusDot.tsx';
 import { useStore } from '../store.tsx';
@@ -144,7 +144,7 @@ function ImportFindingsButton({
         type="button"
         className="btn"
         disabled={pending}
-        title={`Importe les ${count} findings non importés dans le backlog${epicId === null ? '' : ', dans l’epic de la session'}`}
+        title={`Importe ${plural(count, 'finding non importé', 'findings non importés')} dans le backlog${epicId === null ? '' : ', dans l’epic de la session'}`}
         onClick={() => void run()}
       >
         Importer dans le backlog

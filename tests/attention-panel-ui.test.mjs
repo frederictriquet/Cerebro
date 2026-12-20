@@ -221,6 +221,7 @@ test('chaque type de ligne porte ses réponses directes et « Ouvrir »', () => 
   assert.deepEqual(labels(review), ['Voir les findings', 'Importer dans le backlog', 'Ouvrir']);
   assert.match(review, /href="#\/s\/revue\/findings"[^>]*>Voir les findings/);
   assert.match(review, /3 findings non importés/);
+  assert.match(review, /title="Importe 3 findings non importés dans le backlog"/);
 
   const turn = rowOf(html, 'turn');
   assert.deepEqual(labels(turn), ['Relire', 'Répondre…', 'Acquitter', 'Ouvrir']);
@@ -228,6 +229,14 @@ test('chaque type de ligne porte ses réponses directes et « Ouvrir »', () => 
   assert.match(turn, /aria-expanded="false"[^>]*>Relire/);
   for (const open of html.matchAll(/class="btn at-open" href="(#\/s\/[^"]+)"/g)) assert.match(open[1], /^#\/s\//);
   assert.equal([...html.matchAll(/class="btn at-open"/g)].length, 5, '« Ouvrir » sur chaque ligne');
+});
+
+test('un seul finding à importer s’écrit au singulier', () => {
+  current = [session('revue', { pendingFindings: 1 })];
+  const html = panel();
+  assert.match(rowOf(html, 'findings'), /1 finding non importé/);
+  assert.match(html, /title="Importe 1 finding non importé dans le backlog"/);
+  assert.doesNotMatch(html, /1 findings/);
 });
 
 test('ce qui dépend d’un lot à venir n’est pas affiché', () => {

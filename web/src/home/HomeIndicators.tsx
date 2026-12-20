@@ -1,5 +1,5 @@
 import type { AttentionFilter } from '../attention-items.ts';
-import { plural } from '../format.ts';
+import { plural, pluralize } from '../format.ts';
 import { href, scopeHash } from '../route.ts';
 import type { HomeIndicators as Indicators } from './model.ts';
 import './home.css';
@@ -47,7 +47,7 @@ export function HomeIndicators({
       <li className="home-kpi inactive">
         <a href={sessions} title="Sessions inactives : ouvrir l’espace Sessions">
           <b>{indicators.inactive}</b>
-          <span>inactives</span>
+          <span>{pluralize(indicators.inactive, 'inactive')}</span>
         </a>
       </li>
     </ul>
