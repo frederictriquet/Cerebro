@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { getCalendar } from './api.ts';
+import { getCalendar } from '../api.ts';
 import {
   acknowledgeEvent,
   agendaView,
   alertKey,
+  chipSummary,
   clock,
   countdown,
   dueAlerts,
@@ -11,14 +12,17 @@ import {
   parseAgendaSeen,
   trackNewEvents,
   type AgendaSeen,
-} from './calendar.ts';
-import { errorMessage } from './format.ts';
-import { beepAgenda, showAgendaNotification } from './notify.ts';
-import { usePolling } from './polling.tsx';
-import { readJson, useStoredFlag, writeJson } from './storage.ts';
-import type { CalendarEvent, CalendarStatus } from '../../shared/machine.ts';
+  type AgendaView,
+} from '../calendar.ts';
+import { errorMessage } from '../format.ts';
+import { beepAgenda, showAgendaNotification } from '../notify.ts';
+import { usePolling } from '../polling.tsx';
+import { readJson, useStoredFlag, writeJson } from '../storage.ts';
+import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
+import { Popover } from './Popover.tsx';
 
-// [SPEC: Calendrier Outlook > Widget]
+// [SPEC-UI-1] [SPEC-AG-4] Chip « next meeting » of the top bar: the reminder 5 minutes before a meeting (beep and system
+// notification), the new events to acknowledge, the two switches. [SPEC: Calendrier Outlook > Widget]
 const REFRESH_MS = 60_000;
 const CLOCK_MS = 10_000;
 const NOTIF_KEY = 'cerebro.agendaNotif';
@@ -35,6 +39,132 @@ function useClock(): number {
 
 function notificationPermission(): NotificationPermission | 'unsupported' {
   return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
+}
+
+function useAgenda(machine: string | null) {
+  const seenKey = `cerebro.agendaSeen.${machine ?? 'local'}`;
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
+  const [storeError, setStoreError] = useState<string | null>(null);
+  const lastSeen = useRef<AgendaSeen | null>(null);
+  // [SPEC: Calendrier Outlook > Widget] Re-read before each update: other tabs share this state.
+  const storedSeen = (): AgendaSeen | null => parseAgendaSeen(readJson(seenKey)) ?? lastSeen.current;
+  const saveSeen = (next: AgendaSeen): void => {
+    lastSeen.current = next;
+    setFresh(new Set(next.fresh));
+    setStoreError(writeJson(seenKey, next));
+  };
+  const acknowledge = (key: string): void => {
+    const state = storedSeen();
+    if (state !== null) saveSeen(acknowledgeEvent(state, key));
+  };
+  const [status, setStatus] = useState<CalendarStatus | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [notify, setNotify] = useStoredFlag(NOTIF_KEY, true);
+  const [beep, setBeep] = useStoredFlag(BEEP_KEY, true);
+  const [permission, setPermission] = useState(notificationPermission);
+  const signalled = useRef(new Set<string>());
+  const now = useClock();
+  usePolling(getCalendar, REFRESH_MS, {
+    pauseHidden: false,
+    onData: (value) => {
+      setStatus(value);
+      setFailure(null);
+      if (value.enabled && value.fetchedAt !== null) {
+        saveSeen(trackNewEvents(storedSeen(), value.events, value.fetchedAt));
+      }
+    },
+    onError: (cause) => setFailure(errorMessage(cause, 'erreur inconnue')),
+  });
+
+  const events = status?.enabled ? status.events : null;
+  useEffect(() => {
+    if (events === null) return;
+    const due = dueAlerts(events, now, signalled.current);
+    if (due.length === 0) return;
+    for (const event of due) signalled.current.add(alertKey(event));
+    if (beep) beepAgenda();
+    if (notify) {
+      for (const event of due) {
+        showAgendaNotification(
+          alertKey(event),
+          `Rendez-vous ${countdown(event.start, now)}`,
+          `${eventHours(event, now)} ${event.title}`,
+        );
+      }
+    }
+  }, [events, now, beep, notify]);
+
+  const toggleNotify = (): void => {
+    const next = !notify;
+    setNotify(next);
+    if (next && notificationPermission() === 'default') {
+      void Notification.requestPermission().then(setPermission);
+    }
+  };
+
+  return { status, failure, storeError, fresh, acknowledge, now, notify, toggleNotify, beep, setBeep, permission };
+}
+
+type Agenda = ReturnType<typeof useAgenda>;
+
+export function NextMeetingChip({ machine }: { machine: string | null }) {
+  const agenda = useAgenda(machine);
+  const { status, failure, fresh, now } = agenda;
+  if (status === null && failure === null) return null;
+  if (status !== null && !status.enabled) return null;
+  const view = agendaView(status?.events ?? [], now, fresh);
+  const summary = chipSummary(view, now);
+  const failed = failure !== null || Boolean(status?.error);
+  const label =
+    summary === null
+      ? 'Agenda : aucun rendez-vous d’ici 48 h'
+      : `Prochain rendez-vous : ${summary.title}, ${summary.when}`;
+
+  return (
+    <Popover
+      label="Agenda"
+      className="meeting"
+      trigger={({ open, toggle, panelId }) => (
+        <button
+          type="button"
+          className={`meeting-chip${view.alert ? ' alert' : ''}${failed ? ' failed' : ''}${summary === null ? ' empty' : ''}`}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          aria-label={failed ? 'Agenda indisponible' : label}
+          title={failure ?? status?.error ?? label}
+          onClick={toggle}
+        >
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3.5" y="5" width="17" height="15" rx="2" />
+            <path d="M3.5 10h17M8 3v4M16 3v4" />
+          </svg>
+          {failed ? (
+            <span className="meeting-title">Agenda indisponible</span>
+          ) : summary === null ? (
+            <span className="meeting-title">Aucun rendez-vous</span>
+          ) : (
+            <>
+              <span className="meeting-title">{summary.title}</span>
+              <span className="meeting-when">{summary.when}</span>
+            </>
+          )}
+          {fresh.size > 0 ? <span className="meeting-new" role="status" aria-label="Nouveau rendez-vous" /> : null}
+        </button>
+      )}
+    >
+      {() => <AgendaPanel agenda={agenda} view={view} />}
+    </Popover>
+  );
 }
 
 function SignalIcon({ off, children }: { off: boolean; children: ReactNode }) {
@@ -130,72 +260,11 @@ function EventLine({
   );
 }
 
-export function CalendarWidget({ machine }: { machine: string | null }) {
-  const seenKey = `cerebro.agendaSeen.${machine ?? 'local'}`;
-  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
-  const [storeError, setStoreError] = useState<string | null>(null);
-  const lastSeen = useRef<AgendaSeen | null>(null);
-  // [SPEC: Calendrier Outlook > Widget] Re-read before each update: other tabs share this state.
-  const storedSeen = (): AgendaSeen | null => parseAgendaSeen(readJson(seenKey)) ?? lastSeen.current;
-  const saveSeen = (next: AgendaSeen): void => {
-    lastSeen.current = next;
-    setFresh(new Set(next.fresh));
-    setStoreError(writeJson(seenKey, next));
-  };
-  const acknowledge = (key: string): void => {
-    const state = storedSeen();
-    if (state !== null) saveSeen(acknowledgeEvent(state, key));
-  };
-  const [status, setStatus] = useState<CalendarStatus | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [notify, setNotify] = useStoredFlag(NOTIF_KEY, true);
-  const [beep, setBeep] = useStoredFlag(BEEP_KEY, true);
-  const [permission, setPermission] = useState(notificationPermission);
-  const signalled = useRef(new Set<string>());
-  const now = useClock();
-  usePolling(getCalendar, REFRESH_MS, {
-    pauseHidden: false,
-    onData: (value) => {
-      setStatus(value);
-      setFailure(null);
-      if (value.enabled && value.fetchedAt !== null) {
-        saveSeen(trackNewEvents(storedSeen(), value.events, value.fetchedAt));
-      }
-    },
-    onError: (cause) => setFailure(errorMessage(cause, 'erreur inconnue')),
-  });
-
-  const events = status?.enabled ? status.events : null;
-  useEffect(() => {
-    if (events === null) return;
-    const due = dueAlerts(events, now, signalled.current);
-    if (due.length === 0) return;
-    for (const event of due) signalled.current.add(alertKey(event));
-    if (beep) beepAgenda();
-    if (notify) {
-      for (const event of due) {
-        showAgendaNotification(
-          alertKey(event),
-          `Rendez-vous ${countdown(event.start, now)}`,
-          `${eventHours(event, now)} ${event.title}`,
-        );
-      }
-    }
-  }, [events, now, beep, notify]);
-
-  const toggleNotify = (): void => {
-    const next = !notify;
-    setNotify(next);
-    if (next && notificationPermission() === 'default') {
-      void Notification.requestPermission().then(setPermission);
-    }
-  };
-
-  if (status === null && failure === null) return null;
-  if (status !== null && !status.enabled) return null;
-  const view = agendaView(status?.events ?? [], now, fresh);
+function AgendaPanel({ agenda, view }: { agenda: Agenda; view: AgendaView }) {
+  const { status, failure, storeError, fresh, acknowledge, now, notify, toggleNotify, beep, setBeep, permission } =
+    agenda;
   return (
-    <section className={`side-section side-agenda${view.alert ? ' alert' : ''}`} aria-live="polite">
+    <section className="popover-section agenda-panel" aria-live="polite">
       <h2>
         Agenda
         <span className="agenda-toggles">

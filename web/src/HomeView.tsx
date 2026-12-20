@@ -9,17 +9,17 @@ import { useNow } from './polling.tsx';
 import { useStore } from './store.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { SessionList } from './SessionList.tsx';
-import { TabBar, tabIds, useStoredTab } from './TabBar.tsx';
+import { ProjectChooser } from './ProjectChooser.tsx';
+import type { Space } from './route.ts';
 
-// Onglets de l'accueil, dans l'ordre d'affichage ; les statistiques en dernier.
-const HOME_TABS = ['sessions', 'backlog', 'worktrees', 'councils', 'stats'] as const;
-type HomeTab = (typeof HOME_TABS)[number];
-
-export function HomeView() {
+/**
+ * [SPEC-UI-1] Screen of the scope « Tous »: the home without a space, then the space picked in the rail. The
+ * home shows the session counters until its indicators and panels ([SPEC-UI-4]).
+ */
+export function HomeView({ space }: { space?: Space }) {
   const { projects, sessions, hasData } = useStore();
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
-  const [tab, selectTab] = useStoredTab<HomeTab>('cerebro.home-tab', HOME_TABS);
 
   const running = sessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
   const waiting = sessions.filter((s) => s.status === 'waiting').length;
@@ -28,31 +28,35 @@ export function HomeView() {
 
   return (
     <div className="pane padded home">
-      <header className="home-head">
-        <h1>Cerebro</h1>
-        <div className="stats" aria-label="État des sessions">
-          <div className="stat running">
-            <b>{running}</b>
-            <span>En cours</span>
-          </div>
-          <div className="stat waiting">
-            <b>{waiting}</b>
-            <span>En attente</span>
-          </div>
-          <div className="stat idle">
-            <b>{idle}</b>
-            <span>Inactives</span>
-          </div>
-        </div>
-      </header>
+      {space === undefined ? (
+        <>
+          <header className="home-head">
+            <h1>Cerebro</h1>
+            <div className="stats" aria-label="État des sessions">
+              <div className="stat running">
+                <b>{running}</b>
+                <span>En cours</span>
+              </div>
+              <div className="stat waiting">
+                <b>{waiting}</b>
+                <span>En attente</span>
+              </div>
+              <div className="stat idle">
+                <b>{idle}</b>
+                <span>Inactives</span>
+              </div>
+            </div>
+          </header>
 
-      {hasData && projects.length === 0 ? (
-        <NewProjectForm
-          className="card home-create"
-          heading="Créer un projet"
-          submitLabel="Créer un projet"
-          onError={setError}
-        />
+          {hasData && projects.length === 0 ? (
+            <NewProjectForm
+              className="card home-create"
+              heading="Créer un projet"
+              submitLabel="Créer un projet"
+              onError={setError}
+            />
+          ) : null}
+        </>
       ) : null}
 
       {error ? (
@@ -61,30 +65,35 @@ export function HomeView() {
         </p>
       ) : null}
 
-      <TabBar<HomeTab>
-        idPrefix="home"
-        label="Sections de l’accueil"
-        tabs={[
-          {
-            id: 'sessions',
-            label: 'Sessions',
-            count: { value: live.length, title: 'Sessions vivantes et reviews à traiter' },
-          },
-          { id: 'backlog', label: 'Backlog' },
-          { id: 'worktrees', label: 'Copies de travail' },
-          { id: 'councils', label: 'Council' },
-          { id: 'stats', label: 'Statistiques' },
-        ]}
-        selected={tab}
-        onSelect={selectTab}
-      />
-      <div
-        className="view-tab-panel"
-        role="tabpanel"
-        id={tabIds('home', tab).panel}
-        aria-labelledby={tabIds('home', tab).tab}
-      >
-        {tab === 'sessions' ? (
+      <div className="view-tab-panel">
+        {space === 'tasks' ? (
+          <ErrorBoundary zone="Backlog global">
+            <GlobalBacklog />
+          </ErrorBoundary>
+        ) : space === 'git' ? (
+          <ErrorBoundary zone="Copies de travail">
+            <Worktrees />
+          </ErrorBoundary>
+        ) : space === 'council' ? (
+          <section className="card home-council" aria-label="Council">
+            <h2>Council</h2>
+            <p className="hint">Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.</p>
+            <ErrorBoundary zone="Council">
+              <CouncilLaunch />
+            </ErrorBoundary>
+          </section>
+        ) : space === 'stats' ? (
+          <>
+            <ErrorBoundary zone="Statistiques">
+              <LlmUsageStats sessions={sessions} now={now} />
+            </ErrorBoundary>
+            <ErrorBoundary zone="Analyse hebdomadaire">
+              <WeeklyMetrics />
+            </ErrorBoundary>
+          </>
+        ) : space === 'settings' ? (
+          <ProjectChooser />
+        ) : (
           <section className="session-table-wrap">
             <h2>Sessions vivantes et reviews à traiter</h2>
             {live.length === 0 ? (
@@ -95,31 +104,6 @@ export function HomeView() {
               </ErrorBoundary>
             )}
           </section>
-        ) : tab === 'backlog' ? (
-          <ErrorBoundary zone="Backlog global">
-            <GlobalBacklog />
-          </ErrorBoundary>
-        ) : tab === 'worktrees' ? (
-          <ErrorBoundary zone="Copies de travail">
-            <Worktrees />
-          </ErrorBoundary>
-        ) : tab === 'councils' ? (
-          <section className="card home-council" aria-label="Council">
-            <h2>Council</h2>
-            <p className="hint">Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.</p>
-            <ErrorBoundary zone="Council">
-              <CouncilLaunch />
-            </ErrorBoundary>
-          </section>
-        ) : (
-          <>
-            <ErrorBoundary zone="Statistiques">
-              <LlmUsageStats sessions={sessions} now={now} />
-            </ErrorBoundary>
-            <ErrorBoundary zone="Analyse hebdomadaire">
-              <WeeklyMetrics />
-            </ErrorBoundary>
-          </>
         )}
       </div>
     </div>

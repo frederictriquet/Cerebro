@@ -13,6 +13,7 @@ import * as sharedGit from '../shared/git.ts';
 import * as sharedTypes from '../shared/types.ts';
 import * as asyncAction from '../web/src/async-action.ts';
 import * as format from '../web/src/format.ts';
+import * as scope from '../web/src/frame/scope.ts';
 
 const envRoot = mkdtempSync(join(tmpdir(), 'cerebro-git-pull-env-'));
 process.env.HOME = envRoot;
@@ -573,7 +574,7 @@ test('desktop GitActions, PullDialog and mobile ProjectGit reflect repository st
   });
   assert.match(rebasedDialog, /Projet mis à jour \(rebase et conflits résolus par l’IA\)\./);
 
-  // Pull-needed visual indicators on desktop (GitActions, GitStatus, ProjectTabs) and mobile (MobileGit, ProjectList, MobileShell).
+  // Pull-needed visual indicators on desktop (GitActions, GitStatus, ScopeTabs) and mobile (MobileGit, ProjectList, MobileShell).
   const behindCleanHtml = renderToStaticMarkup(
     react.createElement(GitActions, {
       projectId: 'p1',
@@ -632,20 +633,21 @@ test('desktop GitActions, PullDialog and mobile ProjectGit reflect repository st
     projectBehind: { 'p-behind': 4, 'p-ok': 0 },
     reorderProjects: async () => {},
   };
-  const { ProjectTabs } = await (
-    await compile('ProjectTabs.tsx')
+  const { ScopeTabs } = await (
+    await compile('frame/ScopeTabs.tsx')
   )({
     react,
     'react/jsx-runtime': jsx,
-    './Dialog.tsx': { Modal: stub },
-    './format.ts': format,
-    './NewProjectForm.tsx': { NewProjectForm: stub },
-    './route.ts': { href: (path) => path },
-    './store.tsx': { useStore: () => tabStore },
-    './async-action.ts': asyncAction,
+    '../Dialog.tsx': { Modal: stub },
+    '../format.ts': format,
+    '../NewProjectForm.tsx': { NewProjectForm: stub },
+    '../route.ts': { href: (path) => path },
+    '../store.tsx': { useStore: () => tabStore },
+    '../async-action.ts': asyncAction,
+    './scope.ts': scope,
   });
-  const tabsHtml = renderToStaticMarkup(react.createElement(ProjectTabs, { route: { kind: 'home' } }));
-  assert.match(tabsHtml, /<span class="project-tab-pull" role="status" aria-label="4 commits à tirer">↓4<\/span>/);
+  const tabsHtml = renderToStaticMarkup(react.createElement(ScopeTabs, { route: { kind: 'home' } }));
+  assert.match(tabsHtml, /<span class="scope-tab-pull" role="status" aria-label="4 commits à tirer">↓4<\/span>/);
   assert.doesNotMatch(tabsHtml, /↓0/);
 
   const { ProjectList } = await (

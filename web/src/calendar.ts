@@ -116,3 +116,19 @@ export function countdown(start: number, now: number): string {
   const minutes = Math.ceil((start - now) / 60_000);
   return start - now < 60_000 ? 'maintenant' : `dans ${minutes} min`;
 }
+
+/** Within the hour, the chip of the top bar counts down instead of giving the start time. */
+const COUNTDOWN_MS = 60 * 60_000;
+
+/** What the chip says: the next meeting and when, else the meeting in progress; null when there is none. */
+export function chipSummary(view: AgendaView, now: number): { title: string; when: string } | null {
+  const next = view.next[0];
+  if (next !== undefined) {
+    return {
+      title: next.title,
+      when: next.start - now <= COUNTDOWN_MS ? countdown(next.start, now) : eventHours(next, now),
+    };
+  }
+  const current = view.current[0];
+  return current === undefined ? null : { title: current.title, when: `jusqu'à ${clock(current.end)}` };
+}

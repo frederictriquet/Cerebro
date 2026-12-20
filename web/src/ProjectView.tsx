@@ -14,13 +14,13 @@ import { SessionList } from './SessionList.tsx';
 import { SlackWatches } from './SlackWatches.tsx';
 import { WorkspaceModeControl } from './WorkspaceModeControl.tsx';
 import { NewSessionForm } from './NewSessionForm.tsx';
-import { go, href } from './route.ts';
+import { go, href, type Space } from './route.ts';
 import { useNow, usePolling } from './polling.tsx';
 import { ProjectPause } from './ProjectPause.tsx';
 import { ProjectPin } from './ProjectPin.tsx';
 import { useStore } from './store.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
-import { TabBar, tabIds, useStoredTab } from './TabBar.tsx';
+import { LlmUsageStats } from './LlmUsageStats.tsx';
 
 import type { ProjectSlackStatus } from '../../shared/machine.ts';
 
@@ -74,12 +74,12 @@ function SlackLead({ projectId }: { projectId: string }) {
   );
 }
 
-// Onglets de la page projet, dans l'ordre d'affichage. Le dernier ouvert est retenu par ce navigateur.
-const PROJECT_TABS = ['sessions', 'backlog', 'worktrees', 'councils', 'settings'] as const;
-type ProjectTab = (typeof PROJECT_TABS)[number];
-
-export function ProjectView({ projectId }: { projectId: string }) {
-  const { projects, sessions, tasks, createSession, purgeProjectSessions } = useStore();
+/**
+ * [SPEC-UI-1] Screen of the scope of one project: the home (header and sessions) without a space, then the space
+ * picked in the rail. The project header and its functions stay on the home until Git and the settings take them.
+ */
+export function ProjectView({ projectId, space }: { projectId: string; space?: Space }) {
+  const { projects, sessions, createSession, purgeProjectSessions } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const projectSessions = sessions.filter((s) => s.projectId === projectId);
   const now = useNow();
@@ -88,8 +88,6 @@ export function ProjectView({ projectId }: { projectId: string }) {
 
   const [error, setError] = useState<string | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
-  const [tab, selectTab] = useStoredTab<ProjectTab>('cerebro.project-tab', PROJECT_TABS);
-  const openTaskCount = tasks.filter((t) => t.projectId === projectId && t.status !== 'done').length;
 
   useEffect(() => {
     setCodeOpen(false);
@@ -115,58 +113,71 @@ export function ProjectView({ projectId }: { projectId: string }) {
 
   return (
     <div className="pane padded">
-      <header
-        className={project.color ? 'pane-head project-head colored' : 'pane-head project-head'}
-        style={project.color ? ({ '--project-color': project.color } as CSSProperties) : undefined}
-      >
-        <div className="pane-head-main">
-          <div className="project-title-row">
-            <h1>
-              {project.color ? (
-                <span className="project-color-dot" title="Couleur du projet" aria-hidden="true" />
-              ) : null}
-              {project.name}
-            </h1>
-            <ProjectPin project={project} onError={setError} />
-            <ProjectPause project={project} onError={setError} />
-            <span className="path">{project.path}</span>
-            <SlackLead key={`slack-${project.id}`} projectId={project.id} />
+      {space === undefined ? (
+        <header
+          className={project.color ? 'pane-head project-head colored' : 'pane-head project-head'}
+          style={project.color ? ({ '--project-color': project.color } as CSSProperties) : undefined}
+        >
+          <div className="pane-head-main">
+            <div className="project-title-row">
+              <h1>
+                {project.color ? (
+                  <span className="project-color-dot" title="Couleur du projet" aria-hidden="true" />
+                ) : null}
+                {project.name}
+              </h1>
+              <ProjectPin project={project} onError={setError} />
+              <ProjectPause project={project} onError={setError} />
+              <span className="path">{project.path}</span>
+              <SlackLead key={`slack-${project.id}`} projectId={project.id} />
+            </div>
           </div>
-        </div>
-        <div className="row-actions">
-          <button type="button" className="btn" onClick={() => setCodeOpen(true)} title="Ouvrir le projet dans VS Code">
-            VS Code
-          </button>
-        </div>
-        <div className="project-head-details">
-          <ErrorBoundary zone="État Git" resetKey={project.id}>
-            <GitStatus key={project.id} projectId={project.id} />
-          </ErrorBoundary>
-        </div>
-      </header>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setCodeOpen(true)}
+              title="Ouvrir le projet dans VS Code"
+            >
+              VS Code
+            </button>
+          </div>
+          <div className="project-head-details">
+            <ErrorBoundary zone="État Git" resetKey={project.id}>
+              <GitStatus key={project.id} projectId={project.id} />
+            </ErrorBoundary>
+          </div>
+        </header>
+      ) : null}
 
       {error ? <p className="form-error">{error}</p> : null}
 
-      <TabBar<ProjectTab>
-        idPrefix={`project-${project.id}`}
-        label="Sections du projet"
-        tabs={[
-          { id: 'sessions', label: 'Sessions', count: { value: projectSessions.length, title: 'Sessions du projet' } },
-          { id: 'backlog', label: 'Backlog', count: { value: openTaskCount, title: 'Tâches ouvertes' } },
-          { id: 'worktrees', label: 'Copies de travail' },
-          { id: 'councils', label: 'Council' },
-          { id: 'settings', label: 'Réglages' },
-        ]}
-        selected={tab}
-        onSelect={selectTab}
-      />
-      <div
-        className="view-tab-panel"
-        role="tabpanel"
-        id={tabIds(`project-${project.id}`, tab).panel}
-        aria-labelledby={tabIds(`project-${project.id}`, tab).tab}
-      >
-        {tab === 'sessions' ? (
+      <div className="view-tab-panel">
+        {space === 'tasks' ? (
+          <ErrorBoundary zone="Backlog" resetKey={project.id}>
+            <Backlog projectId={project.id} />
+          </ErrorBoundary>
+        ) : space === 'git' ? (
+          <ErrorBoundary zone="Copies de travail" resetKey={project.id}>
+            <Worktrees key={`worktrees-${project.id}`} projectId={project.id} workspaceMode={project.workspaceMode} />
+          </ErrorBoundary>
+        ) : space === 'council' ? (
+          <section className="card project-panel" aria-label="Council">
+            <h2>Council</h2>
+            <p className="hint">Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.</p>
+            <ErrorBoundary zone="Council" resetKey={project.id}>
+              <CouncilLaunch projectId={project.id} />
+            </ErrorBoundary>
+          </section>
+        ) : space === 'stats' ? (
+          <ErrorBoundary zone="Statistiques" resetKey={project.id}>
+            <LlmUsageStats sessions={projectSessions} now={now} />
+          </ErrorBoundary>
+        ) : space === 'settings' ? (
+          <ErrorBoundary zone="Réglages" resetKey={project.id}>
+            <ProjectSettings key={project.id} project={project} hasProtectedSessions={hasProtectedSessions} />
+          </ErrorBoundary>
+        ) : (
           <>
             <section className="card project-panel session-table-wrap">
               <div className="project-panel-head">
@@ -208,26 +219,6 @@ export function ProjectView({ projectId }: { projectId: string }) {
               <SlackWatches sessions={projectSessions} showSession />
             </ErrorBoundary>
           </>
-        ) : tab === 'backlog' ? (
-          <ErrorBoundary zone="Backlog" resetKey={project.id}>
-            <Backlog projectId={project.id} />
-          </ErrorBoundary>
-        ) : tab === 'worktrees' ? (
-          <ErrorBoundary zone="Copies de travail" resetKey={project.id}>
-            <Worktrees key={`worktrees-${project.id}`} projectId={project.id} workspaceMode={project.workspaceMode} />
-          </ErrorBoundary>
-        ) : tab === 'councils' ? (
-          <section className="card project-panel" aria-label="Council">
-            <h2>Council</h2>
-            <p className="hint">Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.</p>
-            <ErrorBoundary zone="Council" resetKey={project.id}>
-              <CouncilLaunch projectId={project.id} />
-            </ErrorBoundary>
-          </section>
-        ) : (
-          <ErrorBoundary zone="Réglages" resetKey={project.id}>
-            <ProjectSettings key={project.id} project={project} hasProtectedSessions={hasProtectedSessions} />
-          </ErrorBoundary>
         )}
       </div>
     </div>

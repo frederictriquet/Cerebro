@@ -12,6 +12,7 @@ import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as asyncAction from '../web/src/async-action.ts';
 import * as format from '../web/src/format.ts';
+import * as scope from '../web/src/frame/scope.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'cerebro-project-pause-'));
 process.env.HOME = root;
@@ -238,7 +239,7 @@ test('AutoFetch coupe la surveillance des projets en pause, et lancer ou reprend
   }
 });
 
-test('ProjectTabs masque les projets en pause, expose le compteur [⏸ N] avec alerte et garde l’onglet actif temporaire', async () => {
+test('ScopeTabs masque les projets en pause, expose le compteur [⏸ N] avec alerte et garde l’onglet actif temporaire', async () => {
   const stub = () => null;
   const store = {
     projects: [
@@ -266,32 +267,33 @@ test('ProjectTabs masque les projets en pause, expose le compteur [⏸ N] avec a
     setProjectPaused: async () => {},
   };
 
-  const { ProjectTabs } = await (
-    await compile('ProjectTabs.tsx')
+  const { ScopeTabs } = await (
+    await compile('frame/ScopeTabs.tsx')
   )({
     react,
     'react/jsx-runtime': jsx,
-    './Dialog.tsx': { Modal: stub },
-    './format.ts': format,
-    './NewProjectForm.tsx': { NewProjectForm: stub },
-    './route.ts': { href: (path) => path, go() {} },
-    './store.tsx': { useStore: () => store },
-    './async-action.ts': asyncAction,
+    '../Dialog.tsx': { Modal: stub },
+    '../format.ts': format,
+    '../NewProjectForm.tsx': { NewProjectForm: stub },
+    '../route.ts': { href: (path) => path, go() {} },
+    '../store.tsx': { useStore: () => store },
+    '../async-action.ts': asyncAction,
+    './scope.ts': scope,
   });
 
   // Sur l'accueil : seul « Actif » est affiché comme onglet ; le bouton [⏸ 2] porte l'alerte waiting.
-  const homeHtml = renderToStaticMarkup(react.createElement(ProjectTabs, { route: { kind: 'home' } }));
+  const homeHtml = renderToStaticMarkup(react.createElement(ScopeTabs, { route: { kind: 'home' } }));
   assert.match(homeHtml, /href="#\/p\/active"/);
   assert.doesNotMatch(homeHtml, /href="#\/p\/paused-alert"/);
   assert.doesNotMatch(homeHtml, /href="#\/p\/paused-quiet"/);
-  assert.match(homeHtml, /class="project-tab project-tab-paused-btn alert waiting"/);
+  assert.match(homeHtml, /class="scope-tab scope-paused-button alert waiting"/);
   assert.match(homeHtml, /aria-label="Projets en pause \(2\)"/);
 
   // Quand on consulte un projet en pause (ou l'une de ses sessions), son onglet apparaît temporairement en style paused.
   const visitingPaused = renderToStaticMarkup(
-    react.createElement(ProjectTabs, { route: { kind: 'session', sessionId: 's-paused' } }),
+    react.createElement(ScopeTabs, { route: { kind: 'session', sessionId: 's-paused' } }),
   );
-  assert.match(visitingPaused, /class="project-tab colored paused active alert waiting"[^>]*href="#\/p\/paused-alert"/);
+  assert.match(visitingPaused, /class="scope-tab colored paused active alert waiting"[^>]*href="#\/p\/paused-alert"/);
   assert.doesNotMatch(visitingPaused, /↓5/);
   assert.doesNotMatch(visitingPaused, /href="#\/p\/paused-quiet"/);
 

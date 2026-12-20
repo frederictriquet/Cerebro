@@ -6,6 +6,7 @@ import {
   acknowledgeEvent,
   agendaView,
   alertKey,
+  chipSummary,
   countdown,
   dueAlerts,
   parseAgendaSeen,
@@ -311,4 +312,21 @@ test('nouveaux rendez-vous : état mémorisé lu prudemment, affichés hors du p
   const view = agendaView([next, fresh, other], 0, new Set([alertKey(fresh), alertKey(next)]));
   assert.deepEqual(view.next, [next]);
   assert.deepEqual(view.later, [fresh], 'le prochain n’est pas dupliqué, les connus restent masqués');
+});
+
+test('puce de la barre du haut : prochain rendez-vous, décompte dans l’heure, sinon le rendez-vous en cours', () => {
+  const events = [
+    { title: 'En cours', start: 0, end: 3_600_000 },
+    { title: 'Bientôt', start: 1_800_000, end: 2_400_000 },
+    { title: 'Plus tard', start: 7_200_000, end: 7_800_000 },
+  ];
+  assert.deepEqual(chipSummary(agendaView(events, 60_000), 60_000), { title: 'Bientôt', when: 'dans 29 min' });
+  assert.equal(chipSummary(agendaView(events, 1_800_000 - 30_000), 1_800_000 - 30_000)?.when, 'maintenant');
+  const far = chipSummary(agendaView([events[2]], 0), 0);
+  assert.equal(far?.title, 'Plus tard');
+  assert.match(far?.when ?? '', /\d{2}:\d{2}–\d{2}:\d{2}$/);
+  const inProgress = chipSummary(agendaView([events[0]], 60_000), 60_000);
+  assert.equal(inProgress?.title, 'En cours');
+  assert.match(inProgress?.when ?? '', /^jusqu'à \d{2}:\d{2}$/);
+  assert.equal(chipSummary(agendaView([], 0), 0), null);
 });

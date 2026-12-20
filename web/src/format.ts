@@ -122,7 +122,7 @@ export interface AttentionCounts {
   pendingFindings: number;
 }
 
-// Seul décompte de l'attention : favicon, sidebar, onglets de projet, machines et groupes d'epic doivent concorder.
+// Seul décompte de l'attention : favicon, cloche, onglets de portée, rail, machines et groupes d'epic doivent concorder.
 export function attentionCounts(
   sessions: readonly Pick<Session, 'attention' | 'pendingFindings' | 'status'>[],
 ): AttentionCounts {

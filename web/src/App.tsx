@@ -1,17 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { dismissPeerNotice, getPeerNotices, subscribeUnauthorized } from './api.ts';
 import { CouncilRunView } from './CouncilRunView.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeView } from './HomeView.tsx';
-import { ProjectTabs } from './ProjectTabs.tsx';
+import { Brand, TopBar } from './frame/TopBar.tsx';
+import { Rail } from './frame/Rail.tsx';
+import { routeProjectId, screenSpace } from './frame/scope.ts';
+import { StatusBar } from './frame/StatusBar.tsx';
 import { SessionTabs } from './SessionTabs.tsx';
 import { ProjectView } from './ProjectView.tsx';
 import { usePinnedSessionRedirect } from './pinned-redirect.ts';
 import { SessionView } from './SessionView.tsx';
 import { MachineCompatNotice, MachineWatchProvider } from './MachineSwitcher.tsx';
 import { isMobilePath } from './mobile/redirect.ts';
-import { Sidebar } from './Sidebar.tsx';
-import { SidebarRail, useSidebarLayout } from './SidebarRail.tsx';
 import { StoreProvider, useStore } from './store.tsx';
 import { useMachine, useRoute } from './route.ts';
 import { NowProvider, usePolling } from './polling.tsx';
@@ -106,15 +107,17 @@ function PeerNotices() {
 
 function Shell() {
   const route = useRoute();
+  const { sessions } = useStore();
   const [navOpen, setNavOpen] = useState(false);
-  const sidebar = useSidebarLayout();
   usePrefetchWorktreeInventory();
   usePinnedSessionRedirect(route);
+  const projectId = routeProjectId(route, sessions);
+  const space = screenSpace(route);
   const routeKey =
     route.kind === 'home'
-      ? 'home'
+      ? `home:${space ?? ''}`
       : route.kind === 'project'
-        ? `p:${route.projectId}`
+        ? `p:${route.projectId}:${space ?? ''}`
         : route.kind === 'council'
           ? `c:${route.councilId}`
           : `s:${route.sessionId}`;
@@ -124,53 +127,38 @@ function Shell() {
   }, [routeKey]);
 
   return (
-    <div
-      className={`app${navOpen ? ' nav-open' : ''}${sidebar.hidden ? ' sidebar-hidden' : ''}`}
-      style={{ '--sidebar': `${sidebar.width}px` } as CSSProperties}
-    >
-      <div className="mobile-bar">
-        <button
-          type="button"
-          className="btn nav-toggle"
-          aria-expanded={navOpen}
-          aria-controls="sidebar"
-          onClick={() => setNavOpen((open) => !open)}
-        >
-          Menu
-        </button>
-        <span className="mobile-title">Cerebro</span>
-      </div>
+    <div className={`frame${navOpen ? ' nav-open' : ''}`}>
+      <Brand navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
+      <ErrorBoundary zone="Barre du haut" className="error-boundary-topbar">
+        <TopBar route={route} projectId={projectId} />
+      </ErrorBoundary>
       {navOpen ? (
         <button type="button" className="nav-backdrop" aria-label="Fermer le menu" onClick={() => setNavOpen(false)} />
       ) : null}
-      <ErrorBoundary zone="Barre latérale" className="error-boundary-sidebar">
-        <Sidebar route={route} onNavigate={() => setNavOpen(false)} />
+      <ErrorBoundary zone="Rail des espaces" className="error-boundary-rail">
+        <Rail route={route} projectId={projectId} onNavigate={() => setNavOpen(false)} />
       </ErrorBoundary>
-      <SidebarRail
-        width={sidebar.width}
-        hidden={sidebar.hidden}
-        onResize={sidebar.setWidth}
-        onToggle={() => sidebar.setHidden(!sidebar.hidden)}
-      />
       <main className="main">
         <ErrorBoundary zone="Bandeaux">
           <MachineCompatNotice />
           <PeerNotices />
-          <ProjectTabs route={route} />
           <SessionTabs route={route} />
         </ErrorBoundary>
         <ErrorBoundary zone="Vue principale" resetKey={routeKey}>
           {route.kind === 'project' ? (
-            <ProjectView projectId={route.projectId} />
+            <ProjectView projectId={route.projectId} space={space} />
           ) : route.kind === 'session' ? (
             <SessionView sessionId={route.sessionId} />
           ) : route.kind === 'council' ? (
             <CouncilRunView key={route.councilId} councilId={route.councilId} />
           ) : (
-            <HomeView />
+            <HomeView space={space} />
           )}
         </ErrorBoundary>
       </main>
+      <ErrorBoundary zone="Barre d’état" className="error-boundary-statusbar">
+        <StatusBar />
+      </ErrorBoundary>
     </div>
   );
 }

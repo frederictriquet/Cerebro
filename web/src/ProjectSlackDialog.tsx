@@ -99,7 +99,7 @@ export function ProjectSlackDialog({
             {
               value: 'machine',
               label: 'Réglages généraux',
-              title: 'Le panneau Slack de la barre latérale s’applique à ce projet',
+              title: 'Le panneau Slack de la barre d’état s’applique à ce projet',
             },
             { value: 'off', label: 'Aucun envoi', title: 'Rien de ce projet n’est posté dans Slack' },
             { value: 'custom', label: 'Personnalisé', title: 'Ces réglages remplacent ceux de la machine' },
@@ -107,7 +107,7 @@ export function ProjectSlackDialog({
           onChange={setChoice}
         />
         {choice === 'machine' ? (
-          <p>Le projet suit le panneau Slack de la barre latérale.</p>
+          <p>Le projet suit le panneau Slack de la barre d’état.</p>
         ) : choice === 'off' ? (
           <p>
             Ni alerte, ni message d’agent (<code>cerebro-notify</code> est refusé), ni résultat d’opération. Les

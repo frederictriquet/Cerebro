@@ -1,0 +1,1032 @@
+/* [SPEC-UI-1] Frame of the desktop interface: top bar, rail of spaces, status bar. */
+
+.frame {
+  position: relative;
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-rows: 40px minmax(0, 1fr) 24px;
+  grid-template-areas:
+    'brand top'
+    'rail main'
+    'status status';
+}
+
+.frame > .main {
+  grid-area: main;
+}
+
+/* Brand corner: the logo over the rail. */
+.brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.brand-logo {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, var(--accent), var(--review));
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.brand-logo:hover {
+  text-decoration: none;
+}
+
+.brand .nav-toggle {
+  display: none;
+}
+
+/* Top bar. */
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.topbar .machine-switcher {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin: 0;
+}
+
+.topbar-right {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.topbar-button,
+.meeting-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topbar-button:hover,
+.meeting-chip:hover {
+  background: var(--bg-hover);
+}
+
+.topbar-button[aria-expanded='true'],
+.meeting-chip[aria-expanded='true'] {
+  border-color: var(--focus-border);
+  background: var(--bg-hover);
+}
+
+.topbar-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--line-strong);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-button.alert.waiting {
+  border-color: var(--waiting-border);
+  background: rgba(240, 160, 75, 0.12);
+  color: var(--waiting);
+}
+
+.topbar-button.alert.waiting .topbar-count {
+  background: var(--waiting);
+  color: var(--on-waiting);
+}
+
+.topbar-button.alert.idle {
+  border-color: var(--idle-border);
+  color: var(--idle);
+}
+
+.topbar-button.alert.idle .topbar-count {
+  background: var(--idle);
+  color: var(--bg);
+}
+
+.topbar-button.failed {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.topbar-new {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* Next meeting. */
+.meeting-chip {
+  position: relative;
+  max-width: 260px;
+  color: var(--muted);
+}
+
+.meeting-chip.alert {
+  border-color: var(--waiting-border);
+  background: rgba(240, 160, 75, 0.1);
+  color: var(--waiting);
+}
+
+.meeting-chip.failed {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.meeting-chip svg {
+  flex: none;
+}
+
+.meeting-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meeting-when {
+  flex: none;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.meeting-chip.alert .meeting-when {
+  color: inherit;
+  font-weight: 600;
+}
+
+.meeting-new {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .meeting-chip.alert {
+    animation: agenda-pulse 2s ease-in-out infinite;
+  }
+}
+
+/* Floating panels of the top bar and of the status bar. */
+.popover {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.popover-panel {
+  position: absolute;
+  z-index: 50;
+  width: min(400px, calc(100vw - 16px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 10px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  white-space: normal;
+}
+
+.popover-panel.bottom {
+  top: calc(100% + 6px);
+}
+
+.popover-panel.top {
+  bottom: calc(100% + 6px);
+}
+
+.popover-panel.right {
+  right: 0;
+}
+
+.popover-panel.left {
+  left: 0;
+}
+
+.popover-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.popover-panel .slack-panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.attention-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.agenda-panel .agenda-list {
+  margin-top: 4px;
+}
+
+.todo-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Scope tabs. */
+.scope-tabs {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.scope-scroll {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.scope-tools {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.scope-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 220px;
+  padding: 0 9px 0 11px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.scope-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.scope-tab.active {
+  background: var(--bg-hover);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--project-color, var(--accent));
+}
+
+.scope-tab.paused {
+  border: 1px dashed var(--line-strong);
+  font-weight: 500;
+}
+
+.scope-tab.dragging {
+  opacity: 0.45;
+}
+
+.scope-tab.drop-before {
+  box-shadow: -3px 0 0 var(--accent);
+}
+
+.scope-tab.drop-after {
+  box-shadow: 3px 0 0 var(--accent);
+}
+
+.scope-tab.active.drop-before {
+  box-shadow:
+    inset 0 -2px 0 var(--project-color, var(--accent)),
+    -3px 0 0 var(--accent);
+}
+
+.scope-tab.active.drop-after {
+  box-shadow:
+    inset 0 -2px 0 var(--project-color, var(--accent)),
+    3px 0 0 var(--accent);
+}
+
+.scope-tab-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--project-color);
+}
+
+/* Grip on the left edge, visible on hover; a paused project shows its pause glyph in line. */
+.scope-tab-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  color: var(--faint);
+  opacity: 0;
+  cursor: default;
+  user-select: none;
+}
+
+.scope-tab-handle[draggable='true'] {
+  cursor: grab;
+}
+
+.scope-tab:hover .scope-tab-handle,
+.scope-tab.dragging .scope-tab-handle {
+  opacity: 1;
+}
+
+.scope-tab-handle svg {
+  pointer-events: none;
+}
+
+.scope-tab.paused .scope-tab-handle {
+  position: static;
+  width: auto;
+  margin-left: -4px;
+  opacity: 1;
+}
+
+.scope-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scope-tab-count {
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.scope-tab-pull {
+  flex: none;
+  color: var(--idle);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.scope-tab-alert {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--idle);
+  color: var(--on-waiting);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.scope-tab-alert.ask-mark {
+  width: 14px;
+  height: 14px;
+}
+
+.scope-tab-alert.waiting {
+  background: var(--waiting);
+  box-shadow: 0 0 6px var(--waiting);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.scope-tab-add {
+  justify-content: center;
+  min-width: 28px;
+  padding: 0 8px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.scope-paused-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.scope-paused-button {
+  justify-content: center;
+  min-width: 32px;
+  padding: 0 8px;
+}
+
+.scope-paused-button.open {
+  border-color: var(--focus-border);
+}
+
+.scope-paused-button.drop-pause {
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.scope-paused-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(420px, 70vh);
+  padding: 8px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+.scope-paused-menu.align-right {
+  left: auto;
+  right: 0;
+}
+
+.scope-paused-search {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.scope-paused-empty {
+  padding: 6px 4px;
+  font-size: 12px;
+}
+
+.scope-paused-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  list-style: none;
+}
+
+.scope-paused-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 2px;
+  border-radius: var(--radius);
+}
+
+.scope-paused-row:hover {
+  background: var(--bg-hover);
+}
+
+.scope-paused-link {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.scope-paused-link:hover {
+  text-decoration: none;
+}
+
+.scope-paused-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.scope-paused-dot.none {
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+}
+
+.scope-paused-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.scope-paused-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope-paused-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.scope-paused-resume {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.scope-context-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 168px;
+  padding: 4px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.scope-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scope-menu-item:hover:not(:disabled),
+.scope-menu-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.scope-error {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 45;
+  padding: 4px 8px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+  font-size: 12px;
+}
+
+/* Rail of spaces. */
+.rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  padding: 6px 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.rail-spacer {
+  flex: 1 1 0;
+}
+
+.rail-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 0 6px;
+  color: var(--faint);
+  font-size: 9.5px;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+.rail-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rail-item.on {
+  color: var(--text);
+}
+
+.rail-item.on::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.rail-badge {
+  position: absolute;
+  top: 3px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--line-strong);
+  color: var(--text);
+  font-size: 9.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-badge.waiting {
+  background: var(--waiting);
+  color: var(--on-waiting);
+}
+
+/* Status bar. */
+.statusbar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 6px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.statusbar > .popover,
+.statusbar > .status-item {
+  flex: none;
+  align-self: stretch;
+}
+
+.status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 7px;
+}
+
+.status-button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.status-button:hover,
+.status-button[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.status-button b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.status-button.off {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--exited);
+}
+
+.status-item.on .status-dot {
+  background: var(--running);
+}
+
+.status-item.connection.off {
+  color: var(--waiting);
+}
+
+.status-item.connection.off .status-dot {
+  background: var(--waiting);
+}
+
+.status-right {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+}
+
+.status-right > .popover {
+  min-width: 0;
+  align-self: stretch;
+}
+
+.statusbar .app-version {
+  margin: 0;
+  padding: 0 7px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.usage-button {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* One line high: the accounts that do not fit wrap below and out of sight, `.usage-more` counts them. */
+.statusbar .usage-summary {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  column-gap: 12px;
+  min-width: 0;
+  height: 22px;
+  overflow: hidden;
+}
+
+.statusbar .usage-summary-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+}
+
+.usage-more {
+  flex: none;
+  color: var(--waiting);
+  font-variant-numeric: tabular-nums;
+}
+
+.statusbar .usage-account {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.gauge-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--running);
+}
+
+.gauge-bar.warn {
+  color: var(--waiting);
+}
+
+.gauge-bar.high {
+  color: var(--danger);
+}
+
+.gauge-bar-label {
+  max-width: 14ch;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
+.gauge-bar-track {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.gauge-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.gauge-bar-pace {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+  opacity: 0.55;
+}
+
+.gauge-bar-value {
+  min-width: 3.2ch;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-summary-empty.failed {
+  color: var(--danger);
+}
+
+.error-boundary-topbar {
+  grid-area: top;
+}
+
+.error-boundary-rail {
+  grid-area: rail;
+}
+
+.error-boundary-statusbar {
+  grid-area: status;
+}
+
+/* Choice among many items: a search field and the matches below it. */
+.search-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: min(480px, 100%);
+}
+
+.search-picker-input {
+  width: 100%;
+}
+
+.search-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: min(360px, 50vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.search-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.search-picker-item.current {
+  background: var(--bg-hover);
+}
+
+.search-picker-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--project-color);
+}
+
+.search-picker-dot.none {
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+}
+
+.search-picker-label {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-picker-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Under 800 px the rail becomes a drawer opened by the Menu button of the brand corner. */
+@media (max-width: 800px) {
+  .frame {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'brand top'
+      'main main'
+      'status status';
+  }
+
+  .brand {
+    padding: 0 8px;
+  }
+
+  .brand-logo {
+    display: none;
+  }
+
+  .brand .nav-toggle {
+    display: inline-flex;
+  }
+
+  .rail {
+    position: fixed;
+    z-index: 40;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 72px;
+    padding-top: 12px;
+    transform: translateX(-105%);
+    transition: transform 0.16s ease;
+  }
+
+  .frame.nav-open .rail {
+    transform: translateX(0);
+  }
+
+  .topbar .meeting {
+    display: none;
+  }
+
+  .statusbar .app-version {
+    display: none;
+  }
+}

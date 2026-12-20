@@ -1,9 +1,9 @@
 import { AgentLabel, AgentLogo } from './AgentLabel.tsx';
-import { useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { getUpdates, getUsage, setAutoUpdate, startUpdate } from './api.ts';
 import { AGENT_LABEL, errorMessage, formatDateTime, formatDuration, relativeTime } from './format.ts';
+import { hiddenWeight, rowItems } from './frame/row-overflow.ts';
 import { useNow, usePolling } from './polling.tsx';
-import { useStoredFlag } from './storage.ts';
 import type { AgentAuth, AgentUpdate, AgentUsage, UsageWindow } from '../../shared/machine.ts';
 import type { ClaudeAccountInfo } from '../../shared/types.ts';
 
@@ -21,6 +21,11 @@ const DAY_MS = 86_400_000;
 
 function resetDate(resetsAt: string): string {
   return new Date(resetsAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+/** A window name short enough for the status bar; the full name stays in the tooltip and the accessible name. */
+export function windowShortLabel(label: string): string {
+  return label.replace(/\bSemaine\b/g, 'sem.');
 }
 
 function level(percent: number): 'ok' | 'warn' | 'high' {
@@ -64,8 +69,7 @@ function Gauge({ window, now, compact = false }: { window: UsageWindow; now: num
   if (compact) {
     return (
       <span
-        className={`gauge-mini ${level(window.percent)}`}
-        style={{ '--usage-percent': `${Math.min(100, Math.max(0, window.percent))}%` } as CSSProperties}
+        className={`gauge-bar ${level(window.percent)}`}
         title={title}
         role="meter"
         aria-label={window.label}
@@ -73,12 +77,12 @@ function Gauge({ window, now, compact = false }: { window: UsageWindow; now: num
         aria-valuemax={100}
         aria-valuenow={percent}
       >
-        <span className="gauge-mini-value" aria-hidden="true">
-          {percent}
+        <span className="gauge-bar-label">{windowShortLabel(window.label)}</span>
+        <span className="gauge-bar-track">
+          <span className="gauge-bar-fill" style={{ width: `${Math.min(100, Math.max(0, window.percent))}%` }} />
+          {elapsed === null ? null : <span className="gauge-bar-pace" style={{ left: `${elapsed}%` }} />}
         </span>
-        {elapsed === null ? null : (
-          <span className="gauge-mini-pace" style={{ transform: `rotate(${elapsed * 3.6}deg)` }} aria-hidden="true" />
-        )}
+        <span className="gauge-bar-value">{percent} %</span>
       </span>
     );
   }
@@ -243,12 +247,10 @@ function AgentGauges({
   );
 }
 
-export function UsageGauges() {
-  const [collapsed, setCollapsed] = useStoredFlag('cerebro.usageCollapsed', false);
-  const toggleCollapsed = (): void => setCollapsed(!collapsed);
+/** Quotas and CLI versions, polled once: the status bar summary and the detail panel read the same state. */
+export function useUsage() {
   const [usage, setUsage] = useState<AgentUsage[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const now = useNow();
 
   usePolling(getUsage, REFRESH_MS, {
     onData: (result) => {
@@ -264,63 +266,92 @@ export function UsageGauges() {
   const replaceUpdate = (next: AgentUpdate): void => {
     setUpdates((current) => current.map((u) => (u.agent === next.agent ? next : u)));
   };
+  return { usage, failed, updates, replaceUpdate };
+}
 
+export type UsageState = ReturnType<typeof useUsage>;
+
+/**
+ * One compact gauge per window and per account: the status bar. The row is one line high: the accounts that do not fit
+ * wrap out of sight, and `+N` counts the gauges left out (all of them are in the panel the button opens).
+ */
+export function UsageSummary({ state }: { state: UsageState }) {
+  const now = useNow();
+  const { usage, failed } = state;
+  const row = useRef<HTMLSpanElement>(null);
+  const [hidden, setHidden] = useState(0);
+  useLayoutEffect(() => {
+    const element = row.current;
+    if (element === null) return undefined;
+    const measure = (): void => setHidden(hiddenWeight(rowItems(element), element.clientWidth));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [usage]);
+  if (usage === null) {
+    return (
+      <span className={`usage-summary-empty${failed ? ' failed' : ''}`}>
+        {failed ? 'Consommation indisponible' : 'Consommation…'}
+      </span>
+    );
+  }
   return (
-    <section className="side-section side-usage">
-      <h2>
-        <button
-          type="button"
-          className="usage-toggle"
-          aria-expanded={!collapsed}
-          aria-controls="sidebar-usage-content"
-          title={collapsed ? 'Afficher la consommation' : 'Replier la consommation'}
-          onClick={toggleCollapsed}
-        >
-          Consommation
-          <span aria-hidden="true">{collapsed ? '▴' : '▾'}</span>
-        </button>
-      </h2>
-      {collapsed && usage !== null ? (
-        <div className="usage-summary" role="group" aria-label="Résumé des consommations">
-          {usage.map((u) => (
-            <div key={usageKey(u)} className="usage-summary-agent" role="group" aria-label={usageTitle(u)}>
-              <span className="agent-label" title={usageTitle(u)}>
-                <AgentLogo agent={u.agent} />
-              </span>
-              {u.windows.map((w) => (
-                <Gauge key={w.label} window={w} now={now} compact />
-              ))}
-              {u.windows.length === 0 ? (
-                <span
-                  className="usage-summary-empty"
-                  title={u.error ?? 'Consommation indisponible'}
-                  aria-label="Consommation indisponible"
-                >
-                  —
-                </span>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <div id="sidebar-usage-content" hidden={collapsed}>
-        {usage === null ? (
-          <p className="empty-hint">{failed ? 'Indisponible' : 'Chargement…'}</p>
-        ) : (
-          <div className="usage-grid">
-            {usage.map((u) => (
-              <AgentGauges
-                key={usageKey(u)}
-                usage={u}
-                // The CLI is shared by every account: its version line shows under the main one only.
-                update={u.account?.id ? undefined : updates.find((x) => x.agent === u.agent)}
-                now={now}
-                onUpdate={replaceUpdate}
-              />
+    <>
+      <span ref={row} className="usage-summary" role="group" aria-label="Résumé des consommations">
+        {usage.map((u) => (
+          <span
+            key={usageKey(u)}
+            className="usage-summary-agent"
+            role="group"
+            aria-label={usageTitle(u)}
+            data-weight={Math.max(1, u.windows.length)}
+          >
+            <span className="agent-label" title={usageTitle(u)}>
+              <AgentLogo agent={u.agent} />
+            </span>
+            {u.account === undefined ? null : <span className="usage-account">{accountName(u.account)}</span>}
+            {u.windows.map((w) => (
+              <Gauge key={w.label} window={w} now={now} compact />
             ))}
-          </div>
-        )}
-      </div>
-    </section>
+            {u.windows.length === 0 ? (
+              <span
+                className="usage-summary-empty"
+                title={u.error ?? 'Consommation indisponible'}
+                aria-label="Consommation indisponible"
+              >
+                —
+              </span>
+            ) : null}
+          </span>
+        ))}
+      </span>
+      {hidden === 0 ? null : (
+        <span className="usage-more" title={`${hidden} jauge${hidden > 1 ? 's' : ''} de plus dans le panneau`}>
+          +{hidden}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Gauges with their resets, login deadline and CLI versions, account by account. */
+export function UsageDetail({ state }: { state: UsageState }) {
+  const now = useNow();
+  const { usage, failed, updates, replaceUpdate } = state;
+  if (usage === null) return <p className="empty-hint">{failed ? 'Indisponible' : 'Chargement…'}</p>;
+  return (
+    <div className="usage-grid">
+      {usage.map((u) => (
+        <AgentGauges
+          key={usageKey(u)}
+          usage={u}
+          // The CLI is shared by every account: its version line shows under the main one only.
+          update={u.account?.id ? undefined : updates.find((x) => x.agent === u.agent)}
+          now={now}
+          onUpdate={replaceUpdate}
+        />
+      ))}
+    </div>
   );
 }

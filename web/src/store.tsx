@@ -588,7 +588,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setProjectPinned = useCallback(async (id: string, value: boolean): Promise<void> => {
     // Le serveur renvoie la liste entière : l'épingle précédente de la machine tombe aussi.
-    // Une réponse qui n'est pas une liste échoue au lieu de vider la barre latérale.
+    // Une réponse qui n'est pas une liste échoue au lieu de vider les onglets de projets.
     const parse = (raw: unknown): Project[] | null => (Array.isArray(raw) ? parseProjectList(raw) : null);
     const list = await apiParsed(apiPath`/api/projects/${id}/pin`, parse, {
       method: 'PATCH',

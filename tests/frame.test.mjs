@@ -1,0 +1,474 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as react from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import * as jsx from 'react/jsx-runtime';
+import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as format from '../web/src/format.ts';
+import * as scope from '../web/src/frame/scope.ts';
+import * as rowOverflow from '../web/src/frame/row-overflow.ts';
+import * as picker from '../web/src/picker.ts';
+
+// [SPEC-UI-1] [SPEC-UI-15] Frame of the desktop interface. Components are rendered in memory with the Vite transformer:
+// no DOM, no server.
+async function compile(name) {
+  const url = new URL(`../web/src/${name}.tsx`, import.meta.url);
+  const source = await readFile(url, 'utf8');
+  const { code } = await transformWithOxc(source, url.pathname, { jsx: { runtime: 'automatic' } });
+  const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
+  return async (modules) => {
+    const exports = {};
+    await execute(
+      (id) => {
+        assert.ok(Object.hasOwn(modules, id), `Import inattendu : ${id}`);
+        return modules[id];
+      },
+      (exportName, get) => Object.defineProperty(exports, exportName, { get }),
+    );
+    return exports;
+  };
+}
+
+const h = react.createElement;
+const part = (name) => () => h('i', { 'data-part': name });
+const sessions = [
+  { id: 's1', projectId: 'A', status: 'waiting', attention: true, pendingFindings: 0 },
+  { id: 's2', projectId: 'B', status: 'idle', attention: true, pendingFindings: 0 },
+  { id: 's3', projectId: 'B', status: 'exited', attention: false, pendingFindings: 2 },
+  { id: 's4', projectId: 'B', status: 'running', attention: false, pendingFindings: 0 },
+];
+const projects = [
+  { id: 'A', name: 'Alpha', path: '/work/alpha', color: '#3b82f6', paused: false },
+  { id: 'B', name: 'Beta', path: '/work/gamma', color: null, paused: true },
+];
+
+test('la portée et l’élément du rail se déduisent de la route', () => {
+  assert.equal(scope.routeProjectId({ kind: 'home' }, sessions), null);
+  assert.equal(scope.routeProjectId({ kind: 'home', space: 'git' }, sessions), null);
+  assert.equal(scope.routeProjectId({ kind: 'project', projectId: 'A' }, sessions), 'A');
+  assert.equal(scope.routeProjectId({ kind: 'session', sessionId: 's2' }, sessions), 'B');
+  assert.equal(scope.routeProjectId({ kind: 'session', sessionId: 'unknown' }, sessions), null);
+  assert.equal(scope.routeProjectId({ kind: 'council', councilId: 'c' }, sessions), null);
+
+  assert.equal(scope.routeRailItem({ kind: 'home' }), 'home');
+  assert.equal(scope.routeRailItem({ kind: 'project', projectId: 'A' }), 'home');
+  assert.equal(scope.routeRailItem({ kind: 'home', space: 'stats' }), 'stats');
+  assert.equal(scope.routeRailItem({ kind: 'project', projectId: 'A', space: 'git' }), 'git');
+  assert.equal(scope.routeRailItem({ kind: 'session', sessionId: 's1' }), 'sessions');
+  assert.equal(scope.routeRailItem({ kind: 'council', councilId: 'c' }), 'council');
+});
+
+test('un espace sans écran affiche l’accueil de sa portée', () => {
+  assert.equal(scope.screenSpace({ kind: 'home', space: 'tasks' }), 'tasks');
+  assert.equal(scope.screenSpace({ kind: 'project', projectId: 'A', space: 'settings' }), 'settings');
+  assert.equal(scope.screenSpace({ kind: 'home', space: 'agenda' }), undefined);
+  assert.equal(scope.screenSpace({ kind: 'project', projectId: 'A', space: 'topics' }), undefined);
+  assert.equal(scope.screenSpace({ kind: 'home' }), undefined);
+  assert.equal(scope.screenSpace({ kind: 'session', sessionId: 's1' }), undefined);
+});
+
+test('un onglet de portée garde l’espace ; depuis une session il ouvre l’accueil du projet', () => {
+  assert.equal(scope.scopeTabHash({ kind: 'home', space: 'git' }, 'A'), '#/p/A/git');
+  assert.equal(scope.scopeTabHash({ kind: 'project', projectId: 'A', space: 'git' }, null), '#/git');
+  assert.equal(scope.scopeTabHash({ kind: 'project', projectId: 'A' }, 'B'), '#/p/B');
+  assert.equal(scope.scopeTabHash({ kind: 'session', sessionId: 's1' }, 'B'), '#/p/B');
+  assert.equal(scope.scopeTabHash({ kind: 'session', sessionId: 's1' }, null), '#/');
+  assert.equal(scope.railHash('A', 'home'), '#/p/A');
+  assert.equal(scope.railHash('A', 'tasks'), '#/p/A/tasks');
+  assert.equal(scope.railHash(null, 'home'), '#/');
+  assert.equal(scope.railHash(null, 'settings'), '#/settings');
+});
+
+test('le badge des sessions compte celles qui attendent, dans la portée', () => {
+  const every = scope.scopeAttention(sessions, null);
+  assert.deepEqual([every.total, every.waiting], [3, 1]);
+  const beta = scope.scopeAttention(sessions, 'B');
+  assert.deepEqual([beta.total, beta.waiting], [2, 0]);
+  assert.equal(scope.scopeAttention(sessions, 'unknown').total, 0);
+});
+
+const { Rail } = await (
+  await compile('frame/Rail')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../route.ts': { href: (path) => path },
+  '../store.tsx': { useStore: () => ({ sessions }) },
+  './scope.ts': scope,
+});
+
+test('le rail liste les espaces, Réglages en bas, et chaque lien garde la portée', () => {
+  const rail = renderToStaticMarkup(
+    h(Rail, { route: { kind: 'project', projectId: 'B', space: 'git' }, projectId: 'B', onNavigate() {} }),
+  );
+  const labels = [...rail.matchAll(/<span>([^<]+)<\/span>/g)].map((match) => match[1]);
+  assert.deepEqual(labels, ['Accueil', 'Sessions', 'Tâches', 'Git', 'Council', 'Stats', 'Réglages']);
+  assert.ok(rail.indexOf('rail-spacer') < rail.indexOf('Réglages'));
+  assert.match(rail, /<a class="rail-item" href="#\/p\/B" title="Accueil"/);
+  assert.match(rail, /<a class="rail-item on" href="#\/p\/B\/git" aria-current="page"/);
+  assert.match(rail, /href="#\/p\/B\/settings"/);
+  assert.equal([...rail.matchAll(/aria-current="page"/g)].length, 1);
+  // The two sessions of this project that stop for the user, none of them a question.
+  assert.match(rail, /<span class="rail-badge idle" role="status" aria-label="2 sessions à traiter">2<\/span>/);
+
+  const everyProject = renderToStaticMarkup(h(Rail, { route: { kind: 'home' }, projectId: null, onNavigate() {} }));
+  assert.match(everyProject, /<a class="rail-item on" href="#\/" aria-current="page"/);
+  assert.match(everyProject, /href="#\/tasks"/);
+  assert.match(
+    everyProject,
+    /<span class="rail-badge waiting" role="status" aria-label="3 sessions à traiter">3<\/span>/,
+  );
+});
+
+test('une session ou un council ouvert allume son espace dans le rail', () => {
+  const inSession = renderToStaticMarkup(
+    h(Rail, { route: { kind: 'session', sessionId: 's1' }, projectId: 'A', onNavigate() {} }),
+  );
+  assert.match(inSession, /<a class="rail-item on" href="#\/p\/A\/sessions" aria-current="page"/);
+  const inCouncil = renderToStaticMarkup(
+    h(Rail, { route: { kind: 'council', councilId: 'c' }, projectId: null, onNavigate() {} }),
+  );
+  assert.match(inCouncil, /<a class="rail-item on" href="#\/council" aria-current="page"/);
+});
+
+test('la recherche d’un projet exige chaque mot dans le nom ou le chemin et garde l’ordre', () => {
+  const items = picker.projectPickerItems(projects);
+  assert.deepEqual(
+    items.map((item) => item.label),
+    ['Alpha', 'Beta (en pause)'],
+  );
+  assert.equal(items[0].detail, '/work/alpha');
+  assert.equal(items[1].color, null);
+  const ids = (query) => picker.filterPickerItems(items, query).map((item) => item.id);
+  assert.deepEqual(ids('work'), ['A', 'B']);
+  assert.deepEqual(ids('alpha work'), ['A']);
+  assert.deepEqual(ids('GAMMA'), ['B']);
+  assert.deepEqual(ids('alpha gamma'), []);
+  assert.deepEqual(ids('  '), ['A', 'B']);
+  assert.notEqual(picker.filterPickerItems(items, ''), items);
+});
+
+const { SearchPicker } = await (
+  await compile('SearchPicker')
+)({ react, 'react/jsx-runtime': jsx, './picker.ts': picker });
+
+test('le sélecteur à recherche affiche un champ et la liste, la première ligne choisie', () => {
+  const html = renderToStaticMarkup(
+    h(SearchPicker, { items: picker.projectPickerItems(projects), label: 'Projet', onPick() {} }),
+  );
+  assert.match(html, /<input type="search" class="search-picker-input" role="combobox" aria-label="Projet"/);
+  assert.equal([...html.matchAll(/role="option"/g)].length, 2);
+  assert.match(html, /aria-selected="true" class="search-picker-item current"[^>]*>.*Alpha/);
+  assert.match(html, /aria-selected="false" class="search-picker-item"/);
+  const empty = renderToStaticMarkup(h(SearchPicker, { items: [], label: 'Projet', emptyText: 'Rien.', onPick() {} }));
+  assert.match(empty, /<p class="empty-hint">Rien\.<\/p>/);
+  assert.doesNotMatch(empty, /role="option"/);
+});
+
+const { NewSessionWindow } = await (
+  await compile('frame/NewSessionWindow')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../Dialog.tsx': { Modal: ({ title, children }) => h('section', { 'data-title': title }, children) },
+  '../NewSessionForm.tsx': {
+    NewSessionForm: ({ projectId, draftKey }) => h('form', { 'data-project': projectId, 'data-draft': draftKey }),
+  },
+  '../picker.ts': picker,
+  '../route.ts': { go() {} },
+  '../SearchPicker.tsx': {
+    SearchPicker: ({ items, label }) => h('div', { 'data-picker': label, 'data-count': items.length }),
+  },
+  '../store.tsx': { useStore: () => ({ projects, createSession: async () => ({ id: 'new' }) }) },
+  '../WorkspaceModeControl.tsx': { WorkspaceModeControl: part('workspace') },
+});
+
+test('« + Session » ouvre le formulaire du projet de la portée, ou d’abord la recherche d’un projet', () => {
+  const scoped = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'A', onClose() {} }));
+  assert.match(scoped, /data-title="Nouvelle session · Alpha"/);
+  assert.match(scoped, /<form data-project="A" data-draft="project\.A">/);
+  assert.doesNotMatch(scoped, /data-picker/);
+
+  const everyProject = renderToStaticMarkup(h(NewSessionWindow, { projectId: null, onClose() {} }));
+  assert.match(everyProject, /data-title="Nouvelle session"/);
+  assert.match(everyProject, /<div data-picker="Projet de la session" data-count="2">/);
+  assert.doesNotMatch(everyProject, /<form/);
+
+  const unknown = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'gone', onClose() {} }));
+  assert.match(unknown, /data-picker/);
+});
+
+const { Popover } = await (await compile('frame/Popover'))({ react, 'react/jsx-runtime': jsx });
+
+test('un panneau flottant fermé n’affiche que son bouton', () => {
+  const html = renderToStaticMarkup(
+    h(Popover, {
+      label: 'Exemple',
+      trigger: ({ open, panelId }) =>
+        h('button', { 'aria-expanded': open, 'aria-controls': open ? panelId : undefined }, 'Ouvrir'),
+      children: () => h('p', null, 'Contenu'),
+    }),
+  );
+  assert.match(html, /<button aria-expanded="false">Ouvrir<\/button>/);
+  assert.doesNotMatch(html, /Contenu/);
+});
+
+const homeModules = (state) => ({
+  react,
+  'react/jsx-runtime': jsx,
+  './backlog/GlobalBacklog.tsx': { GlobalBacklog: part('backlog') },
+  './worktrees/Worktrees.tsx': { Worktrees: part('worktrees') },
+  './LlmUsageStats.tsx': {
+    LlmUsageStats: ({ sessions }) => h('i', { 'data-part': 'stats', 'data-sessions': sessions.length }),
+  },
+  './WeeklyMetrics.tsx': { WeeklyMetrics: part('weekly') },
+  './CouncilLaunch.tsx': { CouncilLaunch: part('council-launch') },
+  './NewProjectForm.tsx': { NewProjectForm: ({ heading }) => h('form', { 'data-part': 'first-project' }, heading) },
+  './polling.tsx': { useNow: () => 0 },
+  './store.tsx': { useStore: () => state },
+  './ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('div', { 'data-zone': zone }, children) },
+  './SessionList.tsx': {
+    SessionList: ({ sessions }) => h('ul', { 'data-part': 'sessions', 'data-count': sessions.length }),
+  },
+  './ProjectChooser.tsx': { ProjectChooser: part('chooser') },
+});
+
+test('l’accueil de « Tous » garde ses compteurs, et chaque espace monte son écran', async () => {
+  const state = { projects, hasData: true, sessions };
+  const { HomeView } = await (await compile('HomeView'))(homeModules(state));
+  const parts = (space) =>
+    [...renderToStaticMarkup(h(HomeView, { space })).matchAll(/data-part="([a-z-]+)"/g)].map((match) => match[1]);
+
+  const home = renderToStaticMarkup(h(HomeView, {}));
+  assert.match(home, /<b>1<\/b><span>En cours<\/span>/);
+  assert.match(home, /<b>1<\/b><span>En attente<\/span>/);
+  assert.match(home, /<b>1<\/b><span>Inactives<\/span>/);
+  // Live sessions: the three that are not over, and the exited one that still holds findings.
+  assert.match(home, /data-part="sessions" data-count="4"/);
+  assert.doesNotMatch(home, /first-project/);
+
+  assert.deepEqual(parts('tasks'), ['backlog']);
+  assert.deepEqual(parts('git'), ['worktrees']);
+  assert.deepEqual(parts('council'), ['council-launch']);
+  assert.deepEqual(parts('stats'), ['stats', 'weekly']);
+  assert.deepEqual(parts('settings'), ['chooser']);
+  // A space screen has no counters: they belong to the home.
+  assert.doesNotMatch(renderToStaticMarkup(h(HomeView, { space: 'git' })), /En cours/);
+});
+
+test('sans projet, l’accueil propose le premier, mais pas avant le premier instantané', async () => {
+  const render = async (state) => {
+    const { HomeView } = await (await compile('HomeView'))(homeModules(state));
+    return renderToStaticMarkup(h(HomeView, {}));
+  };
+  assert.match(
+    await render({ projects: [], hasData: true, sessions: [] }),
+    /data-part="first-project">Créer un projet/,
+  );
+  assert.doesNotMatch(await render({ projects: [], hasData: false, sessions: [] }), /first-project/);
+  assert.match(await render({ projects: [], hasData: true, sessions: [] }), /Aucune session en cours\./);
+});
+
+const topBarModules = {
+  react,
+  'react/jsx-runtime': jsx,
+  '../MachineSwitcher.tsx': { MachineSwitcher: part('machines') },
+  '../route.ts': { href: (path) => path, useMachine: () => null },
+  './BellButton.tsx': { BellButton: part('bell') },
+  './NewSessionWindow.tsx': { NewSessionWindow: part('new-session-window') },
+  './NextMeetingChip.tsx': { NextMeetingChip: part('meeting') },
+  './ScopeTabs.tsx': { ScopeTabs: part('scope') },
+  './TodoButton.tsx': { TodoButton: part('todo') },
+  './frame.css': {},
+};
+const { Brand, TopBar } = await (await compile('frame/TopBar'))(topBarModules);
+
+test('la barre du haut range la machine, la portée, la puce d’agenda, la cloche, la Todo et « + Session »', () => {
+  const html = renderToStaticMarkup(h(TopBar, { route: { kind: 'home' }, projectId: null }));
+  const order = [...html.matchAll(/data-part="([a-z-]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(order, ['machines', 'scope', 'meeting', 'bell', 'todo']);
+  assert.match(html, /<button type="button" class="btn primary topbar-new"[^>]*>\+ Session<\/button>/);
+  // No search field before the palette (« ⌘K ») has its screen.
+  assert.doesNotMatch(html, /type="search"|⌘K/);
+});
+
+test('le coin du logo ouvre l’accueil et, sous 800 px, le menu du rail', () => {
+  const html = renderToStaticMarkup(h(Brand, { navOpen: false, onToggleNav() {} }));
+  assert.match(html, /<a class="brand-logo" href="#\/"/);
+  assert.match(
+    html,
+    /<button type="button" class="btn nav-toggle" aria-expanded="false" aria-controls="rail">Menu<\/button>/,
+  );
+  assert.match(renderToStaticMarkup(h(Brand, { navOpen: true, onToggleNav() {} })), /aria-expanded="true"/);
+});
+
+const store = (overrides = {}) => ({
+  extensions: [],
+  connected: true,
+  muted: false,
+  setMuted() {},
+  desktopNotif: true,
+  setDesktopNotif() {},
+  ...overrides,
+});
+
+async function statusBar(state, advisor = { model: null, setModel() {} }, trust = { enabled: true, setEnabled() {} }) {
+  const { StatusBar } = await (
+    await compile('frame/StatusBar')
+  )({
+    react,
+    'react/jsx-runtime': jsx,
+    '../AdvisorSettings.tsx': { AdvisorPanel: part('advisor-panel'), useAdvisor: () => advisor },
+    '../api.ts': { getSlackStatus: async () => null },
+    '../ExtensionsDialog.tsx': { ExtensionsDialog: part('extensions-dialog') },
+    '../format.ts': format,
+    '../MachineSwitcher.tsx': { AppVersion: () => h('p', { className: 'app-version' }, 'Cerebro v1.0.0') },
+    '../store.tsx': { useStore: () => state },
+    '../TrustFoldersSettings.tsx': { TrustFoldersPanel: part('trust-panel'), useTrustFolders: () => trust },
+    '../UsageGauges.tsx': {
+      UsageDetail: part('usage-detail'),
+      UsageSummary: part('usage-summary'),
+      useUsage: () => ({ usage: [], failed: false, updates: [], replaceUpdate() {} }),
+    },
+    './Popover.tsx': { Popover },
+    './SlackPanel.tsx': { SlackPanel: part('slack-panel') },
+  });
+  return renderToStaticMarkup(h(StatusBar));
+}
+
+test('la barre d’état montre la connexion, Slack, le son, les notifications, Advisor, Trust, les extensions et la version', async () => {
+  const html = await statusBar(store({ extensions: [{ id: 'one' }, { id: 'two' }] }));
+  assert.match(
+    html,
+    /<span class="status-item connection on" role="status"><span class="status-dot" aria-hidden="true"><\/span>connecté<\/span>/,
+  );
+  assert.match(html, /class="status-item status-button off"[^>]*>.*Slack<\/button>/);
+  assert.match(html, /aria-pressed="true"[^>]*>Son<\/button>/);
+  assert.match(html, /aria-pressed="true"[^>]*>Notif<\/button>/);
+  assert.match(html, /Advisor <b>désactivé<\/b>/);
+  assert.match(html, /Trust <b>automatique<\/b>/);
+  assert.match(html, /Extensions <b>2 configurées<\/b>/);
+  assert.match(html, /<p class="app-version">Cerebro v1\.0\.0<\/p>/);
+  assert.match(html, /data-part="usage-summary"/);
+  // The planner and its remaining runs arrive with the scheduler.
+  assert.doesNotMatch(html, /Planificateur/);
+  // A closed panel is not rendered.
+  assert.doesNotMatch(html, /advisor-panel|trust-panel|slack-panel|usage-detail/);
+});
+
+test('la barre d’état dit une connexion perdue, le son coupé et les réglages encore inconnus', async () => {
+  const html = await statusBar(
+    store({ connected: false, muted: true, desktopNotif: false }),
+    { model: undefined, setModel() {} },
+    { enabled: undefined, setEnabled() {} },
+  );
+  assert.match(html, /<span class="status-item connection off" role="status">.*reconnexion…<\/span>/);
+  assert.match(html, /aria-pressed="false"[^>]*>Son<\/button>/);
+  assert.match(html, /status-button off"[^>]*aria-pressed="false"[^>]*>Notif<\/button>/);
+  assert.match(html, /Advisor <b>…<\/b>/);
+  assert.match(html, /Trust <b>…<\/b>/);
+  assert.match(html, /Extensions <b>aucune<\/b>/);
+});
+
+const windowOf = (label, percent, extra = {}) => ({ label, percent, resetsAt: null, minutes: null, ...extra });
+const { UsageSummary } = await (
+  await compile('UsageGauges')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  './AgentLabel.tsx': { AgentLabel: ({ agent }) => agent, AgentLogo: ({ agent }) => h('i', null, agent) },
+  './api.ts': {
+    getUpdates: async () => [],
+    getUsage: async () => [],
+    setAutoUpdate: async () => ({}),
+    startUpdate: async () => ({}),
+  },
+  './format.ts': format,
+  './frame/row-overflow.ts': rowOverflow,
+  './polling.tsx': { useNow: () => Date.parse('2026-12-20T12:00:00Z'), usePolling() {} },
+});
+
+test('le résumé des quotas montre une barre par fenêtre et le nom du compte', () => {
+  const usage = [
+    {
+      agent: 'claude',
+      account: { id: 'a', label: 'one@example.test' },
+      windows: [windowOf('5 h', 32), windowOf('Semaine', 91), windowOf('Semaine Fable', 18)],
+      error: null,
+      auth: null,
+      updatedAt: null,
+    },
+    { agent: 'codex', windows: [], error: 'hors ligne', auth: null, updatedAt: null },
+  ];
+  const html = renderToStaticMarkup(
+    h(UsageSummary, { state: { usage, failed: false, updates: [], replaceUpdate() {} } }),
+  );
+  assert.match(html, /<span class="usage-account">one<\/span>/);
+  assert.match(html, /<span class="gauge-bar ok"[^>]*role="meter"[^>]*aria-valuenow="32"/);
+  assert.match(html, /<span class="gauge-bar high"[^>]*aria-valuenow="91"/);
+  assert.match(html, /<span class="gauge-bar-value">91 %<\/span>/);
+  // The bar says « sem. », the tooltip and the accessible name keep the full name.
+  assert.match(html, /<span class="gauge-bar-label">sem\.<\/span>/);
+  assert.match(html, /<span class="gauge-bar-label">sem\. Fable<\/span>/);
+  assert.match(html, /aria-label="Semaine Fable"/);
+  // Each account tells how many gauges it holds, for the counter of those left out.
+  assert.match(html, /<span class="usage-summary-agent"[^>]*data-weight="3"/);
+  assert.match(html, /<span class="usage-summary-agent"[^>]*data-weight="1"/);
+  assert.doesNotMatch(html, /usage-more/);
+  assert.match(
+    html,
+    /<span class="usage-summary-empty" title="hors ligne" aria-label="Consommation indisponible">—<\/span>/,
+  );
+  // A gauge at 90 % or more is flagged; no mark at the 90 % ceiling before the scheduler exists.
+  assert.doesNotMatch(html, /gauge-bar-ceiling/);
+
+  const failed = renderToStaticMarkup(
+    h(UsageSummary, { state: { usage: null, failed: true, updates: [], replaceUpdate() {} } }),
+  );
+  assert.match(failed, /<span class="usage-summary-empty failed">Consommation indisponible<\/span>/);
+});
+
+test('la barre d’état n’affiche que des jauges entières et compte celles qu’elle laisse de côté', () => {
+  const item = (top, right, weight = 1) => ({ top, right, weight });
+  // Everything fits on the first line.
+  assert.equal(rowOverflow.hiddenWeight([item(0, 100), item(0, 220), item(0, 300, 4)], 300), 0);
+  // The last account wrapped to a second line: its four gauges are the ones left out.
+  assert.equal(rowOverflow.hiddenWeight([item(0, 120, 3), item(0, 200), item(22, 120, 4)], 300), 4);
+  // One that is cut at the right edge counts too.
+  assert.equal(rowOverflow.hiddenWeight([item(0, 120, 3), item(0, 340, 2)], 300), 2);
+  // A sub-pixel difference in the layout is not an overflow.
+  assert.equal(rowOverflow.hiddenWeight([item(0, 100), item(1, 301)], 300), 0);
+  assert.equal(rowOverflow.hiddenWeight([], 300), 0);
+});
+
+test('un panneau de la barre d’état n’est pas rogné par la barre, et la page ne défile jamais', async () => {
+  const frame = await readFile(new URL('../web/src/frame/frame.css', import.meta.url), 'utf8');
+  const rule = (selector) => {
+    const match = new RegExp(`^${selector.replaceAll('.', '\\.')} \\{([^}]*)\\}`, 'm').exec(frame);
+    assert.ok(match, `règle absente : ${selector}`);
+    return match[1];
+  };
+  // The panels open upwards out of the bar: a bar that clips would hide all of them.
+  assert.doesNotMatch(rule('.statusbar'), /overflow/);
+  // Only the gauge summary clips, one line high.
+  assert.match(rule('.statusbar .usage-summary'), /flex-wrap: wrap/);
+  assert.match(rule('.statusbar .usage-summary'), /height: 22px/);
+  assert.match(rule('.statusbar .usage-summary'), /overflow: hidden/);
+  // Visually hidden inputs and labels sit below the fold: the frame is their containing block and clips them.
+  assert.match(rule('.frame'), /position: relative/);
+  assert.match(rule('.frame'), /overflow: hidden/);
+});
+
+test('sous 800 px le rail devient un tiroir et la barre latérale n’existe plus dans les styles', async () => {
+  const frame = await readFile(new URL('../web/src/frame/frame.css', import.meta.url), 'utf8');
+  assert.match(frame, /grid-template-rows:\s*40px minmax\(0, 1fr\) 24px/);
+  assert.match(frame, /grid-template-columns:\s*56px minmax\(0, 1fr\)/);
+  const narrow = frame.slice(frame.indexOf('@media (max-width: 800px)'));
+  assert.match(narrow, /\.rail \{[^}]*position: fixed[^}]*transform: translateX\(-105%\)/);
+  assert.match(narrow, /\.frame\.nav-open \.rail \{[^}]*transform: translateX\(0\)/);
+  const styles = await readFile(new URL('../web/src/styles.css', import.meta.url), 'utf8');
+  for (const css of [frame, styles]) assert.doesNotMatch(css, /\.sidebar|\.project-tab\b/);
+});

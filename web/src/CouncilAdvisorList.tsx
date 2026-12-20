@@ -98,7 +98,7 @@ export function CouncilAdvisorList({
           >
             <div className="council-advisor-head">
               {persona.description ? <p className="persona-description">{persona.description}</p> : null}
-              {/* Le libellé porte l'état, comme les boutons Son et Notif de la barre latérale. */}
+              {/* Le libellé porte l'état, comme les boutons Son et Notif de la barre d'état. */}
               <button
                 type="button"
                 className={`council-advisor-toggle${checked ? ' on' : ''}`}

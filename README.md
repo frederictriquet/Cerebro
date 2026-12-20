@@ -129,7 +129,7 @@ le même contrôle d’accès que `/api/sessions`.
 | `CEREBRO_SLACK_USER_TOKEN` | non défini | Jeton utilisateur Slack `xoxp-…`, en lecture seule. Active la [surveillance de fils et canaux](#fils-et-canaux-surveillés) ; indépendant du jeton bot. |
 | `CEREBRO_SLACK_ALERTS` | `all` | Alertes automatiques par défaut : `all`, `waiting` (questions et confirmations seulement) ou `off`. Modifiable ensuite dans l'interface. |
 | `CEREBRO_SLACK_DELAY` | `30` | Délai par défaut en secondes avant une alerte automatique. Modifiable ensuite dans l'interface. |
-| `CEREBRO_CALENDAR_ICS_URL` | non défini | Lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Affiche le widget « Agenda » de la barre latérale : réunion en cours et suivante, alerte 5 minutes avant le début. Le lien donne accès à tout l'agenda : placez-le dans `$CEREBRO_DATA_DIR/env`. Il n'est jamais transmis aux agents. Relu toutes les 5 minutes. |
+| `CEREBRO_CALENDAR_ICS_URL` | non défini | Lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Affiche la puce « prochaine réunion » de la barre du haut : réunion suivante ou en cours, liste des 48 h au clic, alerte 5 minutes avant le début. Le lien donne accès à tout l'agenda : placez-le dans `$CEREBRO_DATA_DIR/env`. Il n'est jamais transmis aux agents. Relu toutes les 5 minutes. |
 | `CEREBRO_MACHINE_NAME` | nom d'hôte | Nom de la machine dans le sélecteur multi-machines. |
 | `CEREBRO_PUBLIC_URL` | `http://${CEREBRO_HOST}:${CEREBRO_PORT}` | Base des liens « Ouvrir dans Cerebro » envoyés sur Slack ; origine acceptée pour les WebSockets et les requêtes de modification. |
 
@@ -205,7 +205,7 @@ fil par une réponse par question, dans l'ordre (`2`, `1 3`, `1,3` pour un
 choix multiple), ou en texte libre. Cerebro ferme alors le dialogue (Échap) et
 envoie la réponse, avec le libellé des options choisies, comme message suivant.
 
-Le bouton « Slack » en haut de la barre latérale ouvre les réglages : activer
+L'élément « Slack » de la barre d'état ouvre les réglages : activer
 séparément les alertes de confirmation, les alertes de fin de tour et les
 messages des agents (`cerebro-notify`), et régler le délai avant alerte. Ils
 sont enregistrés dans `$CEREBRO_DATA_DIR/slack.json` et priment sur
@@ -216,7 +216,7 @@ valeurs initiales. Si les messages des agents sont désactivés, `cerebro-notify
 **Réglages par projet.** Le bouton « Slack » de l'en-tête d'un projet choisit
 ce que Cerebro poste dans Slack pour ce projet :
 
-- **Réglages généraux** (par défaut) : le panneau de la barre latérale
+- **Réglages généraux** (par défaut) : le panneau Slack de la barre d'état
   s'applique.
 - **Aucun envoi** : ni alerte, ni message d'agent (`cerebro-notify` échoue avec
   un message explicite), ni résultat d'opération. Les messages des fils surveillés
@@ -318,7 +318,7 @@ messages, notamment ceux que vos sessions postent, sauf avec le réglage
 les arrivées, modifications et suppressions. Chaque message est remis avec son
 auteur, sa provenance et son permalien, tronqué à 3 000 caractères.
 
-**Modes de remise.** Ils se règlent dans le panneau Slack de la barre latérale,
+**Modes de remise.** Ils se règlent dans le panneau Slack de la barre d'état,
 section « Fils surveillés » :
 
 | Mode | Effet | Session active | Session terminée |
@@ -707,8 +707,8 @@ relu à chaque requête, sans redémarrage) :
 ]
 ```
 
-L'`id` (`a-z`, `0-9`, `-`) apparaît dans l'URL (`#/m/mac/…`). Des pastilles en haut de
-la barre latérale, et sous la barre du haut de la vue mobile, basculent l'interface d'une machine à l'autre. Elles indiquent si
+L'`id` (`a-z`, `0-9`, `-`) apparaît dans l'URL (`#/m/mac/…`). Des pastilles dans
+la barre du haut, et sous la barre du haut de la vue mobile, basculent l'interface d'une machine à l'autre. Elles indiquent si
 chaque machine est en ligne et combien de sessions attendent une réponse. Les alertes
 des machines non affichées déclenchent aussi la notification du navigateur et le bip.
 Seules les routes de l'interface sont relayées, d'après une liste blanche (`server/remotes.ts`) : les routes
@@ -745,7 +745,7 @@ l'UI d'une autre machine), en MINEURE pour une fonctionnalité et en CORRECTIVE 
 `npm run release -- <major|minor|patch>` l'incrémente (dépôt propre exigé) et commite « Version : X.Y.Z » avec le tag `vX.Y.Z` ; le serveur lit la version au démarrage, il faut le relancer.
 `GET /api/version` la renvoie avec le commit git court (`CEREBRO_COMMIT` le remplace hors dépôt
 git), affiché en métadonnée de build (`1.0.0+54dea61`). Elle est transmise dans `/api/peer/sync`.
-Même version majeure = compatible (en `0.y.z`, même `0.y`). Le bas de la barre latérale affiche la
+Même version majeure = compatible (en `0.y.z`, même `0.y`). La barre d'état affiche la
 version locale, et chaque pastille de machine distante un indicateur : rien (même version),
 `≈` (autre version, même majeure), `⚠` (incompatible) ou `v?` (version inconnue :
 instance antérieure ou injoignable). Une machine incompatible refuse l'échange (409) : la
@@ -1557,7 +1557,7 @@ participants de ce brouillon sont conservés par session dans le navigateur.
 
 Un serveur MCP (par exemple `https://mcp.data.gouv.fr/mcp`) ou un dossier de skills utile sur
 certains projets seulement peut être déclaré **une seule fois** dans le catalogue de la machine — via
-la pastille **Extensions** de la barre latérale ou depuis l'onglet **Réglages** d'un projet — sans
+l'élément **Extensions** de la barre d'état ou depuis l'onglet **Réglages** d'un projet — sans
 encombrer le contexte des autres projets :
 
 - **Catalogue global** : accepte les **serveurs MCP** distants en Streamable HTTP (URL et en-têtes
