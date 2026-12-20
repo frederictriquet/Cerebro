@@ -13,6 +13,7 @@ Lot 2 du plan (`docs/refonte/PLAN.md`) pour le cadre et les écrans réorganisé
 - Chaque espace suit le même schéma : liste dense pleine hauteur à gauche, inspecteur à droite, création en une ligne.
 - La barre latérale disparaît ; ses fonctions sont réparties selon [SPEC-UI-2].
 - Moins de 800 px de large : le rail se replie derrière un bouton menu, comme le tiroir actuel. La vue mobile `/mobile` garde ses écrans ([SPEC-UI-13]).
+- Avant le lot qui crée sa donnée, un élément du cadre ou de l'accueil n'est pas affiché, ni vide ni avec un nombre d'exemple (choix de cette spec) : badge Tâches « à trancher » et indicateur « à trancher » (lot 4) ; « Planificateur : N exécutions restantes aujourd'hui », trait de 90 % et « hors lancements » des jauges, indicateurs « en file » et « exécutions restantes », panneau Pipeline de l'accueil (lot 5) ; exécutions du panneau « Aujourd'hui », qui liste d'ici là les réunions du jour lues par `GET /api/calendar` (lot 6) ; badge Topics, indicateur « topics enrichis » et panneau « Topics actifs » (lot 7). Les panneaux présents occupent toute la hauteur ([SPEC-UI-4]).
 
 ## [SPEC-UI-2] Où va chaque fonction
 
