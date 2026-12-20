@@ -122,6 +122,7 @@ interface SessionRow {
   resolved_epic_title: string | null;
   pending_findings: number;
   open_subtasks: number;
+  done_subtasks: number;
   extension_ids: string | null;
   claude_options: string | null;
   claude_account: string | null;
@@ -428,7 +429,8 @@ const SESSION_SELECT = `SELECT s.*, w.data AS workspace, COALESCE(e.title, s.epi
   (SELECT COALESCE(SUM(r.finding_count - (SELECT COUNT(*) FROM finding_imports i WHERE i.report_id = r.id)), 0)
     FROM review_reports r WHERE r.session_id = s.id) AS pending_findings,
   (SELECT COUNT(*) FROM session_tasks t
-    WHERE t.session_id = s.id AND t.status IN ('todo', 'in_progress', 'blocked')) AS open_subtasks
+    WHERE t.session_id = s.id AND t.status IN ('todo', 'in_progress', 'blocked')) AS open_subtasks,
+  (SELECT COUNT(*) FROM session_tasks t WHERE t.session_id = s.id AND t.status = 'done') AS done_subtasks
   FROM sessions s LEFT JOIN session_workspaces w ON w.session_id = s.id
   LEFT JOIN epics e ON e.id = s.epic_id AND e.project_id = s.project_id`;
 
@@ -467,6 +469,8 @@ function sessionFromRow(row: SessionRow): Session {
     epic: row.epic_id && row.resolved_epic_title !== null ? { id: row.epic_id, title: row.resolved_epic_title } : null,
     pendingFindings: row.pending_findings,
     openSubtasks: Number(row.open_subtasks),
+    // [SPEC-UI-5] The cancelled subtasks are in neither count: the total is what is still to do plus what is done.
+    subtasks: { done: Number(row.done_subtasks), total: Number(row.open_subtasks) + Number(row.done_subtasks) },
     extensionIds: parseStringIds(row.extension_ids),
     claudeOptions: readClaudeOptions(row.claude_options),
     claudeAccount: row.claude_account,
@@ -1414,6 +1418,7 @@ export class CerebroDatabase {
       epic: epic ? { id: epic.id, title: epic.title } : null,
       pendingFindings: 0,
       openSubtasks: 0,
+      subtasks: { done: 0, total: 0 },
       extensionIds,
       claudeOptions: input.claudeOptions ?? null,
       claudeAccount: input.claudeAccount ?? null,

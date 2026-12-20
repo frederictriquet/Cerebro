@@ -454,12 +454,20 @@ export interface Session {
   pendingFindings: number;
   // Sous-tâches à faire, en cours ou bloquées : tant qu'il en reste, la session ne peut pas être supprimée.
   openSubtasks: number;
+  // [SPEC-UI-5] Sous-tâches terminées et total hors annulées, pour la colonne Suivi. Absent des serveurs antérieurs :
+  // l'interface montre alors `openSubtasks`.
+  subtasks?: SessionSubtasks;
   // Identifiants des extensions activées pour cette session (reprises comprises).
   extensionIds: string[];
   // Options cochées au lancement (reprises comprises) ; null : réglages de l'utilisateur.
   claudeOptions: ClaudeOptions | null;
   // [SPEC Comptes Claude › Session] Compte Claude de la session (reprises comprises) ; null : compte principal.
   claudeAccount: string | null;
+}
+
+export interface SessionSubtasks {
+  done: number;
+  total: number;
 }
 
 export interface SessionEpic {
@@ -1072,6 +1080,8 @@ export function parseSession(v: unknown): Session | null {
       typeof v.openSubtasks === 'number' && Number.isSafeInteger(v.openSubtasks) && v.openSubtasks >= 0
         ? v.openSubtasks
         : 0,
+    // Absent des serveurs antérieurs, et laissé absent quand il est illisible : la colonne Suivi retombe sur `openSubtasks`.
+    ...parseSessionSubtasks(v.subtasks),
     extensionIds: Array.isArray(v.extensionIds)
       ? v.extensionIds.filter((item): item is string => typeof item === 'string')
       : [],
@@ -1080,6 +1090,14 @@ export function parseSession(v: unknown): Session | null {
     // Absent des serveurs antérieurs aux comptes Claude : compte principal.
     claudeAccount: typeof v.claudeAccount === 'string' ? v.claudeAccount : null,
   };
+}
+
+function parseSessionSubtasks(v: unknown): { subtasks?: SessionSubtasks } {
+  if (!isRecord(v)) return {};
+  const { done, total } = v;
+  if (typeof done !== 'number' || typeof total !== 'number') return {};
+  if (!Number.isSafeInteger(done) || !Number.isSafeInteger(total) || done < 0 || done > total) return {};
+  return { subtasks: { done, total } };
 }
 
 // Absent des serveurs antérieurs : la session s'affiche sans worktree.
