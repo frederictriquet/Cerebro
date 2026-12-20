@@ -29,7 +29,21 @@ export function ClaudeAccountChoice({
         label="Compte Claude"
         value={value}
         disabled={disabled}
-        options={claudeAccountChoices(accounts, usage.usage, now)}
+        options={claudeAccountChoices(accounts, usage.usage, now).map((choice) => ({
+          value: choice.value,
+          title: choice.title,
+          // The load in the alert color once the account is full: it shows before the click. One element holds the
+          // name and the load: the button lays out its children as flex items, which drop the space before the load.
+          label:
+            choice.load === null ? (
+              choice.name
+            ) : (
+              <span>
+                {choice.name} ·{' '}
+                <span className={`account-load${choice.saturated ? ' saturated' : ''}`}>{choice.load} %</span>
+              </span>
+            ),
+        }))}
         onChange={onChange}
       />
     </div>

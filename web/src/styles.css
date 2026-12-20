@@ -1954,6 +1954,12 @@ a.btn:hover {
   margin: 0;
 }
 
+/* Load of a Claude account in the new session window: red once the account is full. */
+.account-load.saturated {
+  color: var(--danger);
+  font-weight: 600;
+}
+
 .tuning-empty {
   display: flex;
   flex-wrap: wrap;

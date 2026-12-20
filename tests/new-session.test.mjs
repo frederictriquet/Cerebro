@@ -133,6 +133,15 @@ test('« Auto » vient d’abord, puis chaque compte avec sa charge, ou son nom 
   assert.equal(choices[1].title, 'principal (compte principal)\ncharge 15 % (la plus haute de ses fenêtres)');
   assert.equal(choices[2].title, 'labo@example.test\ncharge 62 % (la plus haute de ses fenêtres)');
   assert.equal(choices[3].title, 'nuit\ncharge inconnue : jeton expiré');
+  assert.deepEqual(
+    choices.map((choice) => [choice.name, choice.load, choice.saturated]),
+    [
+      ['Auto', null, false],
+      ['principal', 15, false],
+      ['labo', 62, false],
+      ['nuit', null, false],
+    ],
+  );
 
   const unread = accountChoices.claudeAccountChoices(accounts, null, NOW);
   assert.deepEqual(
@@ -142,6 +151,32 @@ test('« Auto » vient d’abord, puis chaque compte avec sa charge, ou son nom 
   assert.equal(unread[2].title, 'labo@example.test\ncharge inconnue');
 });
 
+test('un compte est saturé à partir de 100 % de charge affichée, et son infobulle le dit', () => {
+  const at = (...percents) =>
+    accountChoices.claudeAccountChoices([accounts[0]], [entry(null, 'principal', percents)], NOW)[1];
+  assert.equal(accountChoices.SATURATED_LOAD, 100);
+  assert.equal(at(99).saturated, false);
+  assert.equal(at(99.4).saturated, false, 'affichée 99 %');
+  assert.equal(at(99.5).saturated, true, 'affichée 100 % : le rouge suit le nombre lu');
+  assert.equal(at(100).saturated, true);
+  assert.equal(at(30, 100).saturated, true, 'une seule fenêtre pleine suffit');
+  assert.equal(at(99).title, 'principal (compte principal)\ncharge 99 % (la plus haute de ses fenêtres)');
+  assert.equal(
+    at(100).title,
+    'principal (compte principal)\ncharge 100 % (la plus haute de ses fenêtres), compte saturé',
+  );
+  assert.equal(accountChoices.claudeAccountChoices([accounts[2]], usage, NOW)[1].saturated, false, 'charge inconnue');
+});
+
+// What a node shows: its strings in order.
+const textOf = (node) =>
+  node === null || node === undefined || typeof node === 'boolean'
+    ? ''
+    : typeof node === 'string' || typeof node === 'number'
+      ? String(node)
+      : Array.isArray(node)
+        ? node.map(textOf).join('')
+        : textOf(node.props?.children);
 const choiceGroup = (props) => h('div', { 'data-group': props.label });
 let machineUsage = usage;
 const { ClaudeAccountChoice } = await (
@@ -172,9 +207,14 @@ test('le choix du compte lit les quotas de la barre d’état et transmet le cho
   assert.equal(element.props.value, 'labo');
   assert.equal(element.props.disabled, true);
   assert.deepEqual(
-    element.props.options.map((option) => option.label),
+    element.props.options.map((option) => textOf(option.label)),
     ['Auto', 'principal · 15 %', 'labo · 62 %', 'nuit'],
   );
+  assert.deepEqual(
+    element.props.options.map((option) => option.value),
+    ['auto', 'main', 'labo', 'nuit'],
+  );
+  assert.equal(element.props.options[2].title, 'labo@example.test\ncharge 62 % (la plus haute de ses fenêtres)');
   element.props.onChange('main');
   assert.deepEqual(picked, ['main']);
 });
@@ -189,12 +229,80 @@ test('le choix du compte compte une fenêtre réinitialisée pour zéro, à l’
     const row = ClaudeAccountChoice({ accounts: [accounts[1]], value: 'auto', disabled: false, onChange() {} });
     const [group] = find(row, (node) => node.type === choiceGroup);
     assert.deepEqual(
-      group.props.options.map((option) => option.label),
+      group.props.options.map((option) => textOf(option.label)),
       ['Auto', 'labo · 10 %'],
     );
   } finally {
     machineUsage = usage;
   }
+});
+
+test('le choix du compte met la charge en rouge à partir de 100 %, sans désactiver le compte', () => {
+  const full = { ...entry('labo', 'labo@example.test', []), windows: [quota(100), quota(40)] };
+  const busy = { ...entry('nuit', 'nuit', []), windows: [quota(99)] };
+  machineUsage = [entry(null, 'principal', [15]), full, busy];
+  try {
+    const row = ClaudeAccountChoice({ accounts, value: 'auto', disabled: false, onChange() {} });
+    const [group] = find(row, (node) => node.type === choiceGroup);
+    const loadOf = (option) =>
+      find(option.label, (node) => node.props?.className?.startsWith('account-load')).map(
+        (node) => node.props.className,
+      );
+    const options = group.props.options;
+    assert.deepEqual(
+      options.map((option) => textOf(option.label)),
+      ['Auto', 'principal · 15 %', 'labo · 100 %', 'nuit · 99 %'],
+    );
+    assert.deepEqual(options.map(loadOf), [[], ['account-load'], ['account-load saturated'], ['account-load']]);
+    assert.deepEqual(
+      options.map((option) => option.disabled ?? false),
+      [false, false, false, false],
+      'un compte à 100 % reste sélectionnable',
+    );
+    // One element holds the name and the load: the button lays its children out as flex items, and a flex item
+    // made of the separator alone loses the space before the load.
+    assert.deepEqual(
+      options.map((option) => (typeof option.label === 'string' ? 'texte' : option.label.type)),
+      ['texte', 'span', 'span', 'span'],
+    );
+  } finally {
+    machineUsage = usage;
+  }
+});
+
+// ---- The Extensions row
+
+let catalog = [];
+const { ExtensionLaunchPicker } = await (
+  await compile('ExtensionControls')
+)({
+  'react/jsx-runtime': jsx,
+  './ExtensionsDialog.tsx': { extensionTargetSummary: (ext) => `résumé ${ext.name}` },
+  './store.tsx': { useStore: () => ({ extensions: catalog }) },
+});
+
+test('la rangée Extensions du formulaire garde son étiquette dès que le catalogue a une extension', () => {
+  const render = (value) => html(h(ExtensionLaunchPicker, { projectExtensionIds: ['e2'], value, onChange() {} }));
+  catalog = [];
+  assert.equal(render([]), '', 'catalogue vide : pas de rangée');
+
+  catalog = [
+    { id: 'e1', kind: 'mcp', name: 'carnet', description: 'Notes de démonstration' },
+    { id: 'e2', kind: 'mcp', name: 'agenda', description: '' },
+  ];
+  const markup = render(['e1']);
+  // A row of the grid of the form: the label in the first column, the choices in the second.
+  assert.match(
+    markup,
+    /^<div class="tuning"><span class="field-label">Extensions<\/span><div class="choice-group compact" role="group" aria-label="Fonctionnalités supplémentaires pour cette session">/,
+  );
+  assert.match(markup, /aria-pressed="true"[^>]*class="choice checked"[^>]*title="Notes de démonstration">carnet</);
+  assert.match(
+    markup,
+    /aria-pressed="false"[^>]*class="choice"[^>]*title="résumé agenda · activé par défaut sur ce projet">agenda</,
+  );
+  assert.doesNotMatch(markup, /Ext\./, 'l’ancienne étiquette « Ext. » a disparu');
+  catalog = [];
 });
 
 // ---- The form

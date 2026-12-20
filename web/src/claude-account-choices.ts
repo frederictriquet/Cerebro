@@ -1,16 +1,27 @@
 import type { AgentUsage } from '../../shared/machine.ts';
 import type { ClaudeAccountInfo } from '../../shared/types.ts';
 
+/** [SPEC-UI-10] From this load, in percent, an account counts as full: its load shows in the alert color. */
+export const SATURATED_LOAD = 100;
+
 /** One button of the « Compte Claude » choice. */
 export interface AccountChoice {
   value: string;
+  /** « atelier · 61 % », or the name alone when no quota is known: what a screen reader and a test read. */
   label: string;
+  name: string;
+  /** Rounded percent, as shown; null when unknown. */
+  load: number | null;
+  saturated: boolean;
   title: string;
 }
 
 const AUTO_CHOICE: AccountChoice = {
   value: 'auto',
   label: 'Auto',
+  name: 'Auto',
+  load: null,
+  saturated: false,
   title: 'Le compte le moins chargé (quotas 5 h et semaine)',
 };
 
@@ -51,14 +62,18 @@ export function claudeAccountChoices(
       const load = claudeAccountLoad(usage, account, now);
       const name = account.label.split('@')[0] ?? account.label;
       const error = entryOf(usage, account)?.error ?? null;
+      const saturated = load !== null && load >= SATURATED_LOAD;
       return {
         value: account.id ?? 'main',
         label: load === null ? name : `${name} · ${load} %`,
+        name,
+        load,
+        saturated,
         title: [
           account.id === null ? `${account.label} (compte principal)` : account.label,
           load === null
             ? `charge inconnue${error === null ? '' : ` : ${error}`}`
-            : `charge ${load} % (la plus haute de ses fenêtres)`,
+            : `charge ${load} % (la plus haute de ses fenêtres)${saturated ? ', compte saturé' : ''}`,
         ].join('\n'),
       };
     }),
