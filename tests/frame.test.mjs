@@ -587,7 +587,12 @@ test('le fournisseur lit une fois l’inventaire de toutes les copies, et chaque
     inventory: inventory([
       copyView({ id: 'a1' }),
       copyView({ id: 'b1', projectId: 'p2' }),
-      copyView({ id: 'a2', dirty: 3 }),
+      // Work to save: the row offers « Créer le commit », so the copy is not counted.
+      copyView({
+        id: 'a2',
+        dirty: 3,
+        changesSinceCreation: { count: 3, files: [], inheritedCount: 0, needsReviewCount: 0 },
+      }),
       copyView({ id: 'a3', primary: true }),
     ]),
     loadError: null,

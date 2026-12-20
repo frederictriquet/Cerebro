@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   busyReason,
@@ -11,6 +12,7 @@ import {
   copyState,
   cycleMarks,
   integrateReason,
+  integrationPhase,
   operationNotice,
   publishState,
   runCopyAction,
@@ -412,41 +414,108 @@ test('the action of a row calls the handler of the panel that matches it', () =>
   ]);
 });
 
-test('the copies to integrate are the rows of the Git table whose État reads « Prêt à intégrer », within the scope', () => {
+// Work to save (an own file modified, not committed) and changes whose origin cannot be checked: the rows offer
+// « Créer le commit » and « Diff », not « Intégrer ».
+const unsaved = { dirty: 2, changesSinceCreation: { count: 2, files: [], inheritedCount: 0, needsReviewCount: 0 } };
+const unchecked = { dirty: 2, changesSinceCreation: { count: 2, files: [], inheritedCount: 0, needsReviewCount: 2 } };
+
+test('the copies to integrate are the rows of the Git table whose action is « Intégrer », within the scope', () => {
   const merge = (status) => ({ kind: 'merge', status, error: null, sourceHead: 'x' });
   const copies = {
     ready: view({ id: 'ready' }),
     // The target moved on: the copy is still ready, updating it is optional.
     behind: view({ id: 'behind', behind: 1 }),
     elsewhere: view({ id: 'elsewhere', projectId: 'p2' }),
+    // A failed or interrupted integration is taken up again from the same button.
+    failed: view({ id: 'failed', operation: merge('failed') }),
+    interrupted: view({ id: 'interrupted', operation: merge('interrupted') }),
+    // The button stays « Intégrer » but is greyed: the integration is blocked (a session at work in the copy, the
+    // target folder not clean) or running. The copy is not ready, so it is not counted.
+    working: view({
+      id: 'working',
+      activeSessions: [{ id: 's2', title: 'Grille hebdomadaire', status: 'working' }],
+      mergeBlockers: ['Session Grille hebdomadaire (working).'],
+    }),
+    blocked: view({ id: 'blocked', mergeBlockers: ['Le dossier cible doit être propre.'] }),
+    merging: view({ id: 'merging', operation: merge('running') }),
+    // A merge that succeeded leaves the journey to speak: new commits make the copy ready again.
+    again: view({ id: 'again', operation: merge('succeeded') }),
     empty: view({ id: 'empty', ahead: 0 }),
-    dirty: view({ id: 'dirty', dirty: 2 }),
+    unsaved: view({ id: 'unsaved', ...unsaved }),
+    unchecked: view({ id: 'unchecked', ...unchecked }),
     integrated: view({ id: 'integrated', ahead: 0, integration: 'integrated' }),
     forecast: view({ id: 'forecast', integrationConflicts: ['a.txt'], mergeBlockers: ['Des conflits sont prévus.'] }),
-    merging: view({ id: 'merging', operation: merge('running') }),
-    failed: view({ id: 'failed', operation: merge('failed') }),
+    // The merge of the target is in progress in the copy: the action is « Résoudre… ».
+    resolving: view({ id: 'resolving', mergeInProgress: true }),
+    // A failed integration of a copy with work to save: the row asks to save it first.
+    failedUnsaved: view({ id: 'failedUnsaved', operation: merge('failed'), ...unsaved }),
     unreadable: view({ id: 'unreadable', error: 'Dossier introuvable' }),
     // Neither the folder of the project nor a worktree Cerebro did not create is a copy of a conversation.
     primary: view({ id: 'primary', primary: true }),
     foreign: view({ id: 'foreign', managed: false }),
   };
   const ids = (scope) => copiesToIntegrate(Object.values(copies), scope).map((copy) => copy.id);
-  assert.deepEqual(ids(null), ['ready', 'behind', 'elsewhere']);
-  assert.deepEqual(ids('p1'), ['ready', 'behind']);
+  assert.deepEqual(ids(null), ['ready', 'behind', 'elsewhere', 'failed', 'interrupted', 'again']);
+  assert.deepEqual(ids('p1'), ['ready', 'behind', 'failed', 'interrupted', 'again']);
   assert.deepEqual(ids('p2'), ['elsewhere']);
   assert.deepEqual(ids('p3'), []);
   assert.deepEqual(copiesToIntegrate([], null), []);
-  // Each one that is left out reads something else in the État column, which is what the Git space shows for it.
+  // Every copy counted offers « Intégrer » in the table of the Git space; the blocked and the running ones offer it
+  // too, greyed, and are the only ones to have that button without being counted.
+  const offering = Object.values(copies)
+    .filter((copy) => copy.managed && !copy.primary && copyAction(copy, false)?.label === 'Intégrer')
+    .map((copy) => copy.id);
+  assert.deepEqual(
+    offering.filter((id) => !ids(null).includes(id)),
+    ['working', 'blocked', 'merging'],
+  );
+  assert.ok(ids(null).every((id) => offering.includes(id)));
+  assert.deepEqual(
+    ['working', 'blocked', 'merging'].map((id) => copyAction(copies[id], false)?.disabled),
+    [true, true, true],
+  );
+  // The others offer another action, or none: that is why the Git space does not list them under « Intégrer ».
   const left = Object.entries(copies)
-    .filter(([name]) => !['ready', 'behind', 'elsewhere', 'primary', 'foreign'].includes(name))
-    .map(([, copy]) => copyState(copy).text);
+    .filter(([name]) => !offering.includes(name) && name !== 'primary' && name !== 'foreign')
+    .map(([name, copy]) => [name, copyAction(copy, false)?.label ?? null]);
   assert.deepEqual(left, [
-    'État à vérifier',
-    'Changements à examiner',
-    'Intégré au projet',
-    'Conflits prévus',
-    'Intégration en cours…',
-    'Intégration échouée',
-    'État indisponible',
+    ['empty', null],
+    ['unsaved', 'Créer le commit'],
+    ['unchecked', 'Diff'],
+    ['integrated', 'Retirer la copie'],
+    ['forecast', 'Mettre à jour'],
+    ['resolving', 'Résoudre…'],
+    ['failedUnsaved', 'Créer le commit'],
+    ['unreadable', null],
   ]);
+});
+
+test('the count follows the kind of the row action, not the words of the État column', () => {
+  const source = readFileSync(new URL('../web/src/git/copies.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('export function copiesToIntegrate');
+  const body = source.slice(start, source.indexOf('\n}\n', start));
+  assert.ok(start !== -1 && body.includes("copyAction(view, false)?.kind === 'integrate'"));
+  assert.ok(body.includes('COUNTED_PHASES.has(integrationPhase(view))'));
+  assert.doesNotMatch(body, /copyState|READY_TO_INTEGRATE|Prêt à intégrer|\.text\b|\.label\b/);
+});
+
+test('the phase of an integration comes from the operation and the blockers the server names', () => {
+  const merge = (status, extra = {}) => ({ kind: 'merge', status, error: null, sourceHead: 'x', ...extra });
+  const phase = (overrides) => integrationPhase(view(overrides));
+  assert.equal(phase({}), 'ready');
+  assert.equal(phase({ behind: 3 }), 'ready');
+  assert.equal(phase({ mergeBlockers: ['Un pull est en cours dans le dossier cible.'] }), 'blocked');
+  assert.equal(phase({ operation: merge('running') }), 'running');
+  assert.equal(phase({ operation: merge('failed', { error: 'conflit' }) }), 'failed');
+  assert.equal(phase({ operation: merge('interrupted') }), 'interrupted');
+  // The operation wins over the blockers it may have left, as the État column does.
+  assert.equal(
+    phase({ operation: merge('failed'), mergeBlockers: ['Un pull est en cours dans le dossier cible.'] }),
+    'failed',
+  );
+  // A merge that succeeded, or a removal in any state, leaves the copy to its blockers.
+  assert.equal(phase({ operation: merge('succeeded') }), 'ready');
+  assert.equal(phase({ operation: { kind: 'remove', status: 'failed', error: null, sourceHead: 'x' } }), 'ready');
+  // A failed merge finished by hand (the commits are in the target) is dropped, like its notice.
+  assert.equal(phase({ ahead: 0, integration: 'integrated', head: 'x', operation: merge('failed') }), 'ready');
 });

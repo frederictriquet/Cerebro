@@ -444,6 +444,28 @@ test('the Git panel lists the copies to integrate and the failed pipelines: the 
   assert.equal([...mixed.matchAll(/<li class="home-mini">/g)].length, 4);
 });
 
+test('the pill of a copy says « intégration échouée » or « intégration interrompue » instead of « à intégrer »', () => {
+  behindByProject = {};
+  watchState = { list: { watches: [] }, error: null };
+  const merge = (status, extra = {}) => ({ kind: 'merge', status, error: null, sourceHead: 'x', ...extra });
+  const copies = [
+    readyCopy('ready'),
+    readyCopy('failed', { operation: merge('failed', { error: 'Conflit dans grille.txt' }) }),
+    readyCopy('interrupted', { operation: merge('interrupted') }),
+  ];
+  const html = renderGit({ copies });
+  const pills = [...html.matchAll(/<span class="pill status ([a-z]+)" title="([^"]*)">([^<]+)<\/span>/g)].map(
+    ([, tone, title, label]) => [label, tone, title],
+  );
+  assert.deepEqual(pills, [
+    ['à intégrer', 'idle', '2 commits à intégrer dans main'],
+    ['intégration échouée', 'failed', 'Intégration échouée · Conflit dans grille.txt'],
+    ['intégration interrompue', 'failed', 'Intégration interrompue'],
+  ]);
+  // Every row is still a copy to integrate: three rows, three on the header.
+  assert.match(html, /<span class="count">3<\/span>/);
+});
+
 test('the Git panel says why the copies could not be read, and keeps what else it has', () => {
   behindByProject = { fournil: 3 };
   watchState = { list: { watches: [] }, error: null };
@@ -599,7 +621,11 @@ test('the strip counts the copies and the pipelines that the panel lists, in the
   boardCopies = [
     readyCopy('c1'),
     readyCopy('c2', { projectId: 'potager', projectName: 'Potager' }),
-    readyCopy('c3', { dirty: 1 }),
+    // Work to save: the row of the Git space offers « Créer le commit », not « Intégrer ».
+    readyCopy('c3', {
+      dirty: 1,
+      changesSinceCreation: { count: 1, files: [], inheritedCount: 0, needsReviewCount: 0 },
+    }),
     readyCopy('c4', { projectId: 'fournil', ahead: 0, integration: 'integrated' }),
   ];
   const ended = (number, sessionId, patch = {}) => ({

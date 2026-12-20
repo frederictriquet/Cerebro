@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import type { Session } from '../../../shared/types.ts';
 import type { WorktreeView } from '../../../shared/worktrees.ts';
 import type { CiTarget } from '../git/ci.ts';
-import { copyState } from '../git/copies.ts';
+import { copyState, integrationPhase, type IntegrationPhase } from '../git/copies.ts';
 import { plural } from '../format.ts';
 import { PROVIDER_LABEL, targetRef, type PipelineWatchState } from '../PipelineWatches.tsx';
 import { href, scopeHash } from '../route.ts';
@@ -11,9 +11,16 @@ import { branchName, copyTitle } from '../worktrees/model.ts';
 import { HomePanel } from './HomePanel.tsx';
 import { behindRows, scopedWatches } from './model.ts';
 
+// The pill of a copy to integrate says « à intégrer », or in red where its integration stands when it failed or was
+// interrupted: that copy asks for attention first.
+const RETRY_PILL: Partial<Record<IntegrationPhase, string>> = {
+  failed: 'intégration échouée',
+  interrupted: 'intégration interrompue',
+};
+
 /**
  * [SPEC-UI-4] « Git et pipelines » panel: the projects of the scope with commits to pull (read for the scope tabs, no
- * request of its own), the copies ready to integrate, the pipelines whose latest watch failed less than 48 hours ago
+ * request of its own), the copies to integrate, the pipelines whose latest watch failed less than 48 hours ago
  * and the pipelines the sessions follow, as they are read. The rows of the copies and of the failed pipelines are
  * what the indicators « copies à intégrer » and « pipelines en échec » of the strip count ([SPEC-UI-8]).
  */
@@ -27,7 +34,7 @@ export function GitPipelinesPanel({
   projectId: string | null;
   sessions: readonly Session[];
   watchList: PipelineWatchState;
-  /** The copies of the scope ready to integrate, and why they could not be read. */
+  /** The copies of the scope to integrate, and why they could not be read. */
   copies: { copies: readonly WorktreeView[]; error: string | null };
   failing: readonly CiTarget[];
 }) {
@@ -69,27 +76,34 @@ export function GitPipelinesPanel({
               </span>
             </li>
           ))}
-          {copies.copies.map((view) => (
-            <li key={`copy-${view.id}`} className="home-mini">
-              <a
-                className="home-watch-main"
-                href={href(scopeHash(view.projectId, 'git'))}
-                title={`${copyTitle(view)} : ${copyState(view).title}`}
-              >
-                <span className="home-mini-text">{copyTitle(view)}</span>
-                <span className="meta">
-                  {projectId === null ? `${view.projectName} · ` : ''}
-                  {branchName(view.branch)}
+          {copies.copies.map((view) => {
+            const retry = RETRY_PILL[integrationPhase(view)];
+            return (
+              <li key={`copy-${view.id}`} className="home-mini">
+                <a
+                  className="home-watch-main"
+                  href={href(scopeHash(view.projectId, 'git'))}
+                  title={`${copyTitle(view)} : ${copyState(view).title}`}
+                >
+                  <span className="home-mini-text">{copyTitle(view)}</span>
+                  <span className="meta">
+                    {projectId === null ? `${view.projectName} · ` : ''}
+                    {branchName(view.branch)}
+                  </span>
+                </a>
+                <span
+                  className={`pill status ${retry === undefined ? 'idle' : 'failed'}`}
+                  title={
+                    retry === undefined
+                      ? `${plural(view.ahead ?? 0, 'commit')} à intégrer dans ${branchName(view.targetBranch)}`
+                      : copyState(view).title
+                  }
+                >
+                  {retry ?? 'à intégrer'}
                 </span>
-              </a>
-              <span
-                className="pill status idle"
-                title={`${plural(view.ahead ?? 0, 'commit')} à intégrer dans ${branchName(view.targetBranch)}`}
-              >
-                à intégrer
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
           {failing.map((target) => {
             const origin = `${PROVIDER_LABEL[target.provider]} ${target.project}`;
             return (

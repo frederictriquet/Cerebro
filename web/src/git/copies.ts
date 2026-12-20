@@ -5,7 +5,6 @@ import {
   finished,
   isConversationCopy,
   journey,
-  READY_TO_INTEGRATE,
   removalBlockers,
   startingContentGroups,
   type Journey,
@@ -338,19 +337,46 @@ export function operationNotice(view: WorktreeView): { text: string; tone: 'runn
 
 const SETTLED = new Set(['Intégré au projet', 'Publié', 'Copie de départ']);
 
+export type IntegrationPhase = 'ready' | 'blocked' | 'running' | 'failed' | 'interrupted';
+
+// The phases that count as « to integrate »: nothing stops the integration, or it failed or was interrupted and is
+// to be taken up again. A blocked integration (a session at work in the copy, the target folder not clean...) is not
+// ready yet, and a running one is being done.
+const COUNTED_PHASES: ReadonlySet<IntegrationPhase> = new Set(['ready', 'failed', 'interrupted']);
+
 /**
- * [SPEC-UI-1] [SPEC-UI-4] The copies to integrate of a scope (a project, or every project for `null`): the rows of the
- * table of the Git space whose État reads « Prêt à intégrer ». A copy with an operation running or failed shows that
- * operation instead, so it is not counted. The badge of the rail, the indicator of the home and the rows of its panel
- * « Git et pipelines » count this list.
+ * [SPEC-UI-1] [SPEC-UI-4] The copies to integrate of a scope (a project, or every project for `null`): the copies of
+ * conversations whose row in the table of the Git space offers « Intégrer » as its action, and whose integration is
+ * ready, failed or interrupted. A copy with work to save, conflicts forecast (the action is then « Mettre à jour »),
+ * changes to examine or nothing left to integrate is not there, nor one whose integration is blocked or running.
+ * The kind of the action and the phase decide, never the label of the État column: rewording a label cannot change a
+ * number. The badge of the rail, the indicator of the home and the rows of its panel « Git et pipelines » count this
+ * list.
  */
 export function copiesToIntegrate(views: readonly WorktreeView[], projectId: string | null): WorktreeView[] {
   return views.filter(
     (view) =>
       isConversationCopy(view) &&
       (projectId === null || view.projectId === projectId) &&
-      copyState(view).text === READY_TO_INTEGRATE,
+      copyAction(view, false)?.kind === 'integrate' &&
+      COUNTED_PHASES.has(integrationPhase(view)),
   );
+}
+
+/**
+ * [SPEC-UI-4] Where the integration of a copy stands, read from the operation of the server and the blockers it names:
+ * what the pill of the panel « Git et pipelines » says instead of « à intégrer » when the integration failed or was
+ * interrupted.
+ */
+export function integrationPhase(view: WorktreeView): IntegrationPhase {
+  const operation = view.operation;
+  // A failed merge finished by hand no longer needs attention: `operationNotice` drops it, so does this.
+  if (operation?.kind === 'merge' && operationNotice(view) !== null) {
+    if (operation.status === 'running') return 'running';
+    if (operation.status === 'failed') return 'failed';
+    if (operation.status === 'interrupted') return 'interrupted';
+  }
+  return view.mergeBlockers.length > 0 ? 'blocked' : 'ready';
 }
 
 /** The label of the État column: a running or failed operation first, then where the copy stands on its journey. */

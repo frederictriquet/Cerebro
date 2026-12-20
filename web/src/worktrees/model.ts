@@ -16,7 +16,7 @@ export function originLabel(origin: StartingOrigin | null, target: string): stri
 
 export type MergeStepState = 'done' | 'todo' | 'blocked' | 'waiting';
 /** Status of a copy whose commits can be integrated into their target now: nothing is left to do first. */
-export const READY_TO_INTEGRATE = 'Prêt à intégrer';
+const READY_TO_INTEGRATE = 'Prêt à intégrer';
 /** The path of a copy towards the project: save its work, settle conflicts with the target, integrate, publish. */
 export interface Journey {
   status: string;
