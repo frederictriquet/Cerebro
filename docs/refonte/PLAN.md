@@ -11,7 +11,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 | `spec-pipeline.md` | [SPEC-PL-1] à [SPEC-PL-16] | analyse, sous-tâches, questions, file, plafonds, exécution, écran Pipeline |
 | `spec-agenda.md` | [SPEC-AG-1] à [SPEC-AG-9] | réunions, éléments planifiés, rappels, rattrapage, écran Agenda |
 | `spec-topics.md` | [SPEC-TP-1] à [SPEC-TP-11] | collecte, classement, synthèse, sessions abonnées |
-| `maquettes.html` | | maquettes et Synthèse du 20/12/2026 (version c033 de l'artefact) |
+| `maquettes.html` | | maquettes et Synthèse du 20/12/2026 (version c033 de l'artefact) ; hors des commits ([SPEC-DEV-8]) |
 
 ## Règles communes
 
@@ -62,7 +62,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 
 ## Lot 5 · file, places, lancement automatique, écran Pipeline
 
-- Blocs : [SPEC-PL-5] à [SPEC-PL-16] ; [SPEC-WS-2] ; tables `task_runs` et colonnes `tasks.queue_rank`, `tasks.subtasks_edited_at`, `sessions.subtask_id`, `projects.planning_settings` ; cartes Planification et Planificateur ; `cerebro-backlog --step-done` et `--step-fail`.
+- Blocs : [SPEC-PL-5] à [SPEC-PL-16] ; [SPEC-WS-2] ; tables `task_runs` et colonnes `tasks.queue_rank`, `tasks.subtasks_edited_at`, `sessions.subtask_id`, `projects.planning_settings` ; cartes Planification et Planificateur ; `cerebro-backlog --step-done` et `--step-fail` ; plafonds bas dans la base de test ([SPEC-DEV-5]).
 - SPEC.md : nouvelle section « Planificateur et pipeline » ; « Opérations déterministes » (partage avec `EpicRunner`) ; « Choix du dossier de travail » (copie par tâche) ; « Inventaire indépendant des worktrees » (copies de tâches).
 - Tests de migration ; répétition sur une copie de la base réelle ; tests du planificateur (ordre de la file, plafonds machine et projet, sessions ouvertes à la main comptées, quota, suspension, analyse en cours qui retient la tâche, redémarrage pendant un lancement, suppression d'office des sessions de sous-tâche fermées). L'heure posée d'une tâche ou d'un epic attend les éléments planifiés du lot 6.
 - Vérifications sur l'instance de test, plafond à 1 : une tâche validée part seule ; ses sous-tâches s'enchaînent dans sa copie et leurs sessions se ferment sans apparaître dans « En sommeil » ; `cerebro-backlog --done` refusé dans une session de sous-tâche ; commit puis réintégration ; tâche à relire laissée « À valider » ; échec avec Relancer, Ouvrir, Annuler ; question en cours de travail ; « Suspendre ».

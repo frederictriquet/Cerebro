@@ -38,10 +38,11 @@ Lot 0 du plan (`docs/refonte/PLAN.md`) : il précède tout autre lot. Un point m
 - `npm run dev:refonte` (`scripts/refonte-dev.mjs`, lot 0) lance `scripts/dev.mjs` du worktree avec `CEREBRO_DATA_DIR=~/.cerebro-refonte`, `CEREBRO_PORT=4318` et `CEREBRO_VITE_PORT=5174`. Il pose aussi `CEREBRO_SKIP_AGENT_HOOKS=1` (ci-dessous). Il refuse de démarrer si le dossier de données est `~/.cerebro`, si le port vaut 4317 ou si le dossier contient un `remotes.json`.
 - Port de Vite réglable (lot 0) : `CEREBRO_VITE_PORT` (défaut 5173) lu par `server/ports.ts` ; `web/vite.config.ts` et la liste des origines admises (`server/origin.ts:43`) le reprennent par `VITE_DEV_PORT`.
 - Hooks de Grok et de Gemini : chaque serveur réécrit à son démarrage `~/.grok/hooks/cerebro.json` et `~/.gemini/config/plugins/cerebro/` avec le chemin de son propre relais (`installGrokHook`, `installGeminiHook`, `server/index.ts:141-142` ; `HOOK_SCRIPT`, `server/config.ts:43`). Ces fichiers sont communs à toute la machine : l'instance de test y écrirait le relais du worktree, que les sessions Grok et Gemini de l'instance principale exécuteraient alors, et qui disparaîtrait avec le worktree. `dev:refonte` pose donc `CEREBRO_SKIP_AGENT_HOOKS=1`, et `buildServer` saute ces deux installations quand la variable est définie (lot 0). Les sessions Grok et Gemini de l'instance de test passent alors par le relais de l'instance principale, qui joint le serveur de la session par `CEREBRO_URL`. Claude et Codex reçoivent leur relais à chaque lancement (`--settings`, `server/agents.ts:217` ; `notify=`, `server/agents.ts:160`) : rien de commun. Les tests ne sont pas concernés : les 47 fichiers qui construisent le serveur déplacent le dossier personnel dans un dossier temporaire (`process.env.HOME`, ou `os.homedir` simulé), relevé le 20/12/2026 ; un nouveau test qui construit le serveur fait de même.
-- Les autres fichiers du dossier personnel que l'instance de test peut écrire ne font qu'ajouter des entrées : dossiers de confiance des dépôts jetables (`server/folder-trust.ts` : `.claude.json` du compte de la session, `~/.grok/trusted_folders.toml`). « Màj auto » des CLI reste décoché dans l'instance de test (`<DATA_DIR>/updates.json`, vide dans une base neuve) : deux instances ne lancent pas la même mise à jour.
+- Les autres fichiers du dossier personnel que l'instance de test peut écrire ne font qu'ajouter des entrées : dossiers de confiance des dépôts jetables (`server/folder-trust.ts` : `.claude.json` du compte de la session, `~/.grok/trusted_folders.toml`). « Màj auto » des CLI reste décoché dans l'instance de test (`<DATA_DIR>/updates.json`, vide dans une base neuve) : deux instances ne lancent pas la même mise à jour. À son démarrage puis chaque heure, l'instance de test interroge les CLI installés pour connaître leurs modèles, comme l'instance principale (`server/catalog.ts`) ; ces CLI tiennent alors à jour leurs propres fichiers de cache, ce qui est accepté (choix de cette spec : sans catalogue, les choix de modèle de l'instance de test ne ressembleraient pas à ceux de l'instance principale).
 - `CEREBRO_DATA_DIR` se donne dans l'environnement du processus, jamais dans `~/.cerebro/env` : ce fichier est lu avant le calcul du dossier de données (`server/config.ts:10-11`).
 - `~/.cerebro-refonte/env` est écrit par la création de la base de test : sans jeton Slack (deux instances avec le même bot posteraient chacune les alertes et liraient les mêmes fils), avec seulement `CEREBRO_CALENDAR_ICS_URL` repris de `~/.cerebro/env`, en lecture seule.
-- Base de test reconstruite, jamais mise à jour en place : `scripts/refonte-test-base.mjs` (lot 0) supprime `~/.cerebro-refonte` après confirmation, crée une base neuve avec le code du worktree, puis des projets de test pointant vers des dépôts jetables (`~/.cerebro-refonte/repos/`), des tâches, epics et dépendances qui reprennent les scénarios des maquettes, et des plafonds bas (1 session simultanée). Elle se relance à chaque changement de `server/db.ts`.
+- Base de test reconstruite, jamais mise à jour en place : `scripts/refonte-test-base.mjs` (lot 0) supprime `~/.cerebro-refonte` après confirmation, crée une base neuve avec le code du worktree, puis des projets de test pointant vers des dépôts jetables (`~/.cerebro-refonte/repos/`), des tâches, epics et dépendances qui reprennent la structure des maquettes sous des noms inventés. Elle se relance à chaque changement de `server/db.ts`.
+- La base de test grandit avec les lots : chaque lot y ajoute, dans ce script, les données et les états que ses vérifications demandent (carte des dépendances au lot 3, analyses et questions au lot 4, plafonds bas d'une session simultanée au lot 5, qui crée ce réglage, éléments planifiés au lot 6, topics au lot 7). Aucun nom réel de projet, de personne ou de canal n'y entre.
 - L'instance de test ne contient aucun projet pointant vers un dossier réel (choix de cette spec : ses tâches de fond et son planificateur agiraient sur ces dossiers). Les comptes Claude (`~/.claude-accounts`) sont partagés : ses sessions consomment le quota réel.
 - Les deux interfaces ont des origines distinctes (ports 5173 et 5174) : leurs préférences de navigateur ne se mélangent pas.
 
@@ -50,6 +51,21 @@ Lot 0 du plan (`docs/refonte/PLAN.md`) : il précède tout autre lot. Un point m
 - Dans le worktree : `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm test` ; tests de migration du lot ; répétition sur une copie fraîche de la base réelle si le schéma change.
 - Sur l'instance de test : les vérifications du lot listées dans PLAN.md ; pour un lot d'interface, rendu à 1440 × 900 et 1920 × 1080 comparé aux maquettes.
 - SPEC.md du worktree mis à jour dans le même commit que le code ([SPEC-DEV-8]).
+- `npm test` n'est pas vert sur `master` sur le MacBook (56855f7, relevé le 20/12/2026 avec un dossier personnel et un dossier temporaire jetables) : 894 tests, 13 en échec, les mêmes titres sur `refonte` à la fin du lot 0. Sept dépendent de Linux d'après le code (`/proc`, chemin sous `/tmp`, message du trousseau) ; la cause des six autres n'est pas établie. `tests/advisor.test.mjs` échoue en plus une fois sur six au nettoyage de son dossier temporaire (`ENOTEMPTY` sur `.grok`), sur `master` comme sur `refonte`.
+- Un lot est accepté quand ses propres tests passent et qu'aucun titre en échec ne s'ajoute à cette liste ; corriger ces tests est hors de la refonte.
+  - UsageTracker.claudeLoads : non connecté ou connexion expirée → null, jeton d’accès expiré sans chiffres → 0
+  - a restart while the holder is not listening yet keeps retrying instead of stranding it
+  - a holder unreachable for longer than the reconnect attempts is waited for while it lives
+  - stopping a session whose live holder never answers kills it by its processes
+  - stopping a session whose holder is suspended escalates to SIGKILL
+  - le PTY d’une session ne reçoit que les variables Cerebro de la liste blanche
+  - resuming a shared conversation keeps its directory even after the project switches back to isolation (fake CLI)
+  - new epic sessions keep their original cwd after a preference change and restart (fake CLI)
+  - a resize from one viewer is broadcast so every viewer renders at the PTY size
+  - POST /api/sessions/:id/resize impose sa taille au PTY sans terminal ouvert
+  - resolveTrustedPaths, trustClaudeFolders et trustGrokFolders : préservation, idempotence et cas limites
+  - resume after merge keeps the same conversation and cwd (fake CLI, no model)
+  - resuming a conversation whose copy was cleaned recreates it in place from its branch (fake CLI)
 
 ## [SPEC-DEV-7] Fusion dans master
 
@@ -69,7 +85,7 @@ Les étapes 2 à 9 touchent les machines réelles : chacune attend l'accord expl
 
 - Les specs de la refonte vivent dans `docs/refonte/` du worktree ; SPEC.md du worktree renvoie vers elles aux passages qu'elles contredisent.
 - Chaque lot réécrit dans SPEC.md les sections qu'il change, pour décrire le comportement livré, et y cite ses blocs (`[SPEC-PL-6]`) ; le renvoi correspondant disparaît. À la fusion, SPEC.md ne renvoie plus à `docs/refonte/` que pour ce qui n'est pas livré.
-- `docs/refonte/maquettes.html` est hors de la vérification Prettier (`.prettierignore`), comme les fichiers `*.md`.
+- `docs/refonte/maquettes.html` est hors de la vérification Prettier (`.prettierignore`), comme les fichiers `*.md`. Il reste hors des commits tant que l'utilisateur n'a pas décidé de son sort : il contient des données reprises du réel, et un push les publierait. Les fichiers d'un commit s'ajoutent un par un.
 
 ## [SPEC-DEV-9] Schéma, redémarrage, machine plus ancienne, hors périmètre
 
