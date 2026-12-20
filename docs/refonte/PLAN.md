@@ -143,5 +143,7 @@ Ajoutés à la relecture des specs (20/12/2026), marqués de même dans leur blo
 - Badge Topics du rail : topics suivis enrichis, comme dans les maquettes ; une proposition se notifie par le navigateur, Slack et la vue mobile ([SPEC-TP-3], [SPEC-UI-1], [SPEC-UI-13]).
 - Listes déroulantes du bureau remplacées par un groupe de boutons ou une recherche ([SPEC-UI-15]).
 - Élément du cadre ou de l'accueil masqué jusqu'au lot qui crée sa donnée, sans emplacement vide ni nombre d'exemple ([SPEC-UI-1]).
-- Barre d'état trop étroite : jauges entières seulement et « +N » pour les autres ; sous 800 px, ni puce « prochaine réunion » ni version, le rappel avant une réunion continue ([SPEC-UI-1]).
+- Barre d'état trop étroite : comptes entiers seulement et « +N » pour les jauges des autres ; sous 800 px, ni puce « prochaine réunion » ni version, le rappel avant une réunion continue ([SPEC-UI-1]).
+- Décompte unique élargi : une session qui attend une autorisation ou une réponse compte jusqu'à sa réponse, alerte lue ou non ; l'étape d'epic à valider compte par son état à partir du lot 5 ([SPEC-UI-3]).
+- Panneau « À traiter » : contenu des filtres Questions et Relectures, et « Importer dans le backlog » qui importe d'un clic tous les findings non importés de la session ([SPEC-UI-3]).
 - Espace Git : colonne Diff d'une copie en nombre de fichiers, « Vérifications » limitées aux contrôles d'intégration existants, sans les lignes tests, types et lint des maquettes ([SPEC-UI-8]).
