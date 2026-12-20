@@ -64,13 +64,15 @@ test('la portée et l’élément du rail se déduisent de la route', () => {
   assert.equal(scope.routeRailItem({ kind: 'council', councilId: 'c' }), 'council');
 });
 
-test('un espace sans écran affiche l’accueil de sa portée', () => {
-  assert.equal(scope.screenSpace({ kind: 'home', space: 'tasks' }), 'tasks');
-  assert.equal(scope.screenSpace({ kind: 'project', projectId: 'A', space: 'settings' }), 'settings');
-  assert.equal(scope.screenSpace({ kind: 'home', space: 'agenda' }), undefined);
-  assert.equal(scope.screenSpace({ kind: 'project', projectId: 'A', space: 'topics' }), undefined);
-  assert.equal(scope.screenSpace({ kind: 'home' }), undefined);
-  assert.equal(scope.screenSpace({ kind: 'session', sessionId: 's1' }), undefined);
+test('chaque espace de la route est affiché, l’accueil, une session et un council n’en ont pas', () => {
+  assert.equal(scope.routeSpace({ kind: 'home', space: 'tasks' }), 'tasks');
+  assert.equal(scope.routeSpace({ kind: 'home', space: 'agenda' }), 'agenda');
+  assert.equal(scope.routeSpace({ kind: 'project', projectId: 'A', space: 'topics' }), 'topics');
+  assert.equal(scope.routeSpace({ kind: 'project', projectId: 'A', space: 'settings' }), 'settings');
+  assert.equal(scope.routeSpace({ kind: 'home' }), undefined);
+  assert.equal(scope.routeSpace({ kind: 'project', projectId: 'A' }), undefined);
+  assert.equal(scope.routeSpace({ kind: 'session', sessionId: 's1' }), undefined);
+  assert.equal(scope.routeSpace({ kind: 'council', councilId: 'c' }), undefined);
 });
 
 test('un onglet de portée garde l’espace ; depuis une session il ouvre l’accueil du projet', () => {
@@ -117,7 +119,17 @@ test('le rail liste les espaces, Réglages en bas, et chaque lien garde la port�
     h(Rail, { route: { kind: 'project', projectId: 'B', space: 'git' }, projectId: 'B', onNavigate() {} }),
   );
   const labels = [...rail.matchAll(/<span>([^<]+)<\/span>/g)].map((match) => match[1]);
-  assert.deepEqual(labels, ['Accueil', 'Sessions', 'Tâches', 'Git', 'Council', 'Stats', 'Réglages']);
+  assert.deepEqual(labels, [
+    'Accueil',
+    'Sessions',
+    'Tâches',
+    'Agenda',
+    'Topics',
+    'Git',
+    'Council',
+    'Stats',
+    'Réglages',
+  ]);
   assert.ok(rail.indexOf('rail-spacer') < rail.indexOf('Réglages'));
   assert.match(rail, /<a class="rail-item" href="#\/p\/B" title="Accueil"/);
   assert.match(rail, /<a class="rail-item on" href="#\/p\/B\/git" aria-current="page"/);
@@ -270,6 +282,7 @@ test('un panneau flottant fermé n’affiche que son bouton', () => {
 const homeModules = (state) => ({
   react,
   'react/jsx-runtime': jsx,
+  './agenda/AgendaSpace.tsx': { AgendaSpace: part('agenda') },
   './backlog/GlobalBacklog.tsx': { GlobalBacklog: part('backlog') },
   './git/GitSpace.tsx': { GitSpace: part('git') },
   './LlmUsageStats.tsx': {
@@ -289,6 +302,7 @@ const homeModules = (state) => ({
   './settings/SettingsSpace.tsx': {
     SettingsSpace: ({ project }) => h('i', { 'data-part': 'settings', 'data-project': String(project) }),
   },
+  './topics/TopicsSpace.tsx': { TopicsSpace: part('topics') },
 });
 
 test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte son écran', async () => {
@@ -307,6 +321,8 @@ test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte
   assert.deepEqual(parts(undefined), ['home-board']);
   assert.deepEqual(parts('sessions'), ['sessions']);
   assert.deepEqual(parts('tasks'), ['backlog']);
+  assert.deepEqual(parts('agenda'), ['agenda']);
+  assert.deepEqual(parts('topics'), ['topics']);
   assert.deepEqual(parts('git'), ['git']);
   assert.deepEqual(parts('council'), ['council-launch']);
   assert.deepEqual(parts('stats'), ['stats', 'weekly']);

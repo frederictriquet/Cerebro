@@ -4,21 +4,12 @@ import type { Session } from '../../../shared/types.ts';
 
 // [SPEC-UI-1] [SPEC-UI-15] What the frame derives from a route: the scope (every project, or one) and the rail item.
 
-/** Spaces that have a screen: `agenda` and `topics` are routed but get theirs with the Agenda and Topics spaces. */
-export const SCREENS: readonly Space[] = ['sessions', 'tasks', 'git', 'council', 'stats', 'settings'];
-
 /** The home or one space of the rail. */
 export type RailItem = 'home' | Space;
 
 /** The space a route shows; undefined for the home, a session or a council run. */
 export function routeSpace(route: Route): Space | undefined {
   return route.kind === 'home' || route.kind === 'project' ? route.space : undefined;
-}
-
-/** The space to render: a routed space without a screen yet shows the home. */
-export function screenSpace(route: Route): Space | undefined {
-  const space = routeSpace(route);
-  return space !== undefined && SCREENS.includes(space) ? space : undefined;
 }
 
 /** Project of the route or of the open session; null for the home of every project and for a council run. */

@@ -186,10 +186,9 @@ const { TodayView } = await (
 )({
   react,
   'react/jsx-runtime': jsx,
-  '../api.ts': { getCalendar: async () => ({}) },
+  '../agenda/useCalendar.ts': { useCalendarReading: () => ({ status: null, failure: null }) },
   '../calendar.ts': calendar,
-  '../format.ts': format,
-  '../polling.tsx': { useNow: () => now, usePolling: () => async () => {} },
+  '../polling.tsx': { useNow: () => now },
   './HomePanel.tsx': { HomePanel },
   './model.ts': homeModel,
 });

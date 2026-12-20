@@ -301,7 +301,7 @@ postés après l'ajout sont remis ; `--since <ts>` remet aussi ceux postés depu
 cet horodatage. `--label` ajoute un libellé aux messages remis, `--deliver`
 remplace les modes de remise de la session active pour cette surveillance.
 Cette remise propre se règle aussi dans la carte « Fils Slack surveillés »
-de la vue projet, ou dans l'onglet **Slack** de l'inspecteur d'une session
+de l'espace **Topics**, ou dans l'onglet **Slack** de l'inspecteur d'une session
 (cases Injecter, DM, Notification de chaque fil ;
 « Par défaut » revient aux réglages du panneau Slack).
 Ajouter à nouveau une surveillance existante la renouvelle et met à jour son
@@ -1182,6 +1182,19 @@ La colonne **CI** vient des surveillances de pipelines des sessions du projet : 
 Hors de cet espace, trois endroits comptent les mêmes copies : le badge de l'entrée Git du rail, l'indicateur **copies à intégrer** de l'accueil et les lignes « à intégrer » de son panneau « Git et pipelines ». Elles listent les copies de conversations de la portée dont la ligne propose l'action « Intégrer » et dont l'intégration est prête (État « Prêt à intégrer »), échouée ou interrompue ; la pastille du panneau nomme alors l'échec ou l'interruption à la place de « à intégrer ». Une copie au travail non enregistré, aux conflits prévus ou aux changements à examiner n'est pas comptée, son action étant une autre. Une intégration bloquée (une session au travail dans la copie, un dossier cible qui n'est pas propre) ou en cours ne l'est pas non plus : son bouton « Intégrer » est grisé. L'indicateur « pipelines en échec » compte les cibles dont la dernière surveillance s'est terminée en échec depuis moins de 48 heures, avec la règle de la colonne CI ; chacune a sa ligne rouge « en échec » dans le panneau, en lien vers la session qui la surveillait. Les nombres ne sont dessinés qu'à partir de 1, et le panneau écrit l'erreur quand l'inventaire des copies est illisible.
 
 Le cadre lit l'inventaire de toutes les copies toutes les 30 secondes tant que la page est visible, une seule fois pour le rail, l'accueil et son panneau ; le serveur calcule alors l'état Git de chaque copie, comme pour l'espace Git. L'espace Git relit cet inventaire après chaque action sur une copie, si bien que les nombres suivent sans attendre le prochain relevé.
+
+## Espaces Agenda et Topics
+
+L'espace **Agenda** du rail liste les réunions de l'agenda de la machine (`CEREBRO_CALENDAR_ICS_URL`, voir Configuration) jour par jour : Aujourd'hui, même sans réunion, puis Demain et chaque jour suivant qui en a une.
+Il montre ce que la machine lit, soit les réunions qui commencent dans les 48 h qui suivent sa dernière lecture.
+Chaque ligne donne l'horaire, le titre et « en cours » ou le compte à rebours dans l'heure ; un clic la choisit, la première l'étant par défaut.
+L'inspecteur à droite donne le jour, l'horaire, la durée et le rappel prévu, 5 minutes avant le début comme la puce de la barre du haut ; une réunion commencée n'a plus de rappel.
+Une réunion n'appartient à aucun projet : la liste est la même pour « Tous » et pour chaque projet.
+Une lecture qui échoue s'écrit en haut de l'espace, avec les réunions de la dernière lecture réussie ; sans agenda configuré, l'espace le dit.
+
+L'espace **Topics** du rail réunit les surveillances qui existent déjà : les fils Slack surveillés par les sessions de la portée (la carte « Fils Slack surveillés », qui se trouvait sous la liste des sessions d'un projet), puis les pipelines surveillés (le tableau de l'espace Git).
+Quand la carte Slack n'a rien à montrer, la section en donne la raison : lecture en cours, Slack non connecté (jeton utilisateur absent) ou aucun fil surveillé.
+Les topics eux-mêmes viennent avec un lot suivant.
 
 ## Inventaire et cycle de vie des worktrees
 

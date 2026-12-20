@@ -1,13 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
-import { getCalendar } from '../api.ts';
+import { useCalendarReading } from '../agenda/useCalendar.ts';
 import { clock } from '../calendar.ts';
-import { errorMessage } from '../format.ts';
-import { useNow, usePolling } from '../polling.tsx';
+import { useNow } from '../polling.tsx';
 import { HomePanel } from './HomePanel.tsx';
 import { agendaPlan, eventPhase } from './model.ts';
-
-const REFRESH_MS = 60_000;
 
 function EventRow({ event, now }: { event: CalendarEvent; now: number }) {
   const phase = eventPhase(event, now);
@@ -33,15 +30,7 @@ function EventRow({ event, now }: { event: CalendarEvent; now: number }) {
  */
 export function TodayPanel() {
   const now = useNow();
-  const [status, setStatus] = useState<CalendarStatus | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  usePolling(getCalendar, REFRESH_MS, {
-    onData: (value) => {
-      setStatus(value);
-      setFailure(null);
-    },
-    onError: (cause) => setFailure(errorMessage(cause, 'erreur inconnue')),
-  });
+  const { status, failure } = useCalendarReading();
   return <TodayView status={status} failure={failure} now={now} />;
 }
 

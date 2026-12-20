@@ -1,3 +1,4 @@
+import { AgendaSpace } from './agenda/AgendaSpace.tsx';
 import { GlobalBacklog } from './backlog/GlobalBacklog.tsx';
 import { GitSpace } from './git/GitSpace.tsx';
 import { LlmUsageStats } from './LlmUsageStats.tsx';
@@ -11,6 +12,7 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { SettingsSpace } from './settings/SettingsSpace.tsx';
+import { TopicsSpace } from './topics/TopicsSpace.tsx';
 import type { Space } from './route.ts';
 
 /**
@@ -51,6 +53,14 @@ export function HomeView({ space }: { space?: Space }) {
           {space === 'tasks' ? (
             <ErrorBoundary zone="Backlog global">
               <GlobalBacklog />
+            </ErrorBoundary>
+          ) : space === 'agenda' ? (
+            <ErrorBoundary zone="Agenda">
+              <AgendaSpace />
+            </ErrorBoundary>
+          ) : space === 'topics' ? (
+            <ErrorBoundary zone="Topics">
+              <TopicsSpace />
             </ErrorBoundary>
           ) : space === 'git' ? (
             <ErrorBoundary zone="Git">

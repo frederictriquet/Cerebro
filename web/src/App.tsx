@@ -6,7 +6,7 @@ import { HomeView } from './HomeView.tsx';
 import { Brand, TopBar } from './frame/TopBar.tsx';
 import { MachineSettingsProvider } from './frame/MachineSettings.tsx';
 import { Rail } from './frame/Rail.tsx';
-import { routeProjectId, screenSpace } from './frame/scope.ts';
+import { routeProjectId, routeSpace } from './frame/scope.ts';
 import { StatusBar } from './frame/StatusBar.tsx';
 import { ProjectView } from './ProjectView.tsx';
 import { usePinnedSessionRedirect } from './pinned-redirect.ts';
@@ -112,7 +112,7 @@ function Shell() {
   const [navOpen, setNavOpen] = useState(false);
   usePinnedSessionRedirect(route);
   const projectId = routeProjectId(route, sessions);
-  const space = screenSpace(route);
+  const space = routeSpace(route);
   const routeKey =
     route.kind === 'home'
       ? `home:${space ?? ''}`

@@ -616,7 +616,6 @@ test('quitter le champ mémorise le prompt du formulaire du projet, mais pas cel
 
 // ---- The Sessions space
 
-const part = (name) => () => h('i', { 'data-part': name });
 const { SessionsSpace } = await (
   await compile('sessions/SessionsSpace')
 )({
@@ -625,7 +624,6 @@ const { SessionsSpace } = await (
   '../ErrorBoundary.tsx': { ErrorBoundary: ({ children }) => children },
   '../format.ts': format,
   '../polling.tsx': { useNow: () => 0 },
-  '../SlackWatches.tsx': { SlackWatches: part('slack-watches') },
   '../store.tsx': {
     useStore: () => ({
       sessions: [
@@ -645,11 +643,11 @@ test('l’espace Sessions liste les sessions de la portée et ne porte plus de f
   assert.match(one, /<h1>Sessions<\/h1>/);
   assert.match(one, /2 sessions/);
   assert.match(one, /data-part="table" data-count="2"/);
-  assert.match(one, /data-part="slack-watches"/, 'les fils Slack surveillés restent sous la liste du projet');
-  assert.doesNotMatch(one, /<form|<button|Nouvelle session/);
+  // The Slack threads that the sessions watch are in the Topics space ([SPEC-UI-7]).
+  assert.doesNotMatch(one, /slack|<form|<button|Nouvelle session/);
 
   const all = html(h(SessionsSpace, {}));
   assert.match(all, /3 sessions/);
   assert.match(all, /data-count="3"/);
-  assert.doesNotMatch(all, /slack-watches|<form|<button/);
+  assert.doesNotMatch(all, /slack|<form|<button/);
 });

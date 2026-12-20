@@ -6,6 +6,7 @@ import { errorMessage, formatDateTime, formatDuration, sessionTitle } from './fo
 import { useNow } from './polling.tsx';
 import { href } from './route.ts';
 import { DELIVERY_LABELS, toggled } from './SlackWatchSettings.tsx';
+import { slackWatchSummary } from './slack-watches-model.ts';
 import { useStoredFlag } from './storage.ts';
 import { useStore } from './store.tsx';
 import {
@@ -176,20 +177,6 @@ export function useSlackWatchList(): SlackWatchState {
     };
   }, [slackWatchesVersion, connected]);
   return { list, setList, error, setError };
-}
-
-/**
- * Surveillances de `sessions` et sessions en cours qui peuvent en recevoir (jeton utilisateur présent). `visible` :
- * le panneau a quelque chose à montrer (une surveillance, une session où en ajouter une, ou une erreur).
- */
-export function slackWatchSummary(
-  { list, error }: SlackWatchState,
-  sessions: Session[],
-): { shown: SlackWatchInfo[]; running: Session[]; visible: boolean } {
-  const ids = new Set(sessions.map((session) => session.id));
-  const shown = (list?.watches ?? []).filter((watch) => ids.has(watch.sessionId));
-  const running = list?.enabled ? sessions.filter((session) => session.status !== 'exited') : [];
-  return { shown, running, visible: shown.length > 0 || running.length > 0 || error !== null };
 }
 
 /**

@@ -3,14 +3,13 @@ import type { Project } from '../../../shared/types.ts';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { plural } from '../format.ts';
 import { useNow } from '../polling.tsx';
-import { SlackWatches } from '../SlackWatches.tsx';
 import { useStore } from '../store.tsx';
 import { SessionTable } from './SessionTable.tsx';
 
 /**
  * [SPEC-UI-5] The Sessions space of a scope: every session of the machine (« Tous ») or of one project, as the grouped
- * list. The Slack threads watched by the project stay under the list of a project until the Topics space takes them.
- * A session is started from the window « + Session » of the top bar ([SPEC-UI-10]).
+ * list. The Slack threads that the sessions watch are in the Topics space ([SPEC-UI-7]). A session is started from the
+ * window « + Session » of the top bar ([SPEC-UI-10]).
  */
 export function SessionsSpace({ project }: { project?: Project }) {
   const { sessions } = useStore();
@@ -42,11 +41,6 @@ export function SessionsSpace({ project }: { project?: Project }) {
           />
         </ErrorBoundary>
       )}
-      {project !== undefined ? (
-        <ErrorBoundary zone="Fils Slack surveillés" resetKey={project.id}>
-          <SlackWatches sessions={scoped} showSession />
-        </ErrorBoundary>
-      ) : null}
     </section>
   );
 }

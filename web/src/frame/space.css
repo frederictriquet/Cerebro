@@ -1,0 +1,93 @@
+/* [SPEC-UI-1] What the spaces share: a head with the title and a count, and a dense list with the inspector of the selected
+   item in a column at its right (below the list when the window is narrow). */
+
+.space-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+
+.space-head h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.space-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.space-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (max-width: 1360px) {
+  .space-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.space-inspector {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  max-height: calc(100vh - 96px);
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  font-size: 11.5px;
+}
+
+.space-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.space-inspector-head strong {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.space-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 12px 0 0;
+}
+
+.space-facts dt {
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.space-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A failed reading, written above what the space keeps showing from the last good one. */
+.form-error.space-error {
+  margin: 0 0 12px;
+}
+
+.space-error-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}

@@ -5,12 +5,14 @@ import { useStore } from '../store.tsx';
 import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { railHash, routeRailItem, scopeAttention, type RailItem } from './scope.ts';
 
-// [SPEC-UI-1] Vertical rail of spaces. Agenda and Topics join it with their screens. Badges: the sessions to deal with
-// on Sessions, the copies to integrate on Git; Tâches and Topics get theirs with the lots that create their data.
+// [SPEC-UI-1] Vertical rail of spaces. Badges: the sessions to deal with on Sessions, the copies to integrate on Git;
+// Tâches and Topics get theirs with the lots that create their data.
 const ITEMS: readonly { id: RailItem; label: string }[] = [
   { id: 'home', label: 'Accueil' },
   { id: 'sessions', label: 'Sessions' },
   { id: 'tasks', label: 'Tâches' },
+  { id: 'agenda', label: 'Agenda' },
+  { id: 'topics', label: 'Topics' },
   { id: 'git', label: 'Git' },
   { id: 'council', label: 'Council' },
   { id: 'stats', label: 'Stats' },

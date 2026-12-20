@@ -1,0 +1,8 @@
+/* [SPEC-UI-7] The card of the Slack threads takes the heading of the Git sections that follow it. */
+.topics-space .slack-watches h2 {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+}

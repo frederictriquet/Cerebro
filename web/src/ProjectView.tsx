@@ -1,9 +1,11 @@
+import { AgendaSpace } from './agenda/AgendaSpace.tsx';
 import { Backlog } from './backlog/Backlog.tsx';
 import { GitSpace } from './git/GitSpace.tsx';
 import { CouncilLaunch } from './CouncilLaunch.tsx';
 import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { SettingsSpace } from './settings/SettingsSpace.tsx';
+import { TopicsSpace } from './topics/TopicsSpace.tsx';
 import { href, type Space } from './route.ts';
 import { useNow } from './polling.tsx';
 import { useStore } from './store.tsx';
@@ -39,6 +41,14 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
           {space === 'tasks' ? (
             <ErrorBoundary zone="Backlog" resetKey={project.id}>
               <Backlog projectId={project.id} />
+            </ErrorBoundary>
+          ) : space === 'agenda' ? (
+            <ErrorBoundary zone="Agenda" resetKey={project.id}>
+              <AgendaSpace />
+            </ErrorBoundary>
+          ) : space === 'topics' ? (
+            <ErrorBoundary zone="Topics" resetKey={project.id}>
+              <TopicsSpace project={project} />
             </ErrorBoundary>
           ) : space === 'git' ? (
             <ErrorBoundary zone="Git" resetKey={project.id}>

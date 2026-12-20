@@ -70,7 +70,7 @@ export interface AgendaPlan {
 
 const DAY_MS = 86_400_000;
 
-function startOfDay(at: number): number {
+export function startOfDay(at: number): number {
   const day = new Date(at);
   day.setHours(0, 0, 0, 0);
   return day.getTime();
