@@ -63,6 +63,7 @@ const { ProjectChip, SessionTableRow, SuiviCell } = await (
   '../FindingsLink.tsx': { FindingsLink },
   '../PinIcon.tsx': { PinIcon },
   '../SessionActions.tsx': { SessionActions: () => h('i', { 'data-part': 'actions' }) },
+  '../SessionIcons.tsx': { ShieldIcon: () => h('svg', { 'data-icon': 'shield' }) },
   '../SessionProtection.tsx': { SessionProtection: () => h('i', { 'data-part': 'protection' }) },
   '../StatusDot.tsx': { StatusDot },
   '../ScreenPreview.tsx': {

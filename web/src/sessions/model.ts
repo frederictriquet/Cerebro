@@ -120,6 +120,24 @@ export function filterSessions(sessions: readonly Session[], filter: SessionsFil
 }
 
 /**
+ * [SPEC-UI-5] The reduced list of the session view: what the scope holds, only what stops the user, or everything
+ * but the dormant sessions.
+ */
+export type SessionListFilter = 'attention' | 'active' | 'all';
+
+export const SESSION_LIST_FILTERS: readonly SessionListFilter[] = ['attention', 'active', 'all'];
+
+export function parseSessionListFilter(raw: string | null): SessionListFilter {
+  return SESSION_LIST_FILTERS.find((filter) => filter === raw) ?? 'all';
+}
+
+export function filterSessionList(sessions: readonly Session[], filter: SessionListFilter, now: number): Session[] {
+  if (filter === 'attention') return sessions.filter(needsAttention);
+  if (filter === 'active') return sessions.filter((session) => !isDormant(session, now));
+  return [...sessions];
+}
+
+/**
  * The « Suivi » column: the subtasks done over the subtasks that are not cancelled. A machine that does not serve
  * `Session.subtasks` only tells how many are open.
  */

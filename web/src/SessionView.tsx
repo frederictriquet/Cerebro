@@ -1,47 +1,30 @@
-import { FilesIcon, ResizeIcon } from './SessionIcons.tsx';
 import { SessionFilesPanel } from './SessionFiles.tsx';
 import { appendToMessage } from './session-files.ts';
 import { ClaimTaskButton, SessionBacklogPanel, useSessionBacklogTasks } from './ClaimControls.tsx';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLatest } from './use-latest.ts';
-import { FindingsNotice, FindingsPanel } from './Findings.tsx';
+import { FindingsPanel } from './Findings.tsx';
 import { apiParsed, uploadImage } from './api.ts';
 import { useAsyncAction } from './async-action.ts';
 import { AttachmentStrip, useAttachedField } from './attachments.tsx';
 import { AddTaskDialog, LaunchSessionDialog } from './Dialog.tsx';
-import {
-  displayStatus,
-  errorMessage,
-  MODE_LABEL,
-  SESSION_TASKS_STATE_LABEL,
-  STATUS_LABEL,
-  sessionTitle,
-} from './format.ts';
-import { SessionGitActions } from './GitActions.tsx';
-import { SessionActions } from './SessionActions.tsx';
-import { SessionCouncilButton } from './SessionCouncil.tsx';
+import { errorMessage, SESSION_TASKS_STATE_LABEL } from './format.ts';
 import { SlackWatchesPanel, slackWatchSummary, useSlackWatchList } from './SlackWatches.tsx';
+import { SessionHeader, useProvenance } from './session-view/SessionHeader.tsx';
+import { Inspector, type InspectorTab, type InspectorTabInfo } from './session-view/Inspector.tsx';
+import { SessionListPanel } from './session-view/SessionListPanel.tsx';
 import { PipelineWatchesPanel, sessionPipelineWatches, usePipelineWatchList } from './PipelineWatches.tsx';
-import { ModeText } from './ModeIcon.tsx';
-import { SessionMeta, attentionTone } from './SessionMeta.tsx';
-import { SessionPeerName } from './SessionPeerName.tsx';
-import { SessionPin } from './SessionPin.tsx';
-import { SessionProtection } from './SessionProtection.tsx';
+import { attentionTone } from './SessionMeta.tsx';
 import { go, href, parseHash, replaceRoute } from './route.ts';
 import { sessionIsWatched } from './notify.ts';
 import { useNow, usePolling } from './polling.tsx';
-import { StatusDot } from './StatusDot.tsx';
 import { useStoredFlag } from './storage.ts';
 import { SessionTasksPanel, useSessionTasks, sessionTasksState } from './SessionTasks.tsx';
 import { useStore } from './store.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Term, type TermApi } from './Term.tsx';
 import { removedCopyNotice } from './WorktreeLabel.tsx';
-import { SessionEpicBadge } from './SessionEpicBadge.tsx';
 import { parseSavedReports, type SavedReport } from '../../shared/backlog.ts';
-import { parseProvenance, type Provenance } from '../../shared/git.ts';
-
-type SessionDrawer = 'provenance' | 'findings' | 'tasks' | 'backlog' | 'slack' | 'pipelines' | null;
 
 function useFindingsReports(sessionId: string) {
   const [reports, setReports] = useState<SavedReport[]>([]);
@@ -54,201 +37,16 @@ function useFindingsReports(sessionId: string) {
   return { reports, refresh };
 }
 
-function useProvenance(sessionId: string) {
-  const [data, setData] = useState<Provenance | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async (): Promise<void> => {
-    try {
-      setData(await apiParsed(`/api/sessions/${sessionId}/provenance`, parseProvenance));
-      setError(null);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
-  }, [sessionId]);
-  useEffect(() => {
-    setData(null);
-    setError(null);
-    void refresh();
-  }, [refresh]);
-  return { data, error, refresh };
-}
-
-const WORKSPACE_PILL: Record<Provenance['workspace']['mode'], { label: string; title: string }> = {
-  isolated: {
-    label: 'copie isolée',
-    title: 'Cette conversation travaille dans sa propre copie du dépôt (worktree), sur sa propre branche',
-  },
-  shared: {
-    label: 'dossier partagé',
-    title: 'Cette conversation travaille directement dans le dossier du projet, partagé avec les autres conversations',
-  },
-  unknown: {
-    label: 'provenance inconnue',
-    title: 'Cerebro ne sait pas attribuer les changements à cette conversation',
-  },
-};
-
-function ProvenancePanel({ data, error, refresh }: ReturnType<typeof useProvenance>) {
-  return (
-    <>
-      {error ? <p className="form-error">{error}</p> : null}
-      {data ? (
-        <>
-          <p>
-            {data.workspace.path} — branche {data.workspace.branch ?? 'partagée'}
-          </p>
-          {data.workspace.mode === 'shared' ? (
-            <p>
-              Cette conversation utilise le dossier du projet et sa branche courante, partagés avec les autres
-              conversations qui y travaillent directement. Ses actions Git portent sur le projet entier.
-            </p>
-          ) : (
-            <>
-              <p>{data.workspace.reason}</p>
-              <p className="hint">{data.warning}</p>
-            </>
-          )}
-          <p>Changements initiaux exclus de l’attribution : {data.workspace.initialDirty.join(', ') || 'aucun'}</p>
-          {data.changes.map((c) => (
-            <p key={c.path}>
-              {c.path} — {c.certainty} : {c.reason}
-            </p>
-          ))}
-          {data.commits.map((c) => (
-            <p key={c.hash}>
-              {c.hash} — {c.title} ({c.certainty})
-            </p>
-          ))}
-        </>
-      ) : null}
-      <button className="btn" onClick={() => void refresh()}>
-        Actualiser
-      </button>
-    </>
-  );
+/** The address is `#/s/<id>/findings`: the Findings tab of the inspector is asked for. */
+function opensFindings(sessionId: string): boolean {
+  const route = parseHash(window.location.hash);
+  return route.kind === 'session' && route.sessionId === sessionId && route.panel === 'findings';
 }
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms);
   });
-}
-
-function PencilIcon() {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      aria-hidden="true"
-    >
-      <path d="M12 20h9" />
-      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
-    </svg>
-  );
-}
-
-function TitleEditor({ sessionId, title }: { sessionId: string; title: string }) {
-  const { renameSession } = useStore();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(title);
-  const [error, setError] = useState<string | null>(null);
-  const saving = useRef(false);
-  const { run: rename } = useAsyncAction(
-    async (next: string) => {
-      await renameSession(sessionId, next);
-      setEditing(false);
-    },
-    { fallback: 'Renommage impossible', onError: setError },
-  );
-
-  useEffect(() => {
-    if (!editing) setDraft(title);
-  }, [title, editing]);
-
-  const cancel = (): void => {
-    saving.current = false;
-    setEditing(false);
-    setDraft(title);
-    setError(null);
-  };
-
-  const save = async (): Promise<void> => {
-    const next = draft.trim();
-    if (next.length === 0) {
-      saving.current = false;
-      setError('Le titre ne peut pas être vide');
-      return;
-    }
-    if (next.length > 120) {
-      saving.current = false;
-      setError('120 caractères maximum');
-      return;
-    }
-    if (next === title) {
-      saving.current = false;
-      setEditing(false);
-      setError(null);
-      return;
-    }
-    saving.current = true;
-    await rename(next);
-    saving.current = false;
-  };
-
-  const startEditing = (): void => {
-    saving.current = false;
-    setEditing(true);
-  };
-
-  if (!editing) {
-    return (
-      <>
-        <h1 title="Double-clic pour renommer" onDoubleClick={startEditing}>
-          {sessionTitle(title)}
-        </h1>
-        <button type="button" className="btn icon" aria-label="Renommer" onClick={startEditing}>
-          <PencilIcon />
-        </button>
-      </>
-    );
-  }
-
-  return (
-    <form
-      className="title-edit-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <input
-        className="title-edit"
-        autoFocus
-        value={draft}
-        maxLength={120}
-        aria-label="Titre de la session"
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => {
-          if (!saving.current) cancel();
-        }}
-        onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            cancel();
-          } else if (e.key === 'Enter') {
-            e.preventDefault();
-            saving.current = true;
-            void save();
-          }
-        }}
-      />
-      {error ? <p className="form-error">{error}</p> : null}
-    </form>
-  );
 }
 
 function ImageIcon() {
@@ -395,17 +193,7 @@ function QuickReply({
 }
 
 export function SessionView({ sessionId }: { sessionId: string }) {
-  const {
-    sessions,
-    projects,
-    agents,
-    killSession,
-    refreshSession,
-    resumeSession,
-    deleteSession,
-    markSeen,
-    createSession,
-  } = useStore();
+  const { sessions, projects, epics, killSession, refreshSession, resumeSession, markSeen, createSession } = useStore();
   const session = sessions.find((s) => s.id === sessionId);
   const project = session ? projects.find((p) => p.id === session.projectId) : undefined;
   const [error, setError] = useState<string | null>(null);
@@ -441,31 +229,21 @@ export function SessionView({ sessionId }: { sessionId: string }) {
   const backlogTasks = useSessionBacklogTasks(sessionId);
   const slackWatches = useSlackWatchList();
   const pipelineWatches = usePipelineWatchList();
-  const [drawer, setDrawer] = useState<SessionDrawer>(null);
-  const showDrawer = (next: SessionDrawer): void => {
-    const route = parseHash(window.location.hash);
-    if (
-      next !== 'findings' &&
-      route.kind === 'session' &&
-      route.sessionId === sessionId &&
-      route.panel === 'findings'
-    ) {
-      replaceRoute(`#/s/${sessionId}`);
-    }
-    setDrawer(next);
+  // [SPEC-UI-5] The tab of the inspector. `#/s/<id>/findings` opens the Findings tab; leaving it clears that route.
+  // The tab chosen stays when another session of the list is opened.
+  const [tab, setTab] = useState<InspectorTab>(() => (opensFindings(sessionId) ? 'findings' : 'tasks'));
+  const selectTab = (next: InspectorTab): void => {
+    if (next !== 'findings' && opensFindings(sessionId)) replaceRoute(`#/s/${sessionId}`);
+    setTab(next);
   };
-  const toggleDrawer = (next: Exclude<SessionDrawer, null>): void => showDrawer(drawer === next ? null : next);
 
   useEffect(() => {
-    setDrawer(null);
-    const onNavigate = (): void => {
-      const route = parseHash(window.location.hash);
-      if (route.kind === 'session' && route.sessionId === sessionId)
-        setDrawer(route.panel === 'findings' ? 'findings' : null);
+    const openFindings = (): void => {
+      if (opensFindings(sessionId)) setTab('findings');
     };
-    onNavigate();
-    window.addEventListener('hashchange', onNavigate);
-    return () => window.removeEventListener('hashchange', onNavigate);
+    openFindings();
+    window.addEventListener('hashchange', openFindings);
+    return () => window.removeEventListener('hashchange', openFindings);
   }, [sessionId]);
 
   useEffect(() => {
@@ -497,282 +275,174 @@ export function SessionView({ sessionId }: { sessionId: string }) {
     );
   }
 
-  const shown = displayStatus(session, now);
   const slack = slackWatchSummary(slackWatches, [session]);
   const pipelines = sessionPipelineWatches(pipelineWatches, session.id);
   const copyNotice = removedCopyNotice(session.worktree);
+  // As `Session.subtasks` and the list: cancelled sub-tasks are neither done nor part of the total.
+  const counted = sessionTasks.tasks.filter((task) => task.status !== 'cancelled');
+  const subtasksDone = counted.filter((task) => task.status === 'done').length;
+  const backlogDone = backlogTasks.filter((task) => task.status === 'done').length;
+  const projectName = project?.name ?? 'Projet';
+  const projectSessions = sessions.filter((item) => item.projectId === session.projectId);
+  const tabs: InspectorTabInfo[] = [
+    {
+      id: 'tasks',
+      label: 'Suivi',
+      badge: sessionTasks.error ? '!' : sessionTasks.loaded ? `${subtasksDone}/${counted.length}` : undefined,
+      tone: taskState === 'blocked' ? 'alert' : undefined,
+      title: `${sessionTasks.error ? 'Suivi indisponible' : SESSION_TASKS_STATE_LABEL[taskState]} · sous-tâches terminées / total`,
+    },
+    {
+      id: 'backlog',
+      label: 'Backlog',
+      badge: backlogTasks.length > 0 ? `${backlogDone}/${backlogTasks.length}` : undefined,
+      title: 'Tâches du backlog confiées à cette session · terminées / total',
+    },
+    {
+      id: 'slack',
+      label: 'Slack',
+      badge: slack.visible ? String(slack.shown.length) : undefined,
+      tone: slackWatches.error ? 'alert' : undefined,
+      title: 'Fils et canaux Slack surveillés pour cette session',
+    },
+    {
+      id: 'ci',
+      label: 'CI',
+      badge: pipelines.length > 0 ? String(pipelines.length) : undefined,
+      tone: pipelines.some((watch) => watch.failures > 0) ? 'alert' : undefined,
+      title: 'Pipelines GitLab et runs GitHub Actions surveillés pour cette session',
+    },
+    {
+      id: 'findings',
+      label: 'Findings',
+      badge: session.pendingFindings > 0 ? String(session.pendingFindings) : undefined,
+      tone: session.pendingFindings > 0 ? 'alert' : undefined,
+      title: 'Résultats de la review de cette session',
+    },
+  ];
+  const copySelection = async (): Promise<void> => {
+    const text = termApi.current?.getSelection() ?? '';
+    if (text === '') return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (cause) {
+      setError(errorMessage(cause, 'Copie impossible'));
+    }
+  };
 
   return (
-    <div className="pane session-pane">
-      <header className="session-head">
-        <div className="session-head-main">
-          <div className="session-title-row">
-            <StatusDot status={shown} title={STATUS_LABEL[shown]} />
-            <TitleEditor key={session.id} sessionId={session.id} title={session.title} />
-          </div>
-          <p className="session-meta">
-            <SessionMeta
-              session={session}
-              status={shown}
-              beforeStatus={
-                <>
-                  <span className="pill">
-                    <ModeText mode={session.mode} text={MODE_LABEL[session.mode]} />
-                  </span>
-                  {session.model !== null ? (
-                    <span className="pill">
-                      {agents.find((a) => a.agent === session.agent)?.models.find((m) => m.value === session.model)
-                        ?.label ?? session.model}
-                    </span>
-                  ) : null}
-                  {session.effort !== null ? <span className="pill">effort {session.effort}</span> : null}
-                  {provenance.data ? (
-                    <button
-                      type="button"
-                      className={`pill pill-toggle${drawer === 'provenance' ? ' active' : ''}`}
-                      aria-expanded={drawer === 'provenance'}
-                      title={`${WORKSPACE_PILL[provenance.data.workspace.mode].title} — cliquer pour le détail`}
-                      onClick={() => toggleDrawer('provenance')}
-                    >
-                      {WORKSPACE_PILL[provenance.data.workspace.mode].label}
-                    </button>
-                  ) : null}
-                </>
-              }
-              afterStatus={
-                <>
-                  <button
-                    type="button"
-                    className={`pill pill-toggle session-tasks-indicator${drawer === 'tasks' ? ' active' : ''}`}
-                    data-state={sessionTasks.error ? 'empty' : taskState}
-                    aria-expanded={drawer === 'tasks'}
-                    title={`${sessionTasks.error ? 'Suivi indisponible' : SESSION_TASKS_STATE_LABEL[taskState]} · nombre terminé / total`}
-                    aria-label={`Sous-tâches : ${sessionTasks.error ? 'suivi indisponible' : SESSION_TASKS_STATE_LABEL[taskState]}`}
-                    onClick={() => toggleDrawer('tasks')}
-                  >
-                    Sous-tâches
-                    {sessionTasks.loaded
-                      ? ` · ${sessionTasks.tasks.filter((task) => task.status === 'done').length}/${sessionTasks.tasks.length}`
-                      : ''}
-                    {sessionTasks.tasks.some((task) => task.status === 'blocked') ? ' · blocage' : ''}
-                    {sessionTasks.error ? ' · indisponible' : ''}
-                  </button>
-                  {backlogTasks.length > 0 ? (
-                    <button
-                      type="button"
-                      className={`pill pill-toggle${drawer === 'backlog' ? ' active' : ''}`}
-                      aria-expanded={drawer === 'backlog'}
-                      title="Tâches du backlog confiées à cette session · nombre terminé / total"
-                      onClick={() => toggleDrawer('backlog')}
-                    >
-                      Backlog · {backlogTasks.filter((task) => task.status === 'done').length}/{backlogTasks.length}
-                    </button>
-                  ) : null}
-                  {slack.visible ? (
-                    <button
-                      type="button"
-                      className={`pill pill-toggle${drawer === 'slack' ? ' active' : ''}`}
-                      aria-expanded={drawer === 'slack'}
-                      title="Fils et canaux Slack surveillés pour cette session"
-                      onClick={() => toggleDrawer('slack')}
-                    >
-                      Fils Slack · {slack.shown.length}
-                      {slackWatches.error ? ' · indisponible' : ''}
-                    </button>
-                  ) : null}
-                  {pipelines.length > 0 ? (
-                    <button
-                      type="button"
-                      className={`pill pill-toggle${drawer === 'pipelines' ? ' active' : ''}`}
-                      aria-expanded={drawer === 'pipelines'}
-                      title="Pipelines GitLab et runs GitHub Actions surveillés pour cette session (cerebro-pipeline-watch)"
-                      onClick={() => toggleDrawer('pipelines')}
-                    >
-                      Pipelines · {pipelines.length}
-                      {pipelines.some((watch) => watch.failures > 0) ? ' · erreur' : ''}
-                    </button>
-                  ) : null}
-                </>
-              }
-            >
-              <SessionEpicBadge session={session} />
-              {project ? (
-                <a className="project-crumb" href={href(`#/p/${project.id}`)}>
-                  {project.name}
-                </a>
-              ) : null}
-              {session.status === 'exited' && session.exitCode !== null ? (
-                <span className="pill">code {session.exitCode}</span>
-              ) : null}
-            </SessionMeta>
-          </p>
-        </div>
-        <div className="session-toggles">
-          <button
-            type="button"
-            className={`icon-btn session-files-toggle${filesOpen ? ' active' : ''}`}
-            aria-pressed={filesOpen}
-            aria-label="Fichiers"
-            title="Fichiers : lire les fichiers du dossier de la session à côté du terminal"
-            onClick={() => setFilesOpen(!filesOpen)}
-          >
-            <FilesIcon />
-          </button>
-          <SessionPeerName key={session.id} session={session} onError={setError} />
-          <SessionCouncilButton session={session} onError={setError} />
-          <SessionGitActions sessionId={session.id} part="review" />
-          <SessionGitActions sessionId={session.id} part="commit" />
-          {live ? (
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Redimensionner"
-              title="Redimensionner : réajuster le terminal à cette fenêtre et forcer la session à se redessiner"
-              onClick={() => {
-                if (!termApi.current?.refreshSize()) setError('Terminal non connecté : dimensions non rafraîchies');
-              }}
-            >
-              <ResizeIcon />
-            </button>
-          ) : null}
-          <SessionActions
-            session={session}
-            emphasizeResume
-            explainDelete
-            icons
-            onKill={() => void act(() => killSession(session.id))}
-            onResume={() => void act(() => resumeSession(session.id))}
-            onDelete={() => {
-              const deletedId = session.id;
-              const projectHome = project ? `#/p/${project.id}` : '#/';
-              void act(async () => {
-                await deleteSession(deletedId);
-                // Pendant le délai de rétractation, l'utilisateur a pu ouvrir une autre page : il y reste.
-                const route = parseHash(window.location.hash);
-                if (route.kind === 'session' && route.sessionId === deletedId) go(projectHome);
-              });
-            }}
-          />
-          <SessionPin session={session} onError={setError} />
-          <SessionProtection session={session} onError={setError} />
-        </div>
-        <div className="session-head-actions">
-          {session.attentionReason ? (
-            <span className={`session-head-reason ${attentionTone(session)}`} title={session.attentionReason}>
-              {session.attentionReason}
-            </span>
-          ) : null}
-          <div className="row-actions">
-            <ClaimTaskButton session={session} onError={setError} />
-          </div>
-        </div>
-      </header>
-      {error ? <p className="form-error session-error">{error}</p> : null}
-      {session.status === 'exited' && copyNotice !== null ? (
-        <p className="session-notice" role="status">
-          {copyNotice}
-        </p>
-      ) : null}
-      <ErrorBoundary zone="Findings" resetKey={session.id}>
-        <FindingsNotice
-          reports={findings.reports}
-          expanded={drawer === 'findings'}
-          onToggle={() => toggleDrawer('findings')}
+    <div className="pane session-pane session-screen">
+      <SessionListPanel
+        sessions={projectSessions}
+        epics={epics}
+        currentId={session.id}
+        scopeName={projectName}
+        now={now}
+      />
+      <div className="session-center">
+        <SessionHeader
+          session={session}
+          now={now}
+          provenance={provenance}
+          backlogTasks={backlogTasks}
+          filesOpen={filesOpen}
+          onToggleFiles={() => setFilesOpen(!filesOpen)}
+          canResize={live}
+          onResize={() => {
+            if (!termApi.current?.refreshSize()) setError('Terminal non connecté : dimensions non rafraîchies');
+          }}
+          onOpenBacklog={() => selectTab('backlog')}
+          onKill={() => void act(() => killSession(session.id))}
+          onResume={() => void act(() => resumeSession(session.id))}
+          onError={setError}
         />
-      </ErrorBoundary>
-      {drawer === 'tasks' ||
-      drawer === 'provenance' ||
-      drawer === 'backlog' ||
-      (drawer === 'slack' && slack.visible) ||
-      (drawer === 'pipelines' && pipelines.length > 0) ? (
-        <section className="session-drawer">
-          <button
-            type="button"
-            className="btn session-drawer-close"
-            aria-label="Fermer"
-            onClick={() => showDrawer(null)}
-          >
-            ×
-          </button>
-          <ErrorBoundary zone="Panneau" resetKey={`${session.id}:${drawer}`}>
-            {drawer === 'tasks' ? (
-              <SessionTasksPanel key={session.id} {...sessionTasks} sessionStatus={session.status} />
-            ) : drawer === 'backlog' ? (
+        {session.attentionReason ? (
+          <p className={`sv-reason ${attentionTone(session)}`} title={session.attentionReason}>
+            {session.attentionReason}
+          </p>
+        ) : null}
+        {error ? <p className="form-error session-error">{error}</p> : null}
+        {session.status === 'exited' && copyNotice !== null ? (
+          <p className="session-notice" role="status">
+            {copyNotice}
+          </p>
+        ) : null}
+        <div className="session-body">
+          {filesOpen ? (
+            <ErrorBoundary zone="Fichiers" resetKey={session.id}>
+              <SessionFilesPanel key={session.id} sessionId={session.id} live={live} onCite={setQuoteInsert} />
+            </ErrorBoundary>
+          ) : null}
+          <div className="term-wrap">
+            <Term
+              key={`${session.id}:${live ? 'live' : 'exited'}`}
+              sessionId={session.id}
+              onApi={onApi}
+              onSelectionChange={setHasSelection}
+              onEscape={() => go(project ? `#/p/${project.id}` : '#/')}
+              onExit={live ? () => void refreshSession(session.id) : undefined}
+            />
+            {hasSelection ? (
+              // preventDefault au mousedown : le clic ne doit pas effacer la sélection du terminal.
+              <div className="selection-bar" onMouseDown={(e) => e.preventDefault()}>
+                <button type="button" className="btn" onClick={() => openSelection('session')}>
+                  Nouvelle session
+                </button>
+                <button type="button" className="btn" onClick={() => openSelection('task')}>
+                  Ajouter au backlog
+                </button>
+                <button type="button" className="btn" onClick={() => void copySelection()}>
+                  Copier
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <QuickReply
+          key={session.id}
+          sessionId={session.id}
+          disabled={!live}
+          send={send}
+          insert={quoteInsert}
+          onInserted={clearQuoteInsert}
+        />
+      </div>
+      <Inspector tabs={tabs} active={tab} onSelect={selectTab}>
+        <ErrorBoundary zone="Inspecteur" resetKey={`${session.id}:${tab}`}>
+          {tab === 'tasks' ? (
+            <SessionTasksPanel key={session.id} {...sessionTasks} sessionStatus={session.status} />
+          ) : tab === 'backlog' ? (
+            backlogTasks.length > 0 ? (
               <SessionBacklogPanel session={session} tasks={backlogTasks} />
-            ) : drawer === 'slack' ? (
+            ) : (
+              <>
+                <p className="empty-hint">Aucune tâche du backlog n’est confiée à cette session.</p>
+                <ClaimTaskButton session={session} onError={setError} />
+              </>
+            )
+          ) : tab === 'slack' ? (
+            slack.visible ? (
               <SlackWatchesPanel state={slackWatches} sessions={[session]} showSession={false} inDrawer />
-            ) : drawer === 'pipelines' ? (
+            ) : (
+              <p className="empty-hint">Aucun fil Slack surveillé pour cette session.</p>
+            )
+          ) : tab === 'ci' ? (
+            pipelines.length > 0 ? (
               <PipelineWatchesPanel state={pipelineWatches} sessionId={session.id} />
             ) : (
-              <ProvenancePanel {...provenance} />
-            )}
-          </ErrorBoundary>
-        </section>
-      ) : null}
-      {/* Findings à droite du terminal : il garde sa hauteur ; le panneau se replie en languette. */}
-      <div className="session-body">
-        {filesOpen ? (
-          <ErrorBoundary zone="Fichiers" resetKey={session.id}>
-            <SessionFilesPanel key={session.id} sessionId={session.id} live={live} onCite={setQuoteInsert} />
-          </ErrorBoundary>
-        ) : null}
-        <div className="term-wrap">
-          <Term
-            key={`${session.id}:${live ? 'live' : 'exited'}`}
-            sessionId={session.id}
-            onApi={onApi}
-            onSelectionChange={setHasSelection}
-            onEscape={() => go(project ? `#/p/${project.id}` : '#/')}
-            onExit={live ? () => void refreshSession(session.id) : undefined}
-          />
-          {hasSelection ? (
-            // preventDefault au mousedown : le clic ne doit pas effacer la sélection du terminal.
-            <div className="selection-bar" onMouseDown={(e) => e.preventDefault()}>
-              <button type="button" className="btn" onClick={() => openSelection('session')}>
-                Nouvelle session
-              </button>
-              <button type="button" className="btn" onClick={() => openSelection('task')}>
-                Ajouter au backlog
-              </button>
-            </div>
-          ) : null}
-        </div>
-        {drawer === 'findings' ? (
-          <aside id="session-findings" className="session-side findings-drawer" aria-label="Résultats de la review">
-            <button
-              type="button"
-              className="btn session-drawer-close"
-              aria-label="Masquer le panneau vers la droite"
-              title="Masquer le panneau"
-              onClick={() => showDrawer(null)}
-            >
-              ›
-            </button>
-            <ErrorBoundary zone="Panneau" resetKey={`${session.id}:findings`}>
-              <FindingsPanel
-                key={session.id}
-                sessionId={session.id}
-                epic={session.epic}
-                reports={findings.reports}
-                refresh={findings.refresh}
-              />
-            </ErrorBoundary>
-          </aside>
-        ) : findings.reports.length > 0 ? (
-          <button
-            type="button"
-            className="session-side-tab"
-            aria-expanded="false"
-            aria-controls="session-findings"
-            title="Afficher les résultats de la review"
-            onClick={() => showDrawer('findings')}
-          >
-            <span aria-hidden="true">‹</span>
-            {session.pendingFindings > 0 ? <span className="count">{session.pendingFindings}</span> : null}
-            <span className="session-side-tab-label">Résultats de la review</span>
-          </button>
-        ) : null}
-      </div>
+              <p className="empty-hint">Aucun pipeline surveillé pour cette session.</p>
+            )
+          ) : (
+            <FindingsPanel
+              key={session.id}
+              sessionId={session.id}
+              epic={session.epic}
+              reports={findings.reports}
+              refresh={findings.refresh}
+            />
+          )}
+        </ErrorBoundary>
+      </Inspector>
       {selectionAction?.kind === 'session' ? (
         <LaunchSessionDialog
           title="Nouvelle session depuis la sélection"
@@ -794,14 +464,6 @@ export function SessionView({ sessionId }: { sessionId: string }) {
           onClose={() => setSelectionAction(null)}
         />
       ) : null}
-      <QuickReply
-        key={session.id}
-        sessionId={session.id}
-        disabled={!live}
-        send={send}
-        insert={quoteInsert}
-        onInserted={clearQuoteInsert}
-      />
     </div>
   );
 }

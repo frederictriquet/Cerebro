@@ -19,6 +19,27 @@ function Icon({ children }: { children: ReactNode }) {
   );
 }
 
+/** Bouclier de la protection d'une session : barré d'une coche quand elle est protégée. */
+export function ShieldIcon({ checked }: { checked: boolean }) {
+  return (
+    <Icon>
+      <path d="M12 3 5 6v5.5c0 4.4 2.9 7.6 7 9.5 4.1-1.9 7-5.1 7-9.5V6z" />
+      {checked ? <path d="m9 12 2 2 4-4" /> : null}
+    </Icon>
+  );
+}
+
+/** Trois points : le détail de ce que l'en-tête ne montre plus faute de place. */
+export function MoreIcon() {
+  return (
+    <Icon>
+      <circle cx="5" cy="12" r="1.2" />
+      <circle cx="12" cy="12" r="1.2" />
+      <circle cx="19" cy="12" r="1.2" />
+    </Icon>
+  );
+}
+
 /** Commit puis push : un point de commit sur sa ligne, une flèche vers le haut. */
 export function CommitPushIcon() {
   return (

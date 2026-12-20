@@ -14,58 +14,6 @@ const SEVERITY: Record<Finding['severity'], string> = {
   low: 'Faible',
 };
 
-export function FindingsNotice({
-  reports,
-  expanded,
-  onToggle,
-}: {
-  reports: SavedReport[];
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  if (!reports.length) return null;
-  const total = reports.reduce((count, report) => count + report.findings.length, 0);
-  const remaining = reports.reduce(
-    (count, report) => count + report.findings.filter((f) => !report.imported?.[f.id]).length,
-    0,
-  );
-  return (
-    <button
-      type="button"
-      className="findings-notice"
-      onClick={onToggle}
-      aria-expanded={expanded}
-      aria-controls={expanded ? 'session-findings' : undefined}
-    >
-      <span className="findings-notice-icon" aria-hidden="true">
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h5" />
-        </svg>
-      </span>
-      <span className="findings-notice-copy">
-        <strong>{plural(total, 'finding de review disponible', 'findings de review disponibles')}</strong>
-        <span>
-          {plural(reports.length, 'rapport')} ·{' '}
-          {remaining ? `${remaining} à examiner pour le backlog` : 'Tous les findings sont enregistrés dans le backlog'}
-        </span>
-      </span>
-      <span className="findings-notice-action">
-        {expanded ? 'Masquer les findings' : 'Examiner les findings'}{' '}
-        <span aria-hidden="true">{expanded ? '▴' : '▾'}</span>
-      </span>
-    </button>
-  );
-}
-
 export function FindingsPanel({
   sessionId,
   epic,

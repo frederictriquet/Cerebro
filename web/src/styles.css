@@ -907,7 +907,6 @@ textarea {
 
 .session-toggles {
   display: inline-flex;
-  align-self: start;
   align-items: center;
   gap: 2px;
 }
@@ -1054,64 +1053,6 @@ textarea {
   border-color: var(--focus-border);
 }
 
-/* Sessions du projet de la session ouverte : rangée secondaire sous les onglets de projets.
-   position: relative fait rogner par la rangée les textes .sr-only (absolus) des pastilles hors champ,
-   qui sinon élargissent la page. */
-.session-tabs {
-  position: relative;
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
-  overflow-x: auto;
-  scroll-padding-inline: 10px;
-  scrollbar-width: thin;
-  background: var(--bg-1);
-  border-bottom: 1px solid var(--line);
-}
-
-.session-tab {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: min(220px, 100%);
-  padding: 3px 8px;
-  color: var(--muted);
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  font-size: 12px;
-  text-decoration: none;
-}
-
-.session-tab:hover {
-  color: var(--text);
-  background: var(--bg-hover);
-  text-decoration: none;
-}
-
-.session-tab.active {
-  color: var(--text);
-  background: var(--primary);
-  border-color: var(--focus-border);
-}
-
-.session-tab.alert.waiting {
-  border-color: var(--waiting);
-}
-
-.session-tab.alert.idle {
-  border-color: var(--idle);
-}
-
-.session-tab-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pane {
   flex: 1;
   min-height: 0;
@@ -1134,8 +1075,7 @@ textarea {
 }
 
 .pane-head h1,
-.home h1,
-.session-head h1 {
+.home h1 {
   margin: 0;
   font-size: 20px;
   font-weight: 650;
@@ -1274,31 +1214,6 @@ label.block {
   border-bottom: 0;
 }
 
-.session-head-actions {
-  grid-column: 1 / -1;
-}
-
-.session-head-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  min-width: 0;
-}
-
-.session-head-reason {
-  flex: 1 1 240px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-head-actions > .row-actions {
-  margin-left: auto;
-  justify-content: flex-end;
-}
-
 .pill {
   display: inline-flex;
   align-items: center;
@@ -1365,74 +1280,13 @@ label.block {
   border-color: var(--muted);
 }
 
-.session-drawer {
-  position: relative;
-  flex-shrink: 0;
-  max-height: 40vh;
-  overflow: auto;
-  padding: 8px 40px 10px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-1);
-}
-
-.session-drawer p {
-  margin: 4px 0;
-}
-
-.session-drawer label {
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 8px;
-  color: var(--text);
-}
-
-.session-drawer label input {
-  width: auto;
-  margin-top: 2px;
-}
-
-.session-drawer-close {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-}
-
 .session-pane {
   min-height: 0;
 }
 
-.session-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 12px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-1);
-  flex-shrink: 0;
-}
-
-.session-head-main,
 .pane-head-main {
   min-width: 0;
   flex: 1;
-}
-
-.session-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.session-title-row h1 {
-  font-size: 16px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: text;
 }
 
 .title-edit-form {
@@ -1765,13 +1619,11 @@ label.block {
   color: var(--muted);
 }
 
-.reason-line.waiting,
-.session-head-reason.waiting {
+.reason-line.waiting {
   color: var(--waiting);
 }
 
-.reason-line.idle,
-.session-head-reason.idle {
+.reason-line.idle {
   color: var(--idle);
 }
 
@@ -3331,7 +3183,7 @@ a.btn:hover {
   font-size: 11px;
 }
 
-/* Dans le panneau de la vue session : le panneau porte déjà fond, bordure et défilement. */
+/* Dans l'inspecteur de la vue session : la colonne porte déjà fond, bordure et défilement. */
 .slack-watches.compact.in-drawer {
   max-height: none;
   overflow: visible;
@@ -3340,12 +3192,12 @@ a.btn:hover {
   background: transparent;
 }
 
-.session-drawer .slack-watches .slack-toggle {
+.inspector .slack-watches .slack-toggle {
   align-items: center;
   margin-top: 0;
 }
 
-.session-drawer .slack-watches .slack-toggle input {
+.inspector .slack-watches .slack-toggle input {
   margin: 0;
 }
 
@@ -3523,7 +3375,7 @@ a.btn:hover {
   margin: 0 0 12px;
 }
 
-/* Session : terminal et, à sa droite, le panneau des findings ou sa languette. */
+/* Session : arborescence des fichiers (à la demande) et terminal. */
 .session-body {
   flex: 1;
   min-height: 0;
@@ -3532,41 +3384,6 @@ a.btn:hover {
 
 .session-body > .term-wrap {
   min-width: 0;
-}
-
-.session-side {
-  position: relative;
-  flex: 0 0 min(480px, 42%);
-  min-width: 0;
-  overflow: auto;
-  padding: 16px 44px 16px 16px;
-  border-left: 1px solid var(--line);
-  background: var(--bg-1);
-}
-
-.session-side-tab {
-  flex: 0 0 32px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 0;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: var(--bg-1);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.session-side-tab:hover {
-  color: var(--text);
-  background: var(--bg-hover);
-}
-
-.session-side-tab-label {
-  writing-mode: vertical-rl;
-  font-size: 12px;
-  letter-spacing: 0.04em;
 }
 
 .quick-keys-hint {

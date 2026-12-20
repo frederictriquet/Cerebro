@@ -5,6 +5,7 @@ import { FindingsLink } from '../FindingsLink.tsx';
 import { PinIcon } from '../PinIcon.tsx';
 import { SessionActions } from '../SessionActions.tsx';
 import { SessionProtection } from '../SessionProtection.tsx';
+import { ShieldIcon } from '../SessionIcons.tsx';
 import { StatusDot } from '../StatusDot.tsx';
 import { useHoverPreview } from '../ScreenPreview.tsx';
 import { WorktreeLabel } from '../WorktreeLabel.tsx';
@@ -113,7 +114,7 @@ export function SessionTableRow({
           </a>
           {session.protected ? (
             <span className="st-flag" title="Session protégée contre la suppression et la purge">
-              <LockMark />
+              <ShieldIcon checked />
               <span className="sr-only">Protégée</span>
             </span>
           ) : null}
@@ -179,24 +180,5 @@ export function SessionTableRow({
         {preview.popover}
       </td>
     </tr>
-  );
-}
-
-function LockMark() {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="5" y="10" width="14" height="11" rx="2" />
-      <path d="M8 10V6a4 4 0 0 1 8 0v4" />
-    </svg>
   );
 }

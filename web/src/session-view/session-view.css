@@ -1,0 +1,539 @@
+/* [SPEC-UI-5] Session view: the scope list at the left, the terminal in the middle, the inspector at the right. */
+
+/* Two classes: `.pane` (a flex column, declared in styles.css) must not win over the grid whatever the load order. */
+.pane.session-screen {
+  display: grid;
+  grid-template-columns: clamp(216px, 15vw, 260px) minmax(0, 1fr) clamp(280px, 21vw, 380px);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.session-center {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- List of the scope ---- */
+
+.session-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.sl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 6px;
+}
+
+.sl-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.sl-scope {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-list > .choice-group {
+  flex: none;
+  margin: 0 8px 6px;
+  overflow: hidden;
+}
+
+.session-list > .choice-group .choice {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: center;
+  padding: 2px 3px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sl-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 12px;
+}
+
+.sl-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px 4px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px 6px 10px;
+  border-left: 2px solid transparent;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sl-item:hover {
+  background: var(--bg-hover);
+  text-decoration: none;
+}
+
+.sl-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sl-item.active {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.sl-item.attention.waiting {
+  border-left-color: var(--waiting);
+}
+
+.sl-item.attention.turn {
+  border-left-color: var(--idle);
+}
+
+.sl-item.attention.findings {
+  border-left-color: var(--review);
+}
+
+.sl-line,
+.sl-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sl-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-time {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.sl-meta {
+  padding-left: 14px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.sl-meta .st-agent .agent-logo {
+  width: 12px;
+  height: 12px;
+}
+
+.sl-reason {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-item.attention.waiting .sl-reason {
+  color: var(--waiting);
+}
+
+.sl-chip {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.sl-chip.review {
+  background: color-mix(in srgb, var(--review) 16%, transparent);
+  color: var(--review);
+}
+
+.sl-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sl-group-head:disabled {
+  cursor: default;
+}
+
+.sl-group-head:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.sl-group-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-group-counters {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+
+.sl-group-counters .pill {
+  padding: 0 6px;
+}
+
+.sl-empty {
+  margin: 12px;
+}
+
+/* ---- One-line header ---- */
+
+.sv-head {
+  position: relative;
+  /* Above the terminal below it: the popovers of the header hang over it. */
+  z-index: 6;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  /* What does not fit is dropped by priority (the container queries below); « ... » lists it all. */
+  container-type: inline-size;
+  container-name: sv-head;
+}
+
+.sv-title {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 120px;
+}
+
+.sv-title h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.sv-title .title-edit {
+  font-size: 14px;
+}
+
+.sv-head .row-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.sv-pills {
+  /* The pills are flex items of the header itself: the container queries and the shrinking see them one by one. */
+  display: contents;
+}
+
+.sv-head .sv-pills > .pill,
+.sv-head .sv-group {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sv-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* A long model, mode or account name is cut at this width; the pills themselves are dropped by the tiers below. */
+.sv-head .sv-pills > .sv-cut {
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The folder (copy and branch) is the one pill that gives way before the others go. */
+.sv-head .sv-folder {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.sv-head .sv-folder .pill-toggle {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* What follows the pills: the task control, the "..." button (shown by the tiers below) and the tool buttons. */
+.sv-task {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.sv-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.sv-more {
+  display: none;
+  flex: none;
+}
+
+/* The popovers of the header (folder detail, session details) are wide enough to read a path. */
+.sv-head .popover-panel {
+  width: min(520px, 90vw);
+}
+
+.sv-provenance {
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.sv-provenance p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.sv-details {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.sv-details > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.sv-details dt {
+  color: var(--muted);
+}
+
+.sv-details dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Widths are those of the header's content box. Natural widths measured on the demo data: agent 78, model 125, effort
+ * 85, mode 109, account 70, start 109, folder up to 190, task 155, tools 208 to 236, "..." 28, title 170 at least,
+ * gaps of 6. Everything fits from about 1460 px; each level drops what no longer fits, with 60 px to spare, and the
+ * "..." button (shown as soon as something is dropped) lists it all and holds the task control.
+ */
+/*
+ * `display: none !important` below: `.pill` (styles.css) and the `.sv-cut` rule above both set `display` with the same
+ * or a higher specificity, and a dropped item must stay dropped whatever the load order.
+ */
+@container sv-head (max-width: 1520px) {
+  .sv-head .sv-p4 {
+    display: none !important;
+  }
+
+  .sv-head .sv-more {
+    display: inline-flex;
+  }
+}
+
+@container sv-head (max-width: 1360px) {
+  .sv-head .sv-p3 {
+    display: none !important;
+  }
+}
+
+@container sv-head (max-width: 1130px) {
+  .sv-head .sv-p2 {
+    display: none !important;
+  }
+}
+
+@container sv-head (max-width: 960px) {
+  .sv-head .sv-task {
+    display: none !important;
+  }
+}
+
+/* The task picker opens in place: the pills make room for it. */
+.sv-head:has(.sv-task .claim-picker) :is(.sv-p2, .sv-p3, .sv-p4) {
+  display: none !important;
+}
+
+.sv-details-task:empty::before {
+  content: 'Aucune tâche du backlog à rattacher';
+  color: var(--faint);
+}
+
+.sv-reason {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sv-reason.waiting {
+  color: var(--waiting);
+}
+
+.sv-reason.idle {
+  color: var(--idle);
+}
+
+/* ---- Inspector ---- */
+
+.inspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.inspector-tabs {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+}
+
+.inspector-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 11px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.inspector-tab:hover {
+  color: var(--text);
+}
+
+.inspector-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.inspector-tab.active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.inspector-badge {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.inspector-tab.alert .inspector-badge {
+  background: rgba(240, 160, 75, 0.16);
+  color: var(--waiting);
+}
+
+.inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+/* Below this width the terminal would be squeezed: the list gives its column back, the inspector stays. */
+@media (max-width: 1200px) {
+  .pane.session-screen {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+
+  .session-list {
+    display: none;
+  }
+}
+
+/* Under 800 px the terminal takes the whole width ([SPEC-UI-13] keeps the phone views for small screens). */
+@media (max-width: 800px) {
+  .pane.session-screen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inspector {
+    display: none;
+  }
+}

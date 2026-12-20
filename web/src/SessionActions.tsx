@@ -11,6 +11,7 @@ export function SessionActions({
   emphasizeResume = false,
   explainDelete = false,
   icons = false,
+  hideDelete = false,
   onKill,
   onResume,
   onDelete,
@@ -21,6 +22,8 @@ export function SessionActions({
   explainDelete?: boolean;
   // Pictos de l'en-tête de session (à côté de l'épingle et du cadenas) au lieu des boutons à libellé.
   icons?: boolean;
+  // Session header: deletion belongs to the lists, where it sits with protecting and resuming ([SPEC-UI-2]).
+  hideDelete?: boolean;
   onKill: () => void;
   onResume: () => void;
   onDelete: () => void;
@@ -83,16 +86,18 @@ export function SessionActions({
       ) : null}
       {/* Clé : changer de session pendant un délai de suppression ne reporte pas le compte à rebours
           sur la nouvelle ; la suppression demandée part quand même à l'échéance. */}
-      <DelayedActionButton
-        key={session.id}
-        className={icons ? 'icon-btn danger' : undefined}
-        iconLabel={icons ? 'Supprimer' : undefined}
-        disabled={deleteBlocked !== null}
-        title={deleteBlocked ?? deleteHint ?? (icons ? 'Supprimer la conversation' : undefined)}
-        onAction={onDelete}
-      >
-        {icons ? <TrashIcon /> : 'Supprimer'}
-      </DelayedActionButton>
+      {hideDelete ? null : (
+        <DelayedActionButton
+          key={session.id}
+          className={icons ? 'icon-btn danger' : undefined}
+          iconLabel={icons ? 'Supprimer' : undefined}
+          disabled={deleteBlocked !== null}
+          title={deleteBlocked ?? deleteHint ?? (icons ? 'Supprimer la conversation' : undefined)}
+          onAction={onDelete}
+        >
+          {icons ? <TrashIcon /> : 'Supprimer'}
+        </DelayedActionButton>
+      )}
     </>
   );
 }

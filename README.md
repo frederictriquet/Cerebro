@@ -304,8 +304,8 @@ postés après l'ajout sont remis ; `--since <ts>` remet aussi ceux postés depu
 cet horodatage. `--label` ajoute un libellé aux messages remis, `--deliver`
 remplace les modes de remise de la session active pour cette surveillance.
 Cette remise propre se règle aussi dans la carte « Fils Slack surveillés »
-de la vue projet, ou dans le panneau qu'ouvre la pastille « Fils Slack » de
-l'en-tête d'une session (cases Injecter, DM, Notification de chaque fil ;
+de la vue projet, ou dans l'onglet **Slack** de l'inspecteur d'une session
+(cases Injecter, DM, Notification de chaque fil ;
 « Par défaut » revient aux réglages du panneau Slack).
 Ajouter à nouveau une surveillance existante la renouvelle et met à jour son
 libellé et sa remise. `remove` accepte l'identifiant affiché par `list`, le
@@ -446,7 +446,7 @@ la tâche et transmis à l’agent lors de son traitement.
 ## Sous-tâches d'une session
 
 Chaque conversation dispose d'un suivi persistant de ses sous-objectifs, accessible
-depuis la pastille **Sous-tâches** dans son en-tête. Le panneau affiche la liste
+depuis l'onglet **Suivi** de l'inspecteur, à droite du terminal. Le panneau affiche la liste
 complète, les statuts et les notes, et permet de créer, modifier ou supprimer un
 élément. Il se rafraîchit toutes les trois secondes. Ce suivi est indépendant du
 backlog du projet : il ne lance aucune session et ne clôture aucune tâche du backlog.
@@ -550,7 +550,8 @@ mettre ses findings dans le backlog, puis les traiter séparément.
   active. Cerebro l'ajoute aux sous-tâches de la session et tape dans son
   terminal un message avec le texte de la tâche et la commande `--done` à
   lancer. Une session qui attend une réponse ou une autorisation refuse le
-  rattachement. La pastille **Backlog** de l'en-tête liste les tâches confiées.
+  rattachement. L'onglet **Backlog** de l'inspecteur liste les tâches confiées ; la pastille
+  **Backlog** de l'en-tête en donne le nombre terminé sur le total.
 
   Pour signaler depuis une session un besoin qui relève d'un autre projet
   (typiquement une limite de Cerebro repérée en travaillant sur un autre
@@ -1047,9 +1048,8 @@ Pendant une review, l'agent peut envoyer sur l'entrée standard de
 scenario,expectedFix,dependsOn:[],taskDependencies:[]}]}`. `severity` vaut
 `critical`, `high`, `medium` ou `low` ; `dependsOn` référence des findings du même
 rapport et `taskDependencies` des tâches existantes du projet. Le rapport peut
-également être collé dans le panneau des findings d'une session, ouvert par la
-bandeau **N finding(s) de review disponible(s)** au-dessus du terminal, via
-**Examiner les findings**. Ce bandeau apparaît dès le premier rapport reçu.
+également être collé dans l'onglet **Findings** de l'inspecteur d'une session ;
+le badge de l'onglet compte les findings restant à importer.
 Chaque finding présente sa gravité, son emplacement, le problème, le scénario
 et le correctif attendu dans une carte distincte.
 

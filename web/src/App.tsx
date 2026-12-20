@@ -7,7 +7,6 @@ import { Brand, TopBar } from './frame/TopBar.tsx';
 import { Rail } from './frame/Rail.tsx';
 import { routeProjectId, screenSpace } from './frame/scope.ts';
 import { StatusBar } from './frame/StatusBar.tsx';
-import { SessionTabs } from './SessionTabs.tsx';
 import { ProjectView } from './ProjectView.tsx';
 import { usePinnedSessionRedirect } from './pinned-redirect.ts';
 import { SessionView } from './SessionView.tsx';
@@ -142,7 +141,6 @@ function Shell() {
         <ErrorBoundary zone="Bandeaux">
           <MachineCompatNotice />
           <PeerNotices />
-          <SessionTabs route={route} />
         </ErrorBoundary>
         <ErrorBoundary zone="Vue principale" resetKey={routeKey}>
           {route.kind === 'project' ? (
