@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -43,6 +43,15 @@ test('the main instance data directory is refused in every spelling', () => {
   ]) {
     assert.throws(() => assertRefonteTarget({ dataDir, port: 4318 }, home), Refusal, dataDir);
   }
+});
+
+test('another letter case of the main data directory is refused where the volume ignores case', (t) => {
+  const home = scratchHome();
+  const variant = join(home, '.CEREBRO');
+  if (!existsSync(variant)) return t.skip('this volume tells .cerebro and .CEREBRO apart');
+  assert.throws(() => assertRefonteTarget({ dataDir: variant, port: 4318 }, home), Refusal);
+  assert.throws(() => assertRefonteDataDirectory(join(variant, 'sub'), home), Refusal);
+  assert.throws(() => assertNotMainDatabase(join(variant, 'CEREBRO.DB'), home), Refusal);
 });
 
 test('a data directory named by the main env file is refused too', () => {

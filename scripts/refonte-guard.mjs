@@ -30,13 +30,17 @@ export function expandHome(path, home = homedir()) {
   return path.startsWith('~/') ? join(home, path.slice(2)) : path;
 }
 
-/** Absolute path with every symbolic link resolved, for the part that exists (a directory to create may not). */
+/**
+ * Absolute path with every symbolic link resolved, for the part that exists (a directory to create may not). The
+ * native call also gives each existing component the letter case it has on disk: on a volume that ignores case
+ * (macOS default), `~/.CEREBRO` is the main data directory, and the plain JavaScript realpath would keep it as typed.
+ */
 export function canonicalPath(path) {
   let current = resolve(path);
   const missing = [];
   for (;;) {
     try {
-      return join(realpathSync(current), ...missing.reverse());
+      return join(realpathSync.native(current), ...missing.reverse());
     } catch (error) {
       if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
       const parent = dirname(current);
