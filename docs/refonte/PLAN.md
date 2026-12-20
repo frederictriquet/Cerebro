@@ -20,6 +20,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 - Un lot qui change le schéma livre ses tests de migration ([SPEC-DEV-4]) et passe la répétition sur une copie de la base réelle ([SPEC-DEV-3]).
 - Chaque lot réécrit les passages de SPEC.md qu'il change et retire leur ligne « Refonte : … » ([SPEC-DEV-8]).
 - L'instance de test (`~/.cerebro-refonte`, 4318 et 5174) reste lancée pour l'utilisateur ; les captures et les contrôles d'un lot passent par une instance jetable sur d'autres ports ([SPEC-DEV-5]).
+- Aucune étape n'attend l'utilisateur (demande du 20/12/2026) : une question de conception est tranchée par la session de pilotage, écrite dans la spec concernée et listée dans « Choix tranchés » ; un lot s'enchaîne sur le suivant sans accord préalable, les retouches arrivant ensuite. Restent ses gestes, après le lot 7 : push, fusion et version ([SPEC-DEV-7]), sort de `maquettes.html`, essais qui demandent un clavier, un vrai fil Slack ou une seconde machine.
 - Un seul lot à la fois : un seul worktree, et deux sessions dans le même dossier se gêneraient (tests, fichiers, commits).
 - Ordre : 0 à 7. Le lot 7 ne dépend que du lot 2, et du lot 6 pour sa source « notes de réunion » : il peut passer avant le lot 3 si l'utilisateur le préfère.
 
