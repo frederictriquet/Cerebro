@@ -62,7 +62,7 @@ Lot 2 du plan (`docs/refonte/PLAN.md`) pour le cadre et les écrans réorganisé
 
 ## [SPEC-UI-4] Accueil
 
-- Bandeau d'indicateurs : en cours, à traiter (dont questions), inactives, en file (départ auto), à trancher, exécutions restantes aujourd'hui, topics enrichis, copies à intégrer, pipelines en échec (surveillances terminées en échec depuis moins de 48 h, [SPEC-UI-8]). Chaque nombre correspond aux lignes qu'il compte et mène à l'espace concerné.
+- Bandeau d'indicateurs : en cours, à traiter (dont questions), inactives, en file (départ auto), à trancher, exécutions restantes aujourd'hui, topics enrichis, copies à intégrer (les copies dont l'action de ligne de l'espace Git est « Intégrer » : État « Prêt à intégrer », et intégration échouée ou interrompue, à reprendre ; une copie au travail non enregistré ou aux conflits prévus n'est pas prête et ne compte pas), pipelines en échec (surveillances terminées en échec depuis moins de 48 h, [SPEC-UI-8]). Chaque nombre correspond aux lignes qu'il compte et mène à l'espace concerné.
 - Panneaux pleine hauteur : À traiter ([SPEC-UI-3]) ; Sessions de la portée (par activité ; Actives, En sommeil, Toutes) ; Aujourd'hui ([SPEC-AG-6]) ; Pipeline (comptes par colonne, À trancher, Prochains départs, sans toi, [SPEC-PL-10]) ; Topics actifs ([SPEC-TP-7]) ; Git et pipelines ; Todo perso.
 - Un panneau trop court reçoit le contenu suivant (demain, historique, terminées) au lieu de laisser une bande vide.
 
