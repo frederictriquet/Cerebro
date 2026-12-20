@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
   assertNotMainDatabase,
+  assertRefonteDataDirectory,
   assertRefonteTarget,
   canonicalPath,
   mainDataDirectories,
@@ -66,6 +67,15 @@ test('a remotes.json in the data directory is refused', () => {
   assert.equal(assertRefonteTarget({ dataDir, port: 4318 }, home), canonicalPath(dataDir));
   writeFileSync(join(dataDir, 'remotes.json'), '[]');
   assert.throws(() => assertRefonteTarget({ dataDir, port: 4318 }, home), /remotes\.json/);
+});
+
+test('the data directory check alone ignores a remotes.json, so that a base can still be rebuilt', () => {
+  const home = scratchHome();
+  const dataDir = refonteDataDirectory(home);
+  mkdirSync(dataDir);
+  writeFileSync(join(dataDir, 'remotes.json'), '[]');
+  assert.equal(assertRefonteDataDirectory(dataDir, home), canonicalPath(dataDir));
+  assert.throws(() => assertRefonteDataDirectory(join(home, '.cerebro'), home), Refusal);
 });
 
 test('the default target of the test instance is accepted, existing or not', () => {

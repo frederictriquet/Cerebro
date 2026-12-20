@@ -61,12 +61,11 @@ export function parsePortFlag(name, value) {
 }
 
 /**
- * Throws a Refusal unless `dataDir` and `port` may host the test instance: not the main instance's data directory
- * (nor one inside it, nor one containing it), not the main instance's port, and no `remotes.json` (the test
- * instance neither declares itself to a machine nor declares any).
- * Returns the canonical data directory.
+ * Throws a Refusal when `dataDir` is the main instance's data directory, one inside it, or one containing it.
+ * Returns the canonical data directory. The only check of the script that rebuilds the test base: a remotes.json left
+ * in a data directory must not keep it from being rebuilt.
  */
-export function assertRefonteTarget({ dataDir, port }, home = homedir()) {
+export function assertRefonteDataDirectory(dataDir, home = homedir()) {
   const target = canonicalPath(expandHome(dataDir, home));
   for (const main of mainDataDirectories(home).map(canonicalPath)) {
     if (isInside(target, main)) {
@@ -78,6 +77,17 @@ export function assertRefonteTarget({ dataDir, port }, home = homedir()) {
       throw new Refusal(`le dossier de données ${target} contient celui de l'instance principale (${main})`);
     }
   }
+  return target;
+}
+
+/**
+ * Throws a Refusal unless `dataDir` and `port` may host the test instance: not the main instance's data directory
+ * (nor one inside it, nor one containing it), not the main instance's port, and no `remotes.json` (the test
+ * instance neither declares itself to a machine nor declares any).
+ * Returns the canonical data directory.
+ */
+export function assertRefonteTarget({ dataDir, port }, home = homedir()) {
+  const target = assertRefonteDataDirectory(dataDir, home);
   if (port === MAIN_PORT) throw new Refusal(`le port ${port} est celui de l'instance principale`);
   if (existsSync(join(target, 'remotes.json'))) {
     throw new Refusal(
