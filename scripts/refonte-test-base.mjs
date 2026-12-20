@@ -337,9 +337,10 @@ export const SESSION_SCENARIO = {
       created: 2000,
       updated: 1900,
     },
-    // Two epics with a run each: « Commandes en ligne » works on its third step, « Tournées de livraison » stopped after
-    // the second one, whose session ended its turn and waits for the validation. `step` marks the session of the run's
-    // current step; the tasks before it are done.
+    // Two epics with a run each: « Commandes en ligne » works on its third step, « Tournées de livraison » stopped at its
+    // last step, whose session ended its turn and waits for the validation. `step` marks the session of the run's current
+    // step; the tasks before it are done. The waiting run bears on the last open task of its epic, so that « Valider
+    // l’étape et poursuivre » finishes the run and launches nothing: the instance of the person testing may click it.
     {
       key: 'cmd-modele',
       project: 'Fournil',
@@ -419,23 +420,60 @@ export const SESSION_SCENARIO = {
       agent: 'claude',
       mode: 'auto',
       prompt: 'Regroupement des commandes par quartier',
+      status: 'exited',
+      exitCode: 0,
+      epic: 'tournees',
+      task: 'tour-quartiers',
+      taskStatus: 'done',
+      created: 340,
+      updated: 300,
+      subtasks: [
+        ['Découper les quartiers', 'done'],
+        ['Gérer les adresses incomplètes', 'done'],
+        ['Écrire les tests', 'done'],
+      ],
+    },
+    {
+      key: 'tour-carte',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Carte des tournées du jour',
+      status: 'exited',
+      exitCode: 0,
+      epic: 'tournees',
+      task: 'tour-carte',
+      taskStatus: 'done',
+      created: 290,
+      updated: 240,
+      subtasks: [
+        ['Fond de carte', 'done'],
+        ['Arrêts de la tournée', 'done'],
+      ],
+    },
+    {
+      key: 'tour-pdf',
+      project: 'Fournil',
+      agent: 'claude',
+      mode: 'auto',
+      prompt: 'Export d’une tournée en PDF',
       status: 'idle',
       attention: {
         reason: 'Tour terminé',
         detail: {
           kind: 'turn',
-          message: 'Les commandes sont regroupées en quatre quartiers ; il reste les adresses sans code postal.',
+          message: 'Le PDF d’une tournée est produit ; il reste la mise en page des adresses trop longues.',
         },
       },
       epic: 'tournees',
-      task: 'tour-quartiers',
+      task: 'tour-pdf',
       taskStatus: 'started',
       step: 'waiting-validation',
       created: 70,
       updated: 14,
       subtasks: [
-        ['Découper les quartiers', 'done'],
-        ['Gérer les adresses incomplètes', 'in_progress'],
+        ['Mise en page de la tournée', 'done'],
+        ['Adresses trop longues', 'in_progress'],
         ['Écrire les tests', 'todo'],
       ],
     },
@@ -770,7 +808,8 @@ function insertInventedSessions(db, { insertSessionTask, saveReport }, now) {
         commandRunId: null,
         stepStartedAt: now - spec.created * 60_000,
         contextRoot: project.path,
-        // What the next step would launch if someone validated this one by mistake: the cheapest model, read-only.
+        // What a next step would launch: the cheapest model, read-only. Only the run in progress has steps left, and
+        // nothing closes its current step by itself: a second safety, the first being the last step of the waiting run.
         options: { agent: 'claude', mode: 'plan', model: 'haiku', effort: 'low', prompt: 'Réponds en un mot.' },
         error: null,
         startedAt: now - 400 * 60_000,

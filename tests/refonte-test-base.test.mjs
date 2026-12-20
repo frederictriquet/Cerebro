@@ -315,6 +315,17 @@ test('the invented sessions are consistent with the scenario of the base', () =>
       const expectedStatus = { running: 'running', 'waiting-validation': 'idle' }[session.step];
       assert.equal(session.status, expectedStatus, `${session.key}: the session matches the state of the run`);
       assert.equal(session.taskStatus, 'started', `${session.key}: the current step is started`);
+      if (session.step === 'waiting-validation') {
+        // « Valider l’étape et poursuivre » must finish the run: every other task of the epic is closed.
+        const isClosed = (task) =>
+          task.status === 'done' ||
+          SESSION_SCENARIO.sessions.some((other) => other.task === task.key && other.taskStatus === 'done');
+        for (const task of project.tasks.filter((t) => t.epic === session.epic && t.key !== session.task))
+          assert.ok(
+            isClosed(task),
+            `${session.key}: ${task.key} is done, so that validating the step launches nothing`,
+          );
+      }
     }
   }
   const stepsByEpic = SESSION_SCENARIO.sessions.filter((session) => session.step !== undefined).map((s_) => s_.epic);
@@ -383,7 +394,12 @@ test('--add-sessions writes the invented sessions into the base, with what hangs
     assert.equal(current.status, 'started', row.id);
     assert.equal(byId.get(stored.sessionId).status, stored.status === 'running' ? 'running' : 'idle', row.id);
     const position = stored.order.indexOf(stored.currentTaskId);
-    assert.ok(position > 0 && position < stored.order.length - 1, `${row.id}: steps before and after the current one`);
+    if (stored.status === 'running')
+      assert.ok(
+        position > 0 && position < stored.order.length - 1,
+        `${row.id}: steps before and after the current one`,
+      );
+    else assert.equal(position, stored.order.length - 1, `${row.id}: the step that waits is the last one of its epic`);
     for (const id of stored.order.slice(0, position)) {
       assert.equal(state.tasks.find((task) => task.id === id).status, 'done', `${row.id}: the steps before are done`);
     }
@@ -391,6 +407,66 @@ test('--add-sessions writes the invented sessions into the base, with what hangs
   }
   const linked = state.tasks.filter((task) => task.session_id !== null);
   assert.equal(linked.length, SESSION_SCENARIO.sessions.filter((session) => session.task !== undefined).length);
+});
+
+test('validating the step that waits finishes its run and launches no session', () => {
+  const { home, dataDir } = rebuiltBase();
+  assert.equal(run(home, '--add-sessions').status, 0);
+  // The server's own epic runner on this database, with a session manager that refuses and records every launch.
+  // « Valider l’étape et poursuivre » closes the task of the step; the runner then looks for the next step.
+  const href = (path) => JSON.stringify(new URL(path, import.meta.url).href);
+  const code = `
+    const { CerebroDatabase } = await import(${href('../server/db.ts')});
+    const { CommandExecutor } = await import(${href('../server/commands.ts')});
+    const { WorktreeGate } = await import(${href('../server/worktree-gate.ts')});
+    const { EpicWorkspaces } = await import(${href('../server/epic-workspace.ts')});
+    const { EpicRunner } = await import(${href('../server/epic-runner.ts')});
+    const db = new CerebroDatabase(${JSON.stringify(join(dataDir, 'cerebro.db'))});
+    const gate = new WorktreeGate();
+    const commands = new CommandExecutor(db, gate);
+    const launches = [];
+    const sessions = {
+      async create(project, options) {
+        launches.push(options.prompt);
+        throw new Error('launch refused by the test');
+      },
+      kill: () => false,
+      rename: () => null,
+      setRunning: () => null,
+      writeInput: () => false,
+      setReliableState: () => null,
+    };
+    const runner = new EpicRunner(db, sessions, commands, () => {}, new EpicWorkspaces(db, gate));
+    const read = () =>
+      db.connection.prepare('SELECT id, data FROM epic_runs ORDER BY id').all().map(({ id, data }) => {
+        const run = JSON.parse(data);
+        return { id, status: run.status, currentTaskId: run.currentTaskId, error: run.error };
+      });
+    const before = read();
+    for (const run of before) if (run.status === 'waiting-validation') db.updateTask(run.currentTaskId, { status: 'done' });
+    // Long enough for a launch to show if the run had a step left.
+    for (let index = 0; index < 40; index += 1) {
+      runner.poke();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const after = read();
+    await runner.shutdown();
+    await commands.shutdown();
+    db.close();
+    console.log(JSON.stringify({ before, after, launches }));
+  `;
+  const output = spawnSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code],
+    { env: { PATH: process.env.PATH, HOME: home, CEREBRO_DATA_DIR: dataDir }, encoding: 'utf8', timeout: 60_000 },
+  );
+  assert.equal(output.status, 0, output.stderr);
+  const { before, after, launches } = JSON.parse(output.stdout);
+  const statusOf = (runs) =>
+    Object.fromEntries(runs.map((entry) => [entry.id.replace(SESSION_PREFIX, ''), entry.status]));
+  assert.deepEqual(statusOf(before), { 'run-commandes': 'running', 'run-tournees': 'waiting-validation' });
+  assert.deepEqual(launches, [], 'no session was launched');
+  assert.deepEqual(statusOf(after), { 'run-commandes': 'running', 'run-tournees': 'succeeded' });
 });
 
 test('--add-sessions replaces its own sessions and leaves the rest of the base as it was', () => {
