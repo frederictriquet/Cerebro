@@ -42,7 +42,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 - Blocs : [SPEC-UI-1] à [SPEC-UI-15], sauf les écrans des lots suivants, qui gardent le contenu actuel dans le nouveau cadre ([SPEC-UI-6], [SPEC-UI-7]).
 - Travail : barre du haut, rail, barre d'état, portée, routes, accueil, Sessions et vue session, Git, Réglages, fenêtre « Nouvelle session », palette ⌘K et raccourcis, Council et Stats dans le schéma liste et inspecteur ; remplacement des 14 listes déroulantes du bureau ([SPEC-UI-15]) ; disparition de la barre latérale ; puce « prochaine réunion » avec le comportement actuel du widget ; les éléments dont la donnée arrive avec un lot suivant restent masqués ([SPEC-UI-1]).
 - SPEC.md : « UI web », « Interface » (hors vue mobile), « Surveillance Slack › Interface », « Calendrier Outlook › Widget », et les passages d'interface de « Inventaire indépendant des worktrees », « Commit / push en un clic », « Council › Résultats, Slack et interface », « Réglages Slack par projet » et [SPEC-PW-6].
-- Schéma : aucun changement.
+- Schéma : aucun changement. Deux champs calculés facultatifs s'ajoutent aux réponses existantes : `Session.subtasks` ([SPEC-UI-5]) et `GitInfo.lastCommit` ([SPEC-UI-8]).
 - Vérifications : rendu à 1440 × 900 et 1920 × 1080 comparé aux maquettes ; anciennes routes (`#/p/`, `#/s/`, `#/s/<id>/findings`, `#/c/`, `#/m/`) servies ; aucun `select` dans le DOM du bureau ; chaque fonction du tableau [SPEC-UI-2] atteinte à sa nouvelle place.
 
 ## Lot 3 · dépendances et carte
@@ -143,3 +143,5 @@ Ajoutés à la relecture des specs (20/12/2026), marqués de même dans leur blo
 - Badge Topics du rail : topics suivis enrichis, comme dans les maquettes ; une proposition se notifie par le navigateur, Slack et la vue mobile ([SPEC-TP-3], [SPEC-UI-1], [SPEC-UI-13]).
 - Listes déroulantes du bureau remplacées par un groupe de boutons ou une recherche ([SPEC-UI-15]).
 - Élément du cadre ou de l'accueil masqué jusqu'au lot qui crée sa donnée, sans emplacement vide ni nombre d'exemple ([SPEC-UI-1]).
+- Barre d'état trop étroite : jauges entières seulement et « +N » pour les autres ; sous 800 px, ni puce « prochaine réunion » ni version, le rappel avant une réunion continue ([SPEC-UI-1]).
+- Espace Git : colonne Diff d'une copie en nombre de fichiers, « Vérifications » limitées aux contrôles d'intégration existants, sans les lignes tests, types et lint des maquettes ([SPEC-UI-8]).
