@@ -1,11 +1,28 @@
 import { useEffect, useState } from 'react';
 import type { Project } from '../../shared/types.ts';
 
+// [SPEC-UI-1] [SPEC-UI-15] Spaces of the rail other than the home. The `kind` of a route says its scope (`home`: every
+// project, `project`: one project) and `space` its screen; without a space, the screen is the home. The mobile view
+// keeps reading `kind` alone.
+export const SPACES = ['sessions', 'tasks', 'agenda', 'topics', 'git', 'council', 'stats', 'settings'] as const;
+export type Space = (typeof SPACES)[number];
+
 export type Route =
-  | { kind: 'home' }
-  | { kind: 'project'; projectId: string }
+  | { kind: 'home'; space?: Space }
+  | { kind: 'project'; projectId: string; space?: Space }
   | { kind: 'session'; sessionId: string; panel?: 'findings' }
   | { kind: 'council'; councilId: string };
+
+export function isSpace(value: string | undefined): value is Space {
+  return SPACES.some((space) => space === value);
+}
+
+/** Hash of a screen within a scope: `#/`, `#/git`, `#/p/<id>` (home of a project), `#/p/<id>/git`. */
+export function scopeHash(projectId: string | null, space?: Space): string {
+  if (projectId === null) return space === undefined ? '#/' : `#/${space}`;
+  const base = `#/p/${encodeURIComponent(projectId)}`;
+  return space === undefined ? base : `${base}/${space}`;
+}
 
 const MACHINE_ID = /^[a-z0-9-]{1,32}$/;
 
@@ -31,7 +48,12 @@ export function parseHash(hash: string): Route {
   const machine = machineIdFromParts(parts);
   const routeParts = machine === null ? parts : parts.slice(2);
   if (routeParts[0] === 'p' && routeParts[1] !== undefined && routeParts[1].length > 0) {
-    return { kind: 'project', projectId: decodeURIComponent(routeParts[1]) };
+    const space = routeParts[2];
+    return {
+      kind: 'project',
+      projectId: decodeURIComponent(routeParts[1]),
+      ...(isSpace(space) ? { space } : {}),
+    };
   }
   if (routeParts[0] === 's' && routeParts[1] !== undefined && routeParts[1].length > 0) {
     return {
@@ -43,7 +65,8 @@ export function parseHash(hash: string): Route {
   if (routeParts[0] === 'c' && routeParts[1] !== undefined && routeParts[1].length > 0) {
     return { kind: 'council', councilId: decodeURIComponent(routeParts[1]) };
   }
-  return { kind: 'home' };
+  const space = routeParts[0];
+  return isSpace(space) ? { kind: 'home', space } : { kind: 'home' };
 }
 
 function assignHash(hash: string): void {
