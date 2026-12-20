@@ -46,7 +46,7 @@ export function sessionPipelineWatches(state: PipelineWatchState, sessionId: str
 export const PROVIDER_LABEL: Record<PipelineWatchInfo['provider'], string> = { gitlab: 'GitLab', github: 'GitHub' };
 
 /** « pipeline #12 », « MR !3 », « run #45 », « PR #6 ». */
-export function targetRef(watch: PipelineWatchInfo): string {
+export function targetRef(watch: Pick<PipelineWatchInfo, 'kind' | 'number'>): string {
   switch (watch.kind) {
     case 'pipeline':
       return `pipeline #${watch.number}`;

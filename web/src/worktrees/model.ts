@@ -111,7 +111,7 @@ export function journey(view: WorktreeView): Journey {
     next = `Le travail est dans ${target} et sur le dépôt distant.`;
   } else if (view.integration === 'integrated') {
     status = 'Intégré au projet';
-    next = `Le travail est dans ${target} sur cette machine. Utilisez « Push » dans l’en-tête du projet pour le publier.`;
+    next = `Le travail est dans ${target} sur cette machine. Utilisez « Push » du projet, dans Git › Dépôts, pour le publier.`;
   } else {
     status = 'État à vérifier';
     next = null;

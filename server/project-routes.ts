@@ -21,6 +21,7 @@ import { error } from './routes-util.ts';
 import { parseExtensionIds } from './extension-routes.ts';
 import { orError, parseSessionDefaults, type RouteContext } from './route-context.ts';
 import { normalizeRegenerablePath } from '../shared/worktrees.ts';
+import { WorktreeError } from './worktrees.ts';
 
 function expandProjectPath(value: string): string {
   if (value === '~') return homedir();
@@ -422,6 +423,19 @@ export function registerProjectRoutes(ctx: RouteContext): void {
       const opened = await vscode.open(project.path);
       return reply.code(opened.ready ? 200 : 202).send(opened);
     } catch (caught) {
+      return error(reply, 502, caught instanceof Error ? caught.message : 'VS Code indisponible');
+    }
+  });
+
+  // [SPEC-UI-8] The same editor on the folder of a copy of the inventory: the id names the copy, never a path.
+  app.post<{ Params: { id: string } }>('/api/worktrees/:id/vscode', async (request, reply) => {
+    try {
+      const view = await worktrees.get(request.params.id);
+      if (!validDirectory(view.path)) return error(reply, 409, 'Le dossier de la copie n’existe plus');
+      const opened = await vscode.open(view.path);
+      return reply.code(opened.ready ? 200 : 202).send(opened);
+    } catch (caught) {
+      if (caught instanceof WorktreeError) return error(reply, caught.statusCode, caught.message);
       return error(reply, 502, caught instanceof Error ? caught.message : 'VS Code indisponible');
     }
   });

@@ -9,11 +9,14 @@ import { branchName } from './model.ts';
 export function CleanedHistory({
   cleaned,
   historyOnly,
+  open,
   showProject,
   forget,
 }: {
   cleaned: NonNullable<WorktreeInventory['cleaned']>;
   historyOnly: boolean;
+  /** Listed from the start, as when the history is the tab shown. */
+  open: boolean;
   showProject: boolean;
   forget: (ids: string[]) => Promise<void>;
 }) {
@@ -32,7 +35,7 @@ export function CleanedHistory({
     }
   };
   return (
-    <details className={`worktrees-history${historyOnly ? ' worktrees-history-only' : ''}`}>
+    <details className={`worktrees-history${historyOnly ? ' worktrees-history-only' : ''}`} open={open}>
       <summary>Historique des copies nettoyées ({cleaned.length}) · Aucune action requise</summary>
       <p className="meta">
         Ces anciens dossiers de travail ont déjà été supprimés. Les branches Git et les conversations encore présentes

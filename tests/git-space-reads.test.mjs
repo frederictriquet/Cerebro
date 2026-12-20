@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as react from 'react';
+import * as jsx from 'react/jsx-runtime';
+import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as types from '../shared/types.ts';
+import * as format from '../web/src/format.ts';
+
+// [SPEC-UI-8] What the Git space reads from the server and the folder the editor opens, compiled in memory with the
+// Vite transformer: no DOM, no server.
+async function compile(name, extension = 'tsx') {
+  const url = new URL(`../web/src/${name}.${extension}`, import.meta.url);
+  const source = await readFile(url, 'utf8');
+  const { code } = await transformWithOxc(source, url.pathname, { jsx: { runtime: 'automatic' } });
+  const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
+  return async (modules) => {
+    const exports = {};
+    await execute(
+      (id) => {
+        assert.ok(Object.hasOwn(modules, id), `Import inattendu : ${id}`);
+        return modules[id];
+      },
+      (exportName, get) => Object.defineProperty(exports, exportName, { get }),
+    );
+    return exports;
+  };
+}
+
+// The answers of `api(path)` by project; a function throws, a value is the parsed JSON body.
+const answers = new Map();
+const { readAll, readGit, useProjectGits } = await (
+  await compile('git/useProjectGits', 'ts')
+)({
+  react,
+  '../../../shared/types.ts': types,
+  '../api.ts': {
+    api: async (path) => {
+      const id = path.split('/')[3];
+      const answer = answers.get(id);
+      if (typeof answer === 'function') throw answer();
+      return answer;
+    },
+  },
+  '../format.ts': format,
+  '../polling.tsx': { usePolling: () => {} },
+  '../store.tsx': { useStore: () => ({}) },
+});
+const { copyEditor, projectEditor } = await (
+  await compile('CodeEditor')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  './api.ts': { api: async () => null, apiBase: () => '' },
+  './format.ts': format,
+});
+
+const clean = { repository: true, branch: 'main', dirty: 0, ahead: 0, behind: 0, hasCommits: true, hasUpstream: true };
+
+test('readGit rend l’état Git d’un projet, ou la raison pour laquelle il n’a pas pu être lu', async () => {
+  answers.set('ok', clean);
+  assert.deepEqual(await readGit('ok'), { git: clean, error: null });
+  answers.set('bad', { branch: 12 });
+  assert.deepEqual(await readGit('bad'), { git: null, error: 'Réponse Git invalide' });
+  answers.set('down', () => new Error('Dépôt hors de portée'));
+  assert.deepEqual(await readGit('down'), { git: null, error: 'Dépôt hors de portée' });
+  answers.set('odd', () => 'texte');
+  assert.deepEqual(await readGit('odd'), { git: null, error: 'Lecture Git impossible' });
+});
+
+test('readAll lit chaque projet, quatre à la fois au plus, et un échec n’arrête pas les autres', async () => {
+  const ids = Array.from({ length: 9 }, (_, index) => `p${index}`);
+  let inFlight = 0;
+  let peak = 0;
+  const read = async (id) => {
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    await new Promise((resolve) => setImmediate(resolve));
+    inFlight -= 1;
+    return id === 'p3' ? { git: null, error: 'illisible' } : { git: { ...clean, branch: id }, error: null };
+  };
+  const states = await readAll(ids, read);
+  assert.deepEqual(Object.keys(states).sort(), [...ids].sort());
+  assert.equal(states.p3.error, 'illisible');
+  assert.equal(states.p8.git.branch, 'p8');
+  assert.equal(peak, 4, 'four at a time unless told otherwise');
+  peak = 0;
+  await readAll(ids, read, 2);
+  assert.equal(peak, 2);
+  assert.deepEqual(await readAll([], read), {});
+  assert.equal(typeof useProjectGits, 'function');
+});
+
+test('l’éditeur s’ouvre sur le dossier d’un projet ou sur celui d’une copie de l’inventaire', () => {
+  assert.deepEqual(projectEditor({ id: 'p1', name: 'Fournil', path: '/projets/fournil' }), {
+    key: 'p1',
+    endpoint: '/api/projects/p1/vscode',
+    name: 'Fournil',
+    path: '/projets/fournil',
+  });
+  assert.deepEqual(copyEditor({ id: 'wt-7', path: '/copies/grille' }, 'Grille hebdomadaire'), {
+    key: 'wt-7',
+    endpoint: '/api/worktrees/wt-7/vscode',
+    name: 'Grille hebdomadaire',
+    path: '/copies/grille',
+  });
+});

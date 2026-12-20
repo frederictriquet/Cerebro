@@ -167,15 +167,18 @@ const REMOTE_STATUS: Record<PushRemoteResult['status'], string> = {
   failed: 'échec',
 };
 
-export function PullDialog({
-  projectId,
-  onSettled,
-  onClose,
-}: {
-  projectId: string;
-  onSettled?: () => void;
-  onClose: () => void;
-}) {
+/** [SPEC-UI-8] A pull started when the component mounts and followed until it ends: one dialog, or one line of « Tout tirer ». */
+export function usePullOperation(
+  projectId: string,
+  onSettled?: () => void,
+): {
+  operation: PullOperation | null;
+  error: string | null;
+  running: boolean;
+  /** The pull moved HEAD. */
+  updated: boolean;
+  headLabel: string | undefined;
+} {
   const [operation, setOperation] = useState<PullOperation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const start = useRef<Promise<PullOperation> | null>(null);
@@ -233,54 +236,77 @@ export function PullDialog({
   const headLabel = updated
     ? `${operation.beforeHead!.slice(0, 8)} → ${operation.afterHead!.slice(0, 8)}`
     : (operation?.afterHead ?? operation?.beforeHead)?.slice(0, 8);
+  return { operation, error, running, updated, headLabel };
+}
+
+/** What a pull did, in words: its status, the branch and heads, the error, the output of Git. */
+export function PullReport({ pull }: { pull: ReturnType<typeof usePullOperation> }) {
+  const { operation, error, running, updated, headLabel } = pull;
+  return (
+    <>
+      <p className="automatic-commit-status">
+        <ActivityStatus active={running}>
+          {operation?.status === 'succeeded'
+            ? operation.resolvedFiles && operation.resolvedFiles.length > 0
+              ? 'Projet mis à jour (rebase et conflits résolus par l’IA).'
+              : operation.rebased
+                ? 'Projet mis à jour (rebase automatique).'
+                : updated
+                  ? 'Projet mis à jour.'
+                  : 'Déjà à jour.'
+            : operation?.status === 'failed'
+              ? 'Le pull a échoué.'
+              : error
+                ? operation
+                  ? 'Suivi du pull interrompu.'
+                  : 'Le pull n’a pas pu démarrer.'
+                : 'Synchronisation depuis l’upstream…'}
+        </ActivityStatus>
+      </p>
+      {operation?.branch ? (
+        <p className="meta">
+          Branche {operation.branch}
+          {operation.upstream ? ` ← ${operation.upstream}` : ''}
+          {headLabel ? ` · ${headLabel}` : ''}
+        </p>
+      ) : null}
+      {operation?.error ? (
+        <p className="form-error" role="alert">
+          {operation.error}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {operation?.output ? (
+        <details>
+          <summary>Détails de l’opération</summary>
+          <pre>{operation.output}</pre>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
+export function PullDialog({
+  projectId,
+  onSettled,
+  onClose,
+}: {
+  projectId: string;
+  onSettled?: () => void;
+  onClose: () => void;
+}) {
+  const pull = usePullOperation(projectId, onSettled);
   return (
     <Modal title="Pull" onClose={onClose}>
       <div className="automatic-commit">
-        <p className="automatic-commit-status">
-          <ActivityStatus active={running}>
-            {operation?.status === 'succeeded'
-              ? operation.resolvedFiles && operation.resolvedFiles.length > 0
-                ? 'Projet mis à jour (rebase et conflits résolus par l’IA).'
-                : operation.rebased
-                  ? 'Projet mis à jour (rebase automatique).'
-                  : updated
-                    ? 'Projet mis à jour.'
-                    : 'Déjà à jour.'
-              : operation?.status === 'failed'
-                ? 'Le pull a échoué.'
-                : error
-                  ? operation
-                    ? 'Suivi du pull interrompu.'
-                    : 'Le pull n’a pas pu démarrer.'
-                  : 'Synchronisation depuis l’upstream…'}
-          </ActivityStatus>
-        </p>
-        {operation?.branch ? (
-          <p className="meta">
-            Branche {operation.branch}
-            {operation.upstream ? ` ← ${operation.upstream}` : ''}
-            {headLabel ? ` · ${headLabel}` : ''}
-          </p>
-        ) : null}
-        {operation?.error ? (
-          <p className="form-error" role="alert">
-            {operation.error}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {operation?.output ? (
-          <details>
-            <summary>Détails de l’opération</summary>
-            <pre>{operation.output}</pre>
-          </details>
-        ) : null}
+        <PullReport pull={pull} />
         <div className="row-actions">
           <button type="button" className="btn" onClick={onClose}>
-            {running ? 'Continuer en arrière-plan' : 'Fermer'}
+            {pull.running ? 'Continuer en arrière-plan' : 'Fermer'}
           </button>
         </div>
       </div>
@@ -425,7 +451,7 @@ export function PushDialog({
   );
 }
 
-function RepoReviewDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+export function RepoReviewDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const prepare = useCallback(
     () => apiParsed(`/api/projects/${projectId}/git/prepare-review`, parsePreparedReview, { method: 'POST' }),
     [projectId],
@@ -465,7 +491,7 @@ function RepoReviewDialog({ projectId, onClose }: { projectId: string; onClose: 
   );
 }
 
-function SessionReviewDialog({
+export function SessionReviewDialog({
   sessionId,
   projectId,
   onClose,

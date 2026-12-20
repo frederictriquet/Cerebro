@@ -1878,12 +1878,6 @@ a.btn:hover {
 .home .empty-hint {
   margin: 8px 0;
 }
-.home .worktree-row {
-  padding: 6px 0;
-}
-.home .worktree-row:last-child {
-  padding-bottom: 0;
-}
 .home .worktrees-explanation {
   margin-top: 6px;
 }
@@ -1916,26 +1910,6 @@ a.btn:hover {
   }
   .home .llm-stats-agent {
     flex-basis: auto;
-  }
-  .home .worktree-overview {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-  .home .worktree-title {
-    flex-wrap: wrap;
-  }
-  .home .worktree-title strong {
-    flex-basis: 100%;
-  }
-  .home .worktree-counts {
-    grid-column: 1;
-    grid-row: 2;
-    max-width: none;
-  }
-  .home .worktree-actions {
-    grid-column: 1;
-    grid-row: 3;
-    justify-content: flex-start;
   }
 }
 

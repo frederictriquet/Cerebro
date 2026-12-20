@@ -1,0 +1,734 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as react from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import * as jsx from 'react/jsx-runtime';
+import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as format from '../web/src/format.ts';
+import * as ci from '../web/src/git/ci.ts';
+import * as copies from '../web/src/git/copies.ts';
+import * as pipelines from '../web/src/git/pipelines.ts';
+import * as repositories from '../web/src/git/repositories.ts';
+import * as route from '../web/src/route.ts';
+import * as model from '../web/src/worktrees/model.ts';
+import { view } from './fixtures/worktree-view.mjs';
+
+// [SPEC-UI-8] The Git space rendered in memory with the Vite transformer: no DOM, no server. The stubs stand for the
+// modules that read the server or open dialogs; what is checked is what the tables and the inspector draw.
+async function compile(name) {
+  const url = new URL(`../web/src/${name}.tsx`, import.meta.url);
+  const source = await readFile(url, 'utf8');
+  const { code } = await transformWithOxc(source, url.pathname, { jsx: { runtime: 'automatic' } });
+  const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
+  return async (modules) => {
+    const exports = {};
+    await execute(
+      (id) => {
+        assert.ok(Object.hasOwn(modules, id), `Import inattendu : ${id}`);
+        return modules[id];
+      },
+      (exportName, get) => Object.defineProperty(exports, exportName, { get }),
+    );
+    return exports;
+  };
+}
+
+const h = react.createElement;
+const html = (element) => renderToStaticMarkup(element);
+const marker = (name) => (props) => h('div', { 'data-stub': name, 'data-props': JSON.stringify(props) });
+
+const { PROVIDER_LABEL, targetRef } = await (
+  await compile('PipelineWatches')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  './api.ts': {},
+  './async-action.ts': {},
+  './DelayedActionButton.tsx': {},
+  './format.ts': format,
+  './polling.tsx': {},
+  './SessionIcons.tsx': {},
+  './store.tsx': {},
+  './pipeline-watches.css': {},
+});
+const { Step } = await (await compile('worktrees/Step'))({ 'react/jsx-runtime': jsx });
+const { CopiesTable, INSPECTOR_ID } = await (
+  await compile('git/CopiesTable')
+)({
+  'react/jsx-runtime': jsx,
+  '../route.ts': { href: (path) => path },
+  '../worktrees/model.ts': model,
+  './copies.ts': copies,
+});
+const { CopyInspector } = await (
+  await compile('git/CopyInspector')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../CodeEditor.tsx': { copyEditor: (copy, name) => ({ key: `copy:${copy.id}`, name, path: copy.path }) },
+  '../format.ts': format,
+  '../GitActions.tsx': { SessionReviewDialog: marker('review-dialog') },
+  '../route.ts': { href: (path) => path },
+  '../worktrees/IntegrateStep.tsx': {
+    IntegrateStep: (props) => h('li', { 'data-step': 'integrate', 'data-title': props.integrateTitle }),
+  },
+  '../worktrees/model.ts': model,
+  '../worktrees/SaveStep.tsx': {
+    SaveStep: (props) =>
+      h('li', {
+        'data-step': 'save',
+        'data-details': String(props.showDetails),
+        'data-blocked': String(props.commitBlocked),
+      }),
+  },
+  '../worktrees/Step.tsx': { Step },
+  '../worktrees/UpdateStep.tsx': {
+    UpdateStep: (props) => h('li', { 'data-step': 'update', 'data-disabled': String(props.disabled) }),
+  },
+  './copies.ts': copies,
+  './CopiesTable.tsx': { INSPECTOR_ID },
+});
+const { RepositoriesTable } = await (
+  await compile('git/RepositoriesTable')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../AutomaticCommitDialog.tsx': { AutomaticCommitDialog: marker('commit-dialog') },
+  '../format.ts': format,
+  '../GitActions.tsx': {
+    PullDialog: marker('pull-dialog'),
+    PushDialog: marker('push-dialog'),
+    RepoReviewDialog: marker('review-dialog'),
+  },
+  '../PipelineWatches.tsx': { targetRef },
+  '../route.ts': { href: (path) => path, scopeHash: route.scopeHash },
+  './ci.ts': ci,
+  './PullAllDialog.tsx': { PullAllDialog: marker('pull-all-dialog') },
+  './repositories.ts': repositories,
+});
+const { WatchedPipelines } = await (
+  await compile('git/WatchedPipelines')
+)({
+  'react/jsx-runtime': jsx,
+  '../format.ts': format,
+  '../PipelineWatches.tsx': { PROVIDER_LABEL, targetRef },
+  '../route.ts': { href: (path) => path },
+  './pipelines.ts': pipelines,
+});
+const { PullAllDialog } = await (
+  await compile('git/PullAllDialog')
+)({
+  'react/jsx-runtime': jsx,
+  '../Dialog.tsx': { Modal: ({ title, children }) => h('section', { 'aria-label': title }, children) },
+  '../GitActions.tsx': {
+    PullReport: ({ pull }) => h('p', { 'data-report': pull.projectId }),
+    usePullOperation: (projectId) => ({ projectId }),
+  },
+});
+const gitSpaceCalls = { scope: [] };
+const { GitSpace } = await (
+  await compile('git/GitSpace')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../CodeEditor.tsx': { CodeEditor: marker('editor'), projectEditor: (project) => ({ key: project.id }) },
+  '../ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('section', { 'data-zone': zone }, children) },
+  '../PipelineWatches.tsx': { usePipelineWatchList: () => ({ list: null, error: null }) },
+  '../polling.tsx': { useNow: () => now },
+  '../store.tsx': {
+    useStore: () => ({ projects: [project('p1', 'Fournil'), project('p2', 'Potager')], sessions: [] }),
+  },
+  '../worktrees/Worktrees.tsx': {
+    Worktrees: (props) =>
+      h('div', {
+        'data-stub': 'copies',
+        'data-project': props.projectId ?? '',
+        'data-mode': props.workspaceMode ?? '',
+      }),
+  },
+  './ci.ts': ci,
+  './git-space.css': {},
+  './RepositoriesTable.tsx': {
+    RepositoriesTable: (props) =>
+      h('div', { 'data-stub': 'repositories', 'data-names': props.projects.map((p) => p.name).join(',') }),
+  },
+  './useProjectGits.ts': {
+    useProjectGits: (scope) => {
+      gitSpaceCalls.scope.push(scope.map((entry) => entry.id));
+      return { states: {}, refresh: async () => {} };
+    },
+  },
+  './WatchedPipelines.tsx': {
+    WatchedPipelines: (props) => h('div', { 'data-stub': 'pipelines', 'data-project': String(props.projectId) }),
+  },
+});
+
+const now = Date.parse('2026-12-20T12:00:00Z');
+const minutes = (count) => count * 60_000;
+const hours = (count) => count * 3_600_000;
+const project = (id, name, overrides = {}) => ({
+  id,
+  name,
+  path: `/projets/${id}`,
+  paused: false,
+  color: null,
+  ...overrides,
+});
+const clean = { repository: true, branch: 'main', dirty: 0, ahead: 0, behind: 0, hasCommits: true, hasUpstream: true };
+const session = (id, overrides = {}) => ({
+  id,
+  projectId: 'p1',
+  title: `Session ${id}`,
+  status: 'idle',
+  attention: false,
+  pendingFindings: 0,
+  updatedAt: now - minutes(10),
+  ...overrides,
+});
+const noop = async () => {};
+const actions = {
+  prepare: noop,
+  act: noop,
+  chooseTarget: noop,
+  discard() {},
+  commit() {},
+  open() {},
+  toggle() {},
+  resolving() {},
+};
+const count = (markup, pattern) => (markup.match(pattern) ?? []).length;
+const button = (markup, label) => {
+  const found = [...markup.matchAll(/<button\b[^>]*>[^<]*<\/button>/g)].find((entry) =>
+    entry[0].includes(`>${label}<`),
+  );
+  assert.ok(found, `bouton « ${label} » absent`);
+  return found[0];
+};
+
+const watch = (overrides = {}) => ({
+  id: 'w1',
+  sessionId: 's1',
+  provider: 'gitlab',
+  project: 'atelier/fournil',
+  kind: 'merge_request',
+  number: 12,
+  url: 'https://gitlab.example/atelier/fournil/-/merge_requests/12',
+  link: null,
+  state: 'MR !12 : en cours',
+  failures: 0,
+  lastError: null,
+  createdAt: now - minutes(30),
+  expiresAt: now + hours(23),
+  ...overrides,
+});
+const finished = (overrides = {}) => ({
+  id: 'f1',
+  sessionId: 's1',
+  provider: 'gitlab',
+  project: 'atelier/fournil',
+  kind: 'merge_request',
+  number: 12,
+  url: 'https://gitlab.example/atelier/fournil/-/merge_requests/12',
+  link: null,
+  state: 'MR !12 : échec',
+  outcome: 'failure',
+  createdAt: now - hours(3),
+  endedAt: now - hours(2),
+  durationMs: minutes(14),
+  failedJobs: [],
+  delivery: { status: 'done', at: now - minutes(40) },
+  ...overrides,
+});
+
+test('« Dépôts » : une ligne par projet avec Git, les sessions et la CI, et les boutons du projet', () => {
+  const projects = [project('p1', 'Fournil'), project('p2', 'Potager'), project('p3', 'Cadran')];
+  const states = {
+    p1: {
+      git: {
+        ...clean,
+        dirty: 3,
+        ahead: 1,
+        behind: 2,
+        lastCommit: { subject: 'fix: hydratation', date: new Date(now - hours(3)).toISOString() },
+      },
+      error: null,
+    },
+    p2: { git: { ...clean, branch: 'trunk', hasUpstream: false }, error: null },
+  };
+  const list = {
+    watches: [watch({ createdAt: now - minutes(5) })],
+    finished: [
+      finished({ id: 'f2', sessionId: 's1', number: 7, createdAt: now - hours(2) }),
+      finished({ id: 'f3', sessionId: 's1', number: 8, createdAt: now - hours(1) }),
+    ],
+  };
+  const markup = html(
+    h(RepositoriesTable, {
+      projects,
+      states,
+      sessions: [session('s1', { status: 'running' }), session('s2', { attention: true, status: 'waiting' })],
+      targets: ci.latestTargets(list, now),
+      now,
+      refresh: noop,
+      onCode() {},
+    }),
+  );
+  const rows = markup.split('<tr class="git-repository">').slice(1);
+  assert.equal(rows.length, 3);
+  for (const header of ['Projet', 'Branche', 'Écart', 'Modif.', 'Dernier commit', 'Quand', 'Sessions', 'CI']) {
+    assert.match(markup, new RegExp(`<th scope="col"[^>]*>${header.replace('.', '\\.')}</th>`), header);
+  }
+  // First repository: its branch, the gap in both directions, the dirty files, the last commit and when.
+  assert.match(rows[0], /<code class="git-branch" title="main">main<\/code>/);
+  assert.match(rows[0], /class="git-gap diverged" title="1 commit à pousser, 2 commits à tirer">↑1 ↓2</);
+  assert.match(rows[0], /class="git-num git-dirty"[^>]*>3</);
+  assert.match(rows[0], /<td title="fix: hydratation">fix: hydratation<\/td>/);
+  assert.match(rows[0], />il y a 3 h</);
+  // Two sessions at work or waiting, one of them waiting for the user: a warning mark.
+  assert.match(rows[0], />2 actives<\/a>/);
+  assert.match(rows[0], /role="img"[^>]*aria-label="1 session à traiter"/);
+  // The CI cell shows the most serious target (the failure created last), then « +N » for the other failures.
+  assert.match(rows[0], /class="git-ci-link failure"[^>]*>[^<]*<span aria-hidden="true">✕<\/span> MR !8</);
+  assert.match(rows[0], /class="git-ci-more"[^>]*>\+1</);
+  // A repository that served no last commit and has no watched pipeline has dashes in all three cells.
+  assert.equal(count(rows[1], /<td>—<\/td>/g), 3);
+  assert.match(rows[1], />0 active<\/a>/);
+  // The row that was not read yet says so and keeps VS Code.
+  assert.match(rows[2], /aria-busy="true">Lecture de l’état Git…</);
+  assert.equal(count(markup, />VS Code</g), 3);
+});
+
+test('« Dépôts » : les boutons d’une ligne portent la raison de leur état', () => {
+  const projects = [project('p1', 'Fournil'), project('p2', 'Potager'), project('p3', 'Cadran')];
+  const states = {
+    p1: { git: { ...clean }, error: null },
+    p2: { git: { ...clean, dirty: 2, ahead: 1, behind: 1 }, error: null },
+    p3: { git: { ...clean, branch: null, hasUpstream: false }, error: null },
+  };
+  const markup = html(
+    h(RepositoriesTable, { projects, states, sessions: [], targets: [], now, refresh: noop, onCode() {} }),
+  );
+  const rows = markup.split('<tr class="git-repository">').slice(1);
+  assert.equal(rows.length, 3);
+  // A clean repository on its upstream: nothing to push, nothing to commit, review and pull stay open.
+  assert.match(
+    button(rows[0], 'Push'),
+    /disabled=""[^>]*title="Rien à pousser"|title="Rien à pousser"[^>]*disabled=""/,
+  );
+  assert.match(button(rows[0], 'Commit…'), /disabled=""/);
+  assert.doesNotMatch(button(rows[0], 'Pull'), /disabled=""/);
+  assert.doesNotMatch(button(rows[0], 'Review'), /disabled=""/);
+  // Files waiting: the commit is open, the pull is not, and the title tells what to do first.
+  assert.doesNotMatch(button(rows[1], 'Commit…'), /disabled=""/);
+  assert.match(button(rows[1], 'Pull'), /disabled=""/);
+  assert.match(rows[1], /Modifications en attente : commitez ou annulez-les avant de tirer/);
+  assert.doesNotMatch(button(rows[1], 'Push'), /disabled=""/);
+  // A detached HEAD blocks both.
+  assert.match(rows[2], /HEAD détachée : choisissez une branche pour pousser/);
+  assert.match(rows[2], /HEAD détachée : choisissez une branche pour tirer/);
+});
+
+test('« Tout tirer » ne s’ouvre que s’il y a un dépôt à tirer et nomme ceux qu’il tire', () => {
+  const projects = [project('p1', 'Fournil'), project('p2', 'Potager'), project('p3', 'Cadran')];
+  const render = (states) =>
+    html(h(RepositoriesTable, { projects, states, sessions: [], targets: [], now, refresh: noop, onCode() {} }));
+  const none = render({
+    p1: { git: { ...clean }, error: null },
+    p2: { git: { ...clean, behind: 2, dirty: 1 }, error: null },
+    p3: { git: { ...clean, behind: 1, hasUpstream: false }, error: null },
+  });
+  assert.match(button(none, 'Tout tirer'), /disabled=""/);
+  assert.match(button(none, 'Tout tirer'), /Aucun dépôt n’a de commits à tirer avec un pull permis/);
+  const two = render({
+    p1: { git: { ...clean, behind: 3 }, error: null },
+    p2: { git: { ...clean, behind: 2, dirty: 1 }, error: null },
+    p3: { git: { ...clean, behind: 1 }, error: null },
+  });
+  assert.doesNotMatch(button(two, 'Tout tirer'), /disabled=""/);
+  assert.match(button(two, 'Tout tirer'), /title="Tirer 2 dépôts : Fournil, Cadran"/);
+});
+
+test('« Dépôts » dit pourquoi une ligne n’a pas d’état Git et vaut aussi pour une portée vide', () => {
+  const projects = [project('p1', 'Fournil'), project('p2', 'Potager'), project('p3', 'Cadran')];
+  const markup = html(
+    h(RepositoriesTable, {
+      projects,
+      states: {
+        p1: { git: null, error: 'Lecture Git impossible' },
+        p2: { git: { repository: false, branch: null }, error: null },
+      },
+      sessions: [],
+      targets: [],
+      now,
+      refresh: noop,
+      onCode() {},
+    }),
+  );
+  assert.match(markup, /role="alert">Lecture Git impossible</);
+  assert.match(markup, /class="meta">Pas un dépôt Git</);
+  assert.match(markup, /aria-busy="true">Lecture de l’état Git…</);
+  assert.equal(count(markup, />VS Code</g), 3, 'VS Code opens the folder of any row');
+  const empty = html(
+    h(RepositoriesTable, { projects: [], states: {}, sessions: [], targets: [], now, refresh: noop, onCode() {} }),
+  );
+  assert.match(empty, /Aucun projet dans cette portée\./);
+});
+
+test('« Pipelines surveillés » : les surveillances en cours, puis les terminées des 48 dernières heures', () => {
+  const list = {
+    watches: [
+      watch({
+        id: 'w1',
+        sessionId: 's1',
+        createdAt: now - minutes(20),
+        startedAt: now - minutes(12),
+        failures: 2,
+        lastError: 'HTTP 502',
+      }),
+      watch({
+        id: 'w2',
+        sessionId: 's2',
+        provider: 'github',
+        project: 'atelier/potager-web',
+        kind: 'run',
+        number: 3301,
+        url: 'https://github.example/atelier/potager-web/actions/runs/3301',
+      }),
+    ],
+    finished: [
+      finished({
+        id: 'f1',
+        sessionId: 's1',
+        failedJobs: [
+          { name: 'tests-unitaires', url: 'https://gitlab.example/j/1', stage: 'test' },
+          { name: 'lint', url: 'https://gitlab.example/j/2' },
+          { name: 'build', url: 'https://gitlab.example/j/3' },
+        ],
+      }),
+      finished({
+        id: 'f2',
+        sessionId: 's2',
+        outcome: 'success',
+        state: 'MR !9 : réussi',
+        number: 9,
+        delivery: { status: 'pending' },
+      }),
+      finished({
+        id: 'f3',
+        sessionId: 'gone',
+        provider: 'github',
+        project: 'atelier/potager-web',
+        kind: 'run',
+        number: 5,
+        delivery: { status: 'lost' },
+      }),
+    ],
+  };
+  const markup = html(
+    h(WatchedPipelines, {
+      state: { list, error: null },
+      sessions: [session('s1', { title: 'Relire le code' }), session('s2', { title: 'Rédiger la fiche' })],
+      projectId: null,
+      now,
+    }),
+  );
+  assert.match(markup, /<h2>Pipelines surveillés<\/h2>/);
+  assert.match(markup, /<h3>Terminées · dernières 48 h<\/h3>/);
+  for (const header of ['Session', 'Hébergeur', 'Cible', 'État', 'Durée', 'Jobs en échec', 'Notifiée']) {
+    assert.match(markup, new RegExp(`<th scope="col"[^>]*>${header}</th>`), header);
+  }
+  // The table of the watches in progress, then the one of the finished watches whose result still has to be given.
+  assert.equal(count(markup, /class="st-table git-table git-pipelines"/g), 2);
+  assert.match(markup, /<a href="#\/s\/s1"[^>]*>Relire le code<\/a>/);
+  assert.match(markup, />GitLab</);
+  assert.match(markup, />GitHub</);
+  assert.match(markup, /atelier\/fournil · MR !12 ↗/);
+  assert.match(markup, /atelier\/potager-web · run #3301 ↗/);
+  // A running watch reads its elapsed time from the start of the pipeline, dashes where nothing is known yet.
+  assert.match(markup, /class="git-state running">[^<]*</);
+  assert.match(markup, />12 min</);
+  assert.match(markup, /class="git-read-failure"[^>]*aria-label="[^"]*502/);
+  // A finished watch: failed jobs are links (two shown, then a count), the delivery says where the message stands.
+  assert.match(markup, /<a href="https:\/\/gitlab\.example\/j\/1"[^>]*>tests-unitaires<\/a>/);
+  assert.match(markup, /<a href="https:\/\/gitlab\.example\/j\/2"[^>]*>lint<\/a>/);
+  assert.doesNotMatch(markup, />build<\/a>/);
+  assert.match(markup, /\+1/);
+  assert.match(markup, /il y a 40 min/);
+  assert.match(markup, /en attente/);
+  assert.match(markup, /non remise/);
+  assert.match(markup, /session supprimée/);
+});
+
+test('« Pipelines surveillés » sans bloc « Terminées » quand la machine ne sert pas `finished`', () => {
+  const markup = html(
+    h(WatchedPipelines, {
+      state: { list: { watches: [watch()] }, error: null },
+      sessions: [session('s1')],
+      projectId: null,
+      now,
+    }),
+  );
+  assert.doesNotMatch(markup, /Terminées/);
+  assert.match(markup, /atelier\/fournil · MR !12/);
+  const empty = html(
+    h(WatchedPipelines, {
+      state: { list: { watches: [], finished: [] }, error: null },
+      sessions: [],
+      projectId: null,
+      now,
+    }),
+  );
+  assert.match(empty, /Aucun pipeline surveillé : une session en ajoute avec « cerebro-pipeline-watch add »\./);
+  assert.match(empty, /Aucune surveillance terminée depuis 48 h\./);
+});
+
+test('« Pipelines surveillés » d’un projet ne montre que les sessions de ce projet, et dit une erreur de lecture', () => {
+  const list = {
+    watches: [watch({ id: 'w1', sessionId: 's1' }), watch({ id: 'w2', sessionId: 's2', number: 99 })],
+    finished: [],
+  };
+  const sessions = [session('s1', { projectId: 'p1' }), session('s2', { projectId: 'p2' })];
+  const scoped = html(h(WatchedPipelines, { state: { list, error: null }, sessions, projectId: 'p1', now }));
+  assert.match(scoped, /MR !12/);
+  assert.doesNotMatch(scoped, /MR !99/);
+  const loading = html(h(WatchedPipelines, { state: { list: null, error: null }, sessions, projectId: null, now }));
+  assert.match(loading, /Lecture des surveillances…/);
+  const failed = html(
+    h(WatchedPipelines, { state: { list: null, error: 'Surveillances illisibles' }, sessions, projectId: null, now }),
+  );
+  assert.match(failed, /role="alert">Surveillances illisibles</);
+  assert.doesNotMatch(failed, /Lecture des surveillances…/);
+});
+
+test('« Copies de travail » : le cycle en quatre marques, l’état, le diff, les conflits et l’action de la ligne', () => {
+  const ready = view({
+    id: 'a',
+    session: { id: 's-a', title: 'Grille hebdomadaire', status: 'idle' },
+    sessionTitle: 'Grille hebdomadaire',
+  });
+  const conflicting = view({
+    id: 'b',
+    session: { id: 's-b', title: 'Récurrence', status: 'idle' },
+    sessionTitle: 'Récurrence',
+    mergeInProgress: true,
+    dirty: 2,
+    conflicts: ['x.ts', 'y.ts'],
+    remainingMarkers: ['y.ts'],
+    changesSinceCreation: { count: 2, files: ['x.ts', 'y.ts'], inheritedCount: 0, needsReviewCount: 0 },
+  });
+  const markup = html(
+    h(CopiesTable, { copies: [ready, conflicting], showProject: true, selectedId: null, locked: false, actions }),
+  );
+  assert.equal(count(markup, /<tr class="git-copy"/g), 2);
+  for (const header of ['Tâche ou session', 'Projet', 'Branche', 'Cycle', 'État', 'Diff', 'Conflits']) {
+    assert.match(markup, new RegExp(`<th scope="col"[^>]*>\\s*${header}\\s*</th>`), header);
+  }
+  assert.match(markup, /<a class="git-copy-title" href="#\/s\/s-a">Grille hebdomadaire<\/a>/);
+  assert.match(markup, />Atelier</);
+  assert.match(markup, /<code class="git-branch" title="cerebro\/grille">cerebro\/grille<\/code>/);
+  // Four marks per row, each named for screen readers.
+  assert.equal(count(markup, /class="git-mark /g), 8);
+  assert.match(markup, /class="git-mark done"[^>]*title="Commit : fait"/);
+  assert.match(markup, /class="git-mark todo"[^>]*title="Intégration : à faire"/);
+  assert.match(markup, /Publication : en attente\. </);
+  // The state pill, the diff counted in files and the conflicts in progress.
+  assert.match(markup, /class="pill git-copy-state pending"[^>]*>Prêt à intégrer</);
+  // Diff: the commits ahead for the first copy, the files then the commits for the second.
+  assert.match(
+    markup,
+    /<td class="git-num" title="2 commits d’avance sur main"><span class="git-diff-part">2 commits<\/span><\/td>/,
+  );
+  assert.match(
+    markup,
+    /class="git-diff-part">2 fichiers<\/span><span class="git-diff-part"><span class="git-diff-sep"> · <\/span>2 commits</,
+  );
+  assert.match(markup, /class="git-conflicts [^"]*"[^>]*>aucun</);
+  assert.match(markup, /class="git-conflicts conflict"[^>]*>2 fichiers</);
+  // The action of the row follows the journey: integrate for the first copy, resolve for the one being updated.
+  assert.match(button(markup, 'Intégrer'), /class="btn primary"/);
+  assert.match(button(markup, 'Résoudre…'), /class="btn primary"/);
+  assert.equal(count(markup, />Détails</g), 2);
+});
+
+test('« Copies de travail » : la colonne Projet n’existe que pour la portée « Tous », la ligne choisie se referme', () => {
+  const copiesList = [view({ id: 'a' }), view({ id: 'b', session: null, sessionTitle: null })];
+  const open = (showProject, selectedId) =>
+    html(h(CopiesTable, { copies: copiesList, showProject, selectedId, locked: false, actions }));
+  const all = open(true, null);
+  const one = open(false, null);
+  assert.match(all, /<th scope="col" class="git-optional">\s*Projet\s*<\/th>/);
+  assert.doesNotMatch(one, />Projet</);
+  assert.equal(count(all, /<col\b/g), count(one, /<col\b/g) + 1);
+  const selected = open(false, 'b');
+  assert.equal(count(selected, /aria-expanded="true"/g), 1);
+  assert.equal(count(selected, /aria-expanded="false"/g), 1);
+  assert.match(selected, /<tr class="git-copy selected">/);
+  assert.match(selected, new RegExp(`aria-controls="${INSPECTOR_ID}"`));
+  assert.match(button(selected, 'Fermer'), /title="Fermer l’inspecteur de la copie"/);
+  // A copy whose conversation is gone is not a link.
+  assert.match(one, /<span class="git-copy-title">Conversation supprimée/);
+});
+
+test('« Copies de travail » : l’action de la ligne est grisée avec sa raison quand une autre action tient la copie', () => {
+  const copy = view({ id: 'a' });
+  const markup = html(h(CopiesTable, { copies: [copy], showProject: false, selectedId: null, locked: true, actions }));
+  const integrate = button(markup, 'Intégrer');
+  assert.match(integrate, /disabled=""/);
+  const blocked = html(
+    h(CopiesTable, {
+      copies: [view({ id: 'a', mergeBlockers: ['Des conflits sont prévus avec la cible.'] })],
+      showProject: false,
+      selectedId: null,
+      locked: false,
+      actions,
+    }),
+  );
+  assert.match(
+    button(blocked, 'Intégrer'),
+    /disabled=""[^>]*title="Des conflits sont prévus avec la cible\."|title="Des conflits sont prévus avec la cible\."[^>]*disabled=""/,
+  );
+});
+
+function inspector(overrides = {}, props = {}) {
+  return html(
+    h(CopyInspector, {
+      view: view(overrides),
+      locked: false,
+      result: undefined,
+      resolver: undefined,
+      actions,
+      onClose() {},
+      onEditor() {},
+      ...props,
+    }),
+  );
+}
+
+test('l’inspecteur d’une copie prête : les actions, les vérifications, les fichiers et les quatre étapes', () => {
+  const markup = inspector({
+    session: { id: 's-a', title: 'Grille hebdomadaire', status: 'idle' },
+    sessionTitle: 'Grille hebdomadaire',
+  });
+  assert.match(
+    markup,
+    new RegExp(`<aside class="git-inspector" id="${INSPECTOR_ID}" aria-label="Copie : Grille hebdomadaire"`),
+  );
+  assert.match(markup, /<a href="#\/s\/s-a">Grille hebdomadaire<\/a>/);
+  assert.match(markup, /Prêt à intégrer/);
+  assert.match(markup, /Atelier · <code>cerebro\/grille<\/code> → <code>main<\/code> · créée le/);
+  assert.match(markup, /<p class="path">\/copies\/grille<\/p>/);
+  assert.match(button(markup, 'Intégrer dans main'), /class="btn primary"/);
+  assert.doesNotMatch(button(markup, 'Intégrer dans main'), /disabled=""/);
+  assert.doesNotMatch(button(markup, 'Code review'), /disabled=""/);
+  assert.match(button(markup, 'Mettre à jour avec main'), /disabled=""/);
+  assert.match(button(markup, 'VS Code'), /Ouvrir le dossier de la copie dans VS Code/);
+  // What the server already checks, and no test, type or lint line.
+  assert.match(markup, /<h3>Vérifications<\/h3>/);
+  assert.match(markup, /Fusion en cours<\/strong> <span>Aucune mise à jour en cours dans la copie\./);
+  assert.match(markup, /Intégration<\/strong> <span>2 commits à intégrer dans main\./);
+  assert.doesNotMatch(markup, /lint|Types|tests? verts?/i);
+  // The four steps, the commit step with its details, and the publication that goes through the project Push.
+  assert.match(markup, /data-step="save" data-details="true"/);
+  assert.match(markup, /data-step="update"/);
+  assert.match(markup, /data-step="integrate"/);
+  assert.match(markup, /Publier/);
+  assert.match(markup, /« Push » du projet, dans Git › Dépôts \(main\)/);
+  assert.match(markup, /<summary>Retirer cette copie<\/summary>/);
+});
+
+test('l’inspecteur dit ce qui bloque : fusion en cours, session au travail, conflits, copie illisible', () => {
+  const merging = inspector({
+    mergeInProgress: true,
+    dirty: 2,
+    conflicts: ['x.ts'],
+    remainingMarkers: ['x.ts'],
+    mergeBlockers: ['Une mise à jour est en cours dans la copie.'],
+    files: ['x.ts', 'y.ts'],
+  });
+  // The merge in progress is not drawn as a verified line: the blockers of the server say it.
+  assert.doesNotMatch(merging, /Fusion en cours/);
+  assert.match(
+    merging,
+    /class="git-check blocked">[^]*?Blocage<\/strong> <span>Une mise à jour est en cours dans la copie\./,
+  );
+  assert.match(button(merging, 'Intégrer dans main'), /disabled=""/);
+  assert.match(merging, /<code>x\.ts<\/code>/);
+  assert.match(merging, /<code>y\.ts<\/code>/);
+  assert.match(merging, /data-blocked="true"/);
+  const working = inspector({
+    activeSessions: [{ id: 's9', title: 'Autre session', status: 'running' }],
+    mergeBlockers: ['Une session travaille dans la copie : Autre session.'],
+  });
+  // The satisfied line is not drawn; the blocker of the server is, and the steps cannot take work.
+  assert.doesNotMatch(working, /Sessions actives/);
+  assert.match(
+    working,
+    /class="git-check blocked">[^]*?Blocage<\/strong> <span>Une session travaille dans la copie : Autre session\./,
+  );
+  assert.match(working, /data-blocked="true"/);
+  const broken = inspector({ error: 'Dossier introuvable' });
+  assert.match(broken, /role="alert">Dossier introuvable</);
+  assert.match(broken, /État de la copie<\/strong> <span>Dossier introuvable/);
+  const orphan = inspector({ session: null, sessionTitle: null });
+  assert.match(button(orphan, 'Code review'), /disabled=""/);
+  assert.match(orphan, /La conversation de cette copie n’existe plus/);
+});
+
+test('l’inspecteur : « Mettre à jour avec la cible » s’ouvre quand la cible a avancé, les fichiers de départ sont nommés', () => {
+  const behind = inspector({ behind: 2, ahead: 1 });
+  assert.doesNotMatch(button(behind, 'Mettre à jour avec main'), /disabled=""/);
+  const starting = inspector({
+    dirty: 1,
+    files: ['src/base.ts'],
+    startingContent: [
+      { path: 'src/base.ts', state: 'inherited', origin: { kind: 'target-worktree' }, separable: false },
+    ],
+    changesSinceCreation: { count: 0, files: [], inheritedCount: 1, needsReviewCount: 0 },
+  });
+  assert.match(starting, /contenu de départ/);
+  const removal = inspector({ removeBlockers: ['Des fichiers ne sont pas commités.'] });
+  assert.match(removal, /<li>Des fichiers ne sont pas commités\.<\/li>/);
+});
+
+test('« Tout tirer » ouvre une section par dépôt, chacune avec le compte rendu de son pull', () => {
+  const markup = html(
+    h(PullAllDialog, {
+      projects: [project('p1', 'Fournil'), project('p2', 'Potager')],
+      onSettled() {},
+      onClose() {},
+    }),
+  );
+  assert.match(markup, /<section aria-label="Tout tirer">/);
+  assert.match(
+    markup,
+    /<section class="git-pull-line" aria-label="Pull de Fournil"><h3>Fournil<\/h3><p data-report="p1">/,
+  );
+  assert.match(
+    markup,
+    /<section class="git-pull-line" aria-label="Pull de Potager"><h3>Potager<\/h3><p data-report="p2">/,
+  );
+  assert.match(button(markup, 'Fermer'), /class="btn"/);
+});
+
+test('l’espace Git assemble les dépôts, les copies et les pipelines de sa portée', () => {
+  gitSpaceCalls.scope.length = 0;
+  const all = html(h(GitSpace, {}));
+  assert.match(all, /<h1 class="sr-only">Git<\/h1>/);
+  assert.deepEqual(gitSpaceCalls.scope.at(-1), ['p1', 'p2'], 'the scope « Tous » reads every project');
+  assert.match(all, /data-names="Fournil,Potager"/);
+  assert.match(all, /data-stub="copies" data-project="" data-mode=""/);
+  assert.match(all, /data-stub="pipelines" data-project="null"/);
+  assert.deepEqual(
+    [...all.matchAll(/data-zone="([^"]+)"/g)].map((entry) => entry[1]),
+    ['Dépôts', 'Copies de travail', 'Pipelines surveillés'],
+    'each part fails alone',
+  );
+  const one = html(h(GitSpace, { project: project('p2', 'Potager', { workspaceMode: 'shared' }) }));
+  assert.deepEqual(gitSpaceCalls.scope.at(-1), ['p2']);
+  assert.match(one, /data-names="Potager"/);
+  assert.match(one, /data-stub="copies" data-project="p2" data-mode="shared"/);
+  assert.match(one, /data-stub="pipelines" data-project="p2"/);
+});

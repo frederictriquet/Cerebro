@@ -1,0 +1,463 @@
+import type { WorktreeView } from '../../../shared/worktrees.ts';
+import { plural, sessionTitle } from '../format.ts';
+import {
+  branchName,
+  finished,
+  journey,
+  removalBlockers,
+  startingContentGroups,
+  type Journey,
+  type MergeStepState,
+  type WorktreeActions,
+} from '../worktrees/model.ts';
+
+// [SPEC-UI-8] What the table of the working copies and the inspector of one copy show, read from `WorktreeView` only.
+
+/** Step 4 of the journey: the work is in its target and still has to reach the remote repository. */
+export function publishState(view: WorktreeView): MergeStepState {
+  return view.integration === 'integrated' && !view.ahead ? (view.published ? 'done' : 'todo') : 'waiting';
+}
+
+export type CycleKey = 'commit' | 'update' | 'integrate' | 'publish';
+export interface CycleMark {
+  key: CycleKey;
+  label: string;
+  state: MergeStepState;
+  /** « Intégration : à faire », read by screen readers and shown on hover. */
+  title: string;
+}
+
+const CYCLE: { key: CycleKey; label: string; feminine: boolean }[] = [
+  { key: 'commit', label: 'Commit', feminine: false },
+  { key: 'update', label: 'Mise à jour', feminine: true },
+  { key: 'integrate', label: 'Intégration', feminine: true },
+  { key: 'publish', label: 'Publication', feminine: true },
+];
+
+const stateWord = (state: MergeStepState, feminine: boolean): string =>
+  state === 'done'
+    ? feminine
+      ? 'faite'
+      : 'fait'
+    : state === 'blocked'
+      ? feminine
+        ? 'bloquée'
+        : 'bloqué'
+      : state === 'todo'
+        ? 'à faire'
+        : 'en attente';
+
+/** The four steps of the journey of a copy, in the order of the inspector: commit, update, integrate, publish. */
+export function cycleMarks(view: WorktreeView, plan: Journey = journey(view)): CycleMark[] {
+  // A copy the server could not read has no state to mark: the steps would read « done » from empty counters.
+  if (view.error)
+    return CYCLE.map(({ key, label }) => ({ key, label, state: 'waiting', title: `${label} : état indisponible` }));
+  const states: Record<CycleKey, MergeStepState> = {
+    commit: plan.save,
+    update: plan.update,
+    integrate: plan.integrate,
+    publish: publishState(view),
+  };
+  return CYCLE.map(({ key, label, feminine }) => ({
+    key,
+    label,
+    state: states[key],
+    title: `${label} : ${stateWord(states[key], feminine)}`,
+  }));
+}
+
+export interface Cell {
+  text: string;
+  title: string;
+}
+
+export interface DiffCell extends Cell {
+  /** « 3 fichiers », « 2 commits »: what the cell draws, one part per line; none for the dash. */
+  parts: string[];
+}
+
+/**
+ * [SPEC-UI-8] What sets the copy apart from its target, from what the inventory already serves: the files modified and
+ * not committed yet (`changesSinceCreation.count`) and the commits ahead of the target (`ahead`), « 3 fichiers ·
+ * 2 commits ». One of the two when the other is zero or unknown, a dash when both are. The server counts files, not lines.
+ */
+export function copyDiff(view: WorktreeView): DiffCell {
+  const target = branchName(view.targetBranch);
+  // A copy the server could not read has no counter to trust.
+  const files = view.error ? null : (view.changesSinceCreation?.count ?? null);
+  const commits = view.error ? null : view.ahead;
+  const fileTitle =
+    files === null
+      ? 'fichiers modifiés : non lus'
+      : files === 0
+        ? 'aucun fichier non commité'
+        : `${plural(files, 'fichier modifié', 'fichiers modifiés')} depuis la création de la copie, pas encore commité${files > 1 ? 's' : ''}`;
+  const commitTitle =
+    commits === null
+      ? 'commits d’avance : non lus'
+      : commits === 0
+        ? `aucun commit d’avance sur ${target}`
+        : `${plural(commits, 'commit')} d’avance sur ${target}`;
+  const parts: string[] = [];
+  const titles: string[] = [];
+  if (files !== null && files > 0) {
+    parts.push(plural(files, 'fichier'));
+    titles.push(fileTitle);
+  }
+  if (commits !== null && commits > 0) {
+    parts.push(plural(commits, 'commit'));
+    titles.push(commitTitle);
+  }
+  if (parts.length > 0) return { text: parts.join(' · '), title: titles.join(' ; '), parts };
+  const sentence = `${fileTitle} ; ${commitTitle}`;
+  return { text: '—', title: sentence.charAt(0).toUpperCase() + sentence.slice(1), parts };
+}
+
+export interface ConflictCell extends Cell {
+  tone: 'conflict' | 'none' | 'unknown';
+}
+
+/** Files in conflict in the update in progress, else the files the integration would leave in conflict. */
+export function copyConflicts(view: WorktreeView): ConflictCell {
+  const target = branchName(view.targetBranch);
+  if (view.error) return { text: '—', tone: 'unknown', title: 'État de la copie indisponible' };
+  if (view.mergeInProgress) {
+    // Files staged with markers left in them are no longer in conflict, but would be committed as they are.
+    const files = [...new Set([...view.conflicts, ...view.remainingMarkers])];
+    return files.length === 0
+      ? {
+          text: 'résolus',
+          tone: 'none',
+          title: `Mise à jour avec ${target} en cours : tous les conflits sont résolus, il reste à la terminer`,
+        }
+      : {
+          text: plural(files.length, 'fichier'),
+          tone: 'conflict',
+          title: `Mise à jour avec ${target} en cours, à résoudre dans la copie : ${files.join(', ')}`,
+        };
+  }
+  const forecast = view.integrationConflicts;
+  if (forecast !== null && forecast.length > 0)
+    return {
+      text: plural(forecast.length, 'fichier'),
+      tone: 'conflict',
+      title: `Conflits prévus avec ${target} : ${forecast.join(', ')}`,
+    };
+  // Without commits to integrate the server forecasts nothing: only an unread integration leaves the cell unknown.
+  if (view.ahead === null) return { text: '—', tone: 'unknown', title: 'Conflits avec la cible non calculés' };
+  return { text: 'aucun', tone: 'none', title: `Aucun conflit prévu avec ${target}` };
+}
+
+/** What stops a copy from taking a Git action now, in words; null when nothing does. */
+export function busyReason(view: WorktreeView, locked: boolean): string | null {
+  if (locked) return 'Une autre action sur une copie est en cours.';
+  if (view.operation?.status === 'running')
+    return `${view.operation.kind === 'merge' ? 'Une intégration' : 'Un retrait'} est en cours sur cette copie.`;
+  if (view.error) return `État de la copie indisponible : ${view.error}`;
+  if (view.mergeInProgress) return 'Une mise à jour est en cours dans la copie : terminez-la ou annulez-la.';
+  const working = view.activeSessions.find((session) => session.status !== 'idle');
+  if (working) return `La session « ${sessionTitle(working.title)} » travaille dans la copie.`;
+  return null;
+}
+
+/**
+ * `disabled`: another action of the panel, or an operation of the server, holds the copy. `workBlocked`: the copy also
+ * cannot take work now, because its update is in progress or a session is at work in it.
+ */
+export function copyLocks(view: WorktreeView, locked: boolean): { disabled: boolean; workBlocked: boolean } {
+  const disabled = locked || view.operation?.status === 'running';
+  const workBlocked =
+    disabled ||
+    !!view.error ||
+    view.mergeInProgress ||
+    view.activeSessions.some((session) => session.status !== 'idle');
+  return { disabled, workBlocked };
+}
+
+/** The button removing the copy: its title lists what blocks the removal; ignored files only ask for a confirmation. */
+export function removeButton(view: WorktreeView, locked: boolean): { disabled: boolean; title: string } {
+  const blockers = removalBlockers(view);
+  return {
+    disabled: copyLocks(view, locked).disabled || blockers.length > 0,
+    title:
+      blockers.join('\n') ||
+      (view.ignored ? `${view.ignored} fichier(s) ignoré(s) à confirmer avant suppression` : 'Retirer la copie'),
+  };
+}
+
+export type CopyActionKind = 'resolve' | 'remove-starting' | 'commit' | 'examine' | 'update' | 'integrate' | 'remove';
+export interface CopyAction {
+  kind: CopyActionKind;
+  label: string;
+  title: string;
+  disabled: boolean;
+  primary: boolean;
+  danger: boolean;
+}
+
+/**
+ * The next action of a copy, the one the usual path needs: resolve the update in progress, take the starting content
+ * out, commit, read the changes, update, integrate, or remove a copy whose work is all in its target.
+ * `locked`: another action of the panel is running.
+ */
+export function copyAction(view: WorktreeView, locked: boolean): CopyAction | null {
+  if (view.error) return null;
+  const plan = journey(view);
+  const target = branchName(view.targetBranch);
+  const { disabled, workBlocked } = copyLocks(view, locked);
+  const reason = busyReason(view, locked);
+  const changes = view.changesSinceCreation;
+  const work = (kind: 'remove-starting' | 'commit' | 'update', label: string, title: string): CopyAction => ({
+    kind,
+    label,
+    title: workBlocked && reason !== null ? reason : title,
+    disabled: workBlocked,
+    primary: true,
+    danger: false,
+  });
+  if (view.mergeInProgress)
+    return {
+      kind: 'resolve',
+      label: 'Résoudre…',
+      title: 'Ouvrir la copie : les conflits de la mise à jour sont à résoudre',
+      disabled: false,
+      primary: true,
+      danger: false,
+    };
+  if (view.dirty && startingContentGroups(plan).removable)
+    return work('remove-starting', 'Retirer le contenu de départ', 'Retirer le contenu copié du projet à la création');
+  if (view.dirty && plan.ownWork)
+    return work('commit', 'Créer le commit', 'Créer le commit du travail de la conversation');
+  if (view.dirty && changes?.count !== 0)
+    return {
+      kind: 'examine',
+      label: 'Diff',
+      title: 'Examiner les changements de la copie',
+      disabled: false,
+      primary: true,
+      danger: false,
+    };
+  if (view.ahead && view.integrationConflicts?.length)
+    return work('update', 'Mettre à jour', `Mettre à jour la copie avec ${target} avant de l’intégrer`);
+  if (view.ahead) {
+    const blockers = view.mergeBlockers.join('\n');
+    return {
+      kind: 'integrate',
+      label: 'Intégrer',
+      title: blockers || `Intégrer dans ${target}`,
+      disabled: disabled || view.mergeBlockers.length > 0,
+      primary: view.mergeBlockers.length === 0,
+      danger: false,
+    };
+  }
+  if (finished(view)) {
+    const { title, disabled } = removeButton(view, locked);
+    return { kind: 'remove', label: 'Retirer la copie', title, disabled, primary: false, danger: true };
+  }
+  return null;
+}
+
+/** What a click on the action of a row does: the handler of the panel that owns the dialogs and the refresh. */
+export function runCopyAction(view: WorktreeView, action: CopyAction, actions: WorktreeActions): void {
+  switch (action.kind) {
+    // Both lead to the inspector, where the update in progress and the diffs are.
+    case 'resolve':
+    case 'examine':
+      actions.open(view.id);
+      return;
+    case 'remove-starting':
+      actions.discard(view);
+      return;
+    case 'commit':
+      actions.commit(view);
+      return;
+    case 'update':
+      void actions.act(view, 'update-from-target');
+      return;
+    case 'integrate':
+      void actions.prepare(view, 'merge');
+      return;
+    case 'remove':
+      void actions.prepare(view, 'remove', !!view.ignored);
+      return;
+  }
+}
+
+/** Why « Intégrer dans <branche> » is unavailable; null when the integration can start. */
+export function integrateReason(view: WorktreeView, locked: boolean): string | null {
+  const busy = busyReason(view, locked);
+  if (busy !== null) return busy;
+  if (view.ahead === null) return 'Les commits à intégrer ne peuvent pas être comptés.';
+  if (view.ahead === 0) return 'Aucun commit à intégrer.';
+  return view.mergeBlockers.length > 0 ? view.mergeBlockers.join('\n') : null;
+}
+
+/** Why « Mettre à jour avec <branche> » is unavailable; null when the target can be merged into the copy. */
+export function updateReason(view: WorktreeView, locked: boolean): string | null {
+  const busy = busyReason(view, locked);
+  if (busy !== null) return busy;
+  const target = branchName(view.targetBranch);
+  if (view.dirty)
+    return `La copie contient ${plural(view.dirty, 'fichier modifié', 'fichiers modifiés')} : commitez-les d’abord.`;
+  if (!view.targetHead || !view.behind) return `La copie contient déjà tous les commits de ${target}.`;
+  return null;
+}
+
+export interface CopyState {
+  text: string;
+  tone: 'pending' | 'done' | 'running' | 'error';
+  /** The sentence behind the label: what to do next, or what went wrong. */
+  title: string;
+}
+
+// The state agrees with its noun: « intégration terminée », « retrait terminé ».
+const MERGE_STATE = { running: 'en cours…', succeeded: 'terminée', failed: 'échouée', interrupted: 'interrompue' };
+const REMOVE_STATE = { running: 'en cours…', succeeded: 'terminé', failed: 'échoué', interrupted: 'interrompu' };
+
+/** The operation (integration or removal) running or failed on the copy, in a sentence; null when nothing to say. */
+export function operationNotice(view: WorktreeView): { text: string; tone: 'running' | 'done' | 'error' } | null {
+  const operation = view.operation;
+  if (!operation) return null;
+  // A failed merge finished by hand (conflict resolved in the project) no longer needs attention.
+  if (
+    operation.kind === 'merge' &&
+    operation.status !== 'running' &&
+    view.integration === 'integrated' &&
+    operation.sourceHead === view.head
+  )
+    return null;
+  const merge = operation.kind === 'merge';
+  const state = (merge ? MERGE_STATE : REMOVE_STATE)[operation.status];
+  return {
+    text: `${merge ? 'Intégration' : 'Retrait de la copie'} ${state}${operation.error ? ` · ${operation.error}` : ''}`,
+    tone: operation.status === 'running' ? 'running' : operation.status === 'succeeded' ? 'done' : 'error',
+  };
+}
+
+const SETTLED = new Set(['Intégré au projet', 'Publié', 'Copie de départ']);
+
+/** The label of the État column: a running or failed operation first, then where the copy stands on its journey. */
+export function copyState(view: WorktreeView, plan: Journey = journey(view)): CopyState {
+  const notice = operationNotice(view);
+  if (notice !== null && notice.tone !== 'done') {
+    const kind = view.operation!.kind;
+    const status = view.operation!.status;
+    const text =
+      status === 'running'
+        ? kind === 'merge'
+          ? 'Intégration en cours…'
+          : 'Retrait en cours…'
+        : kind === 'merge'
+          ? status === 'failed'
+            ? 'Intégration échouée'
+            : 'Intégration interrompue'
+          : status === 'failed'
+            ? 'Retrait échoué'
+            : 'Retrait interrompu';
+    return { text, tone: notice.tone, title: notice.text };
+  }
+  if (view.error) return { text: plan.status, tone: 'error', title: view.error };
+  return { text: plan.status, tone: SETTLED.has(plan.status) ? 'done' : 'pending', title: plan.next ?? plan.status };
+}
+
+export interface CopyCheck {
+  id: string;
+  state: 'ok' | 'blocked' | 'info';
+  label: string;
+  detail: string;
+}
+
+/**
+ * [SPEC-UI-8] « Vérifications »: what the server already checks before an integration, as it reads it: the merge in
+ * progress, the sessions at work, the integration, the blockers it names, the publication. No test, type or lint line:
+ * nothing runs those commands in a copy.
+ */
+export function copyChecks(view: WorktreeView): CopyCheck[] {
+  if (view.error) return [{ id: 'state', state: 'blocked', label: 'État de la copie', detail: view.error }];
+  const target = branchName(view.targetBranch);
+  const checks: CopyCheck[] = [];
+  // When one of these two is not satisfied, the server says so among the blockers listed below.
+  if (!view.mergeInProgress)
+    checks.push({
+      id: 'merge',
+      state: 'ok',
+      label: 'Fusion en cours',
+      detail: 'Aucune mise à jour en cours dans la copie.',
+    });
+  if (!view.activeSessions.some((session) => session.status !== 'idle'))
+    checks.push({
+      id: 'sessions',
+      state: 'ok',
+      label: 'Sessions actives',
+      detail: 'Aucune session au travail dans la copie.',
+    });
+  checks.push(
+    view.integration === 'integrated'
+      ? { id: 'integration', state: 'ok', label: 'Intégration', detail: `Le travail de la copie est dans ${target}.` }
+      : view.integration === 'unknown'
+        ? {
+            id: 'integration',
+            state: 'blocked',
+            label: 'Intégration',
+            detail: 'L’intégration ne peut pas être vérifiée.',
+          }
+        : {
+            id: 'integration',
+            state: 'info',
+            label: 'Intégration',
+            detail: view.ahead
+              ? `${plural(view.ahead, 'commit')} à intégrer dans ${target}.`
+              : `Rien à intégrer dans ${target} pour l’instant.`,
+          },
+  );
+  if (view.integration !== 'integrated') {
+    if (view.mergeBlockers.length === 0)
+      checks.push({ id: 'blockers', state: 'ok', label: 'Blocages', detail: 'Le serveur ne signale aucun blocage.' });
+    view.mergeBlockers.forEach((reason, index) =>
+      checks.push({ id: `blocker-${index}`, state: 'blocked', label: 'Blocage', detail: reason }),
+    );
+  }
+  checks.push(
+    view.integration !== 'integrated'
+      ? { id: 'publication', state: 'info', label: 'Publication', detail: 'Rien à publier avant l’intégration.' }
+      : view.published
+        ? {
+            id: 'publication',
+            state: 'ok',
+            label: 'Publication',
+            detail: `Tout le travail de la copie est sur le dépôt distant de ${target}.`,
+          }
+        : view.published === false
+          ? {
+              id: 'publication',
+              state: 'info',
+              label: 'Publication',
+              detail: `L’intégration reste locale à cette machine : « Push » du projet, dans Git › Dépôts, publie ${target}.`,
+            }
+          : {
+              id: 'publication',
+              state: 'info',
+              label: 'Publication',
+              detail: `${target} n’a pas de branche distante : rien à publier.`,
+            },
+  );
+  return checks;
+}
+
+export interface CopyFile {
+  path: string;
+  /** Content copied from the project at the creation of the copy, or mixed with the work done since. */
+  origin: 'départ' | 'mêlé' | null;
+}
+
+/** The files with uncommitted changes in the copy, the first `limit` of them, tagged by their origin. */
+export function copyFiles(view: WorktreeView, limit = 50): { files: CopyFile[]; more: number } {
+  const starting = new Map((view.startingContent ?? []).map((file) => [file.path, file.state]));
+  return {
+    files: view.files.slice(0, limit).map((path) => {
+      const state = starting.get(path);
+      return { path, origin: state === 'inherited' ? 'départ' : state === 'mixed' ? 'mêlé' : null };
+    }),
+    more: Math.max(0, view.files.length - limit),
+  };
+}

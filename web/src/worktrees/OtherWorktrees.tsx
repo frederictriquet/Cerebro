@@ -1,4 +1,5 @@
 import type { WorktreeView } from '../../../shared/worktrees.ts';
+import { plural } from '../format.ts';
 import { branchName } from './model.ts';
 import { WorktreeDiffs } from './WorktreeDiffs.tsx';
 
@@ -23,7 +24,8 @@ export function OtherWorktrees({
         <details className="worktree-other" key={view.id}>
           <summary>
             {view.primary ? 'Dossier principal du projet' : 'Copie sans conversation identifiée'}
-            {showProject ? ` · ${view.projectName}` : ''} · {view.dirty ?? '?'} fichier(s) modifié(s)
+            {showProject ? ` · ${view.projectName}` : ''} ·{' '}
+            {view.dirty === null ? 'état non lu' : plural(view.dirty, 'fichier modifié', 'fichiers modifiés')}
           </summary>
           <p className="path">{view.path}</p>
           <p className="meta">Branche : {branchName(view.branch ?? view.expectedBranch)}</p>

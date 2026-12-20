@@ -1,5 +1,5 @@
 import { GlobalBacklog } from './backlog/GlobalBacklog.tsx';
-import { Worktrees } from './worktrees/Worktrees.tsx';
+import { GitSpace } from './git/GitSpace.tsx';
 import { LlmUsageStats } from './LlmUsageStats.tsx';
 import { WeeklyMetrics } from './WeeklyMetrics.tsx';
 import { CouncilLaunch } from './CouncilLaunch.tsx';
@@ -53,8 +53,8 @@ export function HomeView({ space }: { space?: Space }) {
               <GlobalBacklog />
             </ErrorBoundary>
           ) : space === 'git' ? (
-            <ErrorBoundary zone="Copies de travail">
-              <Worktrees />
+            <ErrorBoundary zone="Git">
+              <GitSpace />
             </ErrorBoundary>
           ) : space === 'council' ? (
             <section className="card home-council" aria-label="Council">

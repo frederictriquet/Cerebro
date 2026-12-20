@@ -1,0 +1,519 @@
+/* [SPEC-UI-8] Git space: three dense tables in one column, the inspector of the selected copy in a column at their right. */
+
+.git-space {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  container: gitspace / inline-size;
+}
+
+.git-section {
+  min-width: 0;
+}
+
+.git-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+
+.git-section-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.git-section-head h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.git-subhead {
+  margin-top: 14px;
+}
+
+.git-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.git-section-actions .btn,
+.git-table .btn {
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+
+/* The table of the copies and the inspector of the selected one side by side; below the table when the window is narrow. */
+.git-copies-section {
+  container: copies / inline-size;
+}
+
+.git-copies-body.has-inspector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  align-items: start;
+  gap: 16px;
+}
+
+@media (max-width: 1360px) {
+  .git-copies-body.has-inspector {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* In a narrow space the copies keep the columns that decide what to do: the project and the branch are in the inspector. */
+@container gitspace (max-width: 1250px) {
+  .git-copies .git-optional {
+    display: none;
+  }
+}
+
+/* Beside the inspector the table is narrower than the space: same rule, at the width of the section. */
+@media (min-width: 1361px) {
+  @container copies (max-width: 1500px) {
+    .git-copies-body.has-inspector .git-optional {
+      display: none;
+    }
+  }
+}
+
+/* Tables: the look of the sessions list, a horizontal scroll rather than a cut cell when the window is narrow. */
+.git-space .st-wrap {
+  overflow-x: auto;
+}
+
+.git-table td {
+  text-overflow: ellipsis;
+}
+
+/* « 3 fichiers · 2 commits »: one part per line, the separator only reads in the text. */
+.git-diff-part {
+  display: block;
+}
+
+.git-diff-sep {
+  display: none;
+}
+
+.git-table .git-num,
+.git-table thead th.git-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.git-repositories {
+  min-width: 1240px;
+}
+
+.git-copies {
+  min-width: 900px;
+}
+
+.git-pipelines {
+  min-width: 1090px;
+}
+
+.git-col-project {
+  width: 140px;
+}
+
+.git-col-branch {
+  width: 120px;
+}
+
+.git-col-gap {
+  width: 112px;
+}
+
+.git-col-dirty {
+  width: 60px;
+}
+
+.git-col-when {
+  width: 96px;
+}
+
+.git-col-sessions {
+  width: 112px;
+}
+
+.git-col-ci {
+  width: 120px;
+}
+
+.git-col-actions {
+  width: 330px;
+}
+
+.git-col-copy-branch {
+  width: 190px;
+}
+
+.git-col-cycle {
+  width: 98px;
+}
+
+.git-col-copy-state {
+  width: 200px;
+}
+
+.git-col-diff,
+.git-col-conflicts {
+  width: 88px;
+}
+
+.git-col-copy-actions {
+  width: 250px;
+}
+
+.git-col-session {
+  width: 210px;
+}
+
+.git-col-host {
+  width: 84px;
+}
+
+.git-col-state {
+  width: 150px;
+}
+
+.git-col-duration {
+  width: 80px;
+}
+
+.git-col-jobs {
+  width: 220px;
+}
+
+.git-col-delivery {
+  width: 130px;
+}
+
+.git-table tbody tr:hover td {
+  background: var(--bg-hover);
+}
+
+.git-actions-cell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* In a narrow window the table scrolls and the actions stay in view. */
+.git-table td.git-actions-cell,
+.git-table th.git-actions-cell {
+  position: sticky;
+  right: 0;
+  background: var(--bg);
+}
+
+.git-table thead th.git-actions-cell {
+  background: var(--bg-1);
+}
+
+.git-table tbody tr:hover td.git-actions-cell {
+  background: var(--bg-hover);
+}
+
+.git-table .git-copy.selected td.git-actions-cell {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+
+.git-actions-cell .btn + .btn {
+  margin-left: 4px;
+}
+
+.git-branch {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.git-gap {
+  font-variant-numeric: tabular-nums;
+}
+
+.git-gap.ahead {
+  color: var(--running);
+}
+
+.git-gap.behind {
+  color: var(--waiting);
+}
+
+.git-gap.diverged {
+  color: var(--danger);
+}
+
+.git-gap.clean,
+.git-gap.none {
+  color: var(--muted);
+}
+
+.git-dirty,
+.git-attention {
+  color: var(--waiting);
+}
+
+.git-ci,
+.git-jobs {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.git-ci-link {
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.git-ci-link:hover {
+  text-decoration: underline;
+}
+
+.git-ci-link.failure,
+.git-state.failure {
+  color: var(--danger);
+}
+
+.git-ci-link.running,
+.git-state.running {
+  color: var(--idle);
+}
+
+.git-ci-link.success,
+.git-state.success {
+  color: var(--running);
+}
+
+.git-ci-link.other,
+.git-state.other {
+  color: var(--muted);
+}
+
+.git-ci-more {
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.git-read-failure {
+  margin-left: 6px;
+  color: var(--waiting);
+}
+
+.git-delivery.pending {
+  color: var(--waiting);
+}
+
+.git-delivery.lost {
+  color: var(--danger);
+}
+
+.git-delivery.done {
+  color: var(--muted);
+}
+
+/* Working copies */
+.git-copy.selected td {
+  background: var(--accent-soft);
+}
+
+.git-copy.selected td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.git-copy-title {
+  color: var(--text);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+a.git-copy-title:hover {
+  text-decoration: underline;
+}
+
+.git-cycle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.git-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--faint);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.git-mark.done {
+  border-color: var(--running-border);
+  background: rgba(62, 207, 142, 0.16);
+  color: var(--running);
+}
+
+.git-mark.todo {
+  border-color: var(--waiting-border);
+  background: rgba(240, 160, 75, 0.16);
+  color: var(--waiting);
+}
+
+.git-mark.blocked {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.pill.git-copy-state {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.pill.git-copy-state.pending {
+  border-color: var(--waiting-border);
+  color: var(--waiting);
+}
+
+.pill.git-copy-state.done {
+  border-color: var(--running-border);
+  color: var(--running);
+}
+
+.pill.git-copy-state.running {
+  border-color: var(--idle-border);
+  color: var(--idle);
+}
+
+.pill.git-copy-state.error {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.git-conflicts.conflict {
+  color: var(--danger);
+}
+
+.git-conflicts.none,
+.git-conflicts.unknown {
+  color: var(--muted);
+}
+
+/* Inspector of a copy */
+.git-inspector {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  max-height: calc(100vh - 96px);
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  font-size: 11px;
+}
+
+.git-inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-inspector-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.git-inspector-title strong {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.git-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.git-inspector-actions .btn {
+  padding: 2px 9px;
+  font-size: 11.5px;
+}
+
+.git-inspector-section {
+  margin-top: 14px;
+}
+
+.git-inspector-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.git-checks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.git-check {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.git-check-mark {
+  flex: none;
+  width: 14px;
+  text-align: center;
+}
+
+.git-check.ok .git-check-mark {
+  color: var(--running);
+}
+
+.git-check.blocked .git-check-mark {
+  color: var(--danger);
+}
+
+.git-check.info .git-check-mark {
+  color: var(--faint);
+}
+
+.git-check strong {
+  font-weight: 600;
+}
+
+/* « Tout tirer »: one report per repository. */
+.git-pull-line h3 {
+  margin: 12px 0 4px;
+  font-size: 12px;
+}

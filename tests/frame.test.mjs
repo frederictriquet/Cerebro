@@ -220,7 +220,7 @@ const homeModules = (state) => ({
   react,
   'react/jsx-runtime': jsx,
   './backlog/GlobalBacklog.tsx': { GlobalBacklog: part('backlog') },
-  './worktrees/Worktrees.tsx': { Worktrees: part('worktrees') },
+  './git/GitSpace.tsx': { GitSpace: part('git') },
   './LlmUsageStats.tsx': {
     LlmUsageStats: ({ sessions }) => h('i', { 'data-part': 'stats', 'data-sessions': sessions.length }),
   },
@@ -254,7 +254,7 @@ test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte
   assert.deepEqual(parts(undefined), ['home-board']);
   assert.deepEqual(parts('sessions'), ['sessions']);
   assert.deepEqual(parts('tasks'), ['backlog']);
-  assert.deepEqual(parts('git'), ['worktrees']);
+  assert.deepEqual(parts('git'), ['git']);
   assert.deepEqual(parts('council'), ['council-launch']);
   assert.deepEqual(parts('stats'), ['stats', 'weekly']);
   assert.deepEqual(parts('settings'), ['chooser']);

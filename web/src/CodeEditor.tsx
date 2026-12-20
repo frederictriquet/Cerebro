@@ -15,8 +15,31 @@ function parseVscodeOpen(v: unknown): VscodeOpen | null {
 
 const RETRY_MS = 2_000;
 
+/** The folder the editor opens: the one of a project, or the one of a working copy of the inventory. */
+export interface EditorTarget {
+  key: string;
+  /** POST route that starts the editor on this folder. */
+  endpoint: string;
+  name: string;
+  path: string;
+}
+
+export const projectEditor = (project: Project): EditorTarget => ({
+  key: project.id,
+  endpoint: `/api/projects/${project.id}/vscode`,
+  name: project.name,
+  path: project.path,
+});
+
+export const copyEditor = (copy: { id: string; path: string }, name: string): EditorTarget => ({
+  key: copy.id,
+  endpoint: `/api/worktrees/${copy.id}/vscode`,
+  name,
+  path: copy.path,
+});
+
 // VS Code est relayé par Cerebro sous /vscode/ (sous /m/<id>/vscode/ pour une machine distante).
-export function CodeEditor({ project, onClose }: { project: Project; onClose: () => void }) {
+export function CodeEditor({ target, onClose }: { target: EditorTarget; onClose: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,7 +51,7 @@ export function CodeEditor({ project, onClose }: { project: Project; onClose: ()
     const machineBase = apiBase();
     const load = async (): Promise<void> => {
       try {
-        const opened = parseVscodeOpen(await api(`/api/projects/${project.id}/vscode`, { method: 'POST' }));
+        const opened = parseVscodeOpen(await api(target.endpoint, { method: 'POST' }));
         if (cancelled) return;
         if (opened === null) throw new Error('Réponse inattendue du serveur');
         // Premier lancement : le serveur VS Code est en cours de téléchargement.
@@ -43,13 +66,13 @@ export function CodeEditor({ project, onClose }: { project: Project; onClose: ()
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [project.id, project.path]);
+  }, [target.key, target.endpoint, target.path]);
 
   return (
     <div className="pane code-editor">
       <div className="code-editor-bar">
-        <strong>{project.name}</strong>
-        <span className="meta path">{project.path}</span>
+        <strong>{target.name}</strong>
+        <span className="meta path">{target.path}</span>
         <div className="row-actions">
           {url ? (
             <a className="btn" href={url} target="_blank" rel="noreferrer">
@@ -67,7 +90,7 @@ export function CodeEditor({ project, onClose }: { project: Project; onClose: ()
         <iframe
           className="code-editor-frame"
           src={url}
-          title={`VS Code : ${project.name}`}
+          title={`VS Code : ${target.name}`}
           allow="clipboard-read; clipboard-write"
         />
       ) : (

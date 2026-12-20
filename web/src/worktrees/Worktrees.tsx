@@ -8,7 +8,11 @@ import {
 import { api, apiBase, apiParsed, ApiError } from '../api.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { AutomaticCommitDialog } from '../AutomaticCommitDialog.tsx';
+import type { EditorTarget } from '../CodeEditor.tsx';
+import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { errorMessage } from '../format.ts';
+import { CopiesTable } from '../git/CopiesTable.tsx';
+import { CopyInspector } from '../git/CopyInspector.tsx';
 import { useStore } from '../store.tsx';
 import '../worktrees.css';
 import { CleanedHistory } from './CleanedHistory.tsx';
@@ -17,10 +21,22 @@ import { copyTitle, type Confirmation, type Resolver, type Reviewed, type Worktr
 import { OtherWorktrees } from './OtherWorktrees.tsx';
 import { StartingContentDialog } from './StartingContentDialog.tsx';
 import { useWorktreeInventory } from './useWorktreeInventory.ts';
-import { WorktreeRow } from './WorktreeRow.tsx';
 
-/** Keep preserved work visible, without presenting the main repository as another pending session. */
-export function Worktrees({ projectId, workspaceMode }: { projectId?: string; workspaceMode?: WorkspaceMode }) {
+/**
+ * [SPEC-UI-8] The working copies of the scope: the table of the copies in progress and the inspector of the one
+ * selected, or the history of those already cleaned up. Keeps preserved work visible, without presenting the main
+ * repository as another pending session.
+ */
+export function Worktrees({
+  projectId,
+  workspaceMode,
+  onEditor,
+}: {
+  projectId?: string;
+  workspaceMode?: WorkspaceMode;
+  /** Opens VS Code on the folder of a copy: the Git space swaps its screen for the editor. */
+  onEditor: (target: EditorTarget) => void;
+}) {
   const path = projectId ? `/api/projects/${projectId}/worktrees` : '/api/worktrees';
   const machineBase = apiBase();
   // Another machine or scope starts from a fresh panel: no dialog, result or error of the previous one is kept.
@@ -31,6 +47,7 @@ export function Worktrees({ projectId, workspaceMode }: { projectId?: string; wo
       machineBase={machineBase}
       projectId={projectId}
       workspaceMode={workspaceMode}
+      onEditor={onEditor}
     />
   );
 }
@@ -40,11 +57,13 @@ function WorktreesPanel({
   machineBase,
   projectId,
   workspaceMode,
+  onEditor,
 }: {
   path: string;
   machineBase: string;
   projectId?: string;
   workspaceMode?: WorkspaceMode;
+  onEditor: (target: EditorTarget) => void;
 }) {
   const {
     inventory: visibleInventory,
@@ -59,7 +78,9 @@ function WorktreesPanel({
   const [results, setResults] = useState<Map<string, StartingContentDiscard>>(() => new Map());
   const [resolvers, setResolvers] = useState<Map<string, Resolver>>(() => new Map());
   const [committing, setCommitting] = useState<{ view: WorktreeView; reviewed?: Reviewed } | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  /** The copy whose inspector is open. */
+  const [selected, setSelected] = useState<string | null>(null);
+  const [tab, setTab] = useState<'active' | 'history'>('active');
   const { projects, updateProject } = useStore();
   // No apiBase() check after the requests: switching machines remounts the whole tree (StoreProvider keyed by machine).
   const prepare = async (view: WorktreeView, kind: 'merge' | 'remove', deleteIgnored = false): Promise<void> => {
@@ -120,14 +141,8 @@ function WorktreesPanel({
       await refresh();
     });
   };
-  const toggle = (id: string): void =>
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  const open = (id: string): void => setExpanded((current) => new Set(current).add(id));
+  const toggle = (id: string): void => setSelected((current) => (current === id ? null : id));
+  const open = (id: string): void => setSelected(id);
   const forgetHistory = async (ids: string[]): Promise<void> => {
     setError(null);
     try {
@@ -177,23 +192,53 @@ function WorktreesPanel({
     !inventoryErrors.length
   )
     return null;
+  const selectedView = copies.find((view) => view.id === selected) ?? null;
+  const showHistory = !historyOnly && tab === 'history';
   return (
-    <section className="card worktrees-panel" aria-label="Copies de travail des conversations">
+    <section className="git-section git-copies-section" aria-label="Copies de travail des conversations">
       {!historyOnly ? (
         <>
-          <div className="worktrees-heading">
-            <h2>
-              Copies de travail <span className="pill">{visibleInventory ? copies.length : '…'}</span>
-            </h2>
-            <button type="button" className="btn" onClick={() => void refresh()}>
-              Actualiser
-            </button>
+          <div className="git-section-head">
+            <h2>Copies de travail</h2>
+            <span className="git-section-actions">
+              <ChoiceGroup
+                label="Copies à afficher"
+                compact
+                value={tab}
+                onChange={setTab}
+                options={[
+                  {
+                    value: 'active',
+                    label: (
+                      <>
+                        Actives <span className="st-count">{visibleInventory ? copies.length : '…'}</span>
+                      </>
+                    ),
+                    title: 'Copies de conversations dont le travail reste à traiter',
+                  },
+                  {
+                    value: 'history',
+                    label: (
+                      <>
+                        Historique <span className="st-count">{visibleInventory ? cleaned.length : '…'}</span>
+                      </>
+                    ),
+                    title: 'Copies déjà nettoyées : aucune action requise',
+                  },
+                ]}
+              />
+              <button type="button" className="btn" onClick={() => void refresh()}>
+                Actualiser
+              </button>
+            </span>
           </div>
-          <p className="worktrees-explanation">
-            {workspaceMode === 'shared'
-              ? 'Ce projet utilise directement son dossier. Ses anciennes copies isolées restent accessibles ici.'
-              : 'Chaque conversation travaille dans sa copie, sur sa propre branche. Pour récupérer son travail : l’enregistrer (commit) dans la copie, régler les conflits éventuels avec la branche du projet, l’intégrer, puis le publier avec « Push ». Une copie sans rien à conserver est nettoyée automatiquement à la fin de sa conversation.'}
-          </p>
+          {!showHistory ? (
+            <p className="worktrees-explanation">
+              {workspaceMode === 'shared'
+                ? 'Ce projet utilise directement son dossier. Ses anciennes copies isolées restent accessibles ici.'
+                : 'Chaque conversation travaille dans sa copie, sur sa propre branche. Pour récupérer son travail : l’enregistrer (commit) dans la copie, régler les conflits éventuels avec la branche du projet, l’intégrer, puis le publier avec « Push ». Une copie sans rien à conserver est nettoyée automatiquement à la fin de sa conversation.'}
+            </p>
+          ) : null}
         </>
       ) : null}
       {loadError ? (
@@ -211,29 +256,54 @@ function WorktreesPanel({
           {message}
         </p>
       ))}
-      {!historyOnly && visibleInventory && copies.length === 0 ? (
-        <p className="empty-hint">Aucune copie de conversation à traiter.</p>
-      ) : null}
-      <ul className="worktree-list">
-        {copies.map((view) => (
-          <WorktreeRow
-            key={view.id}
-            view={view}
-            showProject={!projectId}
-            locked={busy}
-            showDetails={expanded.has(view.id)}
-            result={results.get(view.id)}
-            resolver={resolvers.get(view.id)}
-            actions={actions}
-          />
-        ))}
-      </ul>
-      {cleaned.length ? (
-        <CleanedHistory cleaned={cleaned} historyOnly={historyOnly} showProject={!projectId} forget={forgetHistory} />
-      ) : null}
-      {!historyOnly && other.length ? (
-        <OtherWorktrees other={other} showProject={!projectId} onCommit={(view) => setCommitting({ view })} />
-      ) : null}
+      {showHistory ? (
+        cleaned.length ? (
+          <CleanedHistory cleaned={cleaned} historyOnly={false} open showProject={!projectId} forget={forgetHistory} />
+        ) : (
+          <p className="empty-hint">Aucune copie nettoyée dans l’historique.</p>
+        )
+      ) : (
+        <>
+          {!historyOnly && visibleInventory && copies.length === 0 ? (
+            <p className="empty-hint">Aucune copie de conversation à traiter.</p>
+          ) : null}
+          {copies.length > 0 ? (
+            <div className={`git-copies-body${selectedView ? ' has-inspector' : ''}`}>
+              <CopiesTable
+                copies={copies}
+                showProject={!projectId}
+                selectedId={selectedView?.id ?? null}
+                locked={busy}
+                actions={actions}
+              />
+              {selectedView ? (
+                <CopyInspector
+                  key={selectedView.id}
+                  view={selectedView}
+                  locked={busy}
+                  result={results.get(selectedView.id)}
+                  resolver={resolvers.get(selectedView.id)}
+                  actions={actions}
+                  onClose={() => setSelected(null)}
+                  onEditor={onEditor}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          {historyOnly && cleaned.length ? (
+            <CleanedHistory
+              cleaned={cleaned}
+              historyOnly
+              open={false}
+              showProject={!projectId}
+              forget={forgetHistory}
+            />
+          ) : null}
+          {!historyOnly && other.length ? (
+            <OtherWorktrees other={other} showProject={!projectId} onCommit={(view) => setCommitting({ view })} />
+          ) : null}
+        </>
+      )}
       {confirmation ? (
         <ConfirmationDialog
           key={confirmation.token}

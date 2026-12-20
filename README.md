@@ -1146,10 +1146,19 @@ ensemble avant de reprendre les opérations entre machines ; les anciennes donn�
 et sessions sont migrées/conservées, mais une instance au protocole 1 n'est pas
 relayée comme si elle supportait l'ordonnanceur.
 
+## Espace Git
+
+L'espace **Git** du rail réunit trois tableaux pour l'onglet courant : un projet, ou **Tous**.
+
+**Dépôts** : une ligne par projet, avec sa branche, son écart avec l'upstream (↑ commits à pousser, ↓ commits à tirer), ses fichiers modifiés, son dernier commit et sa date, ses sessions actives (⚠ quand l'une attend une réponse) et sa CI. **Push**, **Pull**, **Commit…**, **Review** et **VS Code** agissent sur le dépôt de la ligne ; un bouton grisé dit pourquoi dans son infobulle. **Actualiser** relit tous les dépôts. **Tout tirer** ouvre une fenêtre qui lance le pull de chaque dépôt ayant des commits à tirer et dont le pull n'est pas bloqué, et donne le compte rendu de chacun. « Dernier commit » et « Quand » restent en tiret quand la machine ne les sert pas.
+
+La colonne **CI** vient des surveillances de pipelines des sessions du projet : la cible la plus grave (échec, puis en cours, puis réussi) avec « +N » pour les autres cibles en échec, un tiret quand rien n'est surveillé. Une cible compte par sa surveillance la plus récente : un échec ne compte plus dès qu'une surveillance plus récente de la même cible existe.
+
+**Copies de travail** : une ligne par copie, décrite plus bas. **Pipelines surveillés** : les surveillances en cours de la portée, avec leur durée écoulée, puis les surveillances terminées des 48 dernières heures (état final, durée, jobs en échec en liens, remise du résultat à la session : date, « en attente » ou « non remise »). Les surveillances se créent par `cerebro-pipeline-watch add`, jamais depuis l'interface.
+
 ## Inventaire et cycle de vie des worktrees
 
-Le panneau **Copies de travail** figure dans chaque projet et sur l'accueil de la machine
-sélectionnée. Il recense les worktrees Git, y compris les worktrees externes
+Le tableau **Copies de travail** de l'espace Git liste les copies du projet de l'onglet courant, ou de tous les projets avec **Tous**, sur la machine sélectionnée. Il recense les worktrees Git, y compris les worktrees externes
 (affichés en lecture seule), les conversations supprimées et les projets retirés.
 Le registre conserve le chemin, le dépôt, le nom du projet, la conversation et la
 branche cible indépendamment des enregistrements de session et de projet. Les
@@ -1162,7 +1171,9 @@ du nouveau travail à intégrer. Ce compteur décrit des changements depuis la
 création, sans en déduire l'auteur. Un fichier déjà modifié au départ qui a encore
 changé est signalé comme nécessitant un examen.
 
-Chaque copie suit un parcours en quatre étapes, affiché avec « Étapes ». La
+Une ligne par copie : tâche ou session, projet, branche, **Cycle** (quatre marques : commit, mise à jour, intégration, publication ; ✓ fait, ● à faire, ✕ bloqué, ○ en attente), état, **Diff** (les fichiers non commités changés depuis la création et les commits d'avance sur la cible, par exemple « 3 fichiers · 2 commits » ; un tiret quand il n'y a ni l'un ni l'autre), **Conflits** et l'action suivante du parcours (**Résoudre…**, **Retirer le contenu de départ**, **Créer le commit**, **Diff**, **Mettre à jour**, **Intégrer**, **Retirer la copie**). **Détails** ouvre l'inspecteur de la copie, à droite du tableau : **Intégrer dans** la cible, **Code review** (la conversation de la copie doit exister), **Mettre à jour avec** la cible (fusionne la cible dans la copie, pour régler les conflits dans la copie), **VS Code** sur le dossier de la copie, les **Vérifications** que le serveur fait déjà (fusion en cours, sessions au travail, intégration, blocages, publication) et les fichiers de la copie. Les onglets **Actives** et **Historique** séparent les copies présentes des copies nettoyées.
+
+Chaque copie suit un parcours en quatre étapes, affiché dans son inspecteur. La
 prochaine action est aussi proposée directement sur la ligne de la copie.
 
 1. **Enregistrer le travail dans la copie.** Une copie reçoit, à sa création, les
@@ -1218,7 +1229,7 @@ prochaine action est aussi proposée directement sur la ligne de la copie.
    la cible, l'intégration est bloquée : mettez d'abord la copie à jour (étape 2),
    pour que les conflits se règlent dans la copie et jamais dans le dossier du
    projet. Une prévision encore en cours de calcul ne bloque pas.
-4. **Publier** : l'intégration reste locale ; **Push** dans l'en-tête du projet
+4. **Publier** : l'intégration reste locale ; **Push** du projet, dans **Git › Dépôts**,
    envoie le travail vers les remotes.
 
 Le dossier principal et les copies sans métadonnées figurent dans une section
@@ -1254,7 +1265,7 @@ ou cherry-pick manuel ne vaut pas une preuve d'intégration par ascendance : le
 compteur de commits peut rester non nul et la suppression reste bloquée.
 
 **Supprimer une conversation** ou **retirer un projet** ne retire aucun worktree.
-Le travail reste consultable sur l'accueil, sous son dernier nom de projet et de
+Le travail reste consultable dans l'espace Git avec l'onglet **Tous**, sous son dernier nom de projet et de
 conversation. Les worktrees sans conversation permettent encore de préparer et
 d'exécuter des plans de commits Git explicites, puis de merger dans la cible.
 

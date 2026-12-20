@@ -45,8 +45,8 @@ export function ConfirmationDialog({
             Les commits de cette copie seront intégrés au projet par un merge. Les contrôles Git habituels s’appliquent.
           </p>
           <p>
-            Ensuite, publiez avec « Push » dans l’en-tête du projet. La conversation peut continuer dans sa copie ; ses
-            nouveaux changements pourront être intégrés plus tard.
+            Ensuite, publiez avec « Push » du projet, dans Git › Dépôts. La conversation peut continuer dans sa copie ;
+            ses nouveaux changements pourront être intégrés plus tard.
           </p>
         </>
       ) : (

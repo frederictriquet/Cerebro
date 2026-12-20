@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { acquireProjectSlack, getProjectSlack } from './api.ts';
 import { useAsyncAction } from './async-action.ts';
 import { Backlog } from './backlog/Backlog.tsx';
-import { CodeEditor } from './CodeEditor.tsx';
-import { Worktrees } from './worktrees/Worktrees.tsx';
+import { CodeEditor, projectEditor } from './CodeEditor.tsx';
+import { GitSpace } from './git/GitSpace.tsx';
 import { GitStatus } from './GitStatus.tsx';
 import { ProjectSettings } from './ProjectSettings.tsx';
 import { CouncilLaunch } from './CouncilLaunch.tsx';
@@ -98,7 +98,7 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
     );
   }
 
-  if (codeOpen) return <CodeEditor project={project} onClose={() => setCodeOpen(false)} />;
+  if (codeOpen) return <CodeEditor target={projectEditor(project)} onClose={() => setCodeOpen(false)} />;
 
   return (
     <div className={`pane padded${space === undefined ? ' home' : ''}`}>
@@ -150,8 +150,8 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
               <Backlog projectId={project.id} />
             </ErrorBoundary>
           ) : space === 'git' ? (
-            <ErrorBoundary zone="Copies de travail" resetKey={project.id}>
-              <Worktrees key={`worktrees-${project.id}`} projectId={project.id} workspaceMode={project.workspaceMode} />
+            <ErrorBoundary zone="Git" resetKey={project.id}>
+              <GitSpace key={`git-${project.id}`} project={project} />
             </ErrorBoundary>
           ) : space === 'council' ? (
             <section className="card project-panel" aria-label="Council">
