@@ -182,17 +182,7 @@ cerebro-notify "Le rapport nécessite une décision sur les données manquantes.
 cerebro-notify --ask "Quel environnement dois-je déployer ?"
 ```
 
-La commande est automatiquement disponible dans le `PATH` des sessions
-Cerebro ; sans texte en argument, elle lit l'entrée standard telle quelle.
-`cerebro-notify --help` (ou `-h`) affiche son aide. Les options se placent
-avant le texte ; tout autre mot en forme d'option (`-x`, `--mot`), même au
-milieu du texte, fait échouer la commande sans rien envoyer ; après `--`, tout
-est du texte. Répondez dans
-le fil du message Slack pour transmettre la réponse au terminal. Les réponses
-`1`, `y` ou `n` sélectionnent directement une option lorsqu'une confirmation
-est affichée ; `entrée`/`enter` et `échap`/`esc` envoient respectivement les
-touches Entrée et Échap. La fin du tour qui suit une réponse est publiée dans ce même fil. Les fils restent actifs pendant 24 heures ou jusqu'à
-la fin de la session.
+La commande est automatiquement disponible dans le `PATH` des sessions Cerebro ; sans texte en argument, elle lit l'entrée standard telle quelle. `cerebro-notify --help` (ou `-h`) affiche son aide. Les options se placent avant le texte ; tout autre mot en forme d'option (`-x`, `--mot`), même au milieu du texte, fait échouer la commande sans rien envoyer ; après `--`, tout est du texte. Répondez dans le fil du message Slack pour transmettre la réponse au terminal. Les réponses `1`, `y` ou `n` sélectionnent directement une option lorsqu'une confirmation est affichée ; `entrée`/`enter` et `échap`/`esc` envoient respectivement les touches Entrée et Échap. La fin du tour qui suit une réponse est publiée dans ce même fil. Les fils restent actifs pendant 24 heures ou jusqu'à la fin de la session.
 
 `cerebro-notify` rend la main dès que Cerebro a mis le message en file, sans
 attendre Slack. Avec `--ask`, la question est déjà enregistrée : la fin du tour
@@ -237,11 +227,7 @@ ce que Cerebro poste dans Slack pour ce projet :
   des agents et remise des fils surveillés (session active ou terminée), à la
   place de ceux du panneau.
 
-Le délai avant alerte et la lecture des fils surveillés (intervalle, durée de
-vie, vos propres messages, surveillance après un post) restent communs. La
-fin de tour qui suit une réponse tapée dans le fil d'une session y revient toujours, quel que soit le réglage du projet. Le bouton affiche « Slack :
-coupé » ou « Slack : personnalisé » quand le projet ne suit pas les réglages
-généraux.
+Le délai avant alerte et la lecture des fils surveillés (intervalle, durée de vie, vos propres messages, surveillance après un post) restent communs. La fin de tour qui suit une réponse tapée dans le fil d'une session y revient toujours, quel que soit le réglage du projet. Le bouton affiche « Slack : coupé » ou « Slack : personnalisé » quand le projet ne suit pas les réglages généraux.
 
 Les variables peuvent aussi être placées dans `$CEREBRO_DATA_DIR/env` (par défaut
 `~/.cerebro/env`, format `CLE=valeur`, à protéger avec `chmod 600`), chargé au démarrage par le serveur et par Vite en mode dev. Les consignes `cerebro-notify` sont données
@@ -1148,20 +1134,7 @@ lancement dont l'issue est incertaine n'est rejoué automatiquement.
 
 ## Notifications factuelles
 
-Les résultats structurés des pushes, commits, commandes, exécutions d'epic et
-councils produisent leurs notifications en code, avec durée et statut effectif.
-Un council lancé depuis le web hors projet est notifié par la machine qui l'exécute. Un résultat est marqué
-notifié uniquement après confirmation de l'envoi par Slack ; un envoi en erreur
-(429, réseau, délai dépassé) est retenté après 30 s, 2 min puis 10 min tant que le
-résultat n'est ni vu ni notifié et date de moins de 24 h, puis au prochain
-redémarrage dans cette même fenêtre. Le succès
-d'une commande ou la fin d'un tour n'attestent pas la validation du travail.
-Les préférences existantes s'appliquent : résultats réussis via **idle**, échecs ou
-blocages via **waiting**, délai configurable et machine qui a la main sur le projet.
-Les résultats vus dans leur panneau avant l'envoi annulent l'alerte ; leur
-identifiant et leur notification sont persistés pour éviter les doubles envois.
-Un résultat provenant d'une session rejoint son fil existant, sans remplacer une
-question restée sans réponse.
+Les résultats structurés des pushes, commits, commandes, exécutions d'epic et councils produisent leurs notifications en code, avec durée et statut effectif. Un council lancé depuis le web hors projet est notifié par la machine qui l'exécute. Un résultat est marqué notifié uniquement après confirmation de l'envoi par Slack ; un envoi en erreur (429, réseau, délai dépassé) est retenté après 30 s, 2 min puis 10 min tant que le résultat n'est ni vu ni notifié et date de moins de 24 h, puis au prochain redémarrage dans cette même fenêtre. Le succès d'une commande ou la fin d'un tour n'attestent pas la validation du travail. Les préférences existantes s'appliquent : résultats réussis via **idle**, échecs ou blocages via **waiting**, délai configurable et machine qui a la main sur le projet. Les résultats vus dans leur panneau avant l'envoi annulent l'alerte ; leur identifiant et leur notification sont persistés pour éviter les doubles envois. Un résultat provenant d'une session rejoint son fil existant, sans remplacer une question restée sans réponse.
 
 Les alertes de fin de tour incluent la durée enregistrée. Un résultat déjà relayé
 sur Slack ou un message personnalisé de l'agent supprime l'alerte factuelle
@@ -1423,16 +1396,7 @@ la copie de la persona figée au lancement.
 
 ### Réglages globaux et surcharge par projet
 
-Les **Réglages** du council indiquent, pour chaque persona, l'agent, le modèle et
-l'effort qui la jouent par défaut, les personas cochées par défaut au lancement
-(de 2 à 8), le chairman et la valeur par défaut de « Lire le projet ». Ouverts
-depuis l'accueil, ils s'appliquent à toute la machine : councils hors projet
-et projets sans réglages propres. Ouverts depuis un projet, ils
-créent une surcharge propre à ce projet ; **Revenir aux réglages globaux** la
-supprime. Tant qu'aucun réglage n'est enregistré, toutes les personas sont
-réparties en tourniquet sur les agents disponibles et cochées, sauf l'Empiriste,
-l'Économiste, le Mainteneur et les quatre personas spécialisées (8 au plus), avec
-`claude` comme chairman et la lecture du projet activée.
+Les **Réglages** du council indiquent, pour chaque persona, l'agent, le modèle et l'effort qui la jouent par défaut, les personas cochées par défaut au lancement (de 2 à 8), le chairman et la valeur par défaut de « Lire le projet ». Ouverts depuis l'accueil, ils s'appliquent à toute la machine : councils hors projet et projets sans réglages propres. Ouverts depuis un projet, ils créent une surcharge propre à ce projet ; **Revenir aux réglages globaux** la supprime. Tant qu'aucun réglage n'est enregistré, toutes les personas sont réparties en tourniquet sur les agents disponibles et cochées, sauf l'Empiriste, l'Économiste, le Mainteneur et les quatre personas spécialisées (8 au plus), avec `claude` comme chairman et la lecture du projet activée.
 
 ### Compositions par type de question
 
