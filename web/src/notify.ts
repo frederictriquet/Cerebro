@@ -1,4 +1,4 @@
-import { plural } from './format.ts';
+import { attentionCounts, plural } from './format.ts';
 import { parseHash, parseMachine } from './route.ts';
 import { readFlag, writeFlag } from './storage.ts';
 import type { Session } from '../../shared/types.ts';
@@ -225,4 +225,12 @@ export function updateAttentionIndicators(waiting: number, done: number, finding
   const suffix = findings > 0 ? ` · ${plural(findings, 'finding')} à traiter` : '';
   document.title = total > 0 ? `${mark}(${total}) Cerebro${suffix}` : 'Cerebro';
   updateFavicon(waiting > 0 ? 'waiting' : done > 0 ? 'idle' : 'none');
+}
+
+/** Titre et favicon de l'onglet pour ces sessions : le décompte unique qu'affichent aussi la cloche et le rail ([SPEC-UI-3]). */
+export function updateAttentionFromSessions(
+  sessions: readonly Pick<Session, 'attention' | 'pendingFindings' | 'status'>[],
+): void {
+  const { total, waiting, pendingFindings } = attentionCounts(sessions);
+  updateAttentionIndicators(waiting, total - waiting, pendingFindings);
 }

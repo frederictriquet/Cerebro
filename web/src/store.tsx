@@ -18,11 +18,11 @@ import {
   sessionIsWatched,
   showAlertNotification,
   showFindingsNotification,
-  updateAttentionIndicators,
+  updateAttentionFromSessions,
   writeDesktopNotif,
   writeMuted,
 } from './notify.ts';
-import { attentionCounts, errorMessage } from './format.ts';
+import { errorMessage } from './format.ts';
 import { lastKnownData, rememberData, sortSessions, upsertById, upsertSession } from './machine-data.ts';
 import { usePolling } from './polling.tsx';
 import { openReconnectingSocket } from './reconnectingSocket.ts';
@@ -271,10 +271,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (hasData) rememberData(machineKey, { projects, sessions, tasks, epics, extensions });
   }, [machineKey, hasData, projects, sessions, tasks, epics, extensions]);
 
-  useEffect(() => {
-    const { total, waiting, pendingFindings } = attentionCounts(sessions);
-    updateAttentionIndicators(waiting, total - waiting, pendingFindings);
-  }, [sessions]);
+  useEffect(() => updateAttentionFromSessions(sessions), [sessions]);
 
   // Projets, sessions, tâches et epics arrivent par le snapshot que le serveur
   // envoie à l'ouverture de /ws/events : un chargement REST concurrent pourrait

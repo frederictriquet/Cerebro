@@ -85,7 +85,7 @@ test('all session lists expose existing unimported findings across viewing, part
   }
 });
 
-test('attention counts share one predicate: pending findings alone count, a seen waiting session does not', () => {
+test('attention counts share one predicate: pending findings alone count, and so does a waiting session whose alert was read', () => {
   const session = (status, attention, pendingFindings) => ({ status, attention, pendingFindings });
   assert.deepEqual(
     attentionCounts([
@@ -93,9 +93,10 @@ test('attention counts share one predicate: pending findings alone count, a seen
       session('waiting', true, 0),
       session('idle', true, 1),
       session('waiting', false, 0),
+      session('idle', false, 0),
       session('running', false, 0),
     ]),
-    { total: 3, waiting: 1, pendingFindings: 3 },
+    { total: 4, waiting: 2, pendingFindings: 3 },
   );
   assert.deepEqual(attentionCounts([]), { total: 0, waiting: 0, pendingFindings: 0 });
 });

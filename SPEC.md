@@ -233,7 +233,7 @@ Cadre ([SPEC-UI-1]) : barre du haut de 40 px, rail de 56 px, zone de travail, ba
 - **Alertes** : connexion permanente à `/ws/events` (reconnexion automatique). Demander la permission
   Notification au premier clic utilisateur. Sur `alert` : `new Notification('Cerebro — <agent> attend', {body: raison + titre, tag: session.id})`,
   dont le clic fait `window.focus()` et navigue vers `#/s/<id>` ; ne pas notifier si cette session est déjà ouverte et la fenêtre visible.
-  Le titre de l'onglet affiche le nombre de sessions en attente : `(2) Cerebro`. Petit bip (WebAudio) optionnel avec bouton muet dans la barre d'état (préférence en localStorage, accès protégé par try/catch).
+  Le titre de l'onglet affiche le nombre de sessions qui arrêtent l'utilisateur : `(2) Cerebro`. C'est le décompte unique (`attentionCounts`, `web/src/format.ts`) que suivent aussi le favicon, la cloche, le badge Sessions du rail, les onglets de portée, les machines et les groupes d'epic : une session compte tant qu'elle attend une autorisation ou une réponse (`status` à `waiting`), que son alerte ait été lue ou non, quand l'alerte de sa fin de tour n'est pas lue, ou quand des findings restent à importer ([SPEC-UI-3]). Petit bip (WebAudio) optionnel avec bouton muet dans la barre d'état (préférence en localStorage, accès protégé par try/catch).
 
 ---
 

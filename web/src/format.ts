@@ -109,14 +109,16 @@ export function isAwaiting(session: Pick<Session, 'attention' | 'status'>): bool
   return session.attention || session.status === 'waiting';
 }
 
-export function needsAttention(session: Pick<Session, 'attention' | 'pendingFindings'>): boolean {
-  return session.attention || session.pendingFindings > 0;
+// [SPEC-UI-3] Ce qui arrête une session déjà lancée : une autorisation ou une réponse attendue (alerte lue ou non : ouvrir
+// la session n'y répond pas), l'alerte d'une fin de tour pas encore lue, ou des findings à importer.
+export function needsAttention(session: Pick<Session, 'attention' | 'status' | 'pendingFindings'>): boolean {
+  return isAwaiting(session) || session.pendingFindings > 0;
 }
 
 export interface AttentionCounts {
   /** Sessions réclamant l'attention, tous motifs confondus (voir needsAttention). */
   total: number;
-  /** Parmi elles, celles en attente d'une réponse ou d'une autorisation. */
+  /** Parmi elles, celles en attente d'une réponse ou d'une autorisation (`status` à `waiting`). */
   waiting: number;
   /** Findings en attente de traitement, toutes sessions confondues. */
   pendingFindings: number;
