@@ -17,7 +17,15 @@ import { useStore } from '../store.tsx';
 import '../worktrees.css';
 import { CleanedHistory } from './CleanedHistory.tsx';
 import { ConfirmationDialog } from './ConfirmationDialog.tsx';
-import { copyTitle, type Confirmation, type Resolver, type Reviewed, type WorktreeActions } from './model.ts';
+import { useRefreshCopiesToIntegrate } from './CopiesToIntegrate.tsx';
+import {
+  copyTitle,
+  isConversationCopy,
+  type Confirmation,
+  type Resolver,
+  type Reviewed,
+  type WorktreeActions,
+} from './model.ts';
 import { OtherWorktrees } from './OtherWorktrees.tsx';
 import { StartingContentDialog } from './StartingContentDialog.tsx';
 import { useWorktreeInventory } from './useWorktreeInventory.ts';
@@ -68,9 +76,14 @@ function WorktreesPanel({
   const {
     inventory: visibleInventory,
     loadError,
-    refresh,
+    refresh: refreshInventory,
     forget,
   } = useWorktreeInventory(path, machineBase, projectId);
+  const refreshCopies = useRefreshCopiesToIntegrate();
+  /** The badge and the home count the copies from their own reading: it follows what is done here at once. */
+  const refresh = async (): Promise<void> => {
+    await Promise.all([refreshInventory(), refreshCopies()]);
+  };
   /** One Git action on a copy at a time: it locks the panel and its error replaces the previous one. */
   const { run: perform, busy, error, setError } = useAsyncAction((action: () => Promise<void>) => action());
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -165,8 +178,8 @@ function WorktreesPanel({
       void refresh();
     },
   };
-  const copies = visibleInventory?.worktrees.filter((view) => view.managed && !view.primary) ?? [];
-  const other = visibleInventory?.worktrees.filter((view) => !view.managed || view.primary) ?? [];
+  const copies = visibleInventory?.worktrees.filter(isConversationCopy) ?? [];
+  const other = visibleInventory?.worktrees.filter((view) => !isConversationCopy(view)) ?? [];
   // Missing from servers older than automatic cleanup.
   const cleaned = visibleInventory?.cleaned ?? [];
   const inventoryErrors = visibleInventory?.errors ?? [];

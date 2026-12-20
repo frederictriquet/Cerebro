@@ -1,13 +1,14 @@
-import type { CalendarEvent, PipelineWatchInfo } from '../../../shared/machine.ts';
+import type { CalendarEvent, PipelineWatchInfo, PipelineWatchList } from '../../../shared/machine.ts';
 import type { Project, Session } from '../../../shared/types.ts';
 import { countdown } from '../calendar.ts';
 import { attentionCounts } from '../format.ts';
+import { failingTargets, latestTargets, targetsOfSessions, type CiTarget } from '../git/ci.ts';
 import { sessionBucket } from '../sessions/model.ts';
 
 // [SPEC-UI-4] What the indicator strip and the panels of the home read from the data the machine serves. Whatever
-// has no source yet (indicators « en file », « à trancher », « exécutions restantes », « topics enrichis »,
-// « copies à intégrer », « pipelines en échec ») is not computed here: the frame does not show an element before the
-// lot that creates its data.
+// has no source yet (indicators « en file », « à trancher », « exécutions restantes », « topics enrichis ») is not
+// computed here: the frame does not show an element before the lot that creates its data. « copies à intégrer »
+// counts `copiesToIntegrate` (`web/src/git/copies.ts`) and « pipelines en échec » `failingPipelines`, below.
 
 /** The numbers of the strip. Each one counts the lines of the list it leads to. */
 export interface HomeIndicators {
@@ -31,6 +32,23 @@ export function homeIndicators(sessions: readonly Session[], now: number): HomeI
     else if (bucket === 'inactive') inactive += 1;
   }
   return { running, attention: total, questions: waiting, inactive };
+}
+
+/**
+ * [SPEC-UI-4] [SPEC-UI-8] The pipelines the strip counts as failing: the targets whose most recent watch ended in
+ * failure less than 48 hours ago, followed by the sessions of the scope (every target for « Tous »), the latest first.
+ * The CI column of the repositories reads the same targets.
+ */
+export function failingPipelines(
+  list: PipelineWatchList | null,
+  sessions: readonly Session[],
+  projectId: string | null,
+  now: number,
+): CiTarget[] {
+  const targets = latestTargets(list, now);
+  if (projectId === null) return failingTargets(targets);
+  const ids = new Set(sessions.filter((session) => session.projectId === projectId).map((session) => session.id));
+  return failingTargets(targetsOfSessions(targets, ids));
 }
 
 /** « Sessions » panel: the most recently active first. */

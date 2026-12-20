@@ -15,6 +15,8 @@ export function originLabel(origin: StartingOrigin | null, target: string): stri
 }
 
 export type MergeStepState = 'done' | 'todo' | 'blocked' | 'waiting';
+/** Status of a copy whose commits can be integrated into their target now: nothing is left to do first. */
+export const READY_TO_INTEGRATE = 'Prêt à intégrer';
 /** The path of a copy towards the project: save its work, settle conflicts with the target, integrate, publish. */
 export interface Journey {
   status: string;
@@ -104,7 +106,7 @@ export function journey(view: WorktreeView): Journey {
     status = 'Intégration bloquée';
     next = otherBlockers[0];
   } else if (view.ahead) {
-    status = 'Prêt à intégrer';
+    status = READY_TO_INTEGRATE;
     next = `Intégrez ${view.ahead === 1 ? 'le commit' : `les ${view.ahead} commits`} dans ${target}.`;
   } else if (view.integration === 'integrated' && view.published) {
     status = 'Publié';
@@ -128,6 +130,9 @@ export function journey(view: WorktreeView): Journey {
     integrate,
   };
 }
+
+/** A copy of a conversation: neither the folder of the project itself nor a worktree Cerebro did not create. */
+export const isConversationCopy = (view: WorktreeView): boolean => view.managed && !view.primary;
 
 // Files of the starting content grouped by what the removal action can do with them.
 export function startingContentGroups(plan: Journey): {

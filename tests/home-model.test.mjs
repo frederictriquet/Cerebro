@@ -5,6 +5,7 @@ import {
   behindRows,
   byActivity,
   eventPhase,
+  failingPipelines,
   homeIndicators,
   scopedWatches,
 } from '../web/src/home/model.ts';
@@ -15,6 +16,7 @@ import {
 const now = new Date(2026, 11, 20, 10, 0, 0).getTime();
 const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute, 0).getTime();
 const minutes = (count) => count * 60_000;
+const hours = (count) => count * 3_600_000;
 
 function session(id, patch = {}) {
   return {
@@ -160,4 +162,64 @@ test('the watched pipelines of a project are those its sessions follow', () => {
     ['w1'],
   );
   assert.deepEqual(scopedWatches(watches, sessions, 'd'), []);
+});
+
+test('the failing pipelines of a scope are its targets whose latest watch failed less than 48 hours ago', () => {
+  const ended = (number, sessionId, patch = {}) => ({
+    id: `f${number}`,
+    sessionId,
+    url: `https://example.test/pipelines/${number}`,
+    link: null,
+    provider: 'gitlab',
+    project: 'atelier/fournil',
+    kind: 'pipeline',
+    number,
+    state: 'échec',
+    outcome: 'failure',
+    createdAt: now - hours(5),
+    endedAt: now - hours(4),
+    durationMs: minutes(9),
+    failedJobs: [],
+    delivery: { status: 'done', at: now - hours(4) },
+    ...patch,
+  });
+  const list = {
+    watches: [],
+    finished: [
+      ended(1, 's1'),
+      ended(2, 's2', { createdAt: now - hours(3), endedAt: now - hours(2) }),
+      ended(3, 's1', { outcome: 'success' }),
+      // The server keeps a finished watch 48 hours: an older one is not read as a failure.
+      ended(4, 's1', { createdAt: now - hours(51), endedAt: now - hours(49) }),
+    ],
+  };
+  const sessions = [session('s1', { projectId: 'a' }), session('s2', { projectId: 'c' })];
+  const numbers = (scope, from = list) => failingPipelines(from, sessions, scope, now).map((target) => target.number);
+  // The latest first, as the Git space lists them.
+  assert.deepEqual(numbers(null), [2, 1]);
+  assert.deepEqual(numbers('a'), [1]);
+  assert.deepEqual(numbers('c'), [2]);
+  assert.deepEqual(numbers('d'), []);
+  assert.deepEqual(numbers(null, null), []);
+  assert.deepEqual(numbers(null, { watches: [] }), []);
+  // A more recent watch of the same target, even a running one, ends the failure.
+  const again = {
+    id: 'w1',
+    sessionId: 's1',
+    url: 'https://example.test/pipelines/1',
+    link: null,
+    provider: 'gitlab',
+    project: 'atelier/fournil',
+    kind: 'pipeline',
+    number: 1,
+    state: null,
+    failures: 0,
+    lastError: null,
+    createdAt: now - minutes(10),
+    expiresAt: now + hours(1),
+  };
+  assert.deepEqual(numbers(null, { ...list, watches: [again] }), [2]);
+  assert.deepEqual(numbers('a', { ...list, watches: [again] }), []);
+  // Another target of the same project does not hide it.
+  assert.deepEqual(numbers('a', { ...list, watches: [{ ...again, number: 9 }] }), [1]);
 });

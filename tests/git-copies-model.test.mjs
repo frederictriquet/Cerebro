@@ -7,6 +7,7 @@ import {
   copyConflicts,
   copyDiff,
   copyFiles,
+  copiesToIntegrate,
   copyState,
   cycleMarks,
   integrateReason,
@@ -408,5 +409,44 @@ test('the action of a row calls the handler of the panel that matches it', () =>
   );
   assert.deepEqual(run(view({ ahead: 0, integration: 'integrated', published: true })), [
     ['prepare', 'copy-1', 'remove', false],
+  ]);
+});
+
+test('the copies to integrate are the rows of the Git table whose État reads « Prêt à intégrer », within the scope', () => {
+  const merge = (status) => ({ kind: 'merge', status, error: null, sourceHead: 'x' });
+  const copies = {
+    ready: view({ id: 'ready' }),
+    // The target moved on: the copy is still ready, updating it is optional.
+    behind: view({ id: 'behind', behind: 1 }),
+    elsewhere: view({ id: 'elsewhere', projectId: 'p2' }),
+    empty: view({ id: 'empty', ahead: 0 }),
+    dirty: view({ id: 'dirty', dirty: 2 }),
+    integrated: view({ id: 'integrated', ahead: 0, integration: 'integrated' }),
+    forecast: view({ id: 'forecast', integrationConflicts: ['a.txt'], mergeBlockers: ['Des conflits sont prévus.'] }),
+    merging: view({ id: 'merging', operation: merge('running') }),
+    failed: view({ id: 'failed', operation: merge('failed') }),
+    unreadable: view({ id: 'unreadable', error: 'Dossier introuvable' }),
+    // Neither the folder of the project nor a worktree Cerebro did not create is a copy of a conversation.
+    primary: view({ id: 'primary', primary: true }),
+    foreign: view({ id: 'foreign', managed: false }),
+  };
+  const ids = (scope) => copiesToIntegrate(Object.values(copies), scope).map((copy) => copy.id);
+  assert.deepEqual(ids(null), ['ready', 'behind', 'elsewhere']);
+  assert.deepEqual(ids('p1'), ['ready', 'behind']);
+  assert.deepEqual(ids('p2'), ['elsewhere']);
+  assert.deepEqual(ids('p3'), []);
+  assert.deepEqual(copiesToIntegrate([], null), []);
+  // Each one that is left out reads something else in the État column, which is what the Git space shows for it.
+  const left = Object.entries(copies)
+    .filter(([name]) => !['ready', 'behind', 'elsewhere', 'primary', 'foreign'].includes(name))
+    .map(([, copy]) => copyState(copy).text);
+  assert.deepEqual(left, [
+    'État à vérifier',
+    'Changements à examiner',
+    'Intégré au projet',
+    'Conflits prévus',
+    'Intégration en cours…',
+    'Intégration échouée',
+    'État indisponible',
   ]);
 });

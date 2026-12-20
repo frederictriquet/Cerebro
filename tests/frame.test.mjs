@@ -6,9 +6,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as format from '../web/src/format.ts';
+import * as gitCopies from '../web/src/git/copies.ts';
 import * as scope from '../web/src/frame/scope.ts';
 import * as rowOverflow from '../web/src/frame/row-overflow.ts';
 import * as picker from '../web/src/picker.ts';
+import * as inventoryCache from '../web/src/worktrees/inventory-cache.ts';
+import { view as copyView } from './fixtures/worktree-view.mjs';
 
 // [SPEC-UI-1] [SPEC-UI-15] Frame of the desktop interface. Components are rendered in memory with the Vite transformer:
 // no DOM, no server.
@@ -90,13 +93,22 @@ test('le badge des sessions compte celles qui attendent, dans la portée', () =>
   assert.equal(scope.scopeAttention(sessions, 'unknown').total, 0);
 });
 
+let railCopies = [];
+const railScopes = [];
 const { Rail } = await (
   await compile('frame/Rail')
 )({
   react,
   'react/jsx-runtime': jsx,
+  '../format.ts': format,
   '../route.ts': { href: (path) => path },
   '../store.tsx': { useStore: () => ({ sessions }) },
+  '../worktrees/CopiesToIntegrate.tsx': {
+    useCopiesToIntegrate: (projectId) => {
+      railScopes.push(projectId);
+      return { copies: railCopies, error: null };
+    },
+  },
   './scope.ts': scope,
 });
 
@@ -121,6 +133,39 @@ test('le rail liste les espaces, Réglages en bas, et chaque lien garde la port�
     everyProject,
     /<span class="rail-badge waiting" role="status" aria-label="3 sessions à traiter">3<\/span>/,
   );
+});
+
+test('le badge de Git compte les copies à intégrer de la portée et reste caché sans copie', () => {
+  const render = (props = {}) =>
+    renderToStaticMarkup(h(Rail, { route: { kind: 'home' }, projectId: null, onNavigate() {}, ...props }));
+  const item = (markup, label) =>
+    markup.match(new RegExp(`<a class="rail-item[^"]*" href="[^"]*"[^>]*title="${label}".*?</a>`, 's'))[0];
+  railCopies = [];
+  assert.doesNotMatch(render(), /copie/);
+  assert.doesNotMatch(item(render(), 'Git'), /rail-badge/);
+
+  railCopies = [{ id: 'c1' }, { id: 'c2' }];
+  const every = render();
+  assert.match(
+    item(every, 'Git'),
+    /<span class="rail-badge idle" role="status" aria-label="2 copies à intégrer">2<\/span>/,
+  );
+  assert.equal(railScopes.at(-1), null);
+  // It is on the Git item only, and the badge of Sessions is left as it was.
+  assert.equal([...every.matchAll(/copies à intégrer/g)].length, 1);
+  assert.doesNotMatch(item(every, 'Tâches'), /rail-badge/);
+  assert.match(item(every, 'Sessions'), /aria-label="3 sessions à traiter">3</);
+
+  // The scope of the rail is the scope of the count; one copy reads in the singular.
+  railCopies = [{ id: 'c1' }];
+  const project = render({ route: { kind: 'project', projectId: 'B', space: 'git' }, projectId: 'B' });
+  assert.match(item(project, 'Git'), /href="#\/p\/B\/git"/);
+  assert.match(
+    item(project, 'Git'),
+    /<span class="rail-badge idle" role="status" aria-label="1 copie à intégrer">1<\/span>/,
+  );
+  assert.equal(railScopes.at(-1), 'B');
+  railCopies = [];
 });
 
 test('une session ou un council ouvert allume son espace dans le rail', () => {
@@ -505,4 +550,110 @@ test('sous 800 px le rail devient un tiroir et la barre latérale n’existe plu
   assert.match(narrow, /\.frame\.nav-open \.rail \{[^}]*transform: translateX\(0\)/);
   const styles = await readFile(new URL('../web/src/styles.css', import.meta.url), 'utf8');
   for (const css of [frame, styles]) assert.doesNotMatch(css, /\.sidebar|\.project-tab\b/);
+});
+
+// [SPEC-UI-1] [SPEC-UI-4] The copies to integrate, read once for the frame and counted by the rail, the home strip and its
+// panel.
+const inventoryCalls = [];
+let inventoryState = { inventory: null, loadError: null, refresh: async () => {} };
+const { CopiesToIntegrateProvider, useCopiesToIntegrate, useRefreshCopiesToIntegrate } = await (
+  await compile('worktrees/CopiesToIntegrate')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../api.ts': { apiBase: () => 'https://machine.test' },
+  '../git/copies.ts': gitCopies,
+  './inventory-cache.ts': inventoryCache,
+  './useWorktreeInventory.ts': {
+    useWorktreeInventory: (...args) => {
+      inventoryCalls.push(args);
+      return inventoryState;
+    },
+  },
+});
+const CopiesProbe = ({ scopeId }) => {
+  const { copies, error } = useCopiesToIntegrate(scopeId);
+  return h('i', {
+    'data-scope': String(scopeId),
+    'data-copies': copies.map((copy) => copy.id).join(','),
+    'data-error': String(error),
+  });
+};
+const inventory = (worktrees) => ({ worktrees, cleaned: [], errors: [] });
+
+test('le fournisseur lit une fois l’inventaire de toutes les copies, et chaque portée y compte les siennes', () => {
+  inventoryCalls.length = 0;
+  inventoryState = {
+    inventory: inventory([
+      copyView({ id: 'a1' }),
+      copyView({ id: 'b1', projectId: 'p2' }),
+      copyView({ id: 'a2', dirty: 3 }),
+      copyView({ id: 'a3', primary: true }),
+    ]),
+    loadError: null,
+    refresh: async () => {},
+  };
+  const markup = renderToStaticMarkup(
+    h(
+      CopiesToIntegrateProvider,
+      null,
+      h(CopiesProbe, { scopeId: null }),
+      h(CopiesProbe, { scopeId: 'p1' }),
+      h(CopiesProbe, { scopeId: 'p2' }),
+    ),
+  );
+  assert.match(markup, /data-scope="null" data-copies="a1,b1" data-error="null"/);
+  assert.match(markup, /data-scope="p1" data-copies="a1" data-error="null"/);
+  assert.match(markup, /data-scope="p2" data-copies="b1" data-error="null"/);
+  // One reading for the three of them, of the inventory of the whole machine.
+  assert.deepEqual(inventoryCalls, [['/api/worktrees', 'https://machine.test']]);
+});
+
+test('avant la première lecture rien n’est compté, et un échec de lecture se transmet avec les dernières copies lues', () => {
+  const render = () => renderToStaticMarkup(h(CopiesToIntegrateProvider, null, h(CopiesProbe, { scopeId: null })));
+  inventoryState = { inventory: null, loadError: null, refresh: async () => {} };
+  assert.match(render(), /data-copies="" data-error="null"/);
+  inventoryState = { inventory: null, loadError: 'Délai dépassé', refresh: async () => {} };
+  assert.match(render(), /data-copies="" data-error="Délai dépassé"/);
+  inventoryState = {
+    inventory: inventory([copyView({ id: 'a1' })]),
+    loadError: 'Délai dépassé',
+    refresh: async () => {},
+  };
+  assert.match(render(), /data-copies="a1" data-error="Délai dépassé"/);
+});
+
+test('hors du fournisseur la lecture des copies échoue au lieu de compter zéro', () => {
+  assert.throws(() => renderToStaticMarkup(h(CopiesProbe, { scopeId: null })), /hors du CopiesToIntegrateProvider/);
+  const Refresher = () => {
+    useRefreshCopiesToIntegrate();
+    return null;
+  };
+  assert.throws(() => renderToStaticMarkup(h(Refresher)), /hors du CopiesToIntegrateProvider/);
+});
+
+test('l’espace Git relit l’inventaire partagé par la même fonction que le fournisseur', () => {
+  const refresh = async () => {};
+  inventoryState = { inventory: null, loadError: null, refresh };
+  let given = null;
+  const Refresher = () => {
+    given = useRefreshCopiesToIntegrate();
+    return null;
+  };
+  renderToStaticMarkup(h(CopiesToIntegrateProvider, null, h(Refresher)));
+  assert.equal(given, refresh);
+});
+
+test('le shell du bureau monte le fournisseur des copies au-dessus du rail et des vues, pas le shell du téléphone', async () => {
+  const app = await readFile(new URL('../web/src/App.tsx', import.meta.url), 'utf8');
+  const shell = app.slice(app.indexOf('function Shell()'), app.indexOf('export function App()'));
+  const open = shell.indexOf('<CopiesToIntegrateProvider>');
+  const close = shell.indexOf('</CopiesToIntegrateProvider>');
+  assert.ok(open !== -1 && close > open, 'le fournisseur entoure le cadre');
+  for (const inside of ['<Rail', '<HomeView', '<ProjectView', '<StatusBar']) {
+    const at = shell.indexOf(inside);
+    assert.ok(at > open && at < close, `${inside} est dans le fournisseur`);
+  }
+  const rest = app.slice(app.indexOf('export function App()'));
+  assert.ok(!rest.includes('CopiesToIntegrateProvider'), 'le téléphone ne lit pas l’inventaire des copies');
 });

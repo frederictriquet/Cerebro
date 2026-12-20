@@ -7,9 +7,12 @@ import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as calendar from '../web/src/calendar.ts';
 import * as format from '../web/src/format.ts';
+import * as gitCopies from '../web/src/git/copies.ts';
 import * as homeModel from '../web/src/home/model.ts';
 import * as routeModule from '../web/src/route.ts';
 import * as sessionsModel from '../web/src/sessions/model.ts';
+import * as worktreesModel from '../web/src/worktrees/model.ts';
+import { view as copyView } from './fixtures/worktree-view.mjs';
 
 // [SPEC-UI-4] The indicator strip and the panels of the home, rendered in memory with the Vite transformer: no DOM, no
 // server. The panels that fetch are given what they read.
@@ -136,6 +139,48 @@ test('the strip leads each number to its list and draws nothing for data that ha
   assert.doesNotMatch(calm, /<span>inactives<\/span>/);
 });
 
+test('the strip adds the copies to integrate and the failing pipelines when something is counted, each leading to the Git space', () => {
+  const render = (props) =>
+    renderToStaticMarkup(
+      h(HomeIndicators, {
+        projectId: null,
+        indicators: { running: 1, attention: 0, questions: 0, inactive: 0 },
+        onShowAttention() {},
+        ...props,
+      }),
+    );
+  // Hidden until there is something to count, like the other numbers whose data is not there yet.
+  assert.doesNotMatch(render({}), /copie|pipeline|integrate|failing/);
+  assert.doesNotMatch(render({ copies: 0, failing: 0 }), /copie|pipeline|integrate|failing/);
+  assert.match(render({ copies: 2 }), /copies à intégrer/);
+  assert.doesNotMatch(render({ copies: 2 }), /pipeline|failing/);
+  assert.match(render({ failing: 1 }), /pipeline en échec/);
+  assert.doesNotMatch(render({ failing: 1 }), /copie|integrate/);
+
+  const html = render({ copies: 3, failing: 1 });
+  assert.match(
+    html,
+    /<li class="home-kpi integrate"><a href="#\/git" title="[^"]+"><b>3<\/b><span>copies à intégrer<\/span><\/a><\/li>/,
+  );
+  assert.match(
+    html,
+    /<li class="home-kpi failing"><a href="#\/git" title="[^"]*48 h[^"]*"><b>1<\/b><span>pipeline en échec<\/span><\/a><\/li>/,
+  );
+  // After the numbers about sessions, copies first.
+  assert.ok(html.indexOf('home-kpi running') < html.indexOf('home-kpi integrate'));
+  assert.ok(html.indexOf('home-kpi inactive') < html.indexOf('home-kpi integrate'));
+  assert.ok(html.indexOf('home-kpi integrate') < html.indexOf('home-kpi failing'));
+
+  // The label agrees with the number.
+  const plural = render({ copies: 1, failing: 2 });
+  assert.match(plural, /<b>1<\/b><span>copie à intégrer<\/span>/);
+  assert.match(plural, /<b>2<\/b><span>pipelines en échec<\/span>/);
+
+  // In a project both lead to the Git space of that project.
+  const project = render({ projectId: 'fournil', copies: 2, failing: 2 });
+  assert.equal([...project.matchAll(/href="#\/p\/fournil\/git"/g)].length, 2);
+});
+
 const { TodayView } = await (
   await compile('home/TodayPanel')
 )({
@@ -217,16 +262,28 @@ const { GitPipelinesPanel } = await (
 )({
   'react/jsx-runtime': jsx,
   '../format.ts': format,
+  '../git/copies.ts': gitCopies,
   '../PipelineWatches.tsx': {
-    usePipelineWatchList: () => watchState,
     PROVIDER_LABEL: { gitlab: 'GitLab', github: 'GitHub' },
     targetRef: (watch) => `pipeline #${watch.number}`,
   },
   '../route.ts': route,
   '../store.tsx': { useStore: () => ({ projects, projectBehind: behindByProject }) },
+  '../worktrees/model.ts': worktreesModel,
   './HomePanel.tsx': { HomePanel },
   './model.ts': homeModel,
 });
+const renderGit = ({ copies = [], copiesError = null, failing = [], ...props }) =>
+  renderToStaticMarkup(
+    h(GitPipelinesPanel, {
+      projectId: null,
+      sessions,
+      watchList: watchState,
+      copies: { copies, error: copiesError },
+      failing,
+      ...props,
+    }),
+  );
 
 const watch = (id, sessionId, patch = {}) => ({
   id,
@@ -252,7 +309,7 @@ test('the Git panel lists the commits to pull and the pipelines followed, in the
     list: { watches: [watch('w1', 'pain', { state: 'running' }), watch('w2', 'semis', { number: 40 })] },
     error: null,
   };
-  const all = renderToStaticMarkup(h(GitPipelinesPanel, { projectId: null, sessions }));
+  const all = renderGit({});
   assert.match(all, /<h2 id="[^"]+">Git et pipelines<span class="count">3<\/span><\/h2>/);
   assert.match(all, /<a class="home-mini-main" href="#\/p\/fournil\/git" title="Ouvrir l’espace Git de Fournil"/);
   assert.match(all, /--project-color:#e5484d/);
@@ -268,9 +325,7 @@ test('the Git panel lists the commits to pull and the pipelines followed, in the
   assert.match(all, /<span class="pill status idle" title="running : dernier état lu par Cerebro">running<\/span>/);
   assert.match(all, /href="#\/s\/semis"/);
 
-  const own = renderToStaticMarkup(
-    h(GitPipelinesPanel, { projectId: 'potager', sessions: sessions.filter((s) => s.projectId === 'potager') }),
-  );
+  const own = renderGit({ projectId: 'potager', sessions: sessions.filter((s) => s.projectId === 'potager') });
   assert.doesNotMatch(own, /à tirer|href="#\/s\/pain"/);
   assert.match(own, /href="#\/s\/semis"/);
   assert.match(own, /<span class="count">1<\/span>/);
@@ -279,8 +334,8 @@ test('the Git panel lists the commits to pull and the pipelines followed, in the
 test('the Git panel says what it has, names a pipeline that cannot be read, and shows a failed reading', () => {
   behindByProject = {};
   watchState = { list: { watches: [] }, error: null };
-  const empty = renderToStaticMarkup(h(GitPipelinesPanel, { projectId: null, sessions }));
-  assert.match(empty, /<p class="empty-hint">Rien à tirer, aucun pipeline surveillé\.<\/p>/);
+  const empty = renderGit({});
+  assert.match(empty, /<p class="empty-hint">Rien à tirer ni à intégrer, aucun pipeline surveillé\.<\/p>/);
   assert.doesNotMatch(empty, /class="count"/);
 
   watchState = {
@@ -289,7 +344,7 @@ test('the Git panel says what it has, names a pipeline that cannot be read, and 
     },
     error: null,
   };
-  const failing = renderToStaticMarkup(h(GitPipelinesPanel, { projectId: null, sessions }));
+  const failing = renderGit({});
   // A labelled pipeline puts its label first and its origin and reference under it.
   assert.match(
     failing,
@@ -298,9 +353,101 @@ test('the Git panel says what it has, names a pipeline that cannot be read, and 
   assert.match(failing, /<span class="pill status waiting" title="Jeton refusé">3 lectures en échec<\/span>/);
 
   watchState = { list: null, error: 'Lecture des pipelines impossible : 500' };
-  const broken = renderToStaticMarkup(h(GitPipelinesPanel, { projectId: null, sessions }));
+  const broken = renderGit({});
   assert.match(broken, /<p class="form-error" role="alert">Lecture des pipelines impossible : 500<\/p>/);
   assert.doesNotMatch(broken, /empty-hint/);
+});
+
+const hours = (count) => count * 3_600_000;
+const readyCopy = (id, patch = {}) =>
+  copyView({
+    id,
+    projectId: 'fournil',
+    projectName: 'Fournil',
+    sessionTitle: 'Grille hebdomadaire',
+    session: { id: `session-${id}`, title: 'Grille hebdomadaire', status: 'idle' },
+    ...patch,
+  });
+const failedTarget = (number, patch = {}) => ({
+  key: `gitlab\u0000atelier/fournil\u0000pipeline\u0000${number}`,
+  state: 'failure',
+  createdAt: now - hours(3),
+  sessionId: 'pain',
+  provider: 'gitlab',
+  project: 'atelier/fournil',
+  kind: 'pipeline',
+  number,
+  page: `https://example.test/pipelines/${number}`,
+  ...patch,
+});
+
+test('the Git panel lists the copies to integrate and the failed pipelines: the rows that the strip counts', () => {
+  behindByProject = {};
+  watchState = { list: { watches: [] }, error: null };
+  const copies = [
+    readyCopy('c1'),
+    readyCopy('c2', {
+      projectId: 'potager',
+      projectName: 'Potager',
+      sessionTitle: 'Semis du printemps',
+      session: { id: 'session-c2', title: 'Semis du printemps', status: 'idle' },
+      branch: 'refs/heads/cerebro/semis',
+      ahead: 1,
+    }),
+  ];
+  const failing = [failedTarget(12), failedTarget(40, { sessionId: 'semis', createdAt: now - hours(6) })];
+  const html = renderGit({ copies, failing });
+  // Two copies, two failed pipelines: four rows, the number of the header and the two numbers of the strip.
+  assert.match(html, /<h2 id="[^"]+">Git et pipelines<span class="count">4<\/span><\/h2>/);
+  assert.equal([...html.matchAll(/<li class="home-mini">/g)].length, 4);
+  // A copy: its conversation, then its project and branch (the project is the scope when there is one).
+  assert.match(
+    html,
+    /<a class="home-watch-main" href="#\/p\/fournil\/git" title="Grille hebdomadaire : Intégrez les 2 commits dans main\."><span class="home-mini-text">Grille hebdomadaire<\/span><span class="meta">Fournil · cerebro\/grille<\/span><\/a>/,
+  );
+  assert.match(html, /<span class="pill status idle" title="2 commits à intégrer dans main">à intégrer<\/span>/);
+  assert.match(html, /href="#\/p\/potager\/git" title="Semis du printemps : /);
+  assert.match(html, /<span class="meta">Potager · cerebro\/semis<\/span>/);
+  assert.match(html, /<span class="pill status idle" title="1 commit à intégrer dans main">à intégrer<\/span>/);
+  // A failed pipeline: its origin and reference, the session that followed it, a red pill.
+  assert.match(
+    html,
+    /<a class="home-watch-main" href="#\/s\/pain" title="GitLab atelier\/fournil, pipeline #12 : ouvrir la session qui le surveillait"><span class="home-mini-text">GitLab atelier\/fournil<\/span><span class="meta">pipeline #12<\/span><\/a><span class="pill status failed" title="Terminé en échec depuis moins de 48 h">en échec<\/span>/,
+  );
+  assert.match(
+    html,
+    /href="#\/s\/semis"[^>]*><span class="home-mini-text">GitLab atelier\/fournil<\/span><span class="meta">pipeline #40/,
+  );
+  // The copies come first, then the failures, then the pipelines still followed.
+  assert.ok(html.indexOf('Grille hebdomadaire') < html.indexOf('pipeline #12'));
+  assert.ok(html.indexOf('pipeline #12') < html.indexOf('pipeline #40'));
+  assert.doesNotMatch(html, /empty-hint/);
+
+  // In a project the rows do not repeat its name.
+  const own = renderGit({ projectId: 'fournil', copies: [copies[0]], failing: [failing[0]] });
+  assert.match(own, /<span class="meta">cerebro\/grille<\/span>/);
+  assert.doesNotMatch(own, /Fournil · /);
+  assert.match(own, /<span class="count">2<\/span>/);
+
+  // The failure sits next to the pipelines that are still followed and the commits to pull.
+  behindByProject = { fournil: 2 };
+  watchState = { list: { watches: [watch('w1', 'pain')] }, error: null };
+  const mixed = renderGit({ copies: [copies[0]], failing: [failing[0]] });
+  assert.match(mixed, /<span class="count">4<\/span>/);
+  assert.equal([...mixed.matchAll(/<li class="home-mini">/g)].length, 4);
+});
+
+test('the Git panel says why the copies could not be read, and keeps what else it has', () => {
+  behindByProject = { fournil: 3 };
+  watchState = { list: { watches: [] }, error: null };
+  const broken = renderGit({ copiesError: 'Délai dépassé' });
+  assert.match(broken, /<p class="form-error" role="alert">Copies de conversations illisibles : Délai dépassé<\/p>/);
+  assert.match(broken, /3 à tirer/);
+  // Without anything else to list, the error is not followed by « nothing to do ».
+  behindByProject = {};
+  const alone = renderGit({ copiesError: 'Délai dépassé' });
+  assert.match(alone, /Copies de conversations illisibles/);
+  assert.doesNotMatch(alone, /empty-hint|class="count"/);
 });
 
 let panelSessions = sessions;
@@ -358,6 +505,10 @@ test('in a project the Sessions panel drops the project column, and an empty lis
 });
 
 const attentionCalls = [];
+let boardWatchList = { list: null, error: null };
+let boardCopies = [];
+let boardCopiesError = null;
+const copiesScopes = [];
 const { HomeBoard } = await (
   await compile('home/HomeBoard')
 )({
@@ -371,15 +522,26 @@ const { HomeBoard } = await (
   },
   '../ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('div', { 'data-zone': zone }, children) },
   '../frame/TodoPanel.tsx': { TodoPanel: part('todo-list') },
+  '../PipelineWatches.tsx': { usePipelineWatchList: () => boardWatchList },
   '../polling.tsx': { useNow: () => now },
   '../store.tsx': { useStore: () => ({ sessions: panelSessions }) },
   '../todos-state.tsx': { useTodos: () => ({ remaining: 3 }) },
+  '../worktrees/CopiesToIntegrate.tsx': {
+    useCopiesToIntegrate: (projectId) => {
+      copiesScopes.push(projectId);
+      return { copies: gitCopies.copiesToIntegrate(boardCopies, projectId), error: boardCopiesError };
+    },
+  },
   './GitPipelinesPanel.tsx': {
-    GitPipelinesPanel: ({ projectId, sessions: scoped }) =>
+    GitPipelinesPanel: ({ projectId, sessions: scoped, watchList, copies, failing }) =>
       h('i', {
         'data-part': 'git',
         'data-project': String(projectId),
         'data-sessions': scoped.map((item) => item.id).join(','),
+        'data-copies': copies.copies.map((copy) => copy.id).join(','),
+        'data-copies-error': String(copies.error),
+        'data-failing': failing.map((target) => target.number).join(','),
+        'data-same-watches': String(watchList === boardWatchList),
       }),
   },
   './HomeIndicators.tsx': { HomeIndicators },
@@ -423,4 +585,69 @@ test('the home of a project gives its panels and its numbers that project only',
   assert.match(html, /<b>1<\/b><span>inactive<\/span>/);
   assert.doesNotMatch(html, /dont/);
   assert.match(html, /href="#\/p\/potager\/sessions"/);
+});
+
+test('the strip counts the copies and the pipelines that the panel lists, in the scope of the screen', () => {
+  panelSessions = sessions;
+  boardCopies = [
+    readyCopy('c1'),
+    readyCopy('c2', { projectId: 'potager', projectName: 'Potager' }),
+    readyCopy('c3', { dirty: 1 }),
+    readyCopy('c4', { projectId: 'fournil', ahead: 0, integration: 'integrated' }),
+  ];
+  const ended = (number, sessionId, patch = {}) => ({
+    id: `f${number}`,
+    sessionId,
+    url: `https://example.test/pipelines/${number}`,
+    link: null,
+    provider: 'gitlab',
+    project: 'atelier/fournil',
+    kind: 'pipeline',
+    number,
+    state: 'échec',
+    outcome: 'failure',
+    createdAt: now - hours(5),
+    endedAt: now - hours(4),
+    durationMs: minutes(9),
+    failedJobs: [],
+    delivery: { status: 'done', at: now - hours(4) },
+    ...patch,
+  });
+  boardWatchList = {
+    list: {
+      watches: [],
+      finished: [ended(12, 'pain'), ended(40, 'semis'), ended(41, 'semis', { outcome: 'success' }), ended(42, 'repos')],
+    },
+    error: null,
+  };
+  try {
+    const all = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
+    assert.match(all, /<li class="home-kpi integrate"><a href="#\/git"[^>]*><b>2<\/b><span>copies à intégrer<\/span>/);
+    assert.match(all, /<li class="home-kpi failing"><a href="#\/git"[^>]*><b>3<\/b><span>pipelines en échec<\/span>/);
+    // The panel is given the same copies and pipelines, and the very list of watches the home read once.
+    assert.match(all, /data-copies="c1,c2" data-copies-error="null" data-failing="12,40,42" data-same-watches="true"/);
+    assert.equal(copiesScopes.at(-1), null);
+
+    const potager = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
+    assert.match(potager, /<a href="#\/p\/potager\/git"[^>]*><b>1<\/b><span>copie à intégrer<\/span>/);
+    assert.match(potager, /<a href="#\/p\/potager\/git"[^>]*><b>2<\/b><span>pipelines en échec<\/span>/);
+    assert.match(potager, /data-copies="c2" data-copies-error="null" data-failing="40,42"/);
+    assert.equal(copiesScopes.at(-1), 'potager');
+
+    // Nothing to count: no indicator, and the panel is left to say so.
+    boardCopies = [];
+    boardWatchList = { list: { watches: [] }, error: null };
+    const none = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
+    assert.doesNotMatch(none, /home-kpi integrate|home-kpi failing|copies? à intégrer|pipelines? en échec/);
+
+    // The inventory could not be read: the panel is told, the strip does not invent a number.
+    boardCopiesError = 'Délai dépassé';
+    const broken = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
+    assert.match(broken, /data-copies-error="Délai dépassé"/);
+    assert.doesNotMatch(broken, /home-kpi integrate/);
+  } finally {
+    boardCopies = [];
+    boardCopiesError = null;
+    boardWatchList = { list: null, error: null };
+  }
 });

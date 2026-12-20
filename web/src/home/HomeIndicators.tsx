@@ -7,19 +7,27 @@ import './home.css';
 /**
  * [SPEC-UI-4] The strip of indicators. Each number counts the lines of the list it leads to: « en cours » and
  * « inactives » open the Sessions space of the scope, « à traiter » moves to the panel of the same screen, and its
- * « dont N questions » filters that panel on what waits for a permission or an answer. An indicator whose data comes
- * with a later lot is not drawn.
+ * « dont N questions » filters that panel on what waits for a permission or an answer. « copies à intégrer » and
+ * « pipelines en échec » lead to the Git space and are drawn only when something is counted; an indicator whose data
+ * comes with a later lot is not drawn.
  */
 export function HomeIndicators({
   projectId,
   indicators,
+  copies = 0,
+  failing = 0,
   onShowAttention,
 }: {
   projectId: string | null;
   indicators: Indicators;
+  /** Copies of the scope ready to integrate. */
+  copies?: number;
+  /** Pipelines of the scope whose latest watch ended in failure less than 48 hours ago. */
+  failing?: number;
   onShowAttention: (filter: AttentionFilter) => void;
 }) {
   const sessions = href(scopeHash(projectId, 'sessions'));
+  const git = href(scopeHash(projectId, 'git'));
   return (
     <ul className="home-kpis" aria-label="Indicateurs">
       <li className="home-kpi running">
@@ -50,6 +58,25 @@ export function HomeIndicators({
           <span>{pluralize(indicators.inactive, 'inactive')}</span>
         </a>
       </li>
+      {copies > 0 ? (
+        <li className="home-kpi integrate">
+          <a href={git} title="Copies de conversations prêtes à être intégrées : ouvrir l’espace Git">
+            <b>{copies}</b>
+            <span>{pluralize(copies, 'copie à intégrer', 'copies à intégrer')}</span>
+          </a>
+        </li>
+      ) : null}
+      {failing > 0 ? (
+        <li className="home-kpi failing">
+          <a
+            href={git}
+            title="Pipelines dont la dernière surveillance s’est terminée en échec depuis moins de 48 h : ouvrir l’espace Git"
+          >
+            <b>{failing}</b>
+            <span>{pluralize(failing, 'pipeline en échec', 'pipelines en échec')}</span>
+          </a>
+        </li>
+      ) : null}
     </ul>
   );
 }

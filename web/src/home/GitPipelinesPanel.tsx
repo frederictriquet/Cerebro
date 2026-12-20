@@ -1,32 +1,56 @@
 import type { CSSProperties } from 'react';
 import type { Session } from '../../../shared/types.ts';
+import type { WorktreeView } from '../../../shared/worktrees.ts';
+import type { CiTarget } from '../git/ci.ts';
+import { copyState } from '../git/copies.ts';
 import { plural } from '../format.ts';
-import { usePipelineWatchList, PROVIDER_LABEL, targetRef } from '../PipelineWatches.tsx';
+import { PROVIDER_LABEL, targetRef, type PipelineWatchState } from '../PipelineWatches.tsx';
 import { href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
+import { branchName, copyTitle } from '../worktrees/model.ts';
 import { HomePanel } from './HomePanel.tsx';
 import { behindRows, scopedWatches } from './model.ts';
 
 /**
  * [SPEC-UI-4] « Git et pipelines » panel: the projects of the scope with commits to pull (read for the scope tabs, no
- * request of its own) and the pipelines the sessions follow, as they are read. The copies to integrate join them with
- * the Git space, and the failed pipelines with the retention of the finished ones ([SPEC-UI-8], step C).
+ * request of its own), the copies ready to integrate, the pipelines whose latest watch failed less than 48 hours ago
+ * and the pipelines the sessions follow, as they are read. The rows of the copies and of the failed pipelines are
+ * what the indicators « copies à intégrer » and « pipelines en échec » of the strip count ([SPEC-UI-8]).
  */
-export function GitPipelinesPanel({ projectId, sessions }: { projectId: string | null; sessions: readonly Session[] }) {
+export function GitPipelinesPanel({
+  projectId,
+  sessions,
+  watchList,
+  copies,
+  failing,
+}: {
+  projectId: string | null;
+  sessions: readonly Session[];
+  watchList: PipelineWatchState;
+  /** The copies of the scope ready to integrate, and why they could not be read. */
+  copies: { copies: readonly WorktreeView[]; error: string | null };
+  failing: readonly CiTarget[];
+}) {
   const { projects, projectBehind } = useStore();
-  const watchList = usePipelineWatchList();
   const behind = behindRows(projects, projectBehind, projectId);
   const watches = scopedWatches(watchList.list?.watches ?? [], sessions, projectId);
+  const rows = behind.length + copies.copies.length + failing.length + watches.length;
+  const unreadable = watchList.error !== null || copies.error !== null;
 
   return (
-    <HomePanel title="Git et pipelines" count={behind.length + watches.length} className="home-git">
+    <HomePanel title="Git et pipelines" count={rows} className="home-git">
       {watchList.error !== null ? (
         <p className="form-error" role="alert">
           {watchList.error}
         </p>
       ) : null}
-      {behind.length === 0 && watches.length === 0 && watchList.error === null ? (
-        <p className="empty-hint">Rien à tirer, aucun pipeline surveillé.</p>
+      {copies.error !== null ? (
+        <p className="form-error" role="alert">
+          Copies de conversations illisibles : {copies.error}
+        </p>
+      ) : null}
+      {rows === 0 && !unreadable ? (
+        <p className="empty-hint">Rien à tirer ni à intégrer, aucun pipeline surveillé.</p>
       ) : (
         <ul className="home-minis">
           {behind.map(({ project, behind: count }) => (
@@ -45,6 +69,45 @@ export function GitPipelinesPanel({ projectId, sessions }: { projectId: string |
               </span>
             </li>
           ))}
+          {copies.copies.map((view) => (
+            <li key={`copy-${view.id}`} className="home-mini">
+              <a
+                className="home-watch-main"
+                href={href(scopeHash(view.projectId, 'git'))}
+                title={`${copyTitle(view)} : ${copyState(view).title}`}
+              >
+                <span className="home-mini-text">{copyTitle(view)}</span>
+                <span className="meta">
+                  {projectId === null ? `${view.projectName} · ` : ''}
+                  {branchName(view.branch)}
+                </span>
+              </a>
+              <span
+                className="pill status idle"
+                title={`${plural(view.ahead ?? 0, 'commit')} à intégrer dans ${branchName(view.targetBranch)}`}
+              >
+                à intégrer
+              </span>
+            </li>
+          ))}
+          {failing.map((target) => {
+            const origin = `${PROVIDER_LABEL[target.provider]} ${target.project}`;
+            return (
+              <li key={`failing-${target.key}`} className="home-mini">
+                <a
+                  className="home-watch-main"
+                  href={href(`#/s/${target.sessionId}`)}
+                  title={`${origin}, ${targetRef(target)} : ouvrir la session qui le surveillait`}
+                >
+                  <span className="home-mini-text">{origin}</span>
+                  <span className="meta">{targetRef(target)}</span>
+                </a>
+                <span className="pill status failed" title="Terminé en échec depuis moins de 48 h">
+                  en échec
+                </span>
+              </li>
+            );
+          })}
           {watches.map((watch) => {
             const origin = `${PROVIDER_LABEL[watch.provider]} ${watch.project}`;
             const state =

@@ -65,8 +65,13 @@
   color: var(--waiting);
 }
 
-.home-kpi.inactive b {
+.home-kpi.inactive b,
+.home-kpi.integrate b {
   color: var(--idle);
+}
+
+.home-kpi.failing b {
+  color: var(--danger);
 }
 
 .home-kpi .home-kpi-sub {

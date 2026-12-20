@@ -17,7 +17,7 @@ import { StoreProvider, useStore } from './store.tsx';
 import { TodosProvider } from './todos-state.tsx';
 import { useMachine, useRoute } from './route.ts';
 import { NowProvider, usePolling } from './polling.tsx';
-import { usePrefetchWorktreeInventory } from './worktrees/useWorktreeInventory.ts';
+import { CopiesToIntegrateProvider } from './worktrees/CopiesToIntegrate.tsx';
 import type { PeerNotice } from '../../shared/machine.ts';
 
 // Chargée à part : la vue mobile n'alourdit pas le desktop.
@@ -110,7 +110,6 @@ function Shell() {
   const route = useRoute();
   const { sessions } = useStore();
   const [navOpen, setNavOpen] = useState(false);
-  usePrefetchWorktreeInventory();
   usePinnedSessionRedirect(route);
   const projectId = routeProjectId(route, sessions);
   const space = screenSpace(route);
@@ -129,43 +128,45 @@ function Shell() {
 
   return (
     <MachineSettingsProvider>
-      <div className={`frame${navOpen ? ' nav-open' : ''}`}>
-        <Brand navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
-        <ErrorBoundary zone="Barre du haut" className="error-boundary-topbar">
-          <TopBar route={route} projectId={projectId} />
-        </ErrorBoundary>
-        {navOpen ? (
-          <button
-            type="button"
-            className="nav-backdrop"
-            aria-label="Fermer le menu"
-            onClick={() => setNavOpen(false)}
-          />
-        ) : null}
-        <ErrorBoundary zone="Rail des espaces" className="error-boundary-rail">
-          <Rail route={route} projectId={projectId} onNavigate={() => setNavOpen(false)} />
-        </ErrorBoundary>
-        <main className="main">
-          <ErrorBoundary zone="Bandeaux">
-            <MachineCompatNotice />
-            <PeerNotices />
+      <CopiesToIntegrateProvider>
+        <div className={`frame${navOpen ? ' nav-open' : ''}`}>
+          <Brand navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
+          <ErrorBoundary zone="Barre du haut" className="error-boundary-topbar">
+            <TopBar route={route} projectId={projectId} />
           </ErrorBoundary>
-          <ErrorBoundary zone="Vue principale" resetKey={routeKey}>
-            {route.kind === 'project' ? (
-              <ProjectView projectId={route.projectId} space={space} />
-            ) : route.kind === 'session' ? (
-              <SessionView sessionId={route.sessionId} />
-            ) : route.kind === 'council' ? (
-              <CouncilRunView key={route.councilId} councilId={route.councilId} />
-            ) : (
-              <HomeView space={space} />
-            )}
+          {navOpen ? (
+            <button
+              type="button"
+              className="nav-backdrop"
+              aria-label="Fermer le menu"
+              onClick={() => setNavOpen(false)}
+            />
+          ) : null}
+          <ErrorBoundary zone="Rail des espaces" className="error-boundary-rail">
+            <Rail route={route} projectId={projectId} onNavigate={() => setNavOpen(false)} />
           </ErrorBoundary>
-        </main>
-        <ErrorBoundary zone="Barre d’état" className="error-boundary-statusbar">
-          <StatusBar />
-        </ErrorBoundary>
-      </div>
+          <main className="main">
+            <ErrorBoundary zone="Bandeaux">
+              <MachineCompatNotice />
+              <PeerNotices />
+            </ErrorBoundary>
+            <ErrorBoundary zone="Vue principale" resetKey={routeKey}>
+              {route.kind === 'project' ? (
+                <ProjectView projectId={route.projectId} space={space} />
+              ) : route.kind === 'session' ? (
+                <SessionView sessionId={route.sessionId} />
+              ) : route.kind === 'council' ? (
+                <CouncilRunView key={route.councilId} councilId={route.councilId} />
+              ) : (
+                <HomeView space={space} />
+              )}
+            </ErrorBoundary>
+          </main>
+          <ErrorBoundary zone="Barre d’état" className="error-boundary-statusbar">
+            <StatusBar />
+          </ErrorBoundary>
+        </div>
+      </CopiesToIntegrateProvider>
     </MachineSettingsProvider>
   );
 }

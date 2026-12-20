@@ -1,9 +1,12 @@
 import type { ReactNode } from 'react';
+import { plural } from '../format.ts';
 import { href, type Route } from '../route.ts';
 import { useStore } from '../store.tsx';
+import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { railHash, routeRailItem, scopeAttention, type RailItem } from './scope.ts';
 
-// [SPEC-UI-1] Vertical rail of spaces. Agenda and Topics join it with their screens.
+// [SPEC-UI-1] Vertical rail of spaces. Agenda and Topics join it with their screens. Badges: the sessions to deal with
+// on Sessions, the copies to integrate on Git; Tâches and Topics get theirs with the lots that create their data.
 const ITEMS: readonly { id: RailItem; label: string }[] = [
   { id: 'home', label: 'Accueil' },
   { id: 'sessions', label: 'Sessions' },
@@ -118,7 +121,10 @@ function RailLink({
   );
 }
 
-/** Rail of spaces: the badge of Sessions counts the sessions that stop for the user in the scope. */
+/**
+ * Rail of spaces: the badge of Sessions counts the sessions that stop for the user in the scope, the badge of Git the
+ * copies of the scope that are ready to integrate.
+ */
 export function Rail({
   route,
   projectId,
@@ -131,10 +137,16 @@ export function Rail({
   const { sessions } = useStore();
   const current = routeRailItem(route);
   const { total, waiting } = scopeAttention(sessions, projectId);
+  const { copies } = useCopiesToIntegrate(projectId);
   const sessionsBadge = {
     count: total,
     tone: waiting > 0 ? ('waiting' as const) : ('idle' as const),
     label: `${total} ${total > 1 ? 'sessions à traiter' : 'session à traiter'}`,
+  };
+  const gitBadge = {
+    count: copies.length,
+    tone: 'idle' as const,
+    label: plural(copies.length, 'copie à intégrer', 'copies à intégrer'),
   };
   return (
     <nav className="rail" id="rail" aria-label="Espaces">
@@ -144,7 +156,7 @@ export function Rail({
           item={item}
           projectId={projectId}
           current={current}
-          badge={item.id === 'sessions' ? sessionsBadge : undefined}
+          badge={item.id === 'sessions' ? sessionsBadge : item.id === 'git' ? gitBadge : undefined}
           onNavigate={onNavigate}
         />
       ))}

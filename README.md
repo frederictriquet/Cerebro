@@ -1179,6 +1179,10 @@ La colonne **CI** vient des surveillances de pipelines des sessions du projet : 
 
 **Copies de travail** : une ligne par copie, décrite plus bas. **Pipelines surveillés** : les surveillances en cours de la portée, avec leur durée écoulée, puis les surveillances terminées des 48 dernières heures (état final, durée, jobs en échec en liens, remise du résultat à la session : date, « en attente » ou « non remise »). Les surveillances se créent par `cerebro-pipeline-watch add`, jamais depuis l'interface.
 
+Hors de cet espace, trois endroits comptent les mêmes copies : le badge de l'entrée Git du rail, l'indicateur **copies à intégrer** de l'accueil et les lignes « à intégrer » de son panneau « Git et pipelines ». Elles listent les copies de conversations de la portée dont l'État est « Prêt à intégrer » ; une copie dont l'intégration est en cours ou a échoué affiche cette opération à la place et n'est pas comptée. L'indicateur « pipelines en échec » compte les cibles dont la dernière surveillance s'est terminée en échec depuis moins de 48 heures, avec la règle de la colonne CI ; chacune a sa ligne rouge « en échec » dans le panneau, en lien vers la session qui la surveillait. Les nombres ne sont dessinés qu'à partir de 1, et le panneau écrit l'erreur quand l'inventaire des copies est illisible.
+
+Le cadre lit l'inventaire de toutes les copies toutes les 30 secondes tant que la page est visible, une seule fois pour le rail, l'accueil et son panneau ; le serveur calcule alors l'état Git de chaque copie, comme pour l'espace Git. L'espace Git relit cet inventaire après chaque action sur une copie, si bien que les nombres suivent sans attendre le prochain relevé.
+
 ## Inventaire et cycle de vie des worktrees
 
 Le tableau **Copies de travail** de l'espace Git liste les copies du projet de l'onglet courant, ou de tous les projets avec **Tous**, sur la machine sélectionnée. Il recense les worktrees Git, y compris les worktrees externes

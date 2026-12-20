@@ -1196,6 +1196,11 @@ label.block {
   border-color: var(--idle-border);
 }
 
+.pill.status.failed {
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
 .pill.status.exited {
   color: var(--exited);
 }

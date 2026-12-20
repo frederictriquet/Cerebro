@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { parseWorktreeInventory, type WorktreeInventory } from '../../../shared/worktrees.ts';
-import { api, apiBase, apiParsed } from '../api.ts';
+import { api, apiParsed } from '../api.ts';
 import { errorMessage } from '../format.ts';
 import { usePolling } from '../polling.tsx';
-import { cachedInventory, cacheInventory, forgetCachedCopies, GLOBAL_INVENTORY_PATH } from './inventory-cache.ts';
+import { cachedInventory, cacheInventory, forgetCachedCopies } from './inventory-cache.ts';
 
 const INVENTORY_REFRESH_MS = 30_000;
 
@@ -39,17 +39,4 @@ export function useWorktreeInventory(path: string, machineBase: string, projectI
     [machineBase, refresh],
   );
   return { inventory, loadError, refresh, forget };
-}
-
-/**
- * Loads the global inventory once per machine mount, so the first visit to each project starts from its share of it
- * instead of an empty panel. A failure is ignored: the project panel loads its own inventory anyway.
- */
-export function usePrefetchWorktreeInventory(): void {
-  useEffect(() => {
-    const machineBase = apiBase();
-    void apiParsed(GLOBAL_INVENTORY_PATH, parseWorktreeInventory)
-      .then((result) => cacheInventory(machineBase, GLOBAL_INVENTORY_PATH, result))
-      .catch(() => undefined);
-  }, []);
 }

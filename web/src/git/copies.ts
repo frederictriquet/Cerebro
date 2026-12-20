@@ -3,7 +3,9 @@ import { plural, sessionTitle } from '../format.ts';
 import {
   branchName,
   finished,
+  isConversationCopy,
   journey,
+  READY_TO_INTEGRATE,
   removalBlockers,
   startingContentGroups,
   type Journey,
@@ -335,6 +337,21 @@ export function operationNotice(view: WorktreeView): { text: string; tone: 'runn
 }
 
 const SETTLED = new Set(['Intégré au projet', 'Publié', 'Copie de départ']);
+
+/**
+ * [SPEC-UI-1] [SPEC-UI-4] The copies to integrate of a scope (a project, or every project for `null`): the rows of the
+ * table of the Git space whose État reads « Prêt à intégrer ». A copy with an operation running or failed shows that
+ * operation instead, so it is not counted. The badge of the rail, the indicator of the home and the rows of its panel
+ * « Git et pipelines » count this list.
+ */
+export function copiesToIntegrate(views: readonly WorktreeView[], projectId: string | null): WorktreeView[] {
+  return views.filter(
+    (view) =>
+      isConversationCopy(view) &&
+      (projectId === null || view.projectId === projectId) &&
+      copyState(view).text === READY_TO_INTEGRATE,
+  );
+}
 
 /** The label of the État column: a running or failed operation first, then where the copy stands on its journey. */
 export function copyState(view: WorktreeView, plan: Journey = journey(view)): CopyState {

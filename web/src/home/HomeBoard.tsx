@@ -3,13 +3,15 @@ import { AttentionPanel } from '../attention/AttentionPanel.tsx';
 import type { AttentionFilter } from '../attention-items.ts';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
+import { usePipelineWatchList } from '../PipelineWatches.tsx';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { useTodos } from '../todos-state.tsx';
+import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { GitPipelinesPanel } from './GitPipelinesPanel.tsx';
 import { HomeIndicators } from './HomeIndicators.tsx';
 import { HomePanel } from './HomePanel.tsx';
-import { homeIndicators } from './model.ts';
+import { failingPipelines, homeIndicators } from './model.ts';
 import { SessionsPanel } from './SessionsPanel.tsx';
 import { TodayPanel } from './TodayPanel.tsx';
 import './home.css';
@@ -27,7 +29,8 @@ function TodoPersoPanel() {
 /**
  * [SPEC-UI-1] [SPEC-UI-4] The home, for « Tous » (`projectId` null) or for one project: the strip of indicators, then the
  * panels « À traiter », Sessions, Aujourd'hui, Git et pipelines and Todo perso, which fill the height of the screen
- * (a column holds what is present). « Pipeline » and « Topics actifs » join them with their lots.
+ * (a column holds what is present). « Pipeline » and « Topics actifs » join them with their lots. The strip and the
+ * panel « Git et pipelines » read the copies and the pipelines once, here, so a number is the count of the rows below.
  */
 export function HomeBoard({ projectId }: { projectId: string | null }) {
   const { sessions } = useStore();
@@ -37,6 +40,12 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
     [sessions, projectId],
   );
   const indicators = homeIndicators(scoped, now);
+  const watchList = usePipelineWatchList();
+  const copies = useCopiesToIntegrate(projectId);
+  const failing = useMemo(
+    () => failingPipelines(watchList.list, scoped, projectId, now),
+    [watchList.list, scoped, projectId, now],
+  );
   const [filter, setFilter] = useState<AttentionFilter>('all');
   const attention = useRef<HTMLElement>(null);
   const resetKey = projectId ?? 'all';
@@ -46,6 +55,8 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
       <HomeIndicators
         projectId={projectId}
         indicators={indicators}
+        copies={copies.copies.length}
+        failing={failing.length}
         onShowAttention={(next) => {
           setFilter(next);
           attention.current?.focus();
@@ -73,7 +84,13 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         </div>
         <div className="home-col">
           <ErrorBoundary zone="Git et pipelines" resetKey={resetKey}>
-            <GitPipelinesPanel projectId={projectId} sessions={scoped} />
+            <GitPipelinesPanel
+              projectId={projectId}
+              sessions={scoped}
+              watchList={watchList}
+              copies={copies}
+              failing={failing}
+            />
           </ErrorBoundary>
           <ErrorBoundary zone="Todo perso" resetKey={resetKey}>
             <TodoPersoPanel />

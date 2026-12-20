@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as jsx from 'react/jsx-runtime';
+import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as shared from '../shared/worktrees.ts';
+import * as format from '../web/src/format.ts';
+import * as model from '../web/src/worktrees/model.ts';
+import { view } from './fixtures/worktree-view.mjs';
+
+// [SPEC-UI-8] [SPEC-UI-4] The copies of the Git space and the copies counted by the rail, the home strip and its panel
+// come from two readings: the panel of the Git space refreshes both, so the numbers follow what is done to a copy.
+async function compile(name) {
+  const url = new URL(`../web/src/${name}.tsx`, import.meta.url);
+  const source = await readFile(url, 'utf8');
+  const { code } = await transformWithOxc(source, url.pathname, { jsx: { runtime: 'automatic' } });
+  const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
+  return async (modules) => {
+    const exports = {};
+    await execute(
+      (id) => {
+        assert.ok(Object.hasOwn(modules, id), `Import inattendu : ${id}`);
+        return modules[id];
+      },
+      (exportName, get) => Object.defineProperty(exports, exportName, { get }),
+    );
+    return exports;
+  };
+}
+
+const stub = (name) => () => ({ type: 'i', props: { 'data-stub': name } });
+const CopiesTable = stub('table');
+const OtherWorktrees = stub('other');
+const calls = [];
+const inventoryArguments = [];
+let inventoryWorktrees = [view()];
+const { Worktrees } = await (
+  await compile('worktrees/Worktrees')
+)({
+  // Hooks run with their initial state: the component is called as a plain function and its tree read.
+  react: { useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}] },
+  'react/jsx-runtime': jsx,
+  '../../../shared/worktrees.ts': shared,
+  '../api.ts': {
+    api: async () => ({}),
+    apiBase: () => 'https://machine.test',
+    apiParsed: async () => ({}),
+    ApiError: class ApiError extends Error {},
+  },
+  '../async-action.ts': {
+    useAsyncAction: (fn) => ({ run: (...args) => fn(...args), busy: false, error: null, setError() {} }),
+  },
+  '../AutomaticCommitDialog.tsx': { AutomaticCommitDialog: stub('commit-dialog') },
+  '../ChoiceGroup.tsx': { ChoiceGroup: stub('choices') },
+  '../format.ts': format,
+  '../git/CopiesTable.tsx': { CopiesTable },
+  '../git/CopyInspector.tsx': { CopyInspector: stub('inspector') },
+  '../store.tsx': { useStore: () => ({ projects: [], updateProject() {} }) },
+  '../worktrees.css': {},
+  './CleanedHistory.tsx': { CleanedHistory: stub('history') },
+  './ConfirmationDialog.tsx': { ConfirmationDialog: stub('confirmation') },
+  './CopiesToIntegrate.tsx': {
+    useRefreshCopiesToIntegrate: () => async () => {
+      calls.push('shared reading');
+    },
+  },
+  './model.ts': model,
+  './OtherWorktrees.tsx': { OtherWorktrees },
+  './StartingContentDialog.tsx': { StartingContentDialog: stub('starting-content') },
+  './useWorktreeInventory.ts': {
+    useWorktreeInventory: (...args) => {
+      inventoryArguments.push(args);
+      return {
+        inventory: { worktrees: inventoryWorktrees, cleaned: [], errors: [] },
+        loadError: null,
+        refresh: async () => {
+          calls.push('scope reading');
+        },
+        forget: async () => {},
+      };
+    },
+  },
+});
+
+function* walk(node) {
+  if (Array.isArray(node)) {
+    for (const child of node) yield* walk(child);
+    return;
+  }
+  if (node === null || typeof node !== 'object') return;
+  yield node;
+  yield* walk(node.props?.children);
+}
+const textOf = (node) =>
+  Array.isArray(node)
+    ? node.map(textOf).join('')
+    : node !== null && typeof node === 'object'
+      ? textOf(node.props?.children)
+      : typeof node === 'string' || typeof node === 'number'
+        ? String(node)
+        : '';
+
+/** The tree of the panel for a project, as its first render draws it. */
+function panel(props = {}) {
+  const element = Worktrees({ projectId: 'p1', workspaceMode: 'isolated', onEditor() {}, ...props });
+  return element.type(element.props);
+}
+
+test('the panel of the Git space reads the copies of its scope, and « Actualiser » reads the shared count too', () => {
+  calls.length = 0;
+  inventoryArguments.length = 0;
+  const tree = panel();
+  assert.deepEqual(inventoryArguments, [['/api/projects/p1/worktrees', 'https://machine.test', 'p1']]);
+  const refresh = [...walk(tree)].find((node) => node.type === 'button' && textOf(node) === 'Actualiser');
+  assert.ok(refresh, 'the panel has its « Actualiser » button');
+  refresh.props.onClick();
+  // Both readings are started at once; neither waits for the other.
+  assert.deepEqual(calls.toSorted(), ['scope reading', 'shared reading']);
+});
+
+test('the panel of every project reads the inventory of the machine', () => {
+  inventoryArguments.length = 0;
+  panel({ projectId: undefined, workspaceMode: undefined });
+  assert.deepEqual(inventoryArguments, [['/api/worktrees', 'https://machine.test', undefined]]);
+});
+
+test('the table lists the copies of conversations, the rows that the badge, the strip and the home panel count', () => {
+  inventoryWorktrees = [
+    view({ id: 'copy' }),
+    view({ id: 'primary', primary: true }),
+    view({ id: 'foreign', managed: false }),
+    view({ id: 'second' }),
+  ];
+  try {
+    const tree = [...walk(panel())];
+    const table = tree.find((node) => node.type === CopiesTable);
+    const other = tree.find((node) => node.type === OtherWorktrees);
+    assert.deepEqual(
+      table.props.copies.map((copy) => copy.id),
+      ['copy', 'second'],
+    );
+    assert.deepEqual(
+      other.props.other.map((copy) => copy.id),
+      ['primary', 'foreign'],
+    );
+  } finally {
+    inventoryWorktrees = [view()];
+  }
+});
