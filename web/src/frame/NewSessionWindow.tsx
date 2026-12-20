@@ -35,7 +35,12 @@ export function NewSessionWindow({ projectId, onClose }: { projectId: string | n
           projectId={project.id}
           draftKey={`project.${project.id}`}
           autoFocus
-          extraChoices={<WorkspaceModeControl key={`workspace-${project.id}`} project={project} />}
+          extraChoices={
+            <div className="tuning" key={`workspace-${project.id}`}>
+              <span className="field-label">Dossier</span>
+              <WorkspaceModeControl project={project} />
+            </div>
+          }
           onLaunch={async (spec) => {
             const session = await createSession(project.id, spec);
             onClose();

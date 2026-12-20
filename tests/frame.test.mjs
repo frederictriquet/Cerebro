@@ -175,7 +175,8 @@ const { NewSessionWindow } = await (
   'react/jsx-runtime': jsx,
   '../Dialog.tsx': { Modal: ({ title, children }) => h('section', { 'data-title': title }, children) },
   '../NewSessionForm.tsx': {
-    NewSessionForm: ({ projectId, draftKey }) => h('form', { 'data-project': projectId, 'data-draft': draftKey }),
+    NewSessionForm: ({ projectId, draftKey, extraChoices }) =>
+      h('form', { 'data-project': projectId, 'data-draft': draftKey }, extraChoices),
   },
   '../picker.ts': picker,
   '../route.ts': { go() {} },
@@ -190,6 +191,11 @@ test('« + Session » ouvre le formulaire du projet de la portée, ou d’abord 
   const scoped = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'A', onClose() {} }));
   assert.match(scoped, /data-title="Nouvelle session · Alpha"/);
   assert.match(scoped, /<form data-project="A" data-draft="project\.A">/);
+  // The folder of the sessions is a labelled row of the form.
+  assert.match(
+    scoped,
+    /<div class="tuning"><span class="field-label">Dossier<\/span><i data-part="workspace"><\/i><\/div>/,
+  );
   assert.doesNotMatch(scoped, /data-picker/);
 
   const everyProject = renderToStaticMarkup(h(NewSessionWindow, { projectId: null, onClose() {} }));

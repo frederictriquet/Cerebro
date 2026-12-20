@@ -1080,36 +1080,8 @@ textarea {
   margin-top: 0;
 }
 
-.project-panel .project-create {
-  margin: 0 0 16px;
-  padding: 0 0 16px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  background: none;
-}
-
-.project-create .new-session-heading > h2,
-.project-create-title {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: normal;
-  text-transform: none;
-}
-
-.new-session-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 12px;
-  white-space: nowrap;
-}
-
-.new-session-heading > h2,
-.new-session-heading > .hint {
-  margin: 0;
+.new-session-note {
+  margin: 0 0 12px;
 }
 
 .project-panel-head {
@@ -1952,28 +1924,6 @@ a.btn:hover {
 
 .tuning {
   display: contents;
-}
-
-/* Formulaire de lancement de la page projet : les cinq choix sur une ligne, repliés si la largeur manque. */
-.tuning-row.one-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-}
-
-.tuning-row.one-line .tuning {
-  display: flex;
-  align-items: center;
-}
-
-.tuning-row.one-line .field-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 /* Cases Claude du formulaire de lancement : mode code et Chrome. */
@@ -3098,23 +3048,6 @@ a.btn:hover {
   color: var(--faint);
   font-size: 12px;
   word-break: break-all;
-}
-.mcp-group-tag {
-  display: none;
-}
-.tuning-row.one-line .mcp-group-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  font-size: 11px;
-  line-height: 18px;
-  color: var(--faint);
-  background: var(--bg-2);
-  border-right: 1px solid var(--line);
-  user-select: none;
-}
-.tuning-row.one-line .mcp-launch-group > .mcp-group-tag + .choice {
-  border-left: 0;
 }
 .extensions-dialog {
   display: grid;

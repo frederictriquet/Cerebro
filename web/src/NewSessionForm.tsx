@@ -12,11 +12,13 @@ import {
 import { getClaudeAccounts, uploadProjectImage } from './api.ts';
 import { AttachmentStrip, restoredAttachment, useAttachedField } from './attachments.tsx';
 import { ChoiceGroup } from './ChoiceGroup.tsx';
+import { ClaudeAccountChoice } from './ClaudeAccountChoice.tsx';
 import { ExtensionLaunchPicker } from './ExtensionControls.tsx';
 import { LlmSelector, llmChoices } from './LlmSelector.tsx';
 import { readDraft, writeDraft } from './drafts.ts';
 import { errorMessage, MODE_CHIP, MODE_DESCRIPTION, WORKSPACE_TARGET } from './format.ts';
 import { ModeText } from './ModeIcon.tsx';
+import { enqueueSave, settleSaves } from './settings/autosave.ts';
 import { useStore } from './store.tsx';
 import {
   DEFAULT_SESSION_DEFAULTS,
@@ -50,19 +52,17 @@ function resolveLlmDefaults(agents: AgentInfo[], defaults: LlmDefaults): LlmDefa
   return { agent: next.agent, mode: defaults.mode, model, effort };
 }
 
-// Agent, mode, modèle, effort et prompt d'une nouvelle session : page projet, et modales lancées depuis une
-// sélection du terminal ou une tâche du backlog.
+// [SPEC-UI-10] Agent, mode, modèle, effort et prompt d'une nouvelle session : fenêtre « + Session », et modales lancées
+// depuis une sélection du terminal, une tâche du backlog ou une review.
 export function NewSessionForm({
   projectId,
   draftKey,
   initialPrompt,
   promptFor,
-  heading,
   submitLabel,
   launchDisabled = false,
   autoFocus = false,
   className = '',
-  oneLine = false,
   extraChoices,
   onLaunch,
   onCancel,
@@ -73,13 +73,11 @@ export function NewSessionForm({
   initialPrompt?: string;
   // Prompt prérempli propre à l'agent choisi ; remplace initialPrompt tant que l'utilisateur ne l'a pas modifié.
   promptFor?: (agent: Agent) => string;
-  heading?: string;
   submitLabel?: string;
   launchDisabled?: boolean;
   autoFocus?: boolean;
   className?: string;
-  // Page projet : les choix tiennent sur une ligne, suivis de `extraChoices` (dossier de travail).
-  oneLine?: boolean;
+  // Choix ajoutés après les extensions (dossier de travail de la fenêtre « + Session »).
   extraChoices?: ReactNode;
   onLaunch: (spec: SessionLaunchSpec) => Promise<void>;
   onCancel?: () => void;
@@ -114,7 +112,6 @@ export function NewSessionForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
-  const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const queuedPrompt = useRef<string | null>(null);
   // Seul le formulaire « Nouvelle session » du projet (sans prompt prérempli) mémorise son prompt :
   // celui d'une modale (tâche, sélection, review) ne doit ni remplacer ni effacer ce défaut.
@@ -139,21 +136,22 @@ export function NewSessionForm({
     onError: (message) => setError(`Image non envoyée : ${message}`),
   });
 
-  // Sérialiser les modifications rapides évite qu'une réponse ancienne remplace le dernier choix.
+  // Les réglages du projet s'enregistrent aussi depuis Réglages : une file par projet, commune aux deux, garde les
+  // réponses dans l'ordre des changements, pour qu'une réponse ancienne ne remplace pas le dernier choix.
   const saveDefaults = useCallback(
     (patch: Partial<SessionDefaults>): void => {
       if (patch.prompt !== undefined) queuedPrompt.current = patch.prompt;
       setSavingDefaults((count) => count + 1);
-      saveQueue.current = saveQueue.current.then(async () => {
-        try {
-          await updateProject(projectId, { sessionDefaults: patch });
+      enqueueSave(projectId, () => updateProject(projectId, { sessionDefaults: patch })).then(
+        () => {
           setDefaultsError(null);
-        } catch (err) {
-          setDefaultsError(errorMessage(err, 'Enregistrement impossible'));
-        } finally {
           setSavingDefaults((count) => count - 1);
-        }
-      });
+        },
+        (err: unknown) => {
+          setDefaultsError(errorMessage(err, 'Enregistrement impossible'));
+          setSavingDefaults((count) => count - 1);
+        },
+      );
     },
     [projectId, updateProject],
   );
@@ -250,7 +248,7 @@ export function NewSessionForm({
     setError(null);
     setBusy(true);
     try {
-      await saveQueue.current;
+      await settleSaves(projectId);
       const knownIds = new Set(extensions.map((ext) => ext.id));
       const activeExtensionIds = extensionIds.filter((id) => knownIds.has(id));
       const spec: SessionLaunchSpec = {
@@ -302,20 +300,14 @@ export function NewSessionForm({
 
   return (
     <form className={`card new-session ${className}`.trim()} onSubmit={onSubmit}>
-      {heading || project?.workspaceMode === 'shared' ? (
-        <div className="new-session-heading">
-          {heading ? <h2>{heading}</h2> : null}
-          {project?.workspaceMode === 'shared' ? (
-            <p className="hint">Travail dans le dossier du projet, sur sa branche courante.</p>
-          ) : null}
-        </div>
+      {project?.workspaceMode === 'shared' ? (
+        <p className="hint new-session-note">Travail dans le dossier du projet, sur sa branche courante.</p>
       ) : null}
       <LlmSelector
         agents={agents}
         value={{ agent, model, effort }}
         defaults={defaults}
         disabled={busy}
-        oneLine={oneLine}
         onChange={(selection) => {
           setAgent(selection.agent);
           setModel(selection.model);
@@ -342,52 +334,45 @@ export function NewSessionForm({
           />
         </div>
         {agent === 'claude' ? (
-          <div className="tuning">
-            <span className="field-label">Claude</span>
-            <div className="claude-launch-options" role="group" aria-label="Options Claude pour cette session">
-              <label title="Mode code expérimental de Claude Code (outils REPL et Poll)">
-                <input
-                  type="checkbox"
-                  checked={codeMode}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setCodeMode(e.target.checked);
-                    if (e.target.checked) setChrome(false);
-                  }}
-                />
-                Mode code
-              </label>
-              <label title="Claude in Chrome : indisponible en mode code, qui est alors décoché">
-                <input
-                  type="checkbox"
-                  checked={chrome}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setChrome(e.target.checked);
-                    if (e.target.checked) setCodeMode(false);
-                  }}
-                />
-                Chrome
-              </label>
+          <>
+            <div className="tuning">
+              <span className="field-label">Claude</span>
+              <div className="claude-launch-options" role="group" aria-label="Options Claude pour cette session">
+                <label title="Mode code expérimental de Claude Code (outils REPL et Poll)">
+                  <input
+                    type="checkbox"
+                    checked={codeMode}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setCodeMode(e.target.checked);
+                      if (e.target.checked) setChrome(false);
+                    }}
+                  />
+                  Mode code
+                </label>
+                <label title="Claude in Chrome : indisponible en mode code, qui est alors décoché">
+                  <input
+                    type="checkbox"
+                    checked={chrome}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setChrome(e.target.checked);
+                      if (e.target.checked) setCodeMode(false);
+                    }}
+                  />
+                  Chrome
+                </label>
+              </div>
             </div>
             {claudeAccounts.length > 1 ? (
-              <ChoiceGroup
-                compact
-                label="Compte Claude"
+              <ClaudeAccountChoice
+                accounts={claudeAccounts}
                 value={accountChoice}
                 disabled={busy}
-                options={[
-                  { value: 'auto', label: 'Auto', title: 'Le compte le moins chargé (quotas 5 h et semaine)' },
-                  ...claudeAccounts.map((account) => ({
-                    value: account.id ?? 'main',
-                    label: account.label.split('@')[0],
-                    title: account.id === null ? `${account.label} (compte principal)` : account.label,
-                  })),
-                ]}
                 onChange={setAccountChoice}
               />
             ) : null}
-          </div>
+          </>
         ) : null}
         <ExtensionLaunchPicker
           projectExtensionIds={projectExtensionIds}

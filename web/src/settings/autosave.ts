@@ -23,6 +23,11 @@ export function enqueueSave<T>(key: string, task: () => Promise<T>): Promise<T> 
   return result;
 }
 
+/** Resolves once every save already queued for the key has settled, whatever its outcome. */
+export function settleSaves(key: string): Promise<void> {
+  return enqueueSave(key, async () => undefined);
+}
+
 /**
  * Leaving a free-text field: nothing is sent when the text is the server's, and the field shows the server's value
  * again whatever the outcome. A save that failed leaves the stored value, a save that went through replaced it, and

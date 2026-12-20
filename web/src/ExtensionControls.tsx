@@ -42,13 +42,10 @@ export function ExtensionLaunchPicker({
     <div className="tuning">
       <span className="field-label">Extensions</span>
       <div
-        className="choice-group compact mcp-launch-group"
+        className="choice-group compact"
         role="group"
         aria-label="Fonctionnalités supplémentaires pour cette session"
       >
-        <span className="mcp-group-tag" aria-hidden="true">
-          Ext.
-        </span>
         {extensions.map((ext) => {
           const checked = value.includes(ext.id);
           const isDefault = projectExtensionIds.includes(ext.id);
