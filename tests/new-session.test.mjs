@@ -215,7 +215,8 @@ const STATE_NAMES = [
   'prompt',
   'promptEdited',
   'draftError',
-  'defaultsError',
+  'choicesError',
+  'promptSaveError',
   'savingDefaults',
   'error',
   'busy',
@@ -298,7 +299,8 @@ function render(props, nextStore = storeWith(), states = {}) {
   assert.equal(session.calls, STATE_NAMES.length, 'les états sont déclarés dans l’ordre du test');
   assert.equal(session.initials.savingDefaults, 0);
   assert.equal(session.initials.busy, false);
-  assert.equal(session.initials.defaultsError, null);
+  assert.equal(session.initials.choicesError, null);
+  assert.equal(session.initials.promptSaveError, null);
   return { tree, sets: session.sets, initials: session.initials };
 }
 const selector = (tree) => find(tree, (node) => node.type === LlmSelector)[0];
@@ -344,7 +346,7 @@ test('deux choix rapides partent l’un après l’autre, dans l’ordre', async
   );
 });
 
-test('un enregistrement refusé se dit sous le formulaire, et le compte des enregistrements en cours revient à zéro', async () => {
+test('un choix refusé se dit sous la rangée Mode, et le compte des enregistrements en cours revient à zéro', async () => {
   let refuse = true;
   const { tree, sets } = render(
     {},
@@ -356,14 +358,54 @@ test('un enregistrement refusé se dit sous le formulaire, et le compte des enre
   );
   selector(tree).props.onChange({ agent: 'claude', model: null, effort: null });
   await tick();
-  assert.deepEqual(setsOf(sets, 'defaultsError'), ['Paramètres de session invalides']);
+  assert.deepEqual(setsOf(sets, 'choicesError'), ['Paramètres de session invalides']);
+  assert.deepEqual(setsOf(sets, 'promptSaveError'), [], 'le prompt n’y est pour rien');
   assert.equal(count(sets), 0);
 
   refuse = false;
   selector(tree).props.onChange({ agent: 'claude', model: null, effort: null });
   await tick();
-  assert.deepEqual(setsOf(sets, 'defaultsError'), ['Paramètres de session invalides', null]);
+  assert.deepEqual(setsOf(sets, 'choicesError'), ['Paramètres de session invalides', null]);
   assert.equal(count(sets), 0);
+});
+
+test('un prompt refusé se dit sous le champ, sans toucher à l’erreur des choix', async () => {
+  const { tree, sets } = render(
+    {},
+    storeWith({
+      updateProject: async () => {
+        throw new Error('Prompt trop long');
+      },
+    }),
+    { promptEdited: true, prompt: 'consigne' },
+  );
+  find(tree, (node) => node.type === 'textarea')[0].props.onBlur();
+  await tick();
+  assert.deepEqual(setsOf(sets, 'promptSaveError'), ['Prompt trop long']);
+  assert.deepEqual(setsOf(sets, 'choicesError'), []);
+  assert.equal(count(sets), 0);
+});
+
+test('l’erreur d’un enregistrement refusé s’affiche à côté de son réglage : sous Mode pour les choix, sous le champ pour le prompt', () => {
+  const alerts = (tree) => find(tree, (node) => node.props?.role === 'alert');
+  assert.equal(alerts(render({}).tree).length, 0, 'rien à dire tant que tout s’enregistre');
+
+  const choices = render({}, storeWith(), { choicesError: 'Mode inconnu' });
+  const [alert] = alerts(choices.tree);
+  assert.equal(alert.props.className, 'form-error tuning-error');
+  assert.deepEqual(alert.props.children, ['Réglages non sauvegardés : ', 'Mode inconnu']);
+  // It follows the row of the mode inside the selector, the last of the remembered choices.
+  const siblings = [selector(choices.tree).props.children].flat();
+  const modeRow = siblings.findIndex((node) => find(node, (item) => item.props?.['data-group'] === 'Mode').length > 0);
+  assert.equal(siblings[modeRow + 1], alert);
+
+  const prompt = render({}, storeWith(), { promptSaveError: 'Prompt trop long' });
+  const [promptAlert] = alerts(prompt.tree);
+  assert.deepEqual(promptAlert.props.children, ['Prompt non mémorisé : ', 'Prompt trop long']);
+  const [form] = find(prompt.tree, (node) => node.type === 'form');
+  const parts = [form.props.children].flat();
+  const field = parts.findIndex((node) => find(node, (item) => item.type === 'textarea').length > 0);
+  assert.equal(parts[field + 1], promptAlert, 'juste sous le champ du prompt');
 });
 
 test('le lancement attend les enregistrements en cours, puis envoie les choix du formulaire', async () => {

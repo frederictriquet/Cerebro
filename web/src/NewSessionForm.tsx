@@ -107,7 +107,10 @@ export function NewSessionForm({
   const [promptEdited, setPromptEdited] = useState(draft !== null);
   const generatedRef = useRef(prompt);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [defaultsError, setDefaultsError] = useState<string | null>(null);
+  // The remembered choices (agent, model, effort, mode) and the remembered prompt are saved apart: a refusal shows next
+  // to what it concerns, while the control is back on the value the server holds.
+  const [choicesError, setChoicesError] = useState<string | null>(null);
+  const [promptSaveError, setPromptSaveError] = useState<string | null>(null);
   const [savingDefaults, setSavingDefaults] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,14 +144,15 @@ export function NewSessionForm({
   const saveDefaults = useCallback(
     (patch: Partial<SessionDefaults>): void => {
       if (patch.prompt !== undefined) queuedPrompt.current = patch.prompt;
+      const report = patch.prompt !== undefined ? setPromptSaveError : setChoicesError;
       setSavingDefaults((count) => count + 1);
       enqueueSave(projectId, () => updateProject(projectId, { sessionDefaults: patch })).then(
         () => {
-          setDefaultsError(null);
+          report(null);
           setSavingDefaults((count) => count - 1);
         },
         (err: unknown) => {
-          setDefaultsError(errorMessage(err, 'Enregistrement impossible'));
+          report(errorMessage(err, 'Enregistrement impossible'));
           setSavingDefaults((count) => count - 1);
         },
       );
@@ -333,6 +337,11 @@ export function NewSessionForm({
             }}
           />
         </div>
+        {choicesError ? (
+          <p className="form-error tuning-error" role="alert">
+            Réglages non sauvegardés : {choicesError}
+          </p>
+        ) : null}
         {agent === 'claude' ? (
           <>
             <div className="tuning">
@@ -401,9 +410,13 @@ export function NewSessionForm({
         />
         <AttachmentStrip {...stripProps} />
       </label>
+      {promptSaveError ? (
+        <p className="form-error" role="alert">
+          Prompt non mémorisé : {promptSaveError}
+        </p>
+      ) : null}
       {error ? <p className="form-error">{error}</p> : null}
       {draftError ? <p className="form-error">Brouillon non sauvegardé : {draftError}</p> : null}
-      {defaultsError ? <p className="form-error">Réglages non sauvegardés : {defaultsError}</p> : null}
       <div className="row-actions">
         <button
           type="submit"

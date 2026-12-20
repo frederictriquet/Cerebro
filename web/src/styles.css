@@ -1926,6 +1926,12 @@ a.btn:hover {
   display: contents;
 }
 
+/* Error of a remembered choice: under the controls, in their column. */
+.tuning-error {
+  grid-column: 2;
+  margin: 0;
+}
+
 /* Cases Claude du formulaire de lancement : mode code et Chrome. */
 .claude-launch-options {
   display: flex;
