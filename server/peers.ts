@@ -29,7 +29,7 @@ const SYNC_INTERVAL_MS = 15_000;
 const SYNC_TIMEOUT_MS = 5_000;
 // Un dépôt sur un montage réseau figé peut bloquer git indéfiniment.
 const GIT_TIMEOUT_MS = 5_000;
-// Garde-fou d'un tour complet : sans lui, un tour bloqué figerait sync(), ready et les commandes Slack.
+// Guard for one whole turn: without it a stuck turn would freeze sync(), ready and the Slack operation results.
 const RUN_SYNC_TIMEOUT_MS = 60_000;
 const PEER_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 const MAX_NOTICES = 50;
@@ -359,39 +359,10 @@ export class PeerSync {
     };
   }
 
-  /** Cette machine doit-elle traiter les commandes Slack de ce projet ? */
+  /** Whether this machine sends the Slack results of the project's operations ([SPEC-SL-2]). */
   owns(projectName: string): boolean {
     const owner = this.ownerOf(normalizeProjectName(projectName));
     return owner === null || owner === this.instanceId;
-  }
-
-  /** Machines où un projet du même nom pointe vers un autre dépôt (vide : pas de conflit). */
-  conflictMachines(project: Project): string[] {
-    return this.matches(normalizeProjectName(project.name), this.origins.get(project.id))
-      .filter((match) => !match.sameRepository)
-      .map((match) => match.machine);
-  }
-
-  /** En cas de conflit, une seule machine (le plus petit identifiant) répond sur Slack. */
-  conflictResponder(project: Project): boolean {
-    return this.matches(normalizeProjectName(project.name), this.origins.get(project.id))
-      .filter((match) => !match.sameRepository)
-      .every((match) => elected([this.instanceId, match.id]) === this.instanceId);
-  }
-
-  /** Un pair actif connaît-il un projet désigné par ce nom (exact, ou aussi par préfixe comme les commandes Slack) ? */
-  knownRemotely(projectName: string, exact: boolean): boolean {
-    const active = new Set(this.activePeers());
-    return this.peersKnowing(projectName, exact).some((id) => active.has(id));
-  }
-
-  /** Machines injoignables (pairs gardés mais inactifs) qui connaissent un projet désigné par ce nom. */
-  unreachableMachines(projectName: string, exact: boolean): string[] {
-    const active = new Set(this.activePeers());
-    const machines = this.peersKnowing(projectName, exact)
-      .filter((id) => !active.has(id))
-      .map((id) => this.state.peers[id]?.machine ?? id);
-    return [...new Set(machines)].sort();
   }
 
   /** Cette machine traite-t-elle les commandes Slack générales (aide, liste, questions « ? », messages non reconnus) ? */
@@ -408,14 +379,6 @@ export class PeerSync {
       ownerMachine: local ? MACHINE_NAME : (this.state.peers[owner.id]?.machine ?? owner.id),
       manual: owner.manual,
     };
-  }
-
-  /** Projets des autres machines actives (un projet présent sur plusieurs machines apparaît pour chacune). */
-  activePeerProjects(): { machine: string; name: string }[] {
-    return this.activePeers().flatMap((id) => {
-      const peer = this.state.peers[id];
-      return peer === undefined ? [] : peer.projects.map((project) => ({ machine: peer.machine, name: project.name }));
-    });
   }
 
   /** Prend la main sur les commandes Slack générales. */
@@ -563,20 +526,6 @@ export class PeerSync {
       result.push({ id, machine: peer.machine, sameRepository: origin != null && project.origin === origin });
     }
     return result;
-  }
-
-  private peersKnowing(projectName: string, exact: boolean): string[] {
-    const name = normalizeProjectName(projectName);
-    return Object.entries(this.state.peers)
-      .filter(
-        ([id, peer]) =>
-          id !== this.instanceId &&
-          peer.projects.some((project) => {
-            const candidate = normalizeProjectName(project.name);
-            return exact ? candidate === name : candidate.startsWith(name);
-          }),
-      )
-      .map(([id]) => id);
   }
 
   private activePeers(): string[] {

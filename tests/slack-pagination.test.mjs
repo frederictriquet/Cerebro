@@ -20,8 +20,9 @@ const notifier = new SlackNotifier(manager, db, peers);
 clearInterval(notifier.pollTimer);
 const project = db.createProject('Demo', root);
 const ts = (i) => `1700000001.${String(i).padStart(6, '0')}`;
-// Faux Slack : l'historique renvoie les plus récents d'abord, les réponses de fil dans l'ordre chronologique,
-// chacun par pages de `limit` avec has_more et next_cursor (l'index du prochain message).
+// Faux Slack : l'historique du DM renvoie les plus récents d'abord (il ne doit plus être lu, [SPEC-SL-2]), les
+// réponses de fil dans l'ordre chronologique, chacun par pages de `limit` avec has_more et next_cursor (l'index du
+// prochain message).
 let dm = [];
 let thread = [];
 const calls = [];
@@ -46,10 +47,6 @@ mock.method(globalThis, 'fetch', async (url, init) => {
           : { ok: true, ts: '1' };
   return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
 });
-const handled = [];
-mock.method(notifier, 'handleDmMessage', async (channel, message) => {
-  handled.push(message.text);
-});
 const injected = [];
 mock.method(notifier.poller, 'injectReply', async (sessionId, kind, text) => {
   injected.push(text);
@@ -61,86 +58,87 @@ after(() => {
   db.close();
   rmSync(root, { recursive: true, force: true });
 });
-
-test('le DM suit le curseur Slack et traite tous les messages dans l’ordre chronologique', async () => {
-  notifier.state.dmCursor = '1700000000.000000';
-  dm = Array.from({ length: 450 }, (_, i) => ({ ts: ts(i), text: `cmd ${i}`, user: 'test' }));
-  await notifier.poller.pollDm();
-  assert.deepEqual(
-    handled,
-    dm.map((message) => message.text),
-    'aucune commande perdue, dans l’ordre',
-  );
-  assert.equal(notifier.state.dmCursor, ts(449));
-  const history = calls.filter((call) => call.method === 'conversations.history');
-  assert.equal(history.length, 3, 'trois pages de 200');
-  assert.deepEqual(
-    history.map((call) => call.body.cursor),
-    [undefined, '200', '400'],
-  );
-  // Plus rien de nouveau : une seule lecture, aucune commande rejouée.
-  handled.length = 0;
-  calls.length = 0;
-  await notifier.poller.pollDm();
-  assert.deepEqual(handled, []);
-  assert.equal(calls.filter((call) => call.method === 'conversations.history').length, 1);
+db.createSession(
+  {
+    id: 's1',
+    projectId: project.id,
+    agent: 'codex',
+    mode: 'auto',
+    model: null,
+    effort: null,
+    prompt: '',
+    title: 's1',
+    status: 'idle',
+    agentSessionId: 's1',
+  },
+  'token',
+);
+const threadOf = (root) => ({
+  channel: 'DM',
+  ts: root,
+  lastTs: root,
+  kind: 'alert',
+  createdAt: Date.now(),
+  polledAt: Date.now(),
+  answered: false,
+  awaitingReply: false,
+  skipTurnEnd: false,
+  moreTurns: false,
+  questions: null,
 });
 
-test('un message posté par le connecteur Slack de Claude au nom de l’utilisateur n’est pas une commande', async () => {
-  handled.length = 0;
-  notifier.state.dmCursor = ts(449);
+test('un message tapé dans le DM ne déclenche aucune lecture de l’historique ni aucune réponse', async () => {
+  // Avant [SPEC-SL-2], chacun de ces messages était une commande : aide, instruction, question, council.
+  dm = [
+    'help',
+    'Demo: fais ceci',
+    '? combien de tâches restent ?',
+    'council: Quelle base choisir ?',
+    'texte libre',
+  ].map((text, i) => ({ ts: ts(600 + i), text, user: 'test' }));
+  const sessions = db.listSessions().length;
+  notifier.threads.clear();
+  calls.length = 0;
+  for (let tick = 0; tick < 3; tick++) await notifier.poll();
+  assert.deepEqual(
+    calls.filter((call) => call.method === 'conversations.history'),
+    [],
+    'le DM n’est pas lu',
+  );
+  assert.deepEqual(
+    calls.filter((call) => ['chat.postMessage', 'chat.update', 'reactions.add'].includes(call.method)),
+    [],
+    'aucune réponse',
+  );
+  assert.equal(db.listSessions().length, sessions, 'aucune session lancée');
+  assert.deepEqual(injected, [], 'rien tapé dans une session');
+  dm = [];
+});
+
+test('une réponse postée par une app au nom de l’utilisateur, dans un fil de session, n’est pas tapée', async () => {
   // Formes réelles : envoi direct (app_id), message programmé (seulement le bloc « Envoyé avec @Claude »).
   const signed = [
     { type: 'rich_text', elements: [] },
     { type: 'context', elements: [{ type: 'mrkdwn', text: '*Envoyé avec* <@UCLAUDE>' }] },
   ];
-  dm = [
+  const root = '1700000000.400000';
+  const active = threadOf(root);
+  notifier.threads.set('s1', active);
+  thread = [
     { ts: ts(450), text: '[Cerebro test] Surveillance : ignorer', user: 'test', app_id: 'ACLAUDE', blocks: signed },
-    { ts: ts(451), text: 'Demo: programmé', user: 'test', client_msg_id: 'x', blocks: signed },
-    {
-      ts: ts(452),
-      text: 'Demo: tapé',
-      user: 'test',
-      client_msg_id: 'y',
-      blocks: [{ type: 'rich_text', elements: [] }],
-    },
+    { ts: ts(451), text: 'programmé', user: 'test', client_msg_id: 'x', blocks: signed },
+    { ts: ts(452), text: 'tapé', user: 'test', client_msg_id: 'y', blocks: [{ type: 'rich_text', elements: [] }] },
   ];
-  await notifier.poller.pollDm();
-  assert.deepEqual(handled, ['Demo: tapé']);
-  assert.equal(notifier.state.dmCursor, ts(452));
+  injected.length = 0;
+  await notifier.poller.pollThread('s1', active);
+  assert.deepEqual(injected, ['tapé']);
+  assert.equal(active.lastTs, ts(452));
 });
 
 test('un fil paginé est lu jusqu’au bout, ou repris depuis le dernier message lu', async () => {
-  db.createSession(
-    {
-      id: 's1',
-      projectId: project.id,
-      agent: 'codex',
-      mode: 'auto',
-      model: null,
-      effort: null,
-      prompt: '',
-      title: 's1',
-      status: 'idle',
-      agentSessionId: 's1',
-    },
-    'token',
-  );
   const root = '1700000000.500000';
-  const active = {
-    channel: 'DM',
-    ts: root,
-    lastTs: root,
-    kind: 'alert',
-    createdAt: Date.now(),
-    polledAt: Date.now(),
-    answered: false,
-    awaitingReply: false,
-    skipTurnEnd: false,
-    moreTurns: false,
-    questions: null,
-    fromDm: false,
-  };
+  const active = threadOf(root);
+  injected.length = 0;
   notifier.threads.set('s1', active);
   thread = [
     { ts: root, text: 'parent', user: 'test', bot_id: 'B' },

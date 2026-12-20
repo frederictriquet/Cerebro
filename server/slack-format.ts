@@ -1,97 +1,13 @@
-import { accessWarning } from '../shared/council.ts';
-import { isAgent, type Agent, type CouncilRun, type Session } from '../shared/types.ts';
+import type { Session } from '../shared/types.ts';
 import { PUBLIC_URL } from './config.ts';
 import type { CerebroDatabase } from './db.ts';
 
 export const INACTIVE_SESSION_REPLY = 'Session inactive : message non transmis.';
 export const DRAFT_HELD_REPLY =
   ':keyboard: Saisie en cours dans le terminal de la session : réponse tapée dès que ce texte sera envoyé (Entrée) ou effacé.';
-export const DRAFT_PENDING_REPLY =
-  'Saisie en cours dans le terminal de la session : commande non transmise, pour ne pas l’envoyer avec ce texte. Renvoie-la une fois la saisie envoyée (Entrée) ou effacée.';
-
-interface DmCommand {
-  projectName: string;
-  agent: Agent | null;
-  forceNew: boolean;
-  text: string;
-}
-
-export function parseDmCommand(text: string): DmCommand | null {
-  const match = text.match(
-    /^([^\s:/+]+(?:[ \-_.][^\s:/+]+)*?)\s*(?:\/(claude|codex|grok|gemini))?\s*(\+)?\s*:\s*([\s\S]+)$/,
-  );
-  if (match === null) return null;
-  const projectName = match[1]?.trim() ?? '';
-  const agent = match[2];
-  const prompt = match[4]?.trim() ?? '';
-  if (projectName === '' || prompt === '') return null;
-  return {
-    projectName,
-    agent: isAgent(agent) ? agent : null,
-    forceNew: match[3] !== undefined,
-    text: prompt,
-  };
-}
-
-export interface CouncilCommand {
-  // null : council hors projet.
-  projectName: string | null;
-  question: string;
-}
-
-// `council: question` ou `projet/council: question` ; le mot-clé prime sur un projet nommé « council ».
-export function parseCouncilCommand(text: string): CouncilCommand | null {
-  const match = text.trim().match(/^(?:([^\s:/+]+(?:[ \-_.][^\s:/+]+)*?)\s*\/\s*)?council\s*:\s*([\s\S]+)$/i);
-  if (match === null) return null;
-  const projectName = match[1]?.trim();
-  const question = match[2]?.trim() ?? '';
-  if (question === '' || projectName === '') return null;
-  return { projectName: projectName ?? null, question };
-}
-
-const COUNCIL_FAILURES: Record<CouncilRun['status'], string> = {
-  running: 'en cours',
-  succeeded: 'sans synthèse',
-  failed: 'en échec',
-  cancelled: 'annulé',
-  interrupted: 'interrompu',
-};
 
 export function cerebroLink(path: string, label: string): string {
   return `<${PUBLIC_URL.replace(/\/+$/, '')}/${path}|${label}>`;
-}
-
-// Posté dès le lancement, comme l'avertissement du formulaire de Cerebro : null si chaque conseiller a ses accès.
-export function councilAccessSlackText(run: CouncilRun): string | null {
-  const warning = accessWarning(run.advisors, { project: run.readProject, web: run.webAccess });
-  return warning === null ? null : `:warning: ${escapeMrkdwn(warning)}`;
-}
-
-// Réponse du fil Slack : l'essentiel de la synthèse, le détail reste sur la page du run.
-export function councilSlackText(run: CouncilRun, projectName: string | null): string {
-  const link = cerebroLink(`#/c/${encodeURIComponent(run.id)}`, 'Ouvrir le rapport dans Cerebro');
-  const scope = projectName === null ? 'hors projet' : `*${escapeMrkdwn(projectName)}*`;
-  const synthesis = run.synthesis;
-  if (run.status !== 'succeeded' || synthesis === null) {
-    return `:x: Council ${scope} ${COUNCIL_FAILURES[run.status]} : ${escapeMrkdwn(run.error ?? 'aucune synthèse produite.')}\n${link}`;
-  }
-  return [
-    `:busts_in_silhouette: Council ${scope}`,
-    '',
-    '*Recommandation*',
-    slackMarkdown(synthesis.recommendation),
-    '',
-    '*Première action*',
-    slackMarkdown(synthesis.firstAction),
-    '',
-    '*Accords*',
-    slackMarkdown(synthesis.agreements),
-    '',
-    '*Désaccords*',
-    slackMarkdown(synthesis.disagreements),
-    '',
-    link,
-  ].join('\n');
 }
 
 export function isKeyShortcut(text: string): boolean {

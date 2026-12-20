@@ -168,71 +168,11 @@ utilisez ⋮ → « Copier l'ID de membre » pour renseigner
 `CEREBRO_SLACK_USER`. Les deux variables sont nécessaires pour activer
 l'intégration.
 
-Dans le message privé, écrivez `projet: instruction` pour reprendre la session
-active du projet, ou en créer une avec les réglages mémorisés du projet s'il n'y en a pas. Ajoutez `+`
-(`projet+: instruction`) pour forcer une nouvelle session, et `/claude`,
-`/codex`, `/grok` ou `/gemini` pour choisir l'agent (`projet/codex+: instruction`). La
-lecture de ces commandes nécessite le scope Bot Token `im:history`. Envoyez `help` (ou
-`aide`, `?`) pour obtenir la syntaxe, la liste des projets avec leur session
-active et la façon de répondre dans un fil. `list` (ou `liste`, `projets`) affiche seulement
-la liste des projets avec leur session active.
+Cerebro ne lit pas les messages tapés dans le message privé du bot : ils ne déclenchent aucune commande ni aucune réponse. Les réponses se tapent dans le fil de la notification d'une session ; leur lecture nécessite le scope Bot Token `im:history`.
 
-Rien de Slack n'est tapé par-dessus un texte en cours de saisie dans le terminal d'une session (tapé, ni envoyé par Entrée, ni vidé par Ctrl+C ou Retour arrière), quel que soit le temps écoulé depuis la dernière frappe. Une réponse dans le fil de la session attend son envoi, avec un avis dans le fil ; une touche destinée au dialogue ouvert de la session (`1`, `y`, `entrée`, `échap`) passe quand même. Une commande `projet: instruction` adressée à cette session est refusée dans son fil : renvoyez-la après.
+Rien de Slack n'est tapé par-dessus un texte en cours de saisie dans le terminal d'une session (tapé, ni envoyé par Entrée, ni vidé par Ctrl+C ou Retour arrière), quel que soit le temps écoulé depuis la dernière frappe. Une réponse dans le fil de la session attend son envoi, avec un avis dans le fil ; une touche destinée au dialogue ouvert de la session (`1`, `y`, `entrée`, `échap`) passe quand même.
 
-`council: question` réunit le [council](#council) hors projet, sans accès aux
-fichiers ; `projet/council: question` le réunit sur un projet, avec les réglages
-effectifs de ce projet (participants par défaut et lecture du dépôt comprise). Le
-mot-clé `council` prime sur un projet qui porterait ce nom. Un sablier marque le
-message pendant les quelques minutes d'exécution, puis la recommandation, la
-première action, les accords et les désaccords sont publiés dans le fil avec le
-lien du rapport, sans notification séparée. Si un conseiller a besoin d'un accès
-que ce council ne donne pas (voir [Personas](#personas)), un avertissement qui le
-nomme est d'abord posté dans le fil, dès le lancement : depuis Slack, le web n'est
-jamais accessible.
-
-Écrivez `? question` pour interroger Cerebro en langage libre, par exemple
-`? où en sont les tâches du projet ACME ?`. Claude (CLI `claude` locale, via le SDK)
-répond dans le fil à partir de l'état des projets, sessions, epics et tâches de la
-machine et des machines déclarées dans `remotes.json` ; il peut aussi lire (sans
-rien modifier) les fichiers des projets locaux. Un sablier marque la question
-pendant la recherche.
-
-Les consultations factuelles suivantes sont traitées directement, sans agent :
-
-```text
-? etat sessions statut=waiting
-? etat taches projet="ACME" statut=restantes compter
-? etat epics machine="portable"
-? etat avancement projet="ACME" epic="Livraison"
-? etat blocages projet="ACME" epic="identifiant"
-? etat activites projet="ACME"
-? etat machines
-```
-
-Les noms de projets, de machines et d'epics doivent être exacts ; les projets et
-les epics acceptent aussi leur identifiant. Les filtres `projet=`, `machine=`,
-`statut=` et `epic=` se combinent, avec des guillemets pour les espaces. `compter`
-se place à la fin. Statuts de session : `starting`, `running`, `waiting`, `idle`,
-`exited` ; statuts de tâche : `todo`, `started`, `done`, `restantes`. Les dépendances
-bloquantes incluent celles hors de l'epic choisi. Les activités sont les dernières
-modifications enregistrées des objets, pas un journal complet des actions.
-`done` décrit une déclaration de clôture, sans attester la validation effective.
-Les machines inaccessibles sont signalées et les totaux sont alors incomplets.
-Les formulations « combien de tâches restent ? », « combien de tâches restantes ? »,
-« combien de tâches reste-t-il ? », « liste des sessions en attente »,
-« quelles sessions sont en attente ? » et « sessions en attente » sont aussi
-reconnues exactement. Les autres questions conservent le traitement Claude décrit
-ci-dessus ; une commande `etat` invalide affiche l'aide sans appeler de modèle.
-
-Si plusieurs machines lisent le même message privé, une seule traite les
-commandes sans projet : `help`, `list`, `? question`, `council: question`,
-messages non reconnus et projets introuvables. Par défaut, Cerebro la choisit automatiquement parmi les
-machines actives. Pour imposer la machine, cochez « Commandes générales » dans
-le panneau Slack de la barre latérale de cette machine. Le choix est partagé
-avec les autres machines ; pour le changer, cochez la case sur une autre machine.
-`list` montre aussi les projets présents seulement sur les autres machines.
-
-Cerebro envoie alors un message privé après le délai configuré lorsqu'une
+Cerebro envoie un message privé après le délai configuré lorsqu'une
 session demande une confirmation ou termine son tour. L'alerte est annulée si
 la session est vue, repart ou se termine entre-temps. Un agent peut aussi
 ajouter du contexte ou poser une question bloquante :
@@ -251,7 +191,7 @@ est du texte. Répondez dans
 le fil du message Slack pour transmettre la réponse au terminal. Les réponses
 `1`, `y` ou `n` sélectionnent directement une option lorsqu'une confirmation
 est affichée ; `entrée`/`enter` et `échap`/`esc` envoient respectivement les
-touches Entrée et Échap. Les fils restent actifs pendant 24 heures ou jusqu'à
+touches Entrée et Échap. La fin du tour qui suit une réponse est publiée dans ce même fil. Les fils restent actifs pendant 24 heures ou jusqu'à
 la fin de la session.
 
 `cerebro-notify` rend la main dès que Cerebro a mis le message en file, sans
@@ -298,9 +238,8 @@ ce que Cerebro poste dans Slack pour ce projet :
   place de ceux du panneau.
 
 Le délai avant alerte et la lecture des fils surveillés (intervalle, durée de
-vie, vos propres messages, surveillance après un post) restent communs. Une
-commande envoyée depuis Slack (`projet: instruction`) reçoit toujours sa réponse
-dans son fil, quel que soit le réglage du projet. Le bouton affiche « Slack :
+vie, vos propres messages, surveillance après un post) restent communs. La
+fin de tour qui suit une réponse tapée dans le fil d'une session y revient toujours, quel que soit le réglage du projet. Le bouton affiche « Slack :
 coupé » ou « Slack : personnalisé » quand le projet ne suit pas les réglages
 généraux.
 
@@ -500,16 +439,9 @@ sont toujours explicites. Sans réglage enregistré, Cerebro lance le modèle pa
 de l'agent (celui de sa CLI) et l'effort `high` s'il est proposé, sinon le premier
 niveau proposé.
 
-Les nouvelles sessions lancées depuis le web, le backlog ou Slack reprennent ces
-réglages. Un prompt fourni explicitement (instruction Slack, tâche du backlog,
-sélection du terminal) remplace le prompt mémorisé. Changer d'agent remet le
-modèle et l'effort au défaut de cet agent ; un agent choisi explicitement depuis
-Slack devient aussi le choix par défaut du projet. Le texte d'une commande Slack
-reste propre à la session et ne remplit pas le formulaire « Nouvelle session » :
-son prompt vide ou son brouillon sont préservés. Reprendre une ancienne session
-conserve ses propres réglages.
+Les nouvelles sessions lancées depuis le web ou le backlog reprennent ces réglages. Un prompt fourni explicitement (tâche du backlog, sélection du terminal) remplace le prompt mémorisé. Changer d'agent remet le modèle et l'effort au défaut de cet agent. Reprendre une ancienne session conserve ses propres réglages.
 
-Pour Claude, le formulaire propose deux cases, valables pour ce lancement seulement : « Mode code » (cochée par défaut) et « Chrome » (Claude in Chrome, décochée). Cocher l'une décoche l'autre, car Claude n'a pas d'outils Chrome en mode code. Une reprise garde les choix du lancement. Les sessions lancées sans ce formulaire (Slack, epics automatiques) suivent les réglages de `~/.claude`.
+Pour Claude, le formulaire propose deux cases, valables pour ce lancement seulement : « Mode code » (cochée par défaut) et « Chrome » (Claude in Chrome, décochée). Cocher l'une décoche l'autre, car Claude n'a pas d'outils Chrome en mode code. Une reprise garde les choix du lancement. Les sessions lancées sans ce formulaire (epics automatiques) suivent les réglages de `~/.claude`.
 
 ## Captures d'écran
 
@@ -1232,8 +1164,7 @@ lancement dont l'issue est incertaine n'est rejoué automatiquement.
 Les résultats structurés des pushes, commits, commandes, exécutions d'epic et
 councils produisent leurs notifications en code, avec durée et statut effectif.
 Un council lancé depuis le web hors projet est notifié par la machine qui l'exécute,
-même si une autre machine traite les commandes générales Slack. Un council lancé
-depuis Slack répond dans son fil, sans notification séparée. Un résultat est marqué
+même si une autre machine traite les commandes générales Slack. Un résultat est marqué
 notifié uniquement après confirmation de l'envoi par Slack ; un envoi en erreur
 (429, réseau, délai dépassé) est retenté après 30 s, 2 min puis 10 min tant que le
 résultat n'est ni vu ni notifié et date de moins de 24 h, puis au prochain
@@ -1509,8 +1440,8 @@ la copie de la persona figée au lancement.
 Les **Réglages** du council indiquent, pour chaque persona, l'agent, le modèle et
 l'effort qui la jouent par défaut, les personas cochées par défaut au lancement
 (de 2 à 8), le chairman et la valeur par défaut de « Lire le projet ». Ouverts
-depuis l'accueil, ils s'appliquent à toute la machine : councils hors projet,
-commandes Slack et projets sans réglages propres. Ouverts depuis un projet, ils
+depuis l'accueil, ils s'appliquent à toute la machine : councils hors projet
+et projets sans réglages propres. Ouverts depuis un projet, ils
 créent une surcharge propre à ce projet ; **Revenir aux réglages globaux** la
 supprime. Tant qu'aucun réglage n'est enregistré, toutes les personas sont
 réparties en tourniquet sur les agents disponibles et cochées, sauf l'Empiriste,
@@ -1552,8 +1483,6 @@ passerelle pas encore mise à jour) garde les compositions de la portée.
 - **Depuis l'accueil** : carte **Council**, pour une question hors projet.
 - **Depuis une session** : bouton **Council** de l'en-tête de la session (voir
   [Soumettre une session à un council](#soumettre-une-session-à-un-council)).
-- **Depuis Slack** : `council: question` (hors projet) ou
-  `projet/council: question` (voir ci-dessous).
 
 Le formulaire demande la question, un contexte facultatif (contraintes, options
 envisagées…) et les participants : les personas cochées par défaut sont

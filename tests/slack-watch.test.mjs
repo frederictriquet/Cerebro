@@ -324,7 +324,6 @@ test('une réponse dans le fil Slack de la session attend l’envoi du brouillon
     skipTurnEnd: false,
     moreTurns: false,
     questions: null,
-    fromDm: false,
   };
   notifier.threads.set('live', active);
   try {
@@ -369,16 +368,6 @@ test('une réponse dans le fil Slack de la session attend l’envoi du brouillon
   } finally {
     notifier.threads.delete('live');
   }
-});
-
-test('une commande DM vers une session en cours de saisie n’est pas tapée', async () => {
-  Object.assign(peers, { generalResponder: () => true, conflictMachines: () => [] });
-  manager.writeUserInput('live', 'brouillon');
-  typed.length = 0;
-  await notifier.handleDmMessage('DM', { ts: ts(7), text: 'Demo: fais ceci', user: 'UFRED' });
-  assert.deepEqual(typed, [], 'commande non mélangée au brouillon');
-  assert.match(posts().at(-1)?.body.text ?? '', /saisie en cours/i, 'refus expliqué dans Slack');
-  manager.writeUserInput('live', '\x03');
 });
 
 test('brouillon : une ligne effacée ou une touche de dialogue ne retient rien', () => {

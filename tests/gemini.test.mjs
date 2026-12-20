@@ -20,7 +20,6 @@ const { parseGeminiModels } = await import('../server/catalog.ts');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { geminiFinalAnswer, handleHook, installGeminiHook } = await import('../server/hooks.ts');
 const { runHeadless } = await import('../server/headless.ts');
-const { parseDmCommand } = await import('../server/slack-format.ts');
 const { TokenAccumulator } = await import('../server/token-usage.ts');
 const { parseTranscript } = await import('../server/transcripts.ts');
 const { parseGeminiUsage } = await import('../server/usage.ts');
@@ -45,7 +44,6 @@ const MODELS = [
 test('agent gemini : lancé par la commande agy et reconnu partout où un agent est nommé', () => {
   assert.equal(AGENT_COMMAND.gemini, 'agy');
   assert.ok(isAgent('gemini'));
-  assert.equal(parseDmCommand('cerebro/gemini: corrige le test')?.agent, 'gemini');
 });
 
 test('catalogue agy : une entrée par modèle, ses variantes devenant ses efforts', () => {

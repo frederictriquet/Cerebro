@@ -1,15 +1,13 @@
-import type { ProjectSlackSettings, Session, WatchEndedDelivery } from '../shared/types.ts';
+import type { ProjectSlackSettings, WatchEndedDelivery } from '../shared/types.ts';
 import type { SlackStatus, SlackWatchList } from '../shared/machine.ts';
 import { SLACK_ENABLED, SLACK_WATCH_ENABLED, SLACK_WATCH_UNCONFIGURED } from './config.ts';
-import type { CouncilRuns } from './council-runner.ts';
 import type { CerebroDatabase } from './db.ts';
 import { OperationResults } from './operation-results.ts';
 import type { PeerSync } from './peers.ts';
 import type { SessionEvent, SessionManager } from './sessions.ts';
 import { SlackAlerts } from './slack-alerts.ts';
 import { postedWatchRequest } from './slack-auto-watch.ts';
-import { SlackClient, SlackTransport, slackUserTransport, type SlackMessage, type SlackResponse } from './slack-api.ts';
-import { injectDmMessage, SlackDmCommands } from './slack-commands.ts';
+import { SlackClient, SlackTransport, slackUserTransport, type SlackResponse } from './slack-api.ts';
 import { POLL_INTERVAL_MS, SlackPoller } from './slack-polling.ts';
 import { escapeMrkdwn, laterThan } from './slack-format.ts';
 import {
@@ -26,7 +24,7 @@ import {
 } from './slack-state.ts';
 import { SlackWatcher, type BotIdentity } from './slack-watches.ts';
 
-export { councilSlackText, decodeSlackText, parseCouncilCommand } from './slack-format.ts';
+export { decodeSlackText } from './slack-format.ts';
 export { POLL_CALLS_PER_MINUTE } from './slack-polling.ts';
 
 // Each watch costs reads of the user token's budget: past this, a session removes some first.
@@ -44,17 +42,15 @@ export class WatchError extends Error {
 
 /**
  * Slack side of Cerebro, assembled from its modules: transport (`slack-api.ts`), saved state and settings
- * (`slack-state.ts`), outgoing alerts (`slack-alerts.ts`), polling of the DM and session threads
- * (`slack-polling.ts`), DM commands (`slack-commands.ts`) and watched threads and channels, read with the user token
- * (`slack-watches.ts`). Modules reach Slack through `slackApi` and report
+ * (`slack-state.ts`), outgoing alerts (`slack-alerts.ts`), polling of the session threads (`slack-polling.ts`) and
+ * watched threads and channels, read with the user token (`slack-watches.ts`). The DM itself is not read: [SPEC-SL-1]
+ * keeps only the replies in the notification thread of a session. Modules reach Slack through `slackApi` and report
  * through `logError`, called late so both can be replaced.
  */
 export class SlackNotifier {
   readonly operations: OperationResults;
   /** Session threads whose replies are read and into which turn ends are relayed, by session id. */
   readonly threads: Map<string, ActiveThread>;
-  // Branché par le serveur ; absent, `council:` répond que le council est indisponible.
-  councils: CouncilRuns | null = null;
   private readonly sessions: SessionManager;
   private readonly db: CerebroDatabase;
   private readonly transport = new SlackTransport();
@@ -67,7 +63,6 @@ export class SlackNotifier {
   private readonly poller: SlackPoller;
   private readonly watcher: SlackWatcher;
   private botIdentity: Promise<BotIdentity> | null = null;
-  private readonly commands: SlackDmCommands;
   private readonly unsubscribe: (() => void) | null;
   private readonly pollTimer: NodeJS.Timeout | null;
   private readonly settingsStore = new SlackSettingsStore((error) => this.logError(error));
@@ -99,15 +94,7 @@ export class SlackNotifier {
       (projectId) => this.settingsFor(projectId),
       this.transport,
     );
-    this.poller = new SlackPoller(
-      this.client,
-      this.state,
-      db,
-      sessions,
-      peers,
-      () => this.transport.rateLimited(),
-      (channel, message) => this.handleDmMessage(channel, message),
-    );
+    this.poller = new SlackPoller(this.client, this.state, db, sessions, () => this.transport.rateLimited());
     this.watcher = new SlackWatcher(
       this.reader,
       this.state,
@@ -121,10 +108,6 @@ export class SlackNotifier {
         cerebroBot: () => this.cerebroBot(),
       },
     );
-    this.commands = new SlackDmCommands(this.client, this.state, db, sessions, peers, {
-      inject: (session, text) => this.injectDmMessage(session, text),
-      councils: () => this.councils,
-    });
     this.operations = new OperationResults(db);
     this.operations.delay = () => this.settings.delaySeconds * 1000;
     this.operations.wanted = (result) => {
@@ -387,19 +370,6 @@ export class SlackNotifier {
       },
     );
     return this.botIdentity;
-  }
-
-  private handleDmMessage(channel: string, message: SlackMessage): Promise<void> {
-    return this.commands.handle(channel, message);
-  }
-
-  /** `? question` from the DM, answered in the thread `threadTs`. */
-  private answerDmQuestion(channel: string, threadTs: string, question: string): Promise<void> {
-    return this.commands.answerQuestion(channel, threadTs, question);
-  }
-
-  private injectDmMessage(session: Session, text: string): Promise<boolean> {
-    return injectDmMessage(this.sessions, session, text);
   }
 
   private slackApi(method: string, body: Record<string, unknown>): Promise<SlackResponse> {

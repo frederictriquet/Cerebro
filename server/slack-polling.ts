@@ -1,6 +1,5 @@
 import { SLACK_USER } from './config.ts';
 import type { CerebroDatabase } from './db.ts';
-import type { PeerSync } from './peers.ts';
 import { interpretAnswer } from './questions.ts';
 import type { SessionManager } from './sessions.ts';
 import { messageFrom, type SlackClient, type SlackMessage } from './slack-api.ts';
@@ -21,15 +20,13 @@ const DIALOG_KEY = /^[0-9yYnN]$/;
 // conversations.replies is rate limited (~50/min): poll fresh threads often, older ones rarely.
 const FRESH_THREAD_MS = 10 * 60 * 1_000;
 const SLOW_POLL_INTERVAL_MS = 60_000;
-// Read calls of the poll loop (DM history and thread replies) share this budget over a sliding minute,
-// below Slack's Tier 3 limit: many fresh threads are polled in turn instead of triggering a 429.
+// Read calls of the poll loop (thread replies) share this budget over a sliding minute, below Slack's Tier 3
+// limit: many fresh threads are polled in turn instead of triggering a 429. The DM history is no longer read
+// ([SPEC-SL-2]), so threads have the whole budget.
 export const POLL_CALLS_PER_MINUTE = 45;
 const POLL_WINDOW_MS = 60_000;
-// The DM is read once per tick; threads get the rest, so they never starve the commands it carries.
-const THREAD_POLLS_PER_MINUTE = POLL_CALLS_PER_MINUTE - Math.ceil(POLL_WINDOW_MS / POLL_INTERVAL_MS);
 // Read pages are followed (cursor) up to these bounds: after a long outage, older messages are not skipped.
 const READ_PAGE_SIZE = 200;
-const MAX_DM_PAGES = 10;
 const MAX_THREAD_PAGES = 5;
 
 // Déplacés dans session-input.ts, partagé avec l'interface web ; réexportés pour les modules Slack.
@@ -67,17 +64,15 @@ export async function readMessages(
 }
 
 /**
- * Reads what the user writes in Slack: new DM messages, handed to `onDmMessage` as commands, and replies in
- * session threads, typed into their session.
+ * Reads what the user writes in the notification threads of the sessions: their replies, typed into the session.
+ * Nothing else typed in the DM is read ([SPEC-SL-1]).
  */
 export class SlackPoller {
   private readonly client: SlackClient;
   private readonly state: SlackState;
   private readonly db: CerebroDatabase;
   private readonly sessions: SessionManager;
-  private readonly peers: PeerSync;
   private readonly rateLimited: () => boolean;
-  private readonly onDmMessage: (channel: string, message: SlackMessage) => Promise<void>;
   private readonly threadPolls: number[] = [];
   // Round-robin order of thread reads: a thread never read yet comes first.
   private readonly pollTurns = new WeakMap<ActiveThread, number>();
@@ -90,28 +85,19 @@ export class SlackPoller {
     state: SlackState,
     db: CerebroDatabase,
     sessions: SessionManager,
-    peers: PeerSync,
     rateLimited: () => boolean,
-    onDmMessage: (channel: string, message: SlackMessage) => Promise<void>,
   ) {
     this.client = client;
     this.state = state;
     this.db = db;
     this.sessions = sessions;
-    this.peers = peers;
     this.rateLimited = rateLimited;
-    this.onDmMessage = onDmMessage;
   }
 
   async poll(): Promise<void> {
     if (this.client.stopped || this.state.polling || this.rateLimited()) return;
     this.state.polling = true;
     try {
-      try {
-        await this.pollDm();
-      } catch (error) {
-        this.client.logError(error);
-      }
       const due: [string, ActiveThread][] = [];
       for (const [sessionId, thread] of [...this.state.threads]) {
         if (!this.keepThread(sessionId, thread)) {
@@ -142,62 +128,19 @@ export class SlackPoller {
     }
   }
 
-  /** False for the thread of a session gone, exited or too old, or of a DM command another machine took over. */
+  /** False for the thread of a session gone, exited or too old. */
   private keepThread(sessionId: string, thread: ActiveThread): boolean {
     const session = this.db.getSession(sessionId);
-    if (session === null || session.status === 'exited' || Date.now() - thread.createdAt >= THREAD_MAX_AGE_MS)
-      return false;
-    // Another machine took the project over: its commands, and their threads, are now its own.
-    const project = this.db.getProject(session.projectId);
-    return !(thread.fromDm && project !== null && !this.peers.owns(project.name));
+    return session !== null && session.status !== 'exited' && Date.now() - thread.createdAt < THREAD_MAX_AGE_MS;
   }
 
-  /**
-   * Reserves one thread read in the poll budget; false once the minute's share is spent.
-   * `force` records a read that cannot wait (DM catch-up pages): threads then yield the budget.
-   */
-  takeThreadPoll(force = false): boolean {
+  /** Reserves one thread read in the poll budget; false once the minute's share is spent. */
+  takeThreadPoll(): boolean {
     const now = Date.now();
     while (this.threadPolls.length > 0 && now - this.threadPolls[0] >= POLL_WINDOW_MS) this.threadPolls.shift();
-    if (!force && this.threadPolls.length >= THREAD_POLLS_PER_MINUTE) return false;
+    if (this.threadPolls.length >= POLL_CALLS_PER_MINUTE) return false;
     this.threadPolls.push(now);
     return true;
-  }
-
-  async pollDm(): Promise<void> {
-    const channel = await this.client.openDm();
-    // History pages run from the newest message backwards: all of them are needed before handling any.
-    const { messages, complete } = await readMessages(
-      this.client,
-      'conversations.history',
-      { channel, oldest: this.state.dmCursor },
-      this.state.dmCursor,
-      (pages) => pages < MAX_DM_PAGES && this.takeThreadPoll(true),
-    );
-    if (!complete)
-      this.client.logError(
-        new Error(
-          `Historique du DM Slack tronqué à ${MAX_DM_PAGES * READ_PAGE_SIZE} messages : les plus anciens sont ignorés`,
-        ),
-      );
-    for (const message of messages) {
-      this.state.dmCursor = message.ts;
-      this.state.markDirty();
-      if (
-        message.user !== SLACK_USER ||
-        message.bot_id !== undefined ||
-        // A session posting to the DM through the Slack connector is not a command.
-        message.viaApp === true ||
-        message.subtype !== undefined ||
-        (message.thread_ts !== undefined && message.thread_ts !== message.ts)
-      )
-        continue;
-      try {
-        await this.onDmMessage(channel, message);
-      } catch (error) {
-        this.client.logError(error);
-      }
-    }
   }
 
   async pollThread(sessionId: string, thread: ActiveThread): Promise<void> {

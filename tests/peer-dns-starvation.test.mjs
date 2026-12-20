@@ -8,6 +8,8 @@ import { after, before, mock, test } from 'node:test';
 // Incident du 2026-10-31 : le nom MagicDNS du Mac ne se résolvait plus (20 s, puis EAI_AGAIN). Synchronisation des
 // pairs, relais de l'interface et collecte des machines occupaient les deux emplacements que le pool libuv réserve à
 // getaddrinfo, et la résolution de slack.com attendait derrière eux : plus aucun envoi Slack n'aboutissait.
+// The machines collection left with the Slack commands ([SPEC-SL-2]): the peer synchronisation and the HTTP and
+// WebSocket relays of the interface stay as the consumers replayed here.
 const root = mkdtempSync(join(tmpdir(), 'cerebro-peer-dns-'));
 process.env.HOME = root;
 process.env.CEREBRO_DATA_DIR = join(root, 'data');
@@ -31,7 +33,6 @@ const { PeerSync } = await import('../server/peers.ts');
 const { peerResolver, remoteRequest } = await import('../server/peer-network.ts');
 const { registerRemoteGateway } = await import('../server/remotes.ts');
 const { SlackTransport } = await import('../server/slack-api.ts');
-const { collectMachines } = await import('../server/state.ts');
 
 // Pool libuv simulé : deux résolutions getaddrinfo à la fois, les suivantes attendent leur tour, dans l'ordre.
 function slowIoPool(size) {
@@ -152,15 +153,13 @@ test('des pairs au nom non résolu n’occupent qu’un emplacement : un envoi S
   // Le constructeur lance un premier tour de synchronisation, qui commence par résoudre le Mac.
   const peers = new PeerSync(db, () => {});
   try {
-    // Charge de l'interface ouverte et d'une question Slack « ? » : relais HTTP (API, VS Code), relais WebSocket des
-    // pastilles et collecte des machines, vers les deux pairs.
+    // Charge de l'interface ouverte : relais HTTP (API, VS Code) et relais WebSocket des pastilles, vers les deux pairs.
     const relays = [];
     for (let i = 0; i < 3; i += 1) {
       for (const id of ['mac', 'nas']) relays.push(get(`/m/${id}/api/sessions`), get(`/m/${id}/vscode/`));
     }
     const sockets = [];
     for (let i = 0; i < 3; i += 1) for (const id of ['mac', 'nas']) sockets.push(relaySocket(`/m/${id}/ws/events`));
-    const machines = collectMachines(db);
     const syncs = peers.sync();
     await waitFor(() => peerLookups.length > 0);
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -179,11 +178,6 @@ test('des pairs au nom non résolu n’occupent qu’un emplacement : un envoi S
 
     for (const status of await Promise.all(relays)) assert.equal(status, 502);
     for (const code of await Promise.all(sockets)) assert.equal(code, 1011);
-    const [, ...remotes] = await machines;
-    assert.deepEqual(remotes, [
-      { ok: false, machine: 'MacBook', error: 'Nom mac.tailnet.invalid non résolu (EAI_AGAIN)' },
-      { ok: false, machine: 'NAS', error: 'Nom nas.tailnet.invalid non résolu (EAI_AGAIN)' },
-    ]);
     await syncs;
     assert.equal(peers.remoteVersion('mac').reachable, false);
     assert.equal(peers.remoteVersion('mac').error, 'Nom mac.tailnet.invalid non résolu (EAI_AGAIN)');

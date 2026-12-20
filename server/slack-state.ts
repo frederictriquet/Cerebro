@@ -220,8 +220,6 @@ export interface ActiveThread {
   moreTurns: boolean;
   // Questions of the AskUserQuestion dialog this message shows: numeric replies are mapped onto them.
   questions: AgentQuestion[] | null;
-  // Thread of a DM command: dropped when another machine takes the project over.
-  fromDm: boolean;
 }
 
 function isAgentQuestion(value: unknown): value is AgentQuestion {
@@ -270,7 +268,6 @@ function activeThreadFrom(value: unknown): ActiveThread | null {
     skipTurnEnd: value.skipTurnEnd === true,
     moreTurns: value.moreTurns === true,
     questions,
-    fromDm: value.fromDm === true,
   };
 }
 
@@ -287,7 +284,6 @@ export function newThread(
     skipTurnEnd: false,
     moreTurns: false,
     questions: null,
-    fromDm: false,
     ...fields,
   };
 }
@@ -411,12 +407,11 @@ export function newWatch(
   };
 }
 
-/** Session threads, watches and DM cursor, kept in a file so a restart resumes reading Slack where it stopped. */
+/** Session threads and watches, kept in a file so a restart resumes reading Slack where it stopped. */
 export class SlackState {
   readonly threads = new Map<string, ActiveThread>();
   /** Watched threads and channels, by session id: several per session, unlike `threads`. */
   readonly watches = new Map<string, SlackWatch[]>();
-  dmCursor = slackTimestampNow();
   /** While a poll runs, changes are only saved at its end. */
   polling = false;
   private dirty = false;
@@ -426,7 +421,11 @@ export class SlackState {
     this.logError = logError;
   }
 
-  /** Restores the saved state, except threads of sessions gone, exited or too old, and watches gone or expired. */
+  /**
+   * Restores the saved state, except threads of sessions gone, exited or too old, and watches gone or expired.
+   * An older file may still hold `dmCursor` and `fromDm` threads (DM commands, removed by [SPEC-SL-2]): they are
+   * not read and the next write drops them.
+   */
   load(db: CerebroDatabase): void {
     if (!existsSync(STATE_FILE)) return;
     try {
@@ -434,11 +433,6 @@ export class SlackState {
       if (!isRecord(value)) {
         this.logError('état Slack invalide : objet attendu');
         return;
-      }
-      if (isSlackTimestamp(value.dmCursor)) {
-        this.dmCursor = value.dmCursor;
-      } else {
-        this.logError('état Slack invalide : curseur DM ignoré');
       }
       if (isRecord(value.threads)) {
         for (const [sessionId, rawThread] of Object.entries(value.threads)) {
@@ -509,7 +503,6 @@ export class SlackState {
         STATE_FILE,
         `${JSON.stringify(
           {
-            dmCursor: this.dmCursor,
             threads: Object.fromEntries(this.threads),
             watches: Object.fromEntries([...this.watches].filter(([, watches]) => watches.length > 0)),
           },

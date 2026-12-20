@@ -111,8 +111,8 @@ export function ProjectSlackDialog({
         ) : choice === 'off' ? (
           <p>
             Ni alerte, ni message d’agent (<code>cerebro-notify</code> est refusé), ni résultat d’opération. Les
-            messages des fils surveillés sont seulement tapés dans la session, et ignorés une fois celle-ci terminée.
-            Une commande envoyée depuis Slack reçoit toujours sa réponse dans son fil.
+            messages des fils surveillés sont seulement tapés dans la session, et ignorés une fois celle-ci terminée. La
+            fin de tour qui suit une réponse tapée dans le fil d’une session y revient toujours.
           </p>
         ) : (
           <>

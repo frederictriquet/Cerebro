@@ -69,24 +69,23 @@ test('ten fresh threads are polled in turn within the shared per-minute budget',
       skipTurnEnd: false,
       moreTurns: false,
       questions: null,
-      fromDm: false,
     });
   }
-  // Trois minutes de ticks à 5 s : sans budget, 11 lectures par tick (132/min).
+  // Trois minutes de ticks à 5 s : sans budget, 10 lectures par tick (120/min).
   const ticks = 36;
   for (let i = 0; i < ticks; i++) {
     now += 5_000;
     await notifier.poll();
   }
+  let busiestMinute = 0;
   for (const call of reads) {
     const inWindow = reads.filter((other) => other.at > call.at - 60_000 && other.at <= call.at).length;
+    busiestMinute = Math.max(busiestMinute, inWindow);
     assert.ok(inWindow <= POLL_CALLS_PER_MINUTE, `${inWindow} lectures sur une minute glissante`);
   }
-  assert.equal(
-    reads.filter((call) => call.method === 'conversations.history').length,
-    ticks,
-    'le DM est interrogé à chaque tick',
-  );
+  // [SPEC-SL-2] Le DM n'est plus lu : les fils disposent de tout le budget, plus d'une part réservée à ses pages.
+  assert.equal(busiestMinute, POLL_CALLS_PER_MINUTE, 'les fils utilisent tout le budget');
+  assert.equal(reads.filter((call) => call.method === 'conversations.history').length, 0, 'le DM n’est pas lu');
   const perThread = new Map();
   for (const call of reads)
     if (call.method === 'conversations.replies') perThread.set(call.ts, (perThread.get(call.ts) ?? 0) + 1);

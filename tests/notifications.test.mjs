@@ -18,9 +18,11 @@ const peers = { ready: Promise.resolve(), owns: () => true, setSlackPoster: () =
 const notifier = new SlackNotifier(manager, db, peers);
 const project = db.createProject('Demo', root);
 const posted = [];
+let replies = [];
 mock.method(notifier, 'slackApi', async (method, body) => {
   if (method === 'chat.postMessage') posted.push(body);
   if (method === 'conversations.open') return { ok: true, channel: { id: 'DM' } };
+  if (method === 'conversations.replies') return { ok: true, messages: replies, has_more: false };
   return { ok: true, ts: String(Date.now()), channel: 'DM' };
 });
 mock.method(manager, 'screenText', () => ['screen']);
@@ -65,7 +67,6 @@ test('already relayed turn ends are not duplicated by automatic alerts', async (
     skipTurnEnd: false,
     moreTurns: false,
     questions: null,
-    fromDm: true,
   });
   const n = posted.length;
   manager.setReliableState('relay', 'idle', 'Tour terminé');
@@ -74,6 +75,56 @@ test('already relayed turn ends are not duplicated by automatic alerts', async (
   assert.equal(posted.length, n + 1);
   assert.equal(posted.at(-1).thread_ts, '1');
   assert.match(posted.at(-1).text, /Réponse du tour/);
+});
+test('a reply typed in the notification thread of a session reaches it, and the next turn end is relayed in that thread', async () => {
+  // [SPEC-SL-1] The DM is no longer read, but the replies in a session thread are still typed into the session and
+  // arm the report of its next turn end into the same thread.
+  session('threaded');
+  db.updateSession('threaded', { status: 'idle' });
+  const thread = {
+    channel: 'DM',
+    ts: '10',
+    lastTs: '10',
+    kind: 'notify',
+    createdAt: Date.now(),
+    polledAt: 0,
+    answered: false,
+    awaitingReply: false,
+    skipTurnEnd: false,
+    moreTurns: false,
+    questions: null,
+  };
+  notifier.threads.set('threaded', thread);
+  const typed = [];
+  const write = mock.method(manager, 'writeInput', (sessionId, data) => {
+    typed.push({ sessionId, data });
+    return true;
+  });
+  try {
+    replies = [{ ts: '11', text: 'vas-y', user: 'test' }];
+    await notifier.poller.pollThread('threaded', thread);
+    assert.deepEqual(
+      typed,
+      [
+        { sessionId: 'threaded', data: 'vas-y' },
+        { sessionId: 'threaded', data: '\r' },
+      ],
+      'the reply is typed, then sent',
+    );
+    assert.equal(thread.awaitingReply, true);
+    const n = posted.length;
+    db.updateSession('threaded', { status: 'running' });
+    manager.setReliableState('threaded', 'idle', 'Tour terminé');
+    manager.reportTurnComplete('threaded', 'Réponse à la réponse');
+    await wait();
+    assert.equal(posted.length, n + 1);
+    assert.equal(posted.at(-1).thread_ts, '10', 'the turn end is reported in the thread of the reply');
+    assert.match(posted.at(-1).text, /Réponse à la réponse/);
+  } finally {
+    write.mock.restore();
+    replies = [];
+    notifier.threads.delete('threaded');
+  }
 });
 test('simultaneous custom result and automatic alert deduplicate without losing extra context', async () => {
   session('custom');

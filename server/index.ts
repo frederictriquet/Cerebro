@@ -228,7 +228,6 @@ export async function buildServer(
   registerPersonaRoutes(app, db);
   const councils = registerCouncilRoutes(app, db, catalog);
   sessions.withProjectDeletion = (id, remove) => councils.withProjectDeletion(id, remove);
-  notifier.councils = councils;
   councils.onComplete = (run) => {
     const id = `council:${run.id}`;
     notifier.operations.record({
@@ -241,7 +240,8 @@ export async function buildServer(
       startedAt: run.startedAt,
       finishedAt: run.finishedAt ?? Date.now(),
     });
-    // Slack receives the synthesis in the request thread: no separate notification.
+    // A run recorded with origin 'slack' (a `council:` command, removed by [SPEC-SL-2]) has no request thread left to
+    // answer in: its result is only marked seen, as before.
     if (run.origin === 'slack') notifier.operations.seen(id);
   };
   automaticCommits.onComplete = (operation) => {

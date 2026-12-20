@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, test, mock } from 'node:test';
@@ -68,8 +68,7 @@ test('watches survive a reload, exited sessions included, expired or orphan ones
   assert.ok(thread.expiresAt - thread.createdAt === 7 * 24 * 60 * 60 * 1_000);
 });
 
-test('invalid watches are reported and skipped on reload, the rest of the state kept', async () => {
-  const { writeFileSync } = await import('node:fs');
+test('invalid watches are reported and skipped on reload, the rest of the state kept', () => {
   const good = newWatch({ sessionId: 'live', channel: 'C1', threadTs: null }, 7);
   writeFileSync(
     join(root, 'slack-state.json'),
@@ -90,10 +89,45 @@ test('invalid watches are reported and skipped on reload, the rest of the state 
   const errors = [];
   const state = new SlackState((error) => errors.push(error));
   state.load(db);
-  assert.equal(state.dmCursor, '1700000000.000001');
   assert.deepEqual(state.watches.get('live'), [good]);
   assert.equal(state.watches.has('ended'), false);
   assert.equal(errors.length, 5);
+});
+
+test('a state file written before the DM commands were removed loads without error and loses their fields at the next write', () => {
+  // [SPEC-SL-4] `dmCursor` and the `fromDm` flag of a thread are read as absent, then dropped by the next save.
+  const thread = {
+    channel: 'DM',
+    ts: '1700000000.000100',
+    lastTs: '1700000000.000200',
+    kind: 'alert',
+    createdAt: Date.now(),
+    polledAt: Date.now(),
+    answered: false,
+    awaitingReply: true,
+    skipTurnEnd: false,
+    moreTurns: false,
+    questions: null,
+  };
+  for (const dmCursor of ['1700000000.000001', 'oops', undefined]) {
+    writeFileSync(
+      join(root, 'slack-state.json'),
+      JSON.stringify({
+        ...(dmCursor === undefined ? {} : { dmCursor }),
+        threads: { live: { ...thread, fromDm: true } },
+      }),
+    );
+    const errors = [];
+    const state = new SlackState((error) => errors.push(error));
+    state.load(db);
+    assert.deepEqual(errors, [], `dmCursor ${String(dmCursor)}`);
+    assert.deepEqual(state.threads.get('live'), thread, 'the thread is kept, without the removed flag');
+    state.markDirty();
+    state.save();
+    const saved = JSON.parse(readFileSync(join(root, 'slack-state.json'), 'utf8'));
+    assert.deepEqual(Object.keys(saved).sort(), ['threads', 'watches']);
+    assert.deepEqual(saved.threads.live, thread);
+  }
 });
 
 test('slackWatchFrom validates every field', () => {
