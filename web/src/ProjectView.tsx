@@ -3,18 +3,12 @@ import { acquireProjectSlack, getProjectSlack } from './api.ts';
 import { useAsyncAction } from './async-action.ts';
 import { Backlog } from './backlog/Backlog.tsx';
 import { CodeEditor } from './CodeEditor.tsx';
-import { DelayedActionButton } from './DelayedActionButton.tsx';
 import { Worktrees } from './worktrees/Worktrees.tsx';
 import { GitStatus } from './GitStatus.tsx';
 import { ProjectSettings } from './ProjectSettings.tsx';
 import { CouncilLaunch } from './CouncilLaunch.tsx';
-import { isDormant } from '../../shared/sessions.ts';
-import { errorMessage } from './format.ts';
-import { SessionList } from './SessionList.tsx';
-import { SlackWatches } from './SlackWatches.tsx';
-import { WorkspaceModeControl } from './WorkspaceModeControl.tsx';
-import { NewSessionForm } from './NewSessionForm.tsx';
-import { go, href, type Space } from './route.ts';
+import { SessionsSpace } from './sessions/SessionsSpace.tsx';
+import { href, type Space } from './route.ts';
 import { useNow, usePolling } from './polling.tsx';
 import { ProjectPause } from './ProjectPause.tsx';
 import { ProjectPin } from './ProjectPin.tsx';
@@ -79,11 +73,10 @@ function SlackLead({ projectId }: { projectId: string }) {
  * picked in the rail. The project header and its functions stay on the home until Git and the settings take them.
  */
 export function ProjectView({ projectId, space }: { projectId: string; space?: Space }) {
-  const { projects, sessions, createSession, purgeProjectSessions } = useStore();
+  const { projects, sessions } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const projectSessions = sessions.filter((s) => s.projectId === projectId);
   const now = useNow();
-  const dormantCount = projectSessions.filter((s) => !s.protected && isDormant(s, now)).length;
   const hasProtectedSessions = projectSessions.some((s) => s.protected);
 
   const [error, setError] = useState<string | null>(null);
@@ -102,12 +95,6 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
       </div>
     );
   }
-
-  const onPurge = (): void => {
-    void purgeProjectSessions(project.id).catch((err: unknown) => {
-      setError(errorMessage(err, 'Purge impossible'));
-    });
-  };
 
   if (codeOpen) return <CodeEditor project={project} onClose={() => setCodeOpen(false)} />;
 
@@ -178,47 +165,7 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
             <ProjectSettings key={project.id} project={project} hasProtectedSessions={hasProtectedSessions} />
           </ErrorBoundary>
         ) : (
-          <>
-            <section className="card project-panel session-table-wrap">
-              <div className="project-panel-head">
-                <h2>
-                  Sessions <span className="pill project-panel-count">{projectSessions.length}</span>
-                </h2>
-                {dormantCount > 0 ? (
-                  <DelayedActionButton
-                    onAction={onPurge}
-                    title="Supprime les sessions inactives depuis plus d'une heure, ni protégées ni porteuses de sous-tâches non terminées ; celles encore ouvertes seront arrêtées"
-                  >
-                    Purger les sessions en sommeil ({dormantCount})
-                  </DelayedActionButton>
-                ) : null}
-              </div>
-              <NewSessionForm
-                key={`new-session-${project.id}`}
-                className="project-create"
-                heading="Nouvelle session"
-                projectId={project.id}
-                draftKey={`project.${project.id}`}
-                oneLine
-                extraChoices={<WorkspaceModeControl key={`workspace-${project.id}`} project={project} />}
-                onLaunch={async (spec) => {
-                  // Seul ce formulaire ouvre la session lancée ; les lancements en arrière-plan restent sur place.
-                  const session = await createSession(project.id, spec);
-                  go(`#/s/${session.id}`);
-                }}
-              />
-              {projectSessions.length === 0 ? (
-                <p className="empty-hint">Aucune session pour ce projet.</p>
-              ) : (
-                <ErrorBoundary zone="Sessions" resetKey={project.id}>
-                  <SessionList key={`sessions-${project.id}`} sessions={projectSessions} now={now} onError={setError} />
-                </ErrorBoundary>
-              )}
-            </section>
-            <ErrorBoundary zone="Fils Slack surveillés" resetKey={project.id}>
-              <SlackWatches sessions={projectSessions} showSession />
-            </ErrorBoundary>
-          </>
+          <SessionsSpace project={project} />
         )}
       </div>
     </div>

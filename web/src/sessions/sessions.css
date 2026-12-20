@@ -1,0 +1,418 @@
+/* [SPEC-UI-5] Sessions list: dense rows in a fixed-layout table, actions on hover. */
+
+.sessions-space-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+
+.sessions-space-head h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.sessions-space-head .btn {
+  margin-left: auto;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.st-total {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.st-wrap {
+  min-width: 0;
+}
+
+.st-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12.5px;
+}
+
+.st-col-project {
+  width: 150px;
+}
+
+.st-col-suivi {
+  width: 96px;
+}
+
+.st-col-activity {
+  width: 84px;
+}
+
+.st-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.st-th-activity {
+  text-align: right !important;
+}
+
+.st-table td {
+  height: 30px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Section headers: one band per part of the list. */
+.st-section th {
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: 600;
+}
+
+.st-section-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.st-section-title {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.st-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-count.attention {
+  background: rgba(240, 160, 75, 0.16);
+  color: var(--waiting);
+}
+
+.st-section-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-section-tools .btn,
+.st-group-tools .btn {
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+
+/* Rows */
+.st-row:hover td,
+.st-row:focus-within td {
+  background: var(--bg-hover);
+}
+
+.st-row.attention td:first-child {
+  box-shadow: inset 2px 0 0 var(--idle);
+}
+
+.st-row.attention.waiting td:first-child {
+  box-shadow: inset 2px 0 0 var(--waiting);
+}
+
+.st-row.attention.findings td:first-child {
+  box-shadow: inset 2px 0 0 var(--review);
+}
+
+.st-row.grouped .st-session {
+  padding-left: 28px;
+}
+
+.st-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.st-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.st-title:hover .st-title-text {
+  text-decoration: underline;
+}
+
+.st-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.st-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+
+.st-flag,
+.st-agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--faint);
+}
+
+.st-flag svg {
+  width: 12px;
+  height: 12px;
+}
+
+.st-agent .agent-logo {
+  width: 13px;
+  height: 13px;
+}
+
+.st-line .worktree-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.st-reason {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.st-row.attention.waiting .st-reason {
+  color: var(--waiting);
+}
+
+.st-line .findings-link {
+  flex: none;
+  margin-left: auto;
+}
+
+.findings-link.compact {
+  padding: 1px 7px;
+  gap: 5px;
+  font-size: 11px;
+}
+
+/* Project column */
+.st-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.st-project:hover {
+  color: var(--text);
+}
+
+.st-project-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--project-color, var(--accent));
+}
+
+.st-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Suivi column: mini bar and n/m */
+.st-suivi {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.st-suivi.empty {
+  color: var(--faint);
+}
+
+.st-bar {
+  display: inline-block;
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.st-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.st-bar i.done {
+  background: var(--running);
+}
+
+/* Activity column; the actions of the row cover it while the row is hovered or holds the focus. */
+.st-table td.st-activity {
+  position: relative;
+  overflow: visible;
+  text-align: right;
+}
+
+.st-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.st-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 36px;
+  background: linear-gradient(to right, transparent, var(--bg-hover) 28px);
+}
+
+.st-row:hover .st-actions,
+.st-row:focus-within .st-actions {
+  display: flex;
+}
+
+.st-actions .btn {
+  padding: 1px 8px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.st-actions .icon-btn,
+.st-actions .session-toggle {
+  width: 24px;
+  height: 24px;
+}
+
+/* Epic groups */
+.st-group td {
+  height: 30px;
+  padding: 0;
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-1));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.st-group.attention td {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-1));
+}
+
+.st-group-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 8px 0 4px;
+}
+
+.st-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.st-group-toggle:hover {
+  background: var(--accent-soft);
+}
+
+.st-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.st-chevron {
+  flex: none;
+  color: var(--accent);
+}
+
+.st-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-group-counters {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.st-group-tools {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.st-group-error td {
+  height: auto;
+  padding: 4px 8px 4px 36px;
+}

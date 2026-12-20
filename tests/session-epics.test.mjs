@@ -10,7 +10,8 @@ const root = mkdtempSync(join(tmpdir(), 'cerebro-session-epics-'));
 process.env.CEREBRO_DATA_DIR = join(root, 'data');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { parseSession } = await import('../shared/types.ts');
-const { groupSessions, groupedSessionTitle, sessionEpic } = await import('../web/src/session-groups.ts');
+const { groupedSessionTitle, sessionEpic } = await import('../web/src/session-groups.ts');
+const { splitEpicGroups } = await import('../web/src/sessions/model.ts');
 after(() => rmSync(root, { recursive: true, force: true }));
 
 function createSession(db, project, epicId = null, overrides = {}) {
@@ -128,19 +129,25 @@ test('grouping preserves creation order, separates IDs and projects, and survive
     { id: 'old', projectId: 'p1', epic, status: 'exited', createdAt: 2 },
     { id: 'remote', projectId: 'p2', epic, status: 'exited', createdAt: 1 },
   ];
-  const groups = groupSessions(sessions, []);
+  const ids = ({ groups, loose }) => ({
+    groups: groups.map((group) => group.sessions.map((s) => s.id)),
+    loose: loose.map((s) => s.id),
+  });
+  assert.deepEqual(ids(splitEpicGroups(sessions, [])), {
+    groups: [['new', 'old'], ['other'], ['remote']],
+    loose: ['loose'],
+  });
+  // Neither the status nor the activity moves a group or a session.
   assert.deepEqual(
-    groups.map((group) => (group.kind === 'session' ? group.session.id : group.sessions.map((s) => s.id))),
-    [['new', 'old'], 'loose', ['other'], ['remote']],
+    ids(
+      splitEpicGroups(
+        sessions.map((s) => ({ ...s, status: 'waiting', updatedAt: Date.now() })),
+        [],
+      ),
+    ),
+    { groups: [['new', 'old'], ['other'], ['remote']], loose: ['loose'] },
   );
-  assert.deepEqual(
-    groupSessions(
-      sessions.map((s) => ({ ...s, status: 'waiting', updatedAt: Date.now() })),
-      [],
-    ).map((group) => (group.kind === 'session' ? group.session.id : group.sessions.map((s) => s.id))),
-    [['new', 'old'], 'loose', ['other'], ['remote']],
-  );
-  assert.equal(groupSessions(sessions, [{ ...epic, title: 'Nouveau nom' }])[0].epic.title, 'Nouveau nom');
+  assert.equal(splitEpicGroups(sessions, [{ ...epic, title: 'Nouveau nom' }]).groups[0].epic.title, 'Nouveau nom');
 });
 
 test('only the stored epic groups a session; claimed epic tasks leave it standalone', () => {

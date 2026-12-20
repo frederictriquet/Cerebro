@@ -6,15 +6,18 @@ export function FindingsLink({
   sessionId,
   count,
   onNavigate,
+  compact = false,
 }: {
   sessionId: string;
   count: number;
   onNavigate?: () => void;
+  // Dense lists: « 3 findings » instead of « 3 findings de review à traiter ».
+  compact?: boolean;
 }) {
   if (count < 1) return null;
   return (
     <a
-      className="findings-link"
+      className={compact ? 'findings-link compact' : 'findings-link'}
       href={href(`#/s/${sessionId}/findings`)}
       onClick={onNavigate}
       title="Ouvrir les findings de review et sélectionner ceux à transformer en tâches"
@@ -30,7 +33,7 @@ export function FindingsLink({
       >
         <path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h5" />
       </svg>
-      {plural(count, 'finding')} de review à traiter
+      {compact ? plural(count, 'finding') : `${plural(count, 'finding')} de review à traiter`}
       <span aria-hidden="true">↗</span>
     </a>
   );

@@ -8,7 +8,7 @@ import { NewProjectForm } from './NewProjectForm.tsx';
 import { useNow } from './polling.tsx';
 import { useStore } from './store.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
-import { SessionList } from './SessionList.tsx';
+import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { ProjectChooser } from './ProjectChooser.tsx';
 import type { Space } from './route.ts';
 
@@ -24,7 +24,6 @@ export function HomeView({ space }: { space?: Space }) {
   const running = sessions.filter((s) => s.status === 'running' || s.status === 'starting').length;
   const waiting = sessions.filter((s) => s.status === 'waiting').length;
   const idle = sessions.filter((s) => s.status === 'idle').length;
-  const live = sessions.filter((s) => s.status !== 'exited' || s.pendingFindings > 0);
 
   return (
     <div className="pane padded home">
@@ -94,16 +93,7 @@ export function HomeView({ space }: { space?: Space }) {
         ) : space === 'settings' ? (
           <ProjectChooser />
         ) : (
-          <section className="session-table-wrap">
-            <h2>Sessions vivantes et reviews à traiter</h2>
-            {live.length === 0 ? (
-              <p className="empty-hint">Aucune session en cours.</p>
-            ) : (
-              <ErrorBoundary zone="Sessions">
-                <SessionList sessions={live} now={now} showProject onError={setError} />
-              </ErrorBoundary>
-            )}
-          </section>
+          <SessionsSpace />
         )}
       </div>
     </div>

@@ -410,7 +410,7 @@ Cerebro combine plusieurs signaux, car les quatre agents ne publient pas les mê
 - Après 20 secondes sans sortie, une session encore marquée active devient inactive
   par heuristique. Ce signal de secours ne déclenche pas d'alerte.
 - Une session inactive ou terminée depuis plus d'une heure passe « en sommeil ».
-  Le bouton « Purger les sessions en sommeil » d'un projet ne supprime que celles-ci.
+  Le bouton « Purger » de la partie « En sommeil » de l'espace Sessions ne supprime que celles-ci.
 
 Les alertes fiables sont dédoublonnées. Une saisie validée par Entrée remet une
 session en cours, sans effacer une alerte tant que la session n'a pas été ouverte.

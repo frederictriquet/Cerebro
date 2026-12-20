@@ -1,39 +1,13 @@
 import { sessionTitle } from './format.ts';
 import type { Epic, Session, SessionEpic } from '../../shared/types.ts';
 
-export type SessionGroup =
-  { kind: 'session'; session: Session } | { kind: 'epic'; epic: SessionEpic; projectId: string; sessions: Session[] };
-
 // Only the epic stored on the session counts: a session that claimed backlog tasks (cerebro-backlog --claim)
 // stays a standalone session, even when those tasks belong to an epic.
-export function sessionEpic(session: Session, epics: Epic[]): SessionEpic | null {
+export function sessionEpic(session: Session, epics: readonly Epic[]): SessionEpic | null {
   const origin = session.epic;
   if (!origin) return null;
   const current = epics.find((epic) => epic.id === origin.id && epic.projectId === session.projectId);
   return { id: origin.id, title: current?.title ?? origin.title };
-}
-
-// Conserve l'ordre de création fourni par le store. Un groupe occupe la place de
-// sa session la plus récente ; l'activité et le repli ne déplacent aucun élément.
-export function groupSessions(sessions: Session[], epics: Epic[]): SessionGroup[] {
-  const groups: SessionGroup[] = [];
-  const byEpic = new Map<string, Extract<SessionGroup, { kind: 'epic' }>>();
-  for (const session of sessions) {
-    const epic = sessionEpic(session, epics);
-    if (!epic) {
-      groups.push({ kind: 'session', session });
-      continue;
-    }
-    const key = JSON.stringify([session.projectId, epic.id]);
-    const group = byEpic.get(key);
-    if (group) group.sessions.push(session);
-    else {
-      const next = { kind: 'epic' as const, epic, projectId: session.projectId, sessions: [session] };
-      byEpic.set(key, next);
-      groups.push(next);
-    }
-  }
-  return groups;
 }
 
 export function groupedSessionTitle(session: Session): string {

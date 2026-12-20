@@ -1,18 +1,53 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api.ts';
 import { parseScreenLines } from '../../shared/types.ts';
 import { errorMessage } from './format.ts';
 
 const POPOVER_WIDTH = 440;
+// Pause before the screen opens, so that crossing the list with the pointer does not fetch every screen.
+const HOVER_DELAY_MS = 350;
 
-/** Bouton « Voir l’écran » et fenêtre des dernières lignes du terminal, placés séparément par l'appelant. */
-export function useSessionPreview(sessionId: string): { button: ReactNode; popover: ReactNode } {
+/**
+ * [SPEC-UI-5] The last lines of the terminal of a waiting session, shown while the pointer stays on its row or the
+ * focus is in it. `handlers` go on the element that holds the row, `anchorRef` on the one the window opens under.
+ */
+export function useHoverPreview(
+  sessionId: string,
+  enabled: boolean,
+): {
+  anchorRef: RefObject<HTMLTableCellElement | null>;
+  handlers: { onMouseEnter?: () => void; onMouseLeave?: () => void; onFocus?: () => void; onBlur?: () => void };
+  popover: ReactNode;
+} {
   const [open, setOpen] = useState(false);
-  const anchorRef = useRef<HTMLSpanElement>(null);
+  const anchorRef = useRef<HTMLTableCellElement | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const cancel = useCallback((): void => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
+  const hide = useCallback((): void => {
+    cancel();
+    setOpen(false);
+  }, [cancel]);
+  const showAfterDelay = useCallback((): void => {
+    cancel();
+    timer.current = window.setTimeout(() => setOpen(true), HOVER_DELAY_MS);
+  }, [cancel]);
+  const showNow = useCallback((): void => {
+    cancel();
+    setOpen(true);
+  }, [cancel]);
+  useEffect(() => cancel, [cancel]);
+  // The session stopped waiting (or went away) while its window was open.
+  useEffect(() => {
+    if (!enabled) hide();
+  }, [enabled, hide]);
   return {
-    button: <PreviewButton pressed={open} onToggle={() => setOpen((value) => !value)} anchorRef={anchorRef} />,
-    popover: open ? <ScreenPopover sessionId={sessionId} anchorRef={anchorRef} /> : null,
+    anchorRef,
+    handlers: enabled ? { onMouseEnter: showAfterDelay, onMouseLeave: hide, onFocus: showNow, onBlur: hide } : {},
+    popover: enabled && open ? <ScreenPopover sessionId={sessionId} anchorRef={anchorRef} /> : null,
   };
 }
 
@@ -80,29 +115,5 @@ function ScreenPopover({ sessionId, anchorRef }: { sessionId: string; anchorRef:
       {body}
     </pre>,
     document.body,
-  );
-}
-
-function PreviewButton({
-  pressed,
-  onToggle,
-  anchorRef,
-}: {
-  pressed: boolean;
-  onToggle: () => void;
-  anchorRef: RefObject<HTMLSpanElement | null>;
-}) {
-  return (
-    <span className="preview-anchor" ref={anchorRef}>
-      <button
-        type="button"
-        className="btn preview-btn"
-        aria-expanded={pressed}
-        title="Dernières lignes du terminal, sans ouvrir la session"
-        onClick={onToggle}
-      >
-        Voir l’écran
-      </button>
-    </span>
   );
 }

@@ -1251,7 +1251,6 @@ label.block {
   font-size: 12px;
 }
 
-.session-table,
 .task-list {
   list-style: none;
   margin: 0;
@@ -1261,7 +1260,6 @@ label.block {
   overflow: hidden;
 }
 
-.session-row,
 .task-row {
   display: flex;
   flex-direction: column;
@@ -1272,17 +1270,10 @@ label.block {
   background: var(--bg-1);
 }
 
-.session-row:last-child,
 .task-row:last-child {
   border-bottom: 0;
 }
 
-.session-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.session-row > .row-actions,
 .session-head-actions {
   grid-column: 1 / -1;
 }
@@ -1306,41 +1297,6 @@ label.block {
 .session-head-actions > .row-actions {
   margin-left: auto;
   justify-content: flex-end;
-}
-
-.session-main {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-  color: var(--text);
-  text-decoration: none;
-}
-
-.session-main:hover {
-  text-decoration: none;
-}
-
-.session-row-titleline {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.session-row-title {
-  font-weight: 550;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.session-row-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  padding-left: 16px;
 }
 
 .pill {
@@ -1801,13 +1757,6 @@ label.block {
   color: var(--waiting);
 }
 
-.session-row-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
 .reason-line {
   margin: 0;
   padding-left: 16px;
@@ -1987,12 +1936,9 @@ label.block {
   padding: 0 8px 6px 28px;
 }
 
-.btn.preview-btn[aria-expanded='true'] {
-  color: var(--text);
-  border-color: var(--focus-border);
-}
-
+/* Fenêtre des dernières lignes de l'écran, ouverte au survol d'une ligne : elle ne prend jamais le pointeur à la ligne. */
 .screen-popover {
+  pointer-events: none;
   position: fixed;
   z-index: 60;
   width: min(440px, calc(100vw - 16px));

@@ -230,9 +230,7 @@ const homeModules = (state) => ({
   './polling.tsx': { useNow: () => 0 },
   './store.tsx': { useStore: () => state },
   './ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('div', { 'data-zone': zone }, children) },
-  './SessionList.tsx': {
-    SessionList: ({ sessions }) => h('ul', { 'data-part': 'sessions', 'data-count': sessions.length }),
-  },
+  './sessions/SessionsSpace.tsx': { SessionsSpace: part('sessions') },
   './ProjectChooser.tsx': { ProjectChooser: part('chooser') },
 });
 
@@ -246,10 +244,11 @@ test('l’accueil de « Tous » garde ses compteurs, et chaque espace monte son 
   assert.match(home, /<b>1<\/b><span>En cours<\/span>/);
   assert.match(home, /<b>1<\/b><span>En attente<\/span>/);
   assert.match(home, /<b>1<\/b><span>Inactives<\/span>/);
-  // Live sessions: the three that are not over, and the exited one that still holds findings.
-  assert.match(home, /data-part="sessions" data-count="4"/);
+  // The list of sessions is the Sessions space ([SPEC-UI-5]), tested with its table.
+  assert.match(home, /data-part="sessions"/);
   assert.doesNotMatch(home, /first-project/);
 
+  assert.deepEqual(parts('sessions'), ['sessions']);
   assert.deepEqual(parts('tasks'), ['backlog']);
   assert.deepEqual(parts('git'), ['worktrees']);
   assert.deepEqual(parts('council'), ['council-launch']);
@@ -269,7 +268,6 @@ test('sans projet, l’accueil propose le premier, mais pas avant le premier ins
     /data-part="first-project">Créer un projet/,
   );
   assert.doesNotMatch(await render({ projects: [], hasData: false, sessions: [] }), /first-project/);
-  assert.match(await render({ projects: [], hasData: true, sessions: [] }), /Aucune session en cours\./);
 });
 
 const topBarModules = {
