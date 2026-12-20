@@ -108,6 +108,25 @@ const { RepositoriesTable } = await (
   './ci.ts': ci,
   './PullAllDialog.tsx': { PullAllDialog: marker('pull-all-dialog') },
   './repositories.ts': repositories,
+  './RepositoryDetails.tsx': { RepositoryDetails: marker('details') },
+});
+// What `RepositoryDetails` asked the polling hook for, and what its loader reads.
+const polls = [];
+const { RepositoryDetails, RepositoryDetailsView, workingInProjectFolder } = await (
+  await compile('git/RepositoryDetails')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../ActivityStatus.tsx': { ActivityStatus: ({ children }) => h('span', null, children) },
+  '../format.ts': format,
+  '../polling.tsx': {
+    usePolling: (load, interval, options) => {
+      polls.push({ load, interval, enabled: options.enabled });
+      return async () => {};
+    },
+  },
+  './repositories.ts': repositories,
+  './useProjectGits.ts': { readGitPreviews: async (projectId, want) => ({ projectId, want }) },
 });
 const { WatchedPipelines } = await (
   await compile('git/WatchedPipelines')
@@ -175,6 +194,8 @@ const project = (id, name, overrides = {}) => ({
   path: `/projets/${id}`,
   paused: false,
   color: null,
+  autoPush: false,
+  commitSettings: { agent: 'claude', model: null, effort: null, strategy: 'single' },
   ...overrides,
 });
 const clean = { repository: true, branch: 'main', dirty: 0, ahead: 0, behind: 0, hasCommits: true, hasUpstream: true };
@@ -331,6 +352,54 @@ test('« Dépôts » : les boutons d’une ligne portent la raison de leur état
   assert.match(rows[2], /HEAD détachée : choisissez une branche pour tirer/);
 });
 
+test('« Dépôts » : une flèche déplie la ligne, et « Commit… » dit le découpage du projet', () => {
+  const projects = [
+    project('p1', 'Fournil'),
+    project('p2', 'Potager', {
+      autoPush: true,
+      commitSettings: { agent: 'claude', model: null, effort: null, strategy: 'atomic' },
+    }),
+    project('p3', 'Cadran'),
+    project('p4', 'Verger'),
+  ];
+  const states = {
+    p1: { git: { ...clean, dirty: 1 }, error: null },
+    p2: { git: { ...clean, dirty: 2 }, error: null },
+    p3: { git: null, error: 'Dépôt hors de portée' },
+  };
+  const render = (props = {}) =>
+    html(
+      h(RepositoriesTable, { projects, states, sessions: [], targets: [], now, refresh: noop, onCode() {}, ...props }),
+    );
+  const folded = render();
+  const rows = folded.split('<tr class="git-repository">').slice(1);
+  // Only the rows that were read carry the arrow; the one that failed and the one not read yet do not.
+  assert.equal(count(folded, /class="git-fold"/g), 2);
+  assert.match(
+    rows[0],
+    /<button type="button" class="git-fold" aria-expanded="false" title="Fichiers modifiés, commits à pousser et à tirer"><span aria-hidden="true">▸<\/span><span class="sr-only">Détails de Fournil<\/span><\/button>/,
+  );
+  assert.doesNotMatch(rows[2], /git-fold/);
+  assert.doesNotMatch(rows[3], /git-fold/);
+  assert.equal(count(folded, /git-details-row/g), 0);
+  // The tooltip of « Commit… » names the split of the project and whether the commits are pushed.
+  assert.match(button(rows[0], 'Commit…'), /title="Commiter les changements : un seul commit, sans pousser"/);
+  assert.match(
+    button(rows[1], 'Commit…'),
+    /title="Commiter les changements : un commit par intention, puis pousser \(push auto\)"/,
+  );
+  // An unfolded row has its details under it, across the nine columns, and its arrow says so.
+  const open = render({ initiallyUnfolded: 'p2' });
+  assert.equal(count(open, /git-details-row/g), 1);
+  assert.match(open, /aria-expanded="true" aria-controls="git-details-p2"[^>]*><span aria-hidden="true">▾</);
+  assert.match(
+    open,
+    /<tr class="git-details-row"><td colSpan="9"><div data-stub="details" data-props="[^"]*git-details-p2/,
+  );
+  assert.ok(open.indexOf('git-details-row') > open.indexOf('Potager'), 'the details come under their row');
+  assert.ok(open.indexOf('git-details-row') < open.indexOf('Cadran'), 'and before the next row');
+});
+
 test('« Tout tirer » ne s’ouvre que s’il y a un dépôt à tirer et nomme ceux qu’il tire', () => {
   const projects = [project('p1', 'Fournil'), project('p2', 'Potager'), project('p3', 'Cadran')];
   const render = (states) =>
@@ -375,6 +444,160 @@ test('« Dépôts » dit pourquoi une ligne n’a pas d’état Git et vaut auss
     h(RepositoriesTable, { projects: [], states: {}, sessions: [], targets: [], now, refresh: noop, onCode() {} }),
   );
   assert.match(empty, /Aucun projet dans cette portée\./);
+});
+
+const preview = (upstream, hashes, truncated = false) => ({
+  upstream,
+  truncated,
+  commits: hashes.map((hash, index) => ({
+    hash: `${hash}0123456789abcdef`,
+    subject: `commit ${index + 1}`,
+    author: 'Ada Lovelace',
+  })),
+});
+
+test('le détail d’un dépôt dit les blocages, les fichiers modifiés, puis les commits à tirer et à pousser', () => {
+  const git = {
+    ...clean,
+    dirty: 3,
+    staged: 2,
+    ahead: 2,
+    behind: 1,
+    dirtyFiles: { paths: ['src/four.ts', 'README.md'], truncated: true },
+  };
+  const previews = {
+    ...git,
+    pendingCommits: preview('origin/main', ['aaaaaaaa', 'bbbbbbbb']),
+    incomingCommits: preview('origin/main', ['cccccccc'], true),
+  };
+  const busy = [session('s1', { title: 'Refonte du four', status: 'running', worktree: null })];
+  const markup = html(h(RepositoryDetailsView, { id: 'git-details-p1', git, busy, previews, failed: false }));
+  assert.match(markup, /<div class="git-details" id="git-details-p1">/);
+  assert.match(
+    markup,
+    /<ul class="commit-blockers" aria-label="Avant de commiter"><li>« Refonte du four » travaille encore dans ce dossier : le commit automatique sera refusé jusqu’à la fin de leur tour\.<\/li><li>2 fichiers déjà indexés : le commit automatique s’arrêtera s’il touche les mêmes lignes\.<\/li><\/ul>/,
+  );
+  assert.match(
+    markup,
+    /<section class="git-preview" aria-label="Fichiers modifiés"><p class="meta">3 fichiers modifiés<\/p>/,
+  );
+  assert.match(markup, /<li><code>src\/four\.ts<\/code><\/li><li><code>README\.md<\/code><\/li>/);
+  assert.match(markup, /<p class="meta">Les 2 premiers fichiers sont affichés sur 3\.<\/p>/);
+  // The commits to pull come before the commits to push, with their hash cut to eight characters, and the notes.
+  assert.match(markup, /<section id="git-details-p1-incoming" class="git-preview" aria-label="Commits à tirer">/);
+  assert.match(markup, /<section id="git-details-p1-pending" class="git-preview" aria-label="Commits à pousser">/);
+  assert.match(markup, /Commits distants sur <strong>origin\/main<\/strong> absents localement/);
+  assert.match(markup, /Commits locaux absents de <strong>origin\/main<\/strong>/);
+  assert.match(
+    markup,
+    /<code title="cccccccc0123456789abcdef">cccccccc<\/code><span class="git-commit-subject">commit 1<\/span>/,
+  );
+  assert.match(markup, /Auteur : Ada Lovelace/);
+  assert.match(markup, /Les 1 commits les plus récents sont affichés sur 1\./);
+  const order = ['Avant de commiter', 'Fichiers modifiés', 'Commits à tirer', 'Commits à pousser'].map((label) =>
+    markup.indexOf(`aria-label="${label}"`),
+  );
+  assert.ok(
+    order.every((index) => index > 0),
+    'the four blocks are there',
+  );
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+    'in this order',
+  );
+  assert.doesNotMatch(markup, /Rien à signaler/);
+});
+
+test('une session travaille dans le dossier du projet quand elle n’a pas de copie et que son tour n’est pas fini', () => {
+  const at = (status, worktree) => workingInProjectFolder(session('s', { status, worktree }));
+  assert.equal(at('running', null), true);
+  assert.equal(at('waiting', null), true);
+  assert.equal(at('idle', null), false);
+  assert.equal(at('exited', null), false);
+  assert.equal(at('running', { id: 'w1', path: '/copies/w1' }), false);
+});
+
+test('le détail d’un dépôt ne relit les listes de commits que s’il y en a, toutes les 10 secondes', async () => {
+  polls.length = 0;
+  const render = (git, sessions = []) =>
+    html(h(RepositoryDetails, { id: 'd', project: project('p1', 'Fournil'), git, sessions }));
+  render({ ...clean, ahead: 1 });
+  render({ ...clean, behind: 2 });
+  render({ ...clean, ahead: 1, behind: 2 });
+  render(clean);
+  assert.deepEqual(
+    polls.map((poll) => [poll.enabled, poll.interval]),
+    [
+      [true, 10_000],
+      [true, 10_000],
+      [true, 10_000],
+      [false, 10_000],
+    ],
+  );
+  // What it reads: the list of the direction that has commits, nothing for the other.
+  assert.deepEqual(await polls[0].load(), { projectId: 'p1', want: { push: true, pull: false } });
+  assert.deepEqual(await polls[1].load(), { projectId: 'p1', want: { push: false, pull: true } });
+  assert.deepEqual(await polls[2].load(), { projectId: 'p1', want: { push: true, pull: true } });
+  // The sessions that block a commit are those of this project working in its folder.
+  const sessions = [
+    session('s1', { title: 'Refonte du four', status: 'running', worktree: null }),
+    session('s2', { projectId: 'p2', status: 'running', worktree: null }),
+    session('s3', { status: 'idle', worktree: null }),
+    session('s4', { status: 'running', worktree: { id: 'w', path: '/c/w' } }),
+  ];
+  const markup = render(clean, sessions);
+  assert.match(markup, /« Refonte du four » travaille encore dans ce dossier/);
+  assert.doesNotMatch(markup, /sessions travaillent/);
+});
+
+test('le détail d’un dépôt dit pourquoi une liste de commits manque, et quand il n’y a rien à dire', () => {
+  const ahead = { ...clean, ahead: 1, hasUpstream: true };
+  const view = (git, previews, failed = false) =>
+    html(h(RepositoryDetailsView, { id: 'd', git, busy: [], previews, failed }));
+  // Before the answer: the list is loading, not an error.
+  const loading = view(ahead, null);
+  assert.match(loading, /<span>Chargement des commits…<\/span>/);
+  assert.doesNotMatch(loading, /role="alert"/);
+  // The read failed: the error is next to the list.
+  assert.match(
+    view(ahead, null, true),
+    /<p class="form-error" role="alert">Impossible de charger les commits\. Nouvelle tentative dans quelques instants\.<\/p>/,
+  );
+  // An older machine answers without the list.
+  assert.match(view(ahead, { ...ahead }), /role="alert">Aperçu indisponible sur cette machine\.</);
+  // The server gives its own reason.
+  assert.match(
+    view(ahead, { ...ahead, pendingCommitsError: 'Impossible de lire les commits à pousser.' }),
+    /role="alert">Impossible de lire les commits à pousser\.</,
+  );
+  // Files already staged are a blocker of their own, even with nothing else to say.
+  const staged = view({ ...clean, staged: 1 }, null);
+  assert.match(staged, /1 fichier déjà indexé : le commit automatique s’arrêtera/);
+  assert.doesNotMatch(staged, /Rien à signaler/);
+  // One file is not plural.
+  assert.match(view({ ...clean, dirty: 1 }, null), /<p class="meta">1 fichier modifié<\/p>/);
+  // Files that the server did not list: said once, without breaking the block.
+  assert.match(view({ ...clean, dirty: 2 }, null), /<p class="meta">Liste indisponible sur cette machine\.<\/p>/);
+  // A clean repository on its upstream has nothing to unfold.
+  const nothing = view(clean, null);
+  assert.match(
+    nothing,
+    /<p class="meta">Rien à signaler : aucun fichier modifié, aucun commit à pousser ni à tirer\.<\/p>/,
+  );
+  assert.doesNotMatch(nothing, /git-preview|commit-blockers/);
+  // One session at work is named; several are counted.
+  const two = html(
+    h(RepositoryDetailsView, {
+      id: 'd',
+      git: clean,
+      busy: [session('s1', { status: 'running' }), session('s2', { status: 'waiting' })],
+      previews: null,
+      failed: false,
+    }),
+  );
+  assert.match(two, /<li>2 sessions travaillent encore dans ce dossier : le commit automatique sera refusé/);
+  assert.doesNotMatch(two, /Rien à signaler/);
 });
 
 test('« Pipelines surveillés » : les surveillances en cours, puis les terminées des 48 dernières heures', () => {

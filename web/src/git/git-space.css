@@ -230,6 +230,46 @@
   margin-left: 4px;
 }
 
+/* The arrow at the head of a repository row, and the details it unfolds under the row. */
+.git-fold {
+  margin-right: 4px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.git-fold:hover,
+.git-fold[aria-expanded='true'] {
+  color: var(--text);
+}
+
+.git-table tbody tr.git-details-row:hover td {
+  background: transparent;
+}
+
+.git-details-row > td {
+  padding: 2px 8px 10px 26px;
+  white-space: normal;
+}
+
+/* In a narrow window the table scrolls: the details stay at the left, as wide as the space shows. */
+.git-details {
+  position: sticky;
+  left: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(calc(100cqw - 64px), 960px);
+}
+
+.git-details .git-preview,
+.git-details .commit-blockers {
+  margin-top: 0;
+}
+
 .git-branch {
   color: var(--muted);
   font-family: var(--font-mono);

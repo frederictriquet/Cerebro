@@ -476,7 +476,7 @@ test('desktop GitActions, PullDialog and mobile ProjectGit reflect repository st
         PushDialog: stub,
         useSessionGitContext: () => ({ context: null, error: null }),
       },
-      '../GitStatus.tsx': { DirtyFileList: stub },
+      '../git/RepositoryDetails.tsx': { DirtyFileList: stub },
       '../polling.tsx': { usePolling: () => async () => {} },
       '../store.tsx': { useStore: () => ({ updateProject: async () => {} }) },
       '../../../shared/types.ts': sharedTypes,

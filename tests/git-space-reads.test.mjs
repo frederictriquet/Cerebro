@@ -31,13 +31,15 @@ async function compile(name, extension = 'tsx') {
 
 // The answers of `api(path)` by project; a function throws, a value is the parsed JSON body.
 const answers = new Map();
-const { readAll, readGit, useProjectGits } = await (
+const paths = [];
+const { readAll, readGit, readGitPreviews, useProjectGits } = await (
   await compile('git/useProjectGits', 'ts')
 )({
   react,
   '../../../shared/types.ts': types,
   '../api.ts': {
     api: async (path) => {
+      paths.push(path);
       const id = path.split('/')[3];
       const answer = answers.get(id);
       if (typeof answer === 'function') throw answer();
@@ -68,6 +70,25 @@ test('readGit rend l’état Git d’un projet, ou la raison pour laquelle il n�
   assert.deepEqual(await readGit('down'), { git: null, error: 'Dépôt hors de portée' });
   answers.set('odd', () => 'texte');
   assert.deepEqual(await readGit('odd'), { git: null, error: 'Lecture Git impossible' });
+});
+
+test('readGitPreviews demande les listes de commits voulues, et refuse une réponse invalide', async () => {
+  answers.set('prev', clean);
+  paths.length = 0;
+  assert.deepEqual(await readGitPreviews('prev', { push: true, pull: true }), clean);
+  await readGitPreviews('prev', { push: true, pull: false });
+  await readGitPreviews('prev', { push: false, pull: true });
+  await readGitPreviews('prev', { push: false, pull: false });
+  assert.deepEqual(paths, [
+    '/api/projects/prev/git?commits=true&incoming=true',
+    '/api/projects/prev/git?commits=true',
+    '/api/projects/prev/git?incoming=true',
+    '/api/projects/prev/git',
+  ]);
+  answers.set('prev-bad', { branch: 12 });
+  await assert.rejects(readGitPreviews('prev-bad', { push: true, pull: false }), /Réponse Git invalide/);
+  answers.set('prev-down', () => new Error('Dépôt hors de portée'));
+  await assert.rejects(readGitPreviews('prev-down', { push: false, pull: true }), /Dépôt hors de portée/);
 });
 
 test('readAll lit chaque projet, quatre à la fois au plus, et un échec n’arrête pas les autres', async () => {

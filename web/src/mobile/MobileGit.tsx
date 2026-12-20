@@ -9,7 +9,7 @@ import { useAsyncAction } from '../async-action.ts';
 import { AutomaticCommitDialog } from '../AutomaticCommitDialog.tsx';
 import { errorMessage, plural } from '../format.ts';
 import { PullDialog, PushDialog, useSessionGitContext } from '../GitActions.tsx';
-import { DirtyFileList } from '../GitStatus.tsx';
+import { DirtyFileList } from '../git/RepositoryDetails.tsx';
 import { usePolling } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import {

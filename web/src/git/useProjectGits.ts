@@ -24,6 +24,20 @@ export async function readGit(projectId: string): Promise<ProjectGit> {
   }
 }
 
+/**
+ * The Git state of a project with the lists of its commits to push and to pull, which the server builds only when
+ * asked. Throws when the read fails: the caller says so next to the list.
+ */
+export async function readGitPreviews(projectId: string, want: { push: boolean; pull: boolean }): Promise<GitInfo> {
+  const params = new URLSearchParams();
+  if (want.push) params.set('commits', 'true');
+  if (want.pull) params.set('incoming', 'true');
+  const query = params.size > 0 ? `?${params.toString()}` : '';
+  const git = parseGitInfo(await api(`/api/projects/${projectId}/git${query}`));
+  if (git === null) throw new Error('Réponse Git invalide');
+  return git;
+}
+
 /** Reads every id with `read`, at most `concurrency` at a time; a reader never throws, so one id cannot stop the rest. */
 export async function readAll(
   ids: readonly string[],

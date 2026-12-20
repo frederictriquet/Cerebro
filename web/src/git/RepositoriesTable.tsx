@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { Fragment, useState, type CSSProperties } from 'react';
 import type { Project, Session } from '../../../shared/types.ts';
 import { AutomaticCommitDialog } from '../AutomaticCommitDialog.tsx';
 import { plural } from '../format.ts';
@@ -7,7 +7,15 @@ import { targetRef } from '../PipelineWatches.tsx';
 import { href, scopeHash } from '../route.ts';
 import { repositoryCi, targetsOfSessions, type CiState, type CiTarget } from './ci.ts';
 import { PullAllDialog } from './PullAllDialog.tsx';
-import { lastCommitCells, pullable, repositoryActions, repositoryGap, repositorySessions } from './repositories.ts';
+import {
+  commitTitle,
+  lastCommitCells,
+  pullable,
+  repositoryActions,
+  repositoryGap,
+  repositorySessions,
+} from './repositories.ts';
+import { RepositoryDetails } from './RepositoryDetails.tsx';
 import type { ProjectGit } from './useProjectGits.ts';
 
 type Open = { kind: 'pull' | 'push' | 'review' | 'commit'; project: Project } | 'pull-all' | null;
@@ -59,6 +67,7 @@ export function RepositoriesTable({
   now,
   refresh,
   onCode,
+  initiallyUnfolded = null,
 }: {
   projects: readonly Project[];
   states: Readonly<Record<string, ProjectGit>>;
@@ -67,8 +76,12 @@ export function RepositoriesTable({
   now: number;
   refresh: () => Promise<void>;
   onCode: (project: Project) => void;
+  /** Id of the project whose row starts unfolded. */
+  initiallyUnfolded?: string | null;
 }) {
   const [open, setOpen] = useState<Open>(null);
+  // The repository whose details are unfolded under its row: one at a time, each one reads its commits.
+  const [unfolded, setUnfolded] = useState<string | null>(initiallyUnfolded);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const close = (): void => {
     setOpen(null);
@@ -149,8 +162,23 @@ export function RepositoriesTable({
                 const own = new Set(
                   sessions.filter((session) => session.projectId === project.id).map((session) => session.id),
                 );
-                const name = (
+                const detailsId = `git-details-${project.id}`;
+                const isUnfolded = unfolded === project.id;
+                const nameCell = (foldable: boolean) => (
                   <td>
+                    {foldable ? (
+                      <button
+                        type="button"
+                        className="git-fold"
+                        aria-expanded={isUnfolded}
+                        aria-controls={isUnfolded ? detailsId : undefined}
+                        title="Fichiers modifiés, commits à pousser et à tirer"
+                        onClick={() => setUnfolded(isUnfolded ? null : project.id)}
+                      >
+                        <span aria-hidden="true">{isUnfolded ? '▾' : '▸'}</span>
+                        <span className="sr-only">Détails de {project.name}</span>
+                      </button>
+                    ) : null}
                     <a
                       className="st-project"
                       href={href(scopeHash(project.id))}
@@ -175,7 +203,7 @@ export function RepositoriesTable({
                 if (state === undefined) {
                   return (
                     <tr key={project.id} className="git-repository">
-                      {name}
+                      {nameCell(false)}
                       <td colSpan={7} className="meta" aria-busy="true">
                         Lecture de l’état Git…
                       </td>
@@ -188,7 +216,7 @@ export function RepositoriesTable({
                   const reason = state.error ?? git?.error ?? 'Pas un dépôt Git';
                   return (
                     <tr key={project.id} className="git-repository">
-                      {name}
+                      {nameCell(false)}
                       <td
                         colSpan={7}
                         className={git !== null && git.error === undefined ? 'meta' : 'form-error'}
@@ -204,92 +232,99 @@ export function RepositoriesTable({
                 const last = lastCommitCells(git, now);
                 const actions = repositoryActions(git);
                 return (
-                  <tr key={project.id} className="git-repository">
-                    {name}
-                    <td>
-                      <code className="git-branch" title={git.branch === null ? 'HEAD détachée' : git.branch}>
-                        {git.branch ?? 'HEAD détachée'}
-                      </code>
-                    </td>
-                    <td>
-                      <span className={`git-gap ${gap.tone}`} title={gap.title}>
-                        {gap.text}
-                      </span>
-                    </td>
-                    <td
-                      className={`git-num${git.dirty > 0 ? ' git-dirty' : ''}`}
-                      title={`${plural(git.dirty, 'fichier modifié', 'fichiers modifiés')} non commité${git.dirty > 1 ? 's' : ''}`}
-                    >
-                      {git.dirty}
-                    </td>
-                    <td title={last.subject ?? undefined}>{last.subject ?? '—'}</td>
-                    <td title={last.date ?? undefined}>{last.when ?? '—'}</td>
-                    <td>
-                      <a href={href(scopeHash(project.id, 'sessions'))} title="Ouvrir les sessions du projet">
-                        {cells.text}
-                      </a>
-                      {cells.attention > 0 ? (
-                        <span
-                          className="git-attention"
-                          role="img"
-                          title={`${plural(cells.attention, 'session')} à traiter`}
-                          aria-label={`${plural(cells.attention, 'session')} à traiter`}
-                        >
-                          {' '}
-                          ⚠
+                  <Fragment key={project.id}>
+                    <tr className="git-repository">
+                      {nameCell(true)}
+                      <td>
+                        <code className="git-branch" title={git.branch === null ? 'HEAD détachée' : git.branch}>
+                          {git.branch ?? 'HEAD détachée'}
+                        </code>
+                      </td>
+                      <td>
+                        <span className={`git-gap ${gap.tone}`} title={gap.title}>
+                          {gap.text}
                         </span>
-                      ) : null}
-                    </td>
-                    <td>
-                      <CiCell targets={targetsOfSessions(targets, own)} />
-                    </td>
-                    <td className="git-actions-cell">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={actions.push !== null}
-                        title={actions.push ?? 'Pousser les commits locaux vers les remotes'}
-                        onClick={() => setOpen({ kind: 'push', project })}
+                      </td>
+                      <td
+                        className={`git-num${git.dirty > 0 ? ' git-dirty' : ''}`}
+                        title={`${plural(git.dirty, 'fichier modifié', 'fichiers modifiés')} non commité${git.dirty > 1 ? 's' : ''}`}
                       >
-                        Push
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn${(git.behind ?? 0) > 0 && actions.pull === null ? ' primary' : ''}`}
-                        disabled={actions.pull !== null}
-                        title={
-                          actions.pull ??
-                          ((git.behind ?? 0) > 0
-                            ? `Tirer ${plural(git.behind ?? 0, 'commit')}`
-                            : 'Tirer les commits de l’upstream')
-                        }
-                        onClick={() => setOpen({ kind: 'pull', project })}
-                      >
-                        Pull
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={!actions.commit}
-                        title={
-                          actions.commit ? 'Commiter les changements avec la stratégie du projet' : 'Rien à commiter'
-                        }
-                        onClick={() => setOpen({ kind: 'commit', project })}
-                      >
-                        Commit…
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={!actions.review}
-                        title="Lancer une session de code review du projet"
-                        onClick={() => setOpen({ kind: 'review', project })}
-                      >
-                        Review
-                      </button>
-                      {code}
-                    </td>
-                  </tr>
+                        {git.dirty}
+                      </td>
+                      <td title={last.subject ?? undefined}>{last.subject ?? '—'}</td>
+                      <td title={last.date ?? undefined}>{last.when ?? '—'}</td>
+                      <td>
+                        <a href={href(scopeHash(project.id, 'sessions'))} title="Ouvrir les sessions du projet">
+                          {cells.text}
+                        </a>
+                        {cells.attention > 0 ? (
+                          <span
+                            className="git-attention"
+                            role="img"
+                            title={`${plural(cells.attention, 'session')} à traiter`}
+                            aria-label={`${plural(cells.attention, 'session')} à traiter`}
+                          >
+                            {' '}
+                            ⚠
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>
+                        <CiCell targets={targetsOfSessions(targets, own)} />
+                      </td>
+                      <td className="git-actions-cell">
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={actions.push !== null}
+                          title={actions.push ?? 'Pousser les commits locaux vers les remotes'}
+                          onClick={() => setOpen({ kind: 'push', project })}
+                        >
+                          Push
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn${(git.behind ?? 0) > 0 && actions.pull === null ? ' primary' : ''}`}
+                          disabled={actions.pull !== null}
+                          title={
+                            actions.pull ??
+                            ((git.behind ?? 0) > 0
+                              ? `Tirer ${plural(git.behind ?? 0, 'commit')}`
+                              : 'Tirer les commits de l’upstream')
+                          }
+                          onClick={() => setOpen({ kind: 'pull', project })}
+                        >
+                          Pull
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={!actions.commit}
+                          title={actions.commit ? commitTitle(project) : 'Rien à commiter'}
+                          onClick={() => setOpen({ kind: 'commit', project })}
+                        >
+                          Commit…
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={!actions.review}
+                          title="Lancer une session de code review du projet"
+                          onClick={() => setOpen({ kind: 'review', project })}
+                        >
+                          Review
+                        </button>
+                        {code}
+                      </td>
+                    </tr>
+                    {isUnfolded ? (
+                      <tr className="git-details-row">
+                        <td colSpan={9}>
+                          <RepositoryDetails id={detailsId} project={project} git={git} sessions={sessions} />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -307,7 +342,12 @@ export function RepositoriesTable({
         ) : open.kind === 'review' ? (
           <RepoReviewDialog projectId={open.project.id} onClose={close} />
         ) : (
-          <AutomaticCommitDialog projectId={open.project.id} push={open.project.autoPush === true} onClose={close} />
+          <AutomaticCommitDialog
+            projectId={open.project.id}
+            push={open.project.autoPush === true}
+            strategy={open.project.commitSettings.strategy}
+            onClose={close}
+          />
         )
       ) : null}
     </section>

@@ -1,11 +1,16 @@
-import { ActivityStatus } from './ActivityStatus.tsx';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from './api.ts';
-import { plural, sessionTitle } from './format.ts';
+import { plural } from './format.ts';
 import { GitActions } from './GitActions.tsx';
+import {
+  CommitBlockers,
+  CommitPreviewSection,
+  DirtyFileList,
+  workingInProjectFolder,
+} from './git/RepositoryDetails.tsx';
 import { usePolling } from './polling.tsx';
 import { useStore } from './store.tsx';
-import { parseGitInfo, type GitCommitPreview, type GitInfo, type Session } from '../../shared/types.ts';
+import { parseGitInfo, type GitInfo } from '../../shared/types.ts';
 
 export function GitStatus({ projectId }: { projectId: string }) {
   const { sessions, gitSyncVersion = 0, reportProjectBehind } = useStore();
@@ -163,110 +168,10 @@ export function GitStatus({ projectId }: { projectId: string }) {
   );
 }
 
-function CommitPreviewSection({
-  id,
-  label,
-  count,
-  preview,
-  error,
-  heading,
-}: {
-  id: string;
-  label: string;
-  count: number;
-  preview: GitCommitPreview | undefined;
-  error: string | null;
-  heading: (upstream: string) => ReactNode;
-}) {
-  return (
-    <section id={id} className="git-preview" aria-label={label}>
-      {error ? (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      ) : preview ? (
-        <>
-          <p className="meta">{heading(preview.upstream)}</p>
-          <ol className="git-pending-list">
-            {preview.commits.map((commit) => (
-              <li key={commit.hash}>
-                <code title={commit.hash}>{commit.hash.slice(0, 8)}</code>
-                <span className="git-commit-subject">{commit.subject}</span>
-                <span className="meta git-commit-author">Auteur : {commit.author}</span>
-              </li>
-            ))}
-          </ol>
-          {preview.truncated ? (
-            <p className="meta">
-              Les {preview.commits.length} commits les plus récents sont affichés sur {count}.
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <p className="meta">
-          <ActivityStatus>Chargement des commits…</ActivityStatus>
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** Fichiers comptés comme modifiés, dans l'ordre de `git status` ; un dossier non suivi y figure une fois (`dossier/`). */
-export function DirtyFileList({ git, noteClassName }: { git: GitInfo; noteClassName: string }) {
-  const files = git.dirtyFiles;
-  if (!files) return <p className={noteClassName}>Liste indisponible sur cette machine.</p>;
-  return (
-    <>
-      <ul className="git-file-list">
-        {/* Un même chemin peut figurer deux fois (`git rm --cached` : supprimé de l'index et non suivi). */}
-        {files.paths.map((path, index) => (
-          <li key={`${index}:${path}`}>
-            <code>{path}</code>
-          </li>
-        ))}
-      </ul>
-      {files.truncated ? (
-        <p className={noteClassName}>
-          Les {files.paths.length} premiers fichiers sont affichés sur {git.dirty}.
-        </p>
-      ) : null}
-    </>
-  );
-}
-
 function DirtyFiles({ id, git }: { id: string; git: GitInfo }) {
   return (
     <section id={id} className="git-preview" aria-label="Fichiers modifiés">
       <DirtyFileList git={git} noteClassName="meta" />
     </section>
-  );
-}
-
-// Session en tour dans le dossier du projet : le serveur refuse alors le commit automatique (automatic-commits.ts).
-function workingInProjectFolder(session: Session): boolean {
-  return session.worktree === null && session.status !== 'idle' && session.status !== 'exited';
-}
-
-/** Ce qui arrêtera un commit automatique du projet, dit avant de cliquer. */
-function CommitBlockers({ git, busy }: { git: GitInfo; busy: Session[] }) {
-  const staged = git.staged ?? 0;
-  if (busy.length === 0 && staged === 0) return null;
-  return (
-    <ul className="commit-blockers" aria-label="Avant de commiter">
-      {busy.length > 0 ? (
-        <li>
-          {busy.length === 1
-            ? `« ${sessionTitle(busy[0]?.title ?? '')} » travaille encore dans ce dossier`
-            : `${busy.length} sessions travaillent encore dans ce dossier`}{' '}
-          : le commit automatique sera refusé jusqu’à la fin de leur tour.
-        </li>
-      ) : null}
-      {staged > 0 ? (
-        <li>
-          {plural(staged, 'fichier déjà indexé', 'fichiers déjà indexés')} : le commit automatique s’arrêtera s’il
-          touche les mêmes lignes.
-        </li>
-      ) : null}
-    </ul>
   );
 }

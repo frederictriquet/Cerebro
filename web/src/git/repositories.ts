@@ -1,5 +1,5 @@
 import { needsAttention, plural, relativeTime } from '../format.ts';
-import type { GitInfo, Session } from '../../../shared/types.ts';
+import type { GitCommitPreview, GitInfo, Project, Session } from '../../../shared/types.ts';
 import { pullBlockedReason, pushBlockedReason } from '../../../shared/types.ts';
 import { filterSessions } from '../sessions/model.ts';
 
@@ -74,4 +74,29 @@ export function pullable(rows: readonly { projectId: string; git: GitInfo | null
       ({ git }) => git !== null && git.error === undefined && (git.behind ?? 0) > 0 && pullBlockedReason(git) === null,
     )
     .map((row) => row.projectId);
+}
+
+/**
+ * Tooltip of « Commit… »: the commit split of the project ([SPEC-UI-9]) and whether the commits are then pushed. The
+ * dialog applies the same split, so the tooltip says what the click does.
+ */
+export function commitTitle(project: Pick<Project, 'commitSettings' | 'autoPush'>): string {
+  const split = project.commitSettings.strategy === 'atomic' ? 'un commit par intention' : 'un seul commit';
+  return `Commiter les changements : ${split}, ${project.autoPush ? 'puis pousser (push auto)' : 'sans pousser'}`;
+}
+
+/**
+ * Why a list of commits is not shown under a repository: the error of the server, a failed read, or a server that
+ * does not list them (an older machine). Null while it loads or when the list is there.
+ */
+export function previewError(
+  preview: GitCommitPreview | undefined,
+  serverError: string | undefined,
+  loaded: boolean,
+  failed: boolean,
+): string | null {
+  if (serverError) return serverError;
+  if (preview) return null;
+  if (failed) return 'Impossible de charger les commits. Nouvelle tentative dans quelques instants.';
+  return loaded ? 'Aperçu indisponible sur cette machine.' : null;
 }

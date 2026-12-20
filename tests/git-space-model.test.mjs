@@ -10,7 +10,9 @@ import {
 } from '../web/src/git/ci.ts';
 import { durationText, failedJobSummary, failuresTitle, pipelineRows } from '../web/src/git/pipelines.ts';
 import {
+  commitTitle,
   lastCommitCells,
+  previewError,
   pullable,
   repositoryActions,
   repositoryGap,
@@ -408,4 +410,38 @@ test('« Tout tirer » ne prend que les dépôts qui ont des commits à tirer et
     { projectId: 'g', git: { ...clean, behind: 1 } },
   ];
   assert.deepEqual(pullable(rows), ['a', 'g']);
+});
+
+test('l’infobulle de « Commit… » dit le découpage du projet et si les commits sont poussés', () => {
+  const settings = (strategy) => ({ agent: 'claude', model: null, effort: null, strategy });
+  assert.equal(
+    commitTitle({ commitSettings: settings('single'), autoPush: false }),
+    'Commiter les changements : un seul commit, sans pousser',
+  );
+  assert.equal(
+    commitTitle({ commitSettings: settings('atomic'), autoPush: false }),
+    'Commiter les changements : un commit par intention, sans pousser',
+  );
+  assert.equal(
+    commitTitle({ commitSettings: settings('single'), autoPush: true }),
+    'Commiter les changements : un seul commit, puis pousser (push auto)',
+  );
+});
+
+test('une liste de commits absente a une raison : celle du serveur, une lecture échouée ou une machine trop ancienne', () => {
+  const list = { upstream: 'origin/main', commits: [], truncated: false };
+  // The list is there: nothing to say, whatever else happened.
+  assert.equal(previewError(list, undefined, true, true), null);
+  // The server gave its own reason, which wins over the rest, a list included.
+  assert.equal(previewError(undefined, 'Lecture impossible', true, true), 'Lecture impossible');
+  assert.equal(previewError(list, 'Lecture impossible', true, false), 'Lecture impossible');
+  // The read failed: try again later.
+  assert.equal(
+    previewError(undefined, undefined, false, true),
+    'Impossible de charger les commits. Nouvelle tentative dans quelques instants.',
+  );
+  // The answer came without the list: an older machine.
+  assert.equal(previewError(undefined, undefined, true, false), 'Aperçu indisponible sur cette machine.');
+  // Still loading: no error yet.
+  assert.equal(previewError(undefined, undefined, false, false), null);
 });
