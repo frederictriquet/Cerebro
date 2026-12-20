@@ -81,6 +81,8 @@ Lot 0 du plan (`docs/refonte/PLAN.md`) : il précède tout autre lot. Un point m
 
 Les étapes 2 à 9 touchent les machines réelles : chacune attend l'accord explicite de l'utilisateur au moment de la fusion.
 
+Version : aucun lot ne modifie `package.json` ; `npm run release` est un geste de l'utilisateur, avant l'étape 4. Le lot 1 retire deux routes relayées ([SPEC-SL-4]), ce que la règle de `server/version.ts` classe en version majeure. Une majeure différente suspend l'échange entre machines jusqu'à leur mise à jour, alors que les blocs « machine plus ancienne » des specs décrivent un fonctionnement dégradé entre une machine à jour et une machine qui ne l'est pas : rester en 1.x garde ce fonctionnement, passer en 2.0.0 le remplace par la suspension. À décider par l'utilisateur.
+
 ## [SPEC-DEV-8] Spécifications pendant la refonte
 
 - Les specs de la refonte vivent dans `docs/refonte/` du worktree ; SPEC.md du worktree renvoie vers elles aux passages qu'elles contredisent.
