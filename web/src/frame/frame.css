@@ -805,7 +805,11 @@
   overflow: hidden;
 }
 
-/* One line high: the accounts that do not fit wrap below and out of sight, `.usage-more` counts them. */
+/*
+ * One line high: the accounts that do not fit wrap below and out of sight, `.usage-more` counts them. The first account
+ * shrinks to the row instead and wraps its own gauges the same way, so that it keeps its name and the gauges that fit
+ * whole (hiddenWeight in row-overflow.ts counts what it wrapped).
+ */
 .statusbar .usage-summary {
   position: relative;
   display: flex;
@@ -824,6 +828,13 @@
   align-items: center;
   gap: 6px;
   height: 22px;
+}
+
+.statusbar .usage-summary-agent:first-child {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .usage-more {

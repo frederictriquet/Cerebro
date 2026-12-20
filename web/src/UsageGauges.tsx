@@ -76,6 +76,7 @@ function Gauge({ window, now, compact = false }: { window: UsageWindow; now: num
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
+        data-weight={1}
       >
         <span className="gauge-bar-label">{windowShortLabel(window.label)}</span>
         <span className="gauge-bar-track">
@@ -272,8 +273,9 @@ export function useUsage() {
 export type UsageState = ReturnType<typeof useUsage>;
 
 /**
- * One compact gauge per window and per account: the status bar. The row is one line high: the accounts that do not fit
- * wrap out of sight, and `+N` counts the gauges left out (all of them are in the panel the button opens).
+ * [SPEC-UI-1] One compact gauge per window and per account: the status bar. The row is one line high: the accounts that
+ * do not fit wrap out of sight, and `+N` counts the gauges left out (all of them are in the panel the button opens).
+ * The first account, when it does not fit whole, keeps its name and the gauges that fit whole: no gauge is cut.
  */
 export function UsageSummary({ state }: { state: UsageState }) {
   const now = useNow();

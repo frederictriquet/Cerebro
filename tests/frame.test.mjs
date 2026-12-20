@@ -434,7 +434,7 @@ test('le résumé des quotas montre une barre par fenêtre et le nom du compte',
 });
 
 test('la barre d’état n’affiche que des jauges entières et compte celles qu’elle laisse de côté', () => {
-  const item = (top, right, weight = 1) => ({ top, right, weight });
+  const item = (top, right, weight = 1, extra = {}) => ({ top, bottom: top + 22, right, weight, ...extra });
   // Everything fits on the first line.
   assert.equal(rowOverflow.hiddenWeight([item(0, 100), item(0, 220), item(0, 300, 4)], 300), 0);
   // The last account wrapped to a second line: its four gauges are the ones left out.
@@ -444,6 +444,21 @@ test('la barre d’état n’affiche que des jauges entières et compte celles q
   // A sub-pixel difference in the layout is not an overflow.
   assert.equal(rowOverflow.hiddenWeight([item(0, 100), item(1, 301)], 300), 0);
   assert.equal(rowOverflow.hiddenWeight([], 300), 0);
+
+  // The first account wider than the row shrinks to it and wraps its own gauges: it keeps those that fit whole on its
+  // first line, each one it wrapped counts for one, and the accounts after it (on a later line) for their weight.
+  const gauge = (top, right) => ({ top, bottom: top + 16, right, weight: 1 });
+  const crowded = item(0, 300, 3, { parts: [gauge(3, 120), gauge(3, 250), gauge(31, 120)] });
+  assert.equal(rowOverflow.hiddenWeight([crowded, item(28, 100), item(28, 400, 4)], 300), 1 + 1 + 4);
+  // Not even one gauge fits beside its name: they all count.
+  const nameOnly = item(0, 300, 3, { parts: [gauge(31, 120), gauge(31, 250), gauge(59, 120)] });
+  assert.equal(rowOverflow.hiddenWeight([nameOnly, item(28, 100)], 300), 3 + 1);
+  // It fits whole: nothing is counted for it, and the others keep the rule of the row.
+  const whole = item(0, 250, 2, { parts: [gauge(3, 120), gauge(3, 240)] });
+  assert.equal(rowOverflow.hiddenWeight([whole, item(0, 300, 5)], 300), 0);
+  assert.equal(rowOverflow.hiddenWeight([whole, item(28, 100, 5)], 300), 5);
+  // A gauge that would stick out of the first account's own edge counts too.
+  assert.equal(rowOverflow.hiddenWeight([item(0, 200, 1, { parts: [gauge(3, 230)] })], 300), 1);
 });
 
 test('un panneau de la barre d’état n’est pas rogné par la barre, et la page ne défile jamais', async () => {
