@@ -118,8 +118,9 @@ export function registerSystemRoutes(ctx: RouteContext): void {
     return reply.send(updates.setAuto(request.params.agent, body.auto));
   });
 
-  // [SPEC-PW-6] Watched pipelines and runs of every session; the web UI filters them by session.
-  app.get('/api/pipelines/watches', async () => ({ watches: pipelines.all() }));
+  // [SPEC-PW-6] Watched pipelines and runs of every session, and [SPEC-UI-8] those that ended in the last 48 h; the
+  // web UI filters them by session or project.
+  app.get('/api/pipelines/watches', async () => ({ watches: pipelines.all(), finished: pipelines.allFinished() }));
 
   app.delete<{ Params: { sessionId: string; watchId: string } }>(
     '/api/pipelines/watches/:sessionId/:watchId',

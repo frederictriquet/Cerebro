@@ -18,6 +18,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import {
   MARKER,
+  PIPELINE_SCENARIO,
   SCENARIO,
   SESSION_PREFIX,
   SESSION_SCENARIO,
@@ -418,6 +419,103 @@ test('--add-sessions replaces its own sessions and leaves the rest of the base a
     first.tasks.map(({ text, status, session_id: session }) => [text, status, session]),
     'the tasks linked to the sessions come back as they were',
   );
+});
+
+test('[SPEC-UI-8] the invented finished pipeline watches cover a failure with a job, a success and a result never delivered', () => {
+  const finished = PIPELINE_SCENARIO.finished;
+  const keys = finished.map((spec) => spec.key);
+  assert.equal(new Set(keys).size, keys.length, 'unique keys');
+  const sessionKeys = new Set(SESSION_SCENARIO.sessions.map((session) => session.key));
+  for (const spec of finished) {
+    assert.ok(sessionKeys.has(spec.session), `${spec.key}: the session exists`);
+    assert.ok(spec.created > spec.ended, `${spec.key}: created before it ended`);
+    assert.ok(spec.ended < 48 * 60, `${spec.key}: ended in the last 48 h`);
+    assert.ok(spec.target.webHost.endsWith('.test'), `${spec.key}: a host that never resolves`);
+    assert.ok(spec.url.includes(spec.target.webHost), `${spec.key}: url on its host`);
+  }
+  assert.ok(finished.some((spec) => spec.outcome === 'failure' && spec.failedJobs.length > 0));
+  assert.ok(finished.some((spec) => spec.outcome === 'success' && spec.delivery.status === 'done'));
+  assert.ok(finished.some((spec) => spec.delivery.status === 'lost'));
+});
+
+test('[SPEC-UI-8] --add-sessions writes the finished pipeline watches, keeps the rest of the file, and the server reads them', () => {
+  const { home, dataDir } = rebuiltBase();
+  const file = join(dataDir, 'pipeline-watches.json');
+  const result = run(home, '--add-sessions');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /3 surveillances de pipeline terminées/);
+  assert.match(result.stdout, /relu qu’au démarrage de l’instance/);
+  const stored = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual([stored.watches, stored.pending], [[], []]);
+  assert.deepEqual(
+    stored.finished.map((entry) => entry.id),
+    PIPELINE_SCENARIO.finished.map((spec) => `${SESSION_PREFIX}ci-${spec.key}`),
+  );
+  assert.ok(stored.finished.every((entry) => entry.sessionId.startsWith(SESSION_PREFIX)));
+  const now = Date.now();
+  for (const spec of PIPELINE_SCENARIO.finished) {
+    const entry = stored.finished.find((candidate) => candidate.id === `${SESSION_PREFIX}ci-${spec.key}`);
+    const minutesAgo = (minutes) => now - minutes * 60_000;
+    assert.ok(
+      Math.abs(minutesAgo(spec.created) - entry.createdAt) < 120_000,
+      `${spec.key}: created ${spec.created} min ago`,
+    );
+    assert.ok(Math.abs(minutesAgo(spec.ended) - entry.endedAt) < 120_000, `${spec.key}: ended ${spec.ended} min ago`);
+    if (spec.delivery.status === 'done')
+      assert.ok(
+        Math.abs(minutesAgo(spec.delivery.delivered) - entry.delivery.at) < 120_000,
+        `${spec.key}: delivered ${spec.delivery.delivered} min ago`,
+      );
+  }
+
+  // The file is the server's own format: read by its watcher, on this database, the three entries come back as written.
+  const read = () => {
+    const code = `
+      const { CerebroDatabase } = await import(${JSON.stringify(new URL('../server/db.ts', import.meta.url).href)});
+      const { PipelineWatcher } = await import(${JSON.stringify(new URL('../server/pipeline-watches.ts', import.meta.url).href)});
+      const db = new CerebroDatabase(${JSON.stringify(join(dataDir, 'cerebro.db'))});
+      const watcher = new PipelineWatcher(db, {}, { modes: () => ({ live: [], ended: [] }), post: async () => {} }, { file: ${JSON.stringify(file)} });
+      console.log(JSON.stringify(watcher.allFinished()));
+      db.close();
+    `;
+    const output = spawnSync(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', code],
+      { env: { PATH: process.env.PATH, HOME: home, CEREBRO_DATA_DIR: dataDir }, encoding: 'utf8', timeout: 60_000 },
+    );
+    assert.equal(output.status, 0, output.stderr);
+    assert.equal(output.stderr, '');
+    return JSON.parse(output.stdout);
+  };
+  const served = read();
+  assert.equal(served.length, PIPELINE_SCENARIO.finished.length);
+  const byId = new Map(served.map((entry) => [entry.id, entry]));
+  const failed = byId.get(`${SESSION_PREFIX}ci-panier`);
+  assert.deepEqual(
+    [failed.outcome, failed.failedJobs[0].name, failed.delivery.status, failed.project, failed.kind],
+    ['failure', 'tests-unitaires', 'done', 'atelier/fournil', 'merge_request'],
+  );
+  assert.equal(byId.get(`${SESSION_PREFIX}ci-levain`).outcome, 'success');
+  assert.deepEqual(byId.get(`${SESSION_PREFIX}ci-semis`).delivery, { status: 'lost' });
+
+  // A second call replaces its own entries and keeps what another wrote, watches and messages included.
+  const mine = { ...stored.finished[0], id: 'mine-1' };
+  const watch = { id: 'w1', sessionId: 'x' };
+  writeFileSync(file, JSON.stringify({ ...stored, watches: [watch], finished: [mine, ...stored.finished] }));
+  assert.equal(run(home, '--add-sessions').status, 0);
+  const again = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(again.watches, [watch]);
+  assert.deepEqual(
+    again.finished.map((entry) => entry.id),
+    ['mine-1', ...PIPELINE_SCENARIO.finished.map((spec) => `${SESSION_PREFIX}ci-${spec.key}`)],
+  );
+
+  // A file that cannot be read is an error, not something to overwrite.
+  writeFileSync(file, '{ not json');
+  const refused = run(home, '--add-sessions');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /pipeline-watches\.json illisible, laissé tel quel/);
+  assert.equal(readFileSync(file, 'utf8'), '{ not json');
 });
 
 test('--add-sessions refuses a missing base, a foreign directory and the main data directory', () => {

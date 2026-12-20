@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PipelineWatchInfo } from '../shared/machine.ts';
+import type {
+  FinishedPipelineWatchInfo,
+  PipelineDeliveryInfo,
+  PipelineFailedJob,
+  PipelineOutcome,
+  PipelineWatchInfo,
+} from '../shared/machine.ts';
 import type { WatchDelivery, WatchEndedDelivery } from '../shared/types.ts';
 import { DATA_DIR } from './config.ts';
 import type { CerebroDatabase } from './db.ts';
@@ -16,6 +22,8 @@ import { errorMessage, isEnoent, isRecord } from './util.ts';
 export const PIPELINE_POLL_INTERVAL_MS = 30_000;
 const TICK_MS = 5_000;
 export const PIPELINE_WATCH_TTL_MS = 24 * 60 * 60 * 1_000;
+// [SPEC-PW-3] A watch that came to its end stays in the file this long, for the Git space.
+export const FINISHED_WATCH_TTL_MS = 48 * 60 * 60 * 1_000;
 export const PIPELINE_FAILURE_THRESHOLD = 3;
 export const MAX_PIPELINE_WATCHES_PER_SESSION = 20;
 export const PIPELINE_LABEL_MAX = 200;
@@ -43,6 +51,8 @@ export interface PipelineWatch {
   state: string | null;
   /** [SPEC-PW-6] Web page of the pipeline or run followed, when there is exactly one. */
   link: string | null;
+  /** [SPEC-UI-8] Start of the pipeline or run followed, when there is exactly one. */
+  startedAt: number | null;
   /** Consecutive failed reads. */
   failures: number;
   lastError: string | null;
@@ -55,12 +65,27 @@ interface PendingMessage {
   sessionId: string;
   text: string;
   done: WatchEndedDelivery[];
+  /** The finished watch whose end this message tells, to record its delivery. */
+  finishedId?: string;
 }
 
-interface FailedJob {
-  name: string;
-  stage: string | null;
+type FailedJob = PipelineFailedJob;
+
+/** [SPEC-UI-8] A watch that came to its end (pipeline or run finished, or stopped after 24 h), kept for 48 h. */
+export interface FinishedWatch {
+  id: string;
+  sessionId: string;
   url: string;
+  target: PipelineTarget;
+  label?: string;
+  link: string | null;
+  state: string | null;
+  outcome: PipelineOutcome;
+  createdAt: number;
+  endedAt: number;
+  durationMs: number | null;
+  failedJobs: FailedJob[];
+  delivery: PipelineDeliveryInfo;
 }
 
 /** One pipeline or workflow run. */
@@ -77,6 +102,8 @@ interface Observation {
   state: string;
   /** What is followed: "pipeline #12", "run #34", "commit abc12345 (3 runs)", or why nothing is yet. */
   current: string;
+  /** Start of the pipeline or run followed, when there is exactly one. */
+  startedAt: number | null;
   durationMs: number | null;
   units: Unit[];
 }
@@ -202,6 +229,8 @@ function watchFrom(value: unknown): PipelineWatch | null {
     expiresAt,
     state: typeof state === 'string' ? state : null,
     link: typeof value.link === 'string' ? value.link : null,
+    // Absent from a file written before the Git space: the elapsed time then shows a dash.
+    startedAt: typeof value.startedAt === 'number' && Number.isFinite(value.startedAt) ? value.startedAt : null,
     failures: typeof failures === 'number' && Number.isInteger(failures) && failures >= 0 ? failures : 0,
     lastError: typeof lastError === 'string' ? lastError : null,
     failureReported: value.failureReported === true,
@@ -211,7 +240,58 @@ function watchFrom(value: unknown): PipelineWatch | null {
 function pendingFrom(value: unknown): PendingMessage | null {
   if (!isRecord(value) || typeof value.sessionId !== 'string' || typeof value.text !== 'string') return null;
   const done = Array.isArray(value.done) ? value.done.filter((mode) => mode === 'dm' || mode === 'notify') : [];
-  return { sessionId: value.sessionId, text: value.text, done };
+  const finishedId = typeof value.finishedId === 'string' && value.finishedId !== '' ? value.finishedId : undefined;
+  return { sessionId: value.sessionId, text: value.text, done, ...(finishedId === undefined ? {} : { finishedId }) };
+}
+
+const OUTCOMES: readonly PipelineOutcome[] = ['success', 'failure', 'other', 'expired'];
+
+function failedJobFrom(value: unknown): FailedJob | null {
+  if (!isRecord(value) || typeof value.name !== 'string' || typeof value.url !== 'string') return null;
+  return { name: value.name, stage: typeof value.stage === 'string' ? value.stage : null, url: value.url };
+}
+
+function deliveryFrom(value: unknown): PipelineDeliveryInfo | null {
+  if (!isRecord(value)) return null;
+  if (value.status === 'pending' || value.status === 'lost') return { status: value.status };
+  if (value.status === 'done' && typeof value.at === 'number' && Number.isFinite(value.at))
+    return { status: 'done', at: value.at };
+  return null;
+}
+
+function finishedFrom(value: unknown): FinishedWatch | null {
+  if (!isRecord(value)) return null;
+  const target = targetFrom(value.target);
+  const { id, sessionId, url, label, state, outcome, createdAt, endedAt, durationMs } = value;
+  if (target === null || typeof id !== 'string' || id === '' || typeof sessionId !== 'string') return null;
+  if (typeof url !== 'string' || typeof createdAt !== 'number' || typeof endedAt !== 'number') return null;
+  if (!OUTCOMES.includes(outcome as PipelineOutcome)) return null;
+  if (label !== undefined && (typeof label !== 'string' || label.length > PIPELINE_LABEL_MAX)) return null;
+  const delivery = deliveryFrom(value.delivery);
+  if (delivery === null || !Array.isArray(value.failedJobs)) return null;
+  const failedJobs = value.failedJobs.map(failedJobFrom);
+  if (failedJobs.includes(null)) return null;
+  return {
+    id,
+    sessionId,
+    url,
+    target,
+    ...(typeof label === 'string' && label !== '' ? { label } : {}),
+    link: typeof value.link === 'string' ? value.link : null,
+    state: typeof state === 'string' ? state : null,
+    outcome: outcome as PipelineOutcome,
+    createdAt,
+    endedAt,
+    durationMs: typeof durationMs === 'number' && Number.isFinite(durationMs) ? durationMs : null,
+    failedJobs: failedJobs as FailedJob[],
+    delivery,
+  };
+}
+
+/** [SPEC-UI-8] A final state as the Git space reads it: only a failure counts against a target. */
+export function outcomeOf(state: string): PipelineOutcome {
+  if (state === 'success') return 'success';
+  return state === 'failed' || GITHUB_FAILED.has(state) ? 'failure' : 'other';
 }
 
 /** Runs glab or gh without a shell, outside any repository (glab would otherwise take the host from it). */
@@ -274,6 +354,11 @@ export class PipelineWatcher {
   private readonly file: string;
   private watches: PipelineWatch[] = [];
   private pending: PendingMessage[] = [];
+  // [SPEC-UI-8] Watches that came to their end, kept FINISHED_WATCH_TTL_MS.
+  private finished: FinishedWatch[] = [];
+  // Delivery attempts of a finished watch not settled yet (typing, Slack posts); the typing ones are rebuilt from
+  // `pending` at start-up, a Slack post in flight when the server stopped is not.
+  private readonly attempts = new Map<string, number>();
   private readonly polledAt = new Map<string, number>();
   // Web host → API host where glab is authenticated (GitLab web links may use another host than the API).
   private readonly apiHosts = new Map<string, string>();
@@ -298,7 +383,7 @@ export class PipelineWatcher {
     this.file = options.file ?? STATE_FILE;
     this.onChange = options.onChange ?? (() => {});
     this.load();
-    this.shownSignature = JSON.stringify(this.all());
+    this.shownSignature = this.signature();
   }
 
   start(): void {
@@ -316,6 +401,11 @@ export class PipelineWatcher {
   /** [SPEC-PW-6] Watches of every session, for the web UI. */
   all(): PipelineWatchInfo[] {
     return this.watches.map(pipelineWatchInfo);
+  }
+
+  /** [SPEC-UI-8] Watches that came to their end in the last 48 h, newest first. */
+  allFinished(): FinishedPipelineWatchInfo[] {
+    return [...this.finished].sort((left, right) => right.endedAt - left.endedAt).map(finishedWatchInfo);
   }
 
   list(sessionId: string): PipelineWatch[] {
@@ -345,6 +435,7 @@ export class PipelineWatcher {
       if (label !== '') existing.label = label;
       existing.state = stateText(observation);
       existing.link = linkOf(observation);
+      existing.startedAt = observation.startedAt;
       this.polledAt.set(existing.id, now);
       this.save();
       return { finished: false, watch: existing, renewed: true };
@@ -364,6 +455,7 @@ export class PipelineWatcher {
       expiresAt: now + PIPELINE_WATCH_TTL_MS,
       state: stateText(observation),
       link: linkOf(observation),
+      startedAt: observation.startedAt,
       failures: 0,
       lastError: null,
       failureReported: false,
@@ -390,7 +482,7 @@ export class PipelineWatcher {
     if (this.running || this.stopped) return;
     this.running = true;
     try {
-      this.dropDeletedSessions();
+      this.dropGone();
       await this.flushAll();
       for (const watch of [...this.watches]) {
         if (this.stopped) return;
@@ -398,8 +490,9 @@ export class PipelineWatcher {
         const now = Date.now();
         if (watch.expiresAt <= now) {
           this.drop(watch);
+          const ended = this.keep(watch, { state: watch.state, outcome: 'expired', durationMs: null, failedJobs: [] });
           this.save();
-          await this.deliver(watch.sessionId, expiredText(watch));
+          await this.deliver(watch.sessionId, expiredText(watch), ended.id);
           continue;
         }
         if (now - (this.polledAt.get(watch.id) ?? Number.NEGATIVE_INFINITY) < this.intervalMs) continue;
@@ -434,10 +527,17 @@ export class PipelineWatcher {
     watch.failureReported = false;
     watch.state = stateText(observation);
     watch.link = linkOf(observation);
+    watch.startedAt = observation.startedAt;
     if (observation.finished) {
       this.drop(watch);
+      const ended = this.keep(watch, {
+        state: watch.state,
+        outcome: outcomeOf(observation.state),
+        durationMs: observation.durationMs,
+        failedJobs: observation.units.flatMap((unit) => unit.failedJobs),
+      });
       this.save();
-      await this.deliver(watch.sessionId, finishedText(watch, observation));
+      await this.deliver(watch.sessionId, finishedText(watch, observation), ended.id);
       return;
     }
     this.save();
@@ -448,13 +548,50 @@ export class PipelineWatcher {
     this.polledAt.delete(watch.id);
   }
 
-  private dropDeletedSessions(): void {
-    const kept = this.watches.filter((watch) => this.db.getSession(watch.sessionId) !== null);
-    const pending = this.pending.filter((message) => this.db.getSession(message.sessionId) !== null);
-    if (kept.length === this.watches.length && pending.length === this.pending.length) return;
+  /** [SPEC-UI-8] Keeps the end of a watch for 48 h; its delivery stays `pending` until `deliver` settles it. */
+  private keep(
+    watch: PipelineWatch,
+    ended: Pick<FinishedWatch, 'state' | 'outcome' | 'durationMs' | 'failedJobs'>,
+  ): FinishedWatch {
+    const entry: FinishedWatch = {
+      id: watch.id,
+      sessionId: watch.sessionId,
+      url: watch.url,
+      target: watch.target,
+      ...(watch.label === undefined ? {} : { label: watch.label }),
+      link: watch.link,
+      ...ended,
+      createdAt: watch.createdAt,
+      endedAt: Date.now(),
+      delivery: { status: 'pending' },
+    };
+    this.finished.push(entry);
+    return entry;
+  }
+
+  /**
+   * Watches, messages and finished entries of a deleted session go with it; a finished entry also leaves the file
+   * FINISHED_WATCH_TTL_MS after its end.
+   */
+  private dropGone(): void {
+    const now = Date.now();
+    const exists = (sessionId: string): boolean => this.db.getSession(sessionId) !== null;
+    const kept = this.watches.filter((watch) => exists(watch.sessionId));
+    const pending = this.pending.filter((message) => exists(message.sessionId));
+    const finished = this.finished.filter(
+      (entry) => entry.endedAt + FINISHED_WATCH_TTL_MS > now && exists(entry.sessionId),
+    );
+    if (
+      kept.length === this.watches.length &&
+      pending.length === this.pending.length &&
+      finished.length === this.finished.length
+    )
+      return;
     for (const watch of this.watches) if (!kept.includes(watch)) this.polledAt.delete(watch.id);
+    for (const entry of this.finished) if (!finished.includes(entry)) this.attempts.delete(entry.id);
     this.watches = kept;
     this.pending = pending;
+    this.finished = finished;
     this.save();
   }
 
@@ -564,6 +701,7 @@ export class PipelineWatcher {
       finished,
       state,
       current: title,
+      startedAt: started,
       durationMs,
       units: [{ title, state, url: text(pipeline.web_url) ?? '', failedJobs }],
     };
@@ -611,6 +749,7 @@ export class PipelineWatcher {
       finished: run.status === 'completed',
       state: unit.state,
       current: `run #${target.number}`,
+      startedAt: runStart(run),
       durationMs: run.status === 'completed' ? runDuration([run]) : null,
       units: [unit],
     };
@@ -655,12 +794,15 @@ export class PipelineWatcher {
     if (runs.length === 0) return waiting(`aucun run GitHub Actions pour le commit ${shortSha(sha)}`);
     const current = `commit ${shortSha(sha)} (${runs.length} run${runs.length > 1 ? 's' : ''})`;
     const finished = runs.every((run) => run.status === 'completed');
+    // One start only when there is a single run to follow.
+    const startedAt = runs.length === 1 ? runStart(runs[0]) : null;
     if (!finished) {
       const done = runs.filter((run) => run.status === 'completed').length;
       return {
         finished,
         state: 'in_progress',
         current: `${current}, ${done} terminé${done > 1 ? 's' : ''}`,
+        startedAt,
         durationMs: null,
         units: [],
       };
@@ -675,32 +817,80 @@ export class PipelineWatcher {
         : states.includes('action_required')
           ? 'action_required'
           : 'success';
-    return { finished, state, current, durationMs: runDuration(runs), units };
+    return { finished, state, current, startedAt, durationMs: runDuration(runs), units };
   }
 
   // ---- [SPEC-PW-4] Delivery ----
 
-  private async deliver(sessionId: string, message: string): Promise<void> {
+  /** `finishedId`: the finished watch this message tells the end of, whose delivery is recorded as it settles. */
+  private async deliver(sessionId: string, message: string, finishedId?: string): Promise<void> {
     const session = this.db.getSession(sessionId);
     if (session === null) return;
     const { live, ended } = this.delivery.modes(sessionId);
     const modes: readonly WatchDelivery[] = session.status === 'exited' ? ended : live;
     const posted = modes.filter((mode): mode is WatchEndedDelivery => mode !== 'inject');
-    for (const mode of posted) this.post(sessionId, mode, message);
+    for (const mode of posted) this.post(sessionId, mode, message, [finishedId]);
     if (modes.includes('inject')) {
-      this.pending.push({ sessionId, text: message, done: posted });
+      this.beginAttempts(finishedId, 1);
+      this.pending.push({
+        sessionId,
+        text: message,
+        done: posted,
+        ...(finishedId === undefined ? {} : { finishedId }),
+      });
       this.save();
       await this.flush(sessionId);
     } else if (modes.length === 0) {
       lost(sessionId, message);
+      this.markLost(finishedId);
     }
   }
 
   // In the background: a Slack 429 window delays the post, not the next reads.
-  private post(sessionId: string, mode: WatchEndedDelivery, message: string): void {
+  private post(
+    sessionId: string,
+    mode: WatchEndedDelivery,
+    message: string,
+    finishedIds: (string | undefined)[],
+  ): void {
+    for (const id of finishedIds) this.beginAttempts(id, 1);
     void this.delivery
       .post(sessionId, mode, message)
-      .catch((error: unknown) => console.error('[pipelines] remise Slack impossible :', errorMessage(error)));
+      .then(() => {
+        for (const id of finishedIds) this.endAttempt(id, true);
+      })
+      .catch((error: unknown) => {
+        console.error('[pipelines] remise Slack impossible :', errorMessage(error));
+        for (const id of finishedIds) this.endAttempt(id, false);
+      });
+  }
+
+  // ---- [SPEC-UI-8] Delivery of the end of a finished watch ----
+
+  private beginAttempts(id: string | undefined, count: number): void {
+    if (id !== undefined) this.attempts.set(id, (this.attempts.get(id) ?? 0) + count);
+  }
+
+  /** One attempt is over: the first that succeeded makes the delivery `done`; the last one failing makes it `lost`. */
+  private endAttempt(id: string | undefined, delivered: boolean): void {
+    if (id === undefined) return;
+    const left = Math.max(0, (this.attempts.get(id) ?? 0) - 1);
+    if (left === 0) this.attempts.delete(id);
+    else this.attempts.set(id, left);
+    const entry = this.finished.find((candidate) => candidate.id === id);
+    if (entry === undefined || entry.delivery.status === 'done') return;
+    if (delivered) entry.delivery = { status: 'done', at: Date.now() };
+    else if (left === 0) entry.delivery = { status: 'lost' };
+    else return;
+    this.save();
+  }
+
+  /** No delivery mode applies: the result will never reach the session. */
+  private markLost(id: string | undefined): void {
+    const entry = this.finished.find((candidate) => candidate.id === id);
+    if (entry === undefined || entry.delivery.status === 'done') return;
+    entry.delivery = { status: 'lost' };
+    this.save();
   }
 
   private async flushAll(): Promise<void> {
@@ -724,14 +914,24 @@ export class PipelineWatcher {
     if (
       status !== 'exited' &&
       (await typeIntoSession(this.sessions, sessionId, queue.map((message) => message.text).join('\n\n')))
-    )
+    ) {
+      for (const message of queue) this.endAttempt(message.finishedId, true);
       return;
+    }
     const { ended } = this.delivery.modes(sessionId);
     if (ended.length === 0) for (const message of queue) lost(sessionId, message.text);
     for (const mode of ended) {
-      const messages = queue.filter((message) => !message.done.includes(mode)).map((message) => message.text);
-      if (messages.length > 0) this.post(sessionId, mode, messages.join('\n\n'));
+      const messages = queue.filter((message) => !message.done.includes(mode));
+      if (messages.length > 0)
+        this.post(
+          sessionId,
+          mode,
+          messages.map((message) => message.text).join('\n\n'),
+          messages.map((message) => message.finishedId),
+        );
     }
+    // The typing is over without success; the Slack posts just started keep the delivery `pending` until they settle.
+    for (const message of queue) this.endAttempt(message.finishedId, false);
   }
 
   // ---- Persistence ----
@@ -757,6 +957,23 @@ export class PipelineWatcher {
         if (message === null) console.error('[pipelines] message en attente invalide ignoré');
         else if (this.db.getSession(message.sessionId) !== null) this.pending.push(message);
       }
+      // A file written before the Git space has no `finished`.
+      const now = Date.now();
+      const finishedIds = new Set<string>();
+      for (const raw of Array.isArray(value.finished) ? value.finished : []) {
+        const entry = finishedFrom(raw);
+        if (entry === null || finishedIds.has(entry.id)) {
+          console.error('[pipelines] surveillance terminée invalide ignorée :', JSON.stringify(raw));
+          continue;
+        }
+        if (entry.endedAt + FINISHED_WATCH_TTL_MS <= now || this.db.getSession(entry.sessionId) === null) continue;
+        finishedIds.add(entry.id);
+        this.finished.push(entry);
+      }
+      // The typing of a queued message goes on; a Slack post in flight when the server stopped cannot be followed.
+      for (const message of this.pending) this.beginAttempts(message.finishedId, 1);
+      for (const entry of this.finished)
+        if (entry.delivery.status === 'pending' && !this.attempts.has(entry.id)) entry.delivery = { status: 'lost' };
     } catch (error) {
       console.error(`[pipelines] ${this.file} illisible :`, errorMessage(error));
     }
@@ -764,14 +981,22 @@ export class PipelineWatcher {
 
   private save(): void {
     try {
-      writeFileSync(this.file, `${JSON.stringify({ watches: this.watches, pending: this.pending }, null, 2)}\n`);
+      writeFileSync(
+        this.file,
+        `${JSON.stringify({ watches: this.watches, pending: this.pending, finished: this.finished }, null, 2)}\n`,
+      );
     } catch (error) {
       console.error(`[pipelines] écriture de ${this.file} impossible :`, errorMessage(error));
     }
-    const signature = JSON.stringify(this.all());
+    const signature = this.signature();
     if (signature === this.shownSignature) return;
     this.shownSignature = signature;
     this.onChange();
+  }
+
+  /** What the web UI shows: the watches and the finished ones. */
+  private signature(): string {
+    return JSON.stringify({ watches: this.all(), finished: this.allFinished() });
   }
 }
 
@@ -797,15 +1022,42 @@ export function pipelineWatchInfo(watch: PipelineWatch): PipelineWatchInfo {
     lastError: watch.lastError,
     createdAt: watch.createdAt,
     expiresAt: watch.expiresAt,
+    ...(watch.startedAt === null ? {} : { startedAt: watch.startedAt }),
+  };
+}
+
+export function finishedWatchInfo(entry: FinishedWatch): FinishedPipelineWatchInfo {
+  const { target } = entry;
+  return {
+    id: entry.id,
+    sessionId: entry.sessionId,
+    url: entry.url,
+    link: entry.link,
+    ...(entry.label === undefined ? {} : { label: entry.label }),
+    provider: target.provider,
+    project: target.project,
+    kind: target.kind,
+    number: target.number,
+    state: entry.state,
+    outcome: entry.outcome,
+    createdAt: entry.createdAt,
+    endedAt: entry.endedAt,
+    durationMs: entry.durationMs,
+    failedJobs: entry.failedJobs,
+    delivery: entry.delivery,
   };
 }
 
 function waiting(reason: string): Observation {
-  return { finished: false, state: 'waiting', current: reason, durationMs: null, units: [] };
+  return { finished: false, state: 'waiting', current: reason, startedAt: null, durationMs: null, units: [] };
+}
+
+function runStart(run: Record<string, unknown>): number | null {
+  return time(run.run_started_at) ?? time(run.created_at);
 }
 
 function runDuration(runs: Record<string, unknown>[]): number | null {
-  const starts = runs.map((run) => time(run.run_started_at) ?? time(run.created_at)).filter((value) => value !== null);
+  const starts = runs.map(runStart).filter((value) => value !== null);
   const ends = runs.map((run) => time(run.updated_at)).filter((value) => value !== null);
   if (starts.length === 0 || ends.length === 0) return null;
   return Math.max(...ends) - Math.min(...starts);

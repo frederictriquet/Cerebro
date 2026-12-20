@@ -9,7 +9,9 @@
 // threads), only CEREBRO_CALENDAR_ICS_URL, copied from ~/.cerebro/env, which is only read. The URL is never printed.
 // The test instance holds no project that points at a real folder: its background tasks (automatic push, copy
 // cleaning, scheduler) would act on it. Run it again after each change of server/db.ts.
-// --add-sessions does not rebuild: it adds invented sessions to the existing base (see SESSION_SCENARIO).
+// --add-sessions does not rebuild: it adds invented sessions to the existing base (see SESSION_SCENARIO), and invented
+// finished pipeline watches to <data>/pipeline-watches.json (see PIPELINE_SCENARIO). The instance reads that file only
+// when it starts: restart it, then run --add-sessions again for the sessions, which the server closes at start.
 // Not done yet: the low caps (one simultaneous session). They are columns and settings of [SPEC-PL-5], which the
 // schema does not have before lot 5; the lot that adds them adds the call here.
 import { execFileSync } from 'node:child_process';
@@ -21,6 +23,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -790,11 +793,135 @@ function insertInventedSessions(db, { insertSessionTask, saveReport }, now) {
   return counts;
 }
 
+/**
+ * [SPEC-UI-8] Invented watches that came to their end, for the « Terminées · dernières 48 h » block of the Git space and
+ * the CI column: one failed with a job (its result typed into the session), one successful, one failed whose result
+ * was never delivered (no mode applied). `session` is a key of SESSION_SCENARIO: the server drops an entry whose session
+ * does not exist. Minutes are before the moment the script runs. Hosts end in .test, which never resolves.
+ * No watch is running: the server would read it with glab or gh, which know none of these hosts.
+ */
+export const PIPELINE_SCENARIO = {
+  finished: [
+    {
+      key: 'panier',
+      session: 'revue-panier',
+      target: {
+        provider: 'gitlab',
+        webHost: 'gitlab.example.test',
+        apiHost: 'gitlab.example.test',
+        project: 'atelier/fournil',
+        kind: 'merge_request',
+        number: 12,
+      },
+      url: 'https://gitlab.example.test/atelier/fournil/-/merge_requests/12',
+      link: 'https://gitlab.example.test/atelier/fournil/-/pipelines/4817',
+      label: 'Remise sur le panier',
+      state: 'pipeline #4817 : échec',
+      outcome: 'failure',
+      created: 95,
+      ended: 42,
+      durationMs: 432_000,
+      failedJobs: [
+        { name: 'tests-unitaires', stage: 'test', url: 'https://gitlab.example.test/atelier/fournil/-/jobs/9001' },
+      ],
+      delivery: { status: 'done', delivered: 42 },
+    },
+    {
+      key: 'levain',
+      session: 'levain',
+      target: {
+        provider: 'gitlab',
+        webHost: 'gitlab.example.test',
+        apiHost: 'gitlab.example.test',
+        project: 'atelier/fournil',
+        kind: 'pipeline',
+        number: 4790,
+      },
+      url: 'https://gitlab.example.test/atelier/fournil/-/pipelines/4790',
+      link: 'https://gitlab.example.test/atelier/fournil/-/pipelines/4790',
+      state: 'pipeline #4790 : réussi',
+      outcome: 'success',
+      created: 230,
+      ended: 180,
+      durationMs: 301_000,
+      failedJobs: [],
+      delivery: { status: 'done', delivered: 180 },
+    },
+    {
+      key: 'semis',
+      session: 'semis',
+      target: {
+        provider: 'github',
+        webHost: 'github.example.test',
+        apiHost: 'github.example.test',
+        project: 'atelier/potager-web',
+        kind: 'run',
+        number: 3301,
+      },
+      url: 'https://github.example.test/atelier/potager-web/actions/runs/3301',
+      link: 'https://github.example.test/atelier/potager-web/actions/runs/3301',
+      label: 'Calendrier des semis',
+      state: 'run #3301 : échec',
+      outcome: 'failure',
+      created: 1_260,
+      ended: 1_200,
+      durationMs: 184_000,
+      failedJobs: [
+        {
+          name: 'build',
+          stage: null,
+          url: 'https://github.example.test/atelier/potager-web/actions/runs/3301/job/77',
+        },
+      ],
+      delivery: { status: 'lost' },
+    },
+  ],
+};
+
+/**
+ * Writes PIPELINE_SCENARIO into <data>/pipeline-watches.json, replacing the entries an earlier call wrote and keeping
+ * everything else of the file. The file belongs to the server while it runs, and it reads it only at start.
+ */
+function writePipelineWatches(dataDir, now) {
+  const file = join(dataDir, 'pipeline-watches.json');
+  let stored = { watches: [], pending: [], finished: [] };
+  if (existsSync(file)) {
+    try {
+      stored = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+      // Never overwritten blindly: it may hold the watches of a person using the instance.
+      throw new Error(`${file} illisible, laissé tel quel : ${error.message}`, { cause: error });
+    }
+  }
+  const sessionKeys = new Set(SESSION_SCENARIO.sessions.map((session) => session.key));
+  const invented = PIPELINE_SCENARIO.finished.map((spec) => {
+    if (!sessionKeys.has(spec.session)) throw new Error(`PIPELINE_SCENARIO : session ${spec.session} inconnue`);
+    const { key, session, created, ended, delivery, ...entry } = spec;
+    return {
+      id: `${SESSION_PREFIX}ci-${key}`,
+      sessionId: `${SESSION_PREFIX}${session}`,
+      ...entry,
+      createdAt: now - created * 60_000,
+      endedAt: now - ended * 60_000,
+      delivery: delivery.status === 'done' ? { status: 'done', at: now - delivery.delivered * 60_000 } : delivery,
+    };
+  });
+  const others = (Array.isArray(stored.finished) ? stored.finished : []).filter(
+    (entry) => !String(entry?.id).startsWith(SESSION_PREFIX),
+  );
+  const next = { ...stored, finished: [...others, ...invented] };
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`);
+  renameSync(temporary, file);
+  return invented.length;
+}
+
 const isLocked = (error) => /database is locked|SQLITE_BUSY/i.test(String(error?.message));
 
 /**
- * Adds SESSION_SCENARIO to the existing test base, replacing what an earlier call added. The instance may be running:
- * the write is one transaction that takes the lock first, tried again a few times when the instance holds it.
+ * Adds SESSION_SCENARIO to the existing test base, replacing what an earlier call added, then PIPELINE_SCENARIO to its
+ * pipeline-watches.json. The instance may be running: the write is one transaction that takes the lock first, tried
+ * again a few times when the instance holds it. The file is read by the instance at start only.
  */
 export async function addSessions({ dataDir }, home = homedir(), now = Date.now()) {
   const target = assertRefonteDataDirectory(dataDir, home);
@@ -809,7 +936,8 @@ export async function addSessions({ dataDir }, home = homedir(), now = Date.now(
         ...(await import(new URL('../server/session-tasks.ts', import.meta.url).href)),
         ...(await import(new URL('../server/findings.ts', import.meta.url).href)),
       };
-      return { dataDir: target, ...db.transaction(() => insertInventedSessions(db, modules, now), 'IMMEDIATE') };
+      const counts = db.transaction(() => insertInventedSessions(db, modules, now), 'IMMEDIATE');
+      return { dataDir: target, ...counts, pipelines: writePipelineWatches(target, now) };
     } catch (error) {
       if (!isLocked(error) || attempt === 5) throw error;
       await new Promise((resolve) => setTimeout(resolve, 500));
@@ -827,10 +955,13 @@ async function main() {
       const added = await addSessions(options);
       say(`sessions inventées ajoutées dans ${added.dataDir}`);
       say(
-        `  ${added.sessions} sessions, ${added.subtasks} sous-tâches, ${added.reports} rapport de review (${added.findings} findings), ${added.runs} exécutions d’epic`,
+        `  ${added.sessions} sessions, ${added.subtasks} sous-tâches, ${added.reports} rapport de review (${added.findings} findings), ${added.runs} exécutions d’epic, ${added.pipelines} surveillances de pipeline terminées`,
       );
       say(
-        '  aucun processus derrière elles : le serveur les ferme à son démarrage, relancez cette commande après un redémarrage',
+        '  aucun processus derrière les sessions : le serveur les ferme à son démarrage, relancez cette commande après un redémarrage',
+      );
+      say(
+        '  pipeline-watches.json n’est relu qu’au démarrage de l’instance : redémarrez-la, puis relancez cette commande pour voir les surveillances terminées',
       );
       return;
     }

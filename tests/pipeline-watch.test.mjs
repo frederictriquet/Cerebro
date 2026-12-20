@@ -59,8 +59,10 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { UpdateManager } = await import('../server/updates.ts');
 const { PeerSync } = await import('../server/peers.ts');
 const { buildServer } = await import('../server/index.ts');
-const { PipelineWatcher, execTool, PIPELINE_FAILURE_THRESHOLD } = await import('../server/pipeline-watches.ts');
+const { PipelineWatcher, execTool, outcomeOf, FINISHED_WATCH_TTL_MS, PIPELINE_FAILURE_THRESHOLD } =
+  await import('../server/pipeline-watches.ts');
 const { parsePipelineUrl } = await import('../server/pipeline-url.ts');
+const { parsePipelineWatchList } = await import('../shared/machine.ts');
 mock.method(UpdateManager.prototype, 'start', () => {});
 mock.method(PeerSync.prototype, 'sync', async function () {
   this.markReady();
@@ -89,8 +91,11 @@ const sessionIds = {};
 // SessionManager réduit à ce qu'utilise la remise : saisie, brouillon, dialogue.
 const typed = [];
 const drafts = new Set();
+// false: the session refuses the input (its process is gone), so the message falls back to the Slack modes.
+let writeAccepted = true;
 const sessions = {
   writeInput: (sessionId, data) => {
+    if (!writeAccepted) return false;
     if (data !== '\r') typed.push({ sessionId, data });
     return true;
   },
@@ -99,9 +104,14 @@ const sessions = {
 };
 const posts = [];
 let modes = { live: ['inject'], ended: [] };
+// A Slack post can be held until `postGate` settles, or made to fail with `postError`.
+let postGate = null;
+let postError = null;
 const delivery = {
   modes: () => modes,
   post: async (sessionId, mode, text) => {
+    if (postGate !== null) await postGate;
+    if (postError !== null) throw postError;
     posts.push({ sessionId, mode, text });
   },
 };
@@ -136,6 +146,9 @@ beforeEach(() => {
   typed.length = 0;
   posts.length = 0;
   drafts.clear();
+  writeAccepted = true;
+  postGate = null;
+  postError = null;
   modes = { live: ['inject'], ended: [] };
   rmSync(join(root, 'watches.json'), { force: true });
   setFixture({});
@@ -242,12 +255,17 @@ test('un pipeline GitLab suivi jusqu’à son échec : état, durée, jobs en é
       '- deploy (deploy) https://git-ci.test/grp/child/-/pipelines/70',
     ].join('\n'),
   );
-  // Fini : la surveillance est retirée, aussi du fichier.
-  assert.equal(changes, 2);
+  // Fini : la surveillance est retirée du fichier et gardée comme terminée ; l'interface est prévenue de la fin, puis
+  // de la remise à la session ([SPEC-UI-8]).
+  assert.equal(changes, 3);
   assert.deepEqual(pipelines.list(sessionIds.live), []);
-  assert.deepEqual(JSON.parse(readFileSync(join(root, 'watches.json'), 'utf8')), { watches: [], pending: [] });
+  const saved = JSON.parse(readFileSync(join(root, 'watches.json'), 'utf8'));
+  assert.deepEqual([saved.watches, saved.pending], [[], []]);
+  assert.equal(saved.finished.length, 1);
+  assert.equal(saved.finished[0].delivery.status, 'done');
   await pipelines.poll();
   assert.equal(typed.length, 1);
+  assert.equal(changes, 3);
 });
 
 test('un pipeline déjà terminé est résumé sans créer de surveillance ; la même URL renouvelle', async () => {
@@ -284,6 +302,8 @@ test('une merge request suit le pipeline de son dernier commit', async () => {
   // Le pipeline de tête est celui de l'ancien commit : on attend celui du nouveau, sans remettre l'ancien échec.
   assert.equal(added.finished, false);
   assert.equal(added.watch.state, 'aucun pipeline pour le commit new00000');
+  // [SPEC-UI-8] Rien n'est suivi encore : pas de début à servir.
+  assert.equal(pipelines.all()[0].startedAt, undefined);
   await pipelines.poll();
   assert.deepEqual(typed, []);
 
@@ -293,6 +313,8 @@ test('une merge request suit le pipeline de son dernier commit', async () => {
   });
   await pipelines.poll();
   assert.equal(pipelines.list(sessionIds.live)[0].state, 'pipeline #11 : en cours');
+  // Le début du pipeline suivi arrive dès qu'il existe.
+  assert.equal(pipelines.all()[0].startedAt, Date.parse('2026-12-18T10:00:00Z'));
   patchFixture({ [glab('pipelines/11')]: pipeline(11, 'success', { duration: 42 }) });
   await pipelines.poll();
   assert.equal(
@@ -484,6 +506,533 @@ test('remise : attend un dialogue ou un brouillon, survit à un redémarrage, pa
   }
 });
 
+// ---- [SPEC-UI-8] Surveillances terminées, gardées 48 h pour l'espace Git ----
+
+const pipelineUrl = (id) => `https://git-ci.test/grp/app/-/pipelines/${id}`;
+const watchesFile = () => JSON.parse(readFileSync(join(root, 'watches.json'), 'utf8'));
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const failedFixture = (id) => ({
+  [glab(`pipelines/${id}`)]: pipeline(id, 'failed', { duration: 125 }),
+  [glab(`pipelines/${id}/jobs?scope[]=failed&per_page=100`)]: [
+    {
+      name: 'unit',
+      stage: 'test',
+      status: 'failed',
+      allow_failure: false,
+      web_url: 'https://git-ci.test/grp/app/-/jobs/1',
+    },
+  ],
+  [glab(`pipelines/${id}/bridges?per_page=100`)]: [
+    {
+      name: 'deploy',
+      stage: 'deploy',
+      status: 'failed',
+      allow_failure: false,
+      web_url: 'https://git-ci.test/grp/app/-/jobs/3',
+      downstream_pipeline: { id: 70, web_url: 'https://git-ci.test/grp/child/-/pipelines/70' },
+    },
+  ],
+});
+const storedTarget = {
+  provider: 'gitlab',
+  webHost: 'git-ci.test',
+  apiHost: 'git.test',
+  project: 'grp/app',
+  kind: 'pipeline',
+  number: 1,
+};
+// An entry as the file stores it.
+const storedEntry = (id, extra = {}) => {
+  const now = Date.now();
+  return {
+    id,
+    sessionId: sessionIds.live,
+    url: pipelineUrl(1),
+    target: storedTarget,
+    link: null,
+    state: 'pipeline #1 : réussi',
+    outcome: 'success',
+    createdAt: now - 1_000,
+    endedAt: now - 500,
+    durationMs: null,
+    failedJobs: [],
+    delivery: { status: 'done', at: now - 400 },
+    ...extra,
+  };
+};
+
+test('[SPEC-UI-8] une surveillance qui prend fin est gardée avec son état final, sa durée, ses jobs en échec et sa remise', async () => {
+  setFixture({ [glab('pipelines/40')]: pipeline(40, 'running', { started_at: '2026-12-18T10:01:00Z' }) });
+  const pipelines = watcher();
+  const { watch } = await pipelines.add(sessionIds.live, { url: pipelineUrl(40), label: 'G140' });
+  // En cours : le début du pipeline suivi est servi, la durée écoulée se calcule dans l'interface.
+  assert.equal(pipelines.all()[0].startedAt, Date.parse('2026-12-18T10:01:00Z'));
+  assert.deepEqual(pipelines.allFinished(), []);
+
+  patchFixture(failedFixture(40));
+  const before = Date.now();
+  await pipelines.poll();
+  const [entry] = pipelines.allFinished();
+  assert.ok(entry.endedAt >= before && entry.endedAt <= Date.now());
+  assert.ok(entry.delivery.at >= before && entry.delivery.at <= Date.now());
+  assert.deepEqual(
+    { ...entry, endedAt: undefined, delivery: { status: entry.delivery.status } },
+    {
+      id: watch.id,
+      sessionId: sessionIds.live,
+      url: pipelineUrl(40),
+      link: pipelineUrl(40),
+      label: 'G140',
+      provider: 'gitlab',
+      project: 'grp/app',
+      kind: 'pipeline',
+      number: 40,
+      state: 'pipeline #40 : échec',
+      outcome: 'failure',
+      createdAt: watch.createdAt,
+      endedAt: undefined,
+      durationMs: 125_000,
+      failedJobs: [
+        { name: 'unit', stage: 'test', url: 'https://git-ci.test/grp/app/-/jobs/1' },
+        { name: 'deploy', stage: 'deploy', url: 'https://git-ci.test/grp/child/-/pipelines/70' },
+      ],
+      delivery: { status: 'done' },
+    },
+  );
+  // Le fichier garde la cible entière (hôte d'API compris) et la remise.
+  const [saved] = watchesFile().finished;
+  assert.equal(saved.target.apiHost, 'git.test');
+  assert.deepEqual(saved.delivery, entry.delivery);
+  // Ce que sert la route passe par l'analyseur partagé, sans la cible interne.
+  const parsed = parsePipelineWatchList({ watches: pipelines.all(), finished: pipelines.allFinished() });
+  assert.deepEqual(parsed.finished, [entry]);
+});
+
+test('[SPEC-UI-8] l’issue d’une fin : réussite, échec ou autre ; les jobs en échec de tous les runs d’une pull request', async () => {
+  assert.deepEqual(['success', 'failed', 'failure', 'timed_out', 'startup_failure'].map(outcomeOf), [
+    'success',
+    'failure',
+    'failure',
+    'failure',
+    'failure',
+  ]);
+  assert.deepEqual(
+    ['canceled', 'cancelled', 'skipped', 'manual', 'neutral', 'action_required', 'stale', 'completed'].map(outcomeOf),
+    new Array(8).fill('other'),
+  );
+  setFixture({ [glab('pipelines/41')]: pipeline(41, 'running'), [glab('pipelines/42')]: pipeline(42, 'running') });
+  const pipelines = watcher();
+  await pipelines.add(sessionIds.live, { url: pipelineUrl(41) });
+  await pipelines.add(sessionIds.live, { url: pipelineUrl(42) });
+  patchFixture({
+    [glab('pipelines/41')]: pipeline(41, 'success', { duration: 42 }),
+    [glab('pipelines/42')]: pipeline(42, 'canceled'),
+  });
+  await pipelines.poll();
+  const ended = (number) => pipelines.allFinished().find((entry) => entry.number === number);
+  assert.deepEqual(
+    [ended(41).outcome, ended(41).state, ended(41).durationMs, ended(41).failedJobs],
+    ['success', 'pipeline #41 : réussi', 42_000, []],
+  );
+  // Aucune durée lue pour un pipeline annulé : elle reste nulle, sans être inventée.
+  assert.deepEqual(
+    [ended(42).outcome, ended(42).state, ended(42).durationMs],
+    ['other', 'pipeline #42 : annulé', null],
+  );
+
+  const run = (id, status, conclusion, name) => ({
+    id,
+    name,
+    status,
+    conclusion,
+    html_url: `https://github.com/o/r/actions/runs/${id}`,
+    run_started_at: '2026-12-18T10:00:00Z',
+    updated_at: '2026-12-18T10:03:20Z',
+  });
+  const sha = 'feedface12345678';
+  const runsUrl = gh(`actions/runs?head_sha=${sha}&per_page=100`);
+  setFixture({
+    [gh('pulls/12')]: { number: 12, head: { sha } },
+    [runsUrl]: { workflow_runs: [run(1, 'in_progress', null, 'CI'), run(2, 'in_progress', null, 'Lint')] },
+  });
+  await pipelines.add(sessionIds.live, { url: 'https://github.com/o/r/pull/12' });
+  // Deux runs en cours : il n'y a pas un début unique à suivre.
+  assert.equal(pipelines.all().find((watch) => watch.number === 12).startedAt, undefined);
+  patchFixture({
+    [runsUrl]: { workflow_runs: [run(1, 'completed', 'failure', 'CI'), run(2, 'completed', 'timed_out', 'Lint')] },
+    [gh('actions/runs/1/jobs?filter=latest&per_page=100')]: {
+      jobs: [{ name: 'build', conclusion: 'failure', html_url: 'https://github.com/o/r/actions/runs/1/job/11' }],
+    },
+    [gh('actions/runs/2/jobs?filter=latest&per_page=100')]: {
+      jobs: [{ name: 'e2e', conclusion: 'timed_out', html_url: 'https://github.com/o/r/actions/runs/2/job/21' }],
+    },
+  });
+  await pipelines.poll();
+  assert.equal(ended(12).outcome, 'failure');
+  assert.equal(ended(12).link, null);
+  assert.deepEqual(
+    ended(12).failedJobs.map((job) => job.name),
+    ['build', 'e2e'],
+  );
+
+  // Un run unique en cours donne son début ; un état en attente de pipeline n'en donne aucun.
+  setFixture({ [gh('actions/runs/56')]: run(56, 'in_progress', null, 'CI') });
+  await pipelines.add(sessionIds.live, { url: 'https://github.com/o/r/actions/runs/56' });
+  assert.equal(pipelines.all().find((watch) => watch.number === 56).startedAt, Date.parse('2026-12-18T10:00:00Z'));
+  setFixture({ [glab('merge_requests/8')]: { iid: 8, sha: 'cafe000000', head_pipeline: null } });
+  await pipelines.add(sessionIds.live, { url: 'https://git-ci.test/grp/app/-/merge_requests/8' });
+  assert.equal(pipelines.all().find((watch) => watch.number === 8).startedAt, undefined);
+});
+
+test('[SPEC-UI-8] ne sont pas gardés : une surveillance retirée à la main ou avec sa session, un pipeline déjà fini à l’ajout', async () => {
+  const doomed = createSession('idle');
+  setFixture({
+    [glab('pipelines/50')]: pipeline(50, 'running'),
+    [glab('pipelines/51')]: pipeline(51, 'running'),
+    [glab('pipelines/52')]: pipeline(52, 'success', { duration: 5 }),
+    [glab('pipelines/53')]: pipeline(53, 'running'),
+  });
+  const pipelines = watcher();
+  const { watch: byHand } = await pipelines.add(sessionIds.live, { url: pipelineUrl(50) });
+  await pipelines.add(doomed.id, { url: pipelineUrl(51) });
+  // Déjà fini à l'ajout : la commande a rendu son résultat.
+  assert.equal((await pipelines.add(sessionIds.live, { url: pipelineUrl(52) })).finished, true);
+  // Suivi, puis fini quand la commande est relancée : la surveillance est abandonnée sans être gardée.
+  await pipelines.add(sessionIds.live, { url: pipelineUrl(53) });
+  patchFixture({ [glab('pipelines/53')]: pipeline(53, 'success', { duration: 5 }) });
+  assert.equal((await pipelines.add(sessionIds.live, { url: pipelineUrl(53) })).finished, true);
+
+  pipelines.remove(sessionIds.live, byHand.id);
+  patchFixture({ [glab('pipelines/51')]: pipeline(51, 'failed', { duration: 9 }) });
+  db.deleteSession(doomed.id);
+  await pipelines.poll();
+  assert.deepEqual(pipelines.allFinished(), []);
+  assert.deepEqual(pipelines.list(sessionIds.live), []);
+  assert.deepEqual(watchesFile().finished, []);
+  assert.deepEqual(typed, []);
+});
+
+test('[SPEC-UI-8] une entrée terminée sort du fichier 48 h après sa fin, ou avec sa session', async () => {
+  const owner = createSession('idle');
+  setFixture({ [glab('pipelines/60')]: pipeline(60, 'running'), [glab('pipelines/61')]: pipeline(61, 'running') });
+  let changes = 0;
+  const pipelines = watcher({ onChange: () => (changes += 1) });
+  await pipelines.add(sessionIds.live, { url: pipelineUrl(60) });
+  await pipelines.add(owner.id, { url: pipelineUrl(61) });
+  patchFixture({
+    [glab('pipelines/60')]: pipeline(60, 'success', { duration: 1 }),
+    [glab('pipelines/61')]: pipeline(61, 'success', { duration: 1 }),
+  });
+  await pipelines.poll();
+  assert.equal(pipelines.allFinished().length, 2);
+  const endedAt = Math.max(...pipelines.allFinished().map((entry) => entry.endedAt));
+
+  // Avec sa session.
+  db.deleteSession(owner.id);
+  await pipelines.poll();
+  assert.deepEqual(
+    pipelines.allFinished().map((entry) => entry.number),
+    [60],
+  );
+  assert.deepEqual(
+    watchesFile().finished.map((entry) => entry.target.number),
+    [60],
+  );
+
+  // 48 h après sa fin : encore là une minute avant, partie dès l'échéance, fichier réécrit, interface prévenue.
+  const entryEnd = pipelines.allFinished()[0].endedAt;
+  assert.ok(entryEnd <= endedAt);
+  const fortyEightHours = 48 * 3_600_000;
+  assert.equal(FINISHED_WATCH_TTL_MS, fortyEightHours);
+  const clock = mock.method(Date, 'now', () => entryEnd + fortyEightHours - 60_000);
+  try {
+    await pipelines.poll();
+    assert.equal(pipelines.allFinished().length, 1);
+    const told = changes;
+    clock.mock.mockImplementation(() => entryEnd + fortyEightHours);
+    await pipelines.poll();
+    assert.deepEqual(pipelines.allFinished(), []);
+    assert.deepEqual(watchesFile().finished, []);
+    assert.equal(changes, told + 1);
+  } finally {
+    clock.mock.restore();
+  }
+});
+
+test('[SPEC-UI-8] une surveillance arrêtée après 24 h est gardée avec le dernier état lu, sans durée', async () => {
+  setFixture({ [glab('pipelines/70')]: pipeline(70, 'running') });
+  const pipelines = watcher();
+  const { watch } = await pipelines.add(sessionIds.live, { url: pipelineUrl(70) });
+  const clock = mock.method(Date, 'now', () => watch.expiresAt + 1);
+  try {
+    await pipelines.poll();
+  } finally {
+    clock.mock.restore();
+  }
+  assert.match(typed[0].data, /surveillance arrêtée après 24 h/);
+  const [entry] = pipelines.allFinished();
+  assert.deepEqual(
+    [entry.outcome, entry.state, entry.durationMs, entry.failedJobs, entry.endedAt],
+    ['expired', 'pipeline #70 : en cours', null, [], watch.expiresAt + 1],
+  );
+  assert.equal(entry.delivery.status, 'done');
+});
+
+test('[SPEC-UI-8] la remise d’une fin est en attente jusqu’à la saisie ou l’acceptation par Slack, puis faite avec sa date, ou perdue', async () => {
+  const errors = mock.method(console, 'error', () => {});
+  try {
+    const pipelines = watcher();
+    let next = 100;
+    const end = async (sessionId) => {
+      const id = next++;
+      setFixture({ [glab(`pipelines/${id}`)]: pipeline(id, 'running') });
+      const { watch } = await pipelines.add(sessionId, { url: pipelineUrl(id) });
+      patchFixture({ [glab(`pipelines/${id}`)]: pipeline(id, 'success', { duration: 1 }) });
+      await pipelines.poll();
+      return watch.id;
+    };
+    const deliveryOf = (id) => pipelines.allFinished().find((entry) => entry.id === id).delivery;
+
+    // En attente tant que le message n'est pas tapé (dialogue ouvert), puis faite avec sa date.
+    const busy = createSession('waiting');
+    const typedLater = await end(busy.id);
+    assert.deepEqual(deliveryOf(typedLater), { status: 'pending' });
+    assert.equal(watchesFile().pending[0].finishedId, typedLater);
+    db.updateSession(busy.id, { status: 'idle' });
+    const before = Date.now();
+    await pipelines.poll();
+    assert.equal(typed.length, 1);
+    assert.equal(deliveryOf(typedLater).status, 'done');
+    assert.ok(deliveryOf(typedLater).at >= before);
+
+    // Session terminée : en attente tant que Slack n'a pas accepté le message, puis faite.
+    const gone = createSession('exited');
+    modes = { live: ['inject'], ended: ['dm'] };
+    let release;
+    postGate = new Promise((resolve) => (release = resolve));
+    const viaSlack = await end(gone.id);
+    assert.deepEqual(deliveryOf(viaSlack), { status: 'pending' });
+    release();
+    await tick();
+    assert.equal(deliveryOf(viaSlack).status, 'done');
+    assert.equal(posts.length, 1);
+    postGate = null;
+
+    // Perdue : aucun mode de remise ne s'applique, ou l'envoi échoue.
+    modes = { live: ['inject'], ended: [] };
+    assert.deepEqual(deliveryOf(await end(gone.id)), { status: 'lost' });
+    modes = { live: ['inject'], ended: ['dm'] };
+    postError = new Error('slack indisponible');
+    const refused = await end(gone.id);
+    await tick();
+    assert.deepEqual(deliveryOf(refused), { status: 'lost' });
+    assert.ok(errors.mock.calls.some(({ arguments: [text] }) => /remise Slack impossible/.test(String(text))));
+    postError = null;
+
+    // Plusieurs modes : le message tapé compte même si le DM échoue ; le DM accepté suffit avant la saisie, et la
+    // date ne bouge plus quand le message est tapé ensuite.
+    modes = { live: ['inject', 'dm'], ended: [] };
+    const stuck = createSession('waiting');
+    postError = new Error('slack indisponible');
+    const both = await end(stuck.id);
+    await tick();
+    assert.deepEqual(deliveryOf(both), { status: 'pending' });
+    postError = null;
+    db.updateSession(stuck.id, { status: 'idle' });
+    await pipelines.poll();
+    assert.equal(deliveryOf(both).status, 'done');
+
+    const queued = createSession('waiting');
+    const dmFirst = await end(queued.id);
+    await tick();
+    const first = deliveryOf(dmFirst);
+    assert.equal(first.status, 'done');
+    db.updateSession(queued.id, { status: 'idle' });
+    const clock = mock.method(Date, 'now', () => first.at + 10_000);
+    try {
+      await pipelines.poll();
+    } finally {
+      clock.mock.restore();
+    }
+    assert.deepEqual(deliveryOf(dmFirst), first);
+
+    // La saisie est refusée (le processus de la session n'existe plus) : le message passe par les modes de fin de
+    // session ; il reste en attente tant que Slack n'a pas répondu, sans être déclaré perdu entre-temps.
+    writeAccepted = false;
+    modes = { live: ['inject'], ended: ['dm'] };
+    const idle = createSession('idle');
+    postGate = new Promise((resolve) => (release = resolve));
+    const fallback = await end(idle.id);
+    assert.deepEqual(deliveryOf(fallback), { status: 'pending' });
+    release();
+    await tick();
+    assert.equal(deliveryOf(fallback).status, 'done');
+    postGate = null;
+    modes = { live: ['inject'], ended: [] };
+    assert.deepEqual(deliveryOf(await end(idle.id)), { status: 'lost' });
+  } finally {
+    errors.mock.restore();
+  }
+});
+
+test('[SPEC-UI-8] au redémarrage la remise en attente reprend ; une remise Slack en vol est perdue ; les entrées trop vieilles, orphelines ou invalides sont écartées', async () => {
+  const errors = mock.method(console, 'error', () => {});
+  try {
+    const waiting = createSession('waiting');
+    const first = watcher();
+    setFixture({ [glab('pipelines/90')]: pipeline(90, 'running') });
+    await first.add(waiting.id, { url: pipelineUrl(90) });
+    patchFixture({ [glab('pipelines/90')]: pipeline(90, 'success', { duration: 1 }) });
+    await first.poll();
+    first.stop();
+    assert.deepEqual(first.allFinished()[0].delivery, { status: 'pending' });
+
+    const second = watcher();
+    assert.deepEqual(second.allFinished()[0].delivery, { status: 'pending' });
+    db.updateSession(waiting.id, { status: 'idle' });
+    await second.poll();
+    assert.equal(second.allFinished()[0].delivery.status, 'done');
+    second.stop();
+
+    writeFileSync(
+      join(root, 'watches.json'),
+      JSON.stringify({
+        watches: [],
+        pending: [],
+        finished: [
+          storedEntry('inflight', { delivery: { status: 'pending' } }),
+          storedEntry('stale', { endedAt: Date.now() - FINISHED_WATCH_TTL_MS }),
+          storedEntry('orphan', { sessionId: 'no-such-session' }),
+          storedEntry('broken', { outcome: 'weird' }),
+          storedEntry('fine'),
+        ],
+      }),
+    );
+    const third = watcher();
+    assert.deepEqual(
+      third
+        .allFinished()
+        .map((entry) => [entry.id, entry.delivery.status])
+        .sort(),
+      [
+        ['fine', 'done'],
+        ['inflight', 'lost'],
+      ],
+    );
+    assert.ok(
+      errors.mock.calls.some(({ arguments: [text] }) => /surveillance terminée invalide ignorée/.test(String(text))),
+    );
+  } finally {
+    errors.mock.restore();
+  }
+});
+
+test('[SPEC-UI-8] un fichier d’avant l’espace Git est relu sans erreur : ni surveillance terminée, ni début de pipeline', async () => {
+  const errors = mock.method(console, 'error', () => {});
+  try {
+    writeFileSync(
+      join(root, 'watches.json'),
+      JSON.stringify({
+        watches: [
+          {
+            id: 'old00001',
+            sessionId: sessionIds.live,
+            url: pipelineUrl(1),
+            target: storedTarget,
+            createdAt: 1,
+            expiresAt: Date.now() + 3_600_000,
+            state: 'pipeline #1 : en cours',
+            link: null,
+            failures: 0,
+            lastError: null,
+            failureReported: false,
+          },
+        ],
+        pending: [],
+      }),
+    );
+    const pipelines = watcher();
+    assert.deepEqual(errors.mock.calls, []);
+    assert.deepEqual(pipelines.allFinished(), []);
+    assert.equal('startedAt' in pipelines.all()[0], false);
+    // L'interface lit la réponse d'une machine qui n'a ni `finished` ni `startedAt`.
+    assert.equal(parsePipelineWatchList({ watches: pipelines.all() }).finished, undefined);
+    pipelines.remove(sessionIds.live, 'old00001');
+    assert.deepEqual(watchesFile().finished, []);
+  } finally {
+    errors.mock.restore();
+  }
+});
+
+test('[SPEC-UI-8] l’analyseur de la liste accepte la réponse d’une machine plus ancienne et refuse une fin mal formée', () => {
+  const watch = {
+    id: 'a',
+    sessionId: 's',
+    url: 'https://git-ci.test/g/p/-/pipelines/1',
+    link: null,
+    provider: 'gitlab',
+    project: 'g/p',
+    kind: 'pipeline',
+    number: 1,
+    state: null,
+    failures: 0,
+    lastError: null,
+    createdAt: 1,
+    expiresAt: 2,
+  };
+  assert.deepEqual(parsePipelineWatchList({ watches: [watch] }), { watches: [watch] });
+  assert.equal(parsePipelineWatchList({ watches: [{ ...watch, startedAt: 5 }] }).watches[0].startedAt, 5);
+  const served = {
+    id: 'e1',
+    sessionId: 's',
+    url: 'https://git-ci.test/g/p/-/pipelines/1',
+    link: null,
+    provider: 'gitlab',
+    project: 'g/p',
+    kind: 'pipeline',
+    number: 1,
+    state: 'pipeline #1 : échec',
+    outcome: 'failure',
+    createdAt: 1,
+    endedAt: 2,
+    durationMs: 1_000,
+    failedJobs: [{ name: 'unit', stage: null, url: 'https://git-ci.test/x' }],
+    delivery: { status: 'done', at: 3 },
+  };
+  assert.deepEqual(parsePipelineWatchList({ watches: [], finished: [served] }).finished, [served]);
+  for (const bad of [
+    { ...served, outcome: 'weird' },
+    { ...served, durationMs: '3' },
+    { ...served, delivery: { status: 'later' } },
+    { ...served, failedJobs: [{ name: 1, stage: null, url: 'u' }] },
+    { ...served, endedAt: undefined },
+  ])
+    assert.equal(parsePipelineWatchList({ watches: [], finished: [bad] }), null);
+});
+
+test('[SPEC-UI-8] la route sert les surveillances terminées, sans la cible interne', async () => {
+  const file = join(root, 'data', 'pipeline-watches.json');
+  writeFileSync(file, JSON.stringify({ watches: [], pending: [], finished: [storedEntry('served1')] }));
+  const app = await buildServer();
+  try {
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/pipelines/watches',
+      headers: { authorization: 'Bearer browser-token' },
+    });
+    assert.equal(response.statusCode, 200);
+    const list = parsePipelineWatchList(response.json());
+    assert.deepEqual(
+      list.finished.map((entry) => [entry.id, entry.provider, entry.project, entry.number, entry.outcome]),
+      [['served1', 'gitlab', 'grp/app', 1, 'success']],
+    );
+    assert.equal(JSON.stringify(response.json()).includes('apiHost'), false);
+  } finally {
+    await app.close();
+    rmSync(file, { force: true });
+  }
+});
+
 test('routes et CLI : ajout, liste, retrait, erreurs affichées ; le jeton de session suffit avec un jeton de liaison', async () => {
   const app = await buildServer();
   try {
@@ -518,8 +1067,11 @@ test('routes et CLI : ajout, liste, retrait, erreurs affichées ; le jeton de se
     // [SPEC-PW-6] Interface web : liste de toutes les sessions, protégée par le jeton de liaison.
     const browser = (method, url) => app.inject({ method, url, headers: { authorization: 'Bearer browser-token' } });
     assert.equal((await app.inject({ method: 'GET', url: '/api/pipelines/watches' })).statusCode, 401);
-    const shown = (await browser('GET', '/api/pipelines/watches')).json().watches;
+    const everything = (await browser('GET', '/api/pipelines/watches')).json();
+    const shown = everything.watches;
     assert.equal(shown.length, 1);
+    // [SPEC-UI-8] The response always carries the finished list, empty before any watch ended.
+    assert.deepEqual(everything.finished, []);
     assert.deepEqual(
       { ...shown[0], id: undefined, createdAt: undefined, expiresAt: undefined },
       {
@@ -537,6 +1089,7 @@ test('routes et CLI : ajout, liste, retrait, erreurs affichées ; le jeton de se
         lastError: null,
         createdAt: undefined,
         expiresAt: undefined,
+        startedAt: Date.parse('2026-12-18T10:00:00Z'),
       },
     );
     const listed = await cli('list', '--json');

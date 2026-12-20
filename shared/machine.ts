@@ -123,10 +123,52 @@ export interface PipelineWatchInfo {
   lastError: string | null;
   createdAt: number;
   expiresAt: number;
+  /** [SPEC-UI-8] Start of the pipeline or run followed, when there is exactly one; absent on an older machine. */
+  startedAt?: number;
+}
+
+/** [SPEC-UI-8] How a watch ended: `expired` when the server stopped following it after 24 h without an end. */
+export type PipelineOutcome = 'success' | 'failure' | 'other' | 'expired';
+
+/** Delivery of the end message to the session: `pending` while it waits to be typed or sent. */
+export interface PipelineDeliveryInfo {
+  status: 'pending' | 'done' | 'lost';
+  /** When it was typed in the session or accepted by Slack; only with `done`. */
+  at?: number;
+}
+
+export interface PipelineFailedJob {
+  name: string;
+  stage: string | null;
+  url: string;
+}
+
+/** [SPEC-UI-8] A watch that came to its end, kept 48 h by the server (`finished` of `pipeline-watches.json`). */
+export interface FinishedPipelineWatchInfo {
+  id: string;
+  sessionId: string;
+  url: string;
+  link: string | null;
+  label?: string;
+  provider: PipelineWatchInfo['provider'];
+  project: string;
+  kind: PipelineWatchInfo['kind'];
+  number: number;
+  /** Final state in words (« pipeline #12 : échec »); the last state read when the watch expired. */
+  state: string | null;
+  outcome: PipelineOutcome;
+  createdAt: number;
+  endedAt: number;
+  /** Read at the end; null when the provider gave none. */
+  durationMs: number | null;
+  failedJobs: PipelineFailedJob[];
+  delivery: PipelineDeliveryInfo;
 }
 
 export interface PipelineWatchList {
   watches: PipelineWatchInfo[];
+  /** [SPEC-UI-8] Absent on an older machine: the « Terminées » block is then not shown. */
+  finished?: FinishedPipelineWatchInfo[];
 }
 
 /** Watches of every session; enabled is false without the user token. */
@@ -325,7 +367,33 @@ export const parsePipelineWatchList = parser(
         lastError: nullableString,
         createdAt: number,
         expiresAt: number,
+        startedAt: optional(number),
       }),
+    ),
+    finished: optional(
+      array(
+        object<FinishedPipelineWatchInfo>({
+          id: string,
+          sessionId: string,
+          url: string,
+          link: nullableString,
+          label: optional(string),
+          provider: literal('gitlab', 'github'),
+          project: string,
+          kind: literal('pipeline', 'merge_request', 'run', 'pull_request'),
+          number: number,
+          state: nullableString,
+          outcome: literal('success', 'failure', 'other', 'expired'),
+          createdAt: number,
+          endedAt: number,
+          durationMs: nullable(number),
+          failedJobs: array(object<PipelineFailedJob>({ name: string, stage: nullableString, url: string })),
+          delivery: object<PipelineDeliveryInfo>({
+            status: literal('pending', 'done', 'lost'),
+            at: optional(number),
+          }),
+        }),
+      ),
     ),
   }),
 );
