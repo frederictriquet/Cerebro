@@ -6,6 +6,7 @@
   "description": "Pilote des sessions Claude / Codex / Grok / Gemini par projet, depuis une UI web locale.",
   "scripts": {
     "dev": "node --disable-warning=ExperimentalWarning scripts/dev.mjs",
+    "dev:refonte": "node --disable-warning=ExperimentalWarning scripts/refonte-dev.mjs",
     "db:backup": "node --disable-warning=ExperimentalWarning scripts/db-backup.mjs",
     "release": "npm version --message \"Version : %s\"",
     "build": "vite build --config web/vite.config.ts",
