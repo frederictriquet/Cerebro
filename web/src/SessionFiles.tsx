@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { apiParsed, apiPath } from './api.ts';
 import { errorMessage } from './format.ts';
 import { usePolling } from './polling.tsx';
@@ -220,7 +229,10 @@ export function SessionFilesBrowser({
   };
 
   const searching = query.trim() !== '';
-  const matches = useMemo(() => (files === null ? [] : searching ? filterFiles(files, query) : files), [files, query, searching]);
+  const matches = useMemo(
+    () => (files === null ? [] : searching ? filterFiles(files, query) : files),
+    [files, query, searching],
+  );
   const tree = useMemo(() => fileTree(matches), [matches]);
   const rows = treeRows(tree, searching ? (dir) => !searchFolded.has(dir) : (dir) => expanded.has(dir));
   const firstFile = rows.find((row) => row.kind === 'file')?.path;

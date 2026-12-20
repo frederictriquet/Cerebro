@@ -74,7 +74,7 @@ const names = args.filter((arg) => arg !== '--login');
 const name = names[0];
 if (names.length !== 1 || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
   console.error('Usage : node scripts/claude-account.mjs <nom> [--login]   (minuscules, chiffres et tirets)');
-  console.error('        --login : reconnecte le compte même s\'il a déjà une connexion (connexion expirée).');
+  console.error("        --login : reconnecte le compte même s'il a déjà une connexion (connexion expirée).");
   process.exit(2);
 }
 const source = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
