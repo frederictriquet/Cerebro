@@ -1,0 +1,144 @@
+# Refonte de Cerebro · plan d'implémentation
+
+Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56855f7) le 20/12/2026. Les sept specs comptent 735 lignes (`wc -l`, 20/12/2026, après relecture), au-delà du seuil de 500 : ce plan les découpe en lots et renvoie à leurs blocs.
+
+| Fichier | Blocs | Sujet |
+|---|---|---|
+| `spec-outillage.md` | [SPEC-DEV-1] à [SPEC-DEV-9] | worktree, instance de test, répétition des migrations, fusion |
+| `spec-socle.md` | [SPEC-WS-1], [SPEC-WS-2], [SPEC-SL-1] à [SPEC-SL-4] | dossier du projet par défaut, copie par tâche, fin des commandes Slack |
+| `spec-interface.md` | [SPEC-UI-1] à [SPEC-UI-15] | cadre, espaces, réglages, palette, mobile |
+| `spec-dependances.md` | [SPEC-DP-1] à [SPEC-DP-5] | dépendances, autre projet, gouttière, carte |
+| `spec-pipeline.md` | [SPEC-PL-1] à [SPEC-PL-16] | analyse, sous-tâches, questions, file, plafonds, exécution, écran Pipeline |
+| `spec-agenda.md` | [SPEC-AG-1] à [SPEC-AG-9] | réunions, éléments planifiés, rappels, rattrapage, écran Agenda |
+| `spec-topics.md` | [SPEC-TP-1] à [SPEC-TP-11] | collecte, classement, synthèse, sessions abonnées |
+| `maquettes.html` | | maquettes et Synthèse du 20/12/2026 (version c033 de l'artefact) |
+
+## Règles communes
+
+- Avant chaque lot, relire ses blocs ; chaque changement de code cite le bloc qu'il implémente (`[SPEC-PL-6]`).
+- Un lot laisse l'application utilisable et les vérifications vertes : une fusion reste possible après n'importe quel lot ([SPEC-DEV-7]).
+- Un lot qui change le schéma livre ses tests de migration ([SPEC-DEV-4]) et passe la répétition sur une copie de la base réelle ([SPEC-DEV-3]).
+- Chaque lot réécrit les passages de SPEC.md qu'il change et retire leur ligne « Refonte : … » ([SPEC-DEV-8]).
+- Un seul lot à la fois : un seul worktree, et deux sessions dans le même dossier se gêneraient (tests, fichiers, commits).
+- Ordre : 0 à 7. Le lot 7 ne dépend que du lot 2, et du lot 6 pour sa source « notes de réunion » : il peut passer avant le lot 3 si l'utilisateur le préfère.
+
+## Lot 0 · outillage
+
+- Blocs : [SPEC-DEV-1] à [SPEC-DEV-9].
+- Travail : `npm ci` dans le worktree ; formatage de `scripts/claude-account.mjs`, `tests/session-files.test.mjs` et `web/src/SessionFiles.tsx`, déjà en échec de `npm run format:check` sur `master` le 20/12/2026 ; `CEREBRO_VITE_PORT` (`server/ports.ts`, `web/vite.config.ts`, `server/origin.ts`) ; `CEREBRO_SKIP_AGENT_HOOKS` (`server/index.ts`) ; `scripts/refonte-dev.mjs` et `npm run dev:refonte` ; `scripts/refonte-test-base.mjs` ; `scripts/refonte-rehearse.mjs` ; gabarits de schéma `tests/fixtures/`. Action de l'utilisateur : projet « Cerebro refonte » dans l'instance principale ([SPEC-DEV-2]).
+- SPEC.md : « Fonctions complémentaires › Serveur », point `npm run dev` (port de Vite réglable, instance de test).
+- Vérifications : les deux instances tournent ensemble (4317 et 5173, 4318 et 5174) ; `dev:refonte` refuse `~/.cerebro`, le port 4317 et un `remotes.json` ; après un démarrage de l'instance de test, `~/.grok/hooks/cerebro.json` et `~/.gemini/config/plugins/cerebro/hooks.json` nomment toujours le relais de `~/Code/Cerebro` ([SPEC-DEV-5]) ; la répétition passe sur une copie de la base réelle avec le code de `master` (référence : aucune différence attendue hors ordre des colonnes et texte SQL).
+
+## Lot 1 · socle
+
+- Blocs : [SPEC-WS-1], [SPEC-SL-1] à [SPEC-SL-4].
+- Travail : défaut `shared` à la création (`server/db.ts` et `POST /api/projects`) ; retrait de `server/slack-commands.ts`, `server/ask.ts`, `server/facts.ts`, `pollDm`, `fromDm`, `DRAFT_PENDING_REPLY`, du répondant général, de `GeneralSlackLead` et de `GeneralSlackStatus` ; `relayTurnEnd` reste ([SPEC-SL-2]) ; tests et README.
+- SPEC.md : « UI web › Vue projet » (nouvelles sessions Slack), « Opérations déterministes » (commandes Slack, `? etat`), « Choix du dossier de travail », « Council » (fichiers, commande `council:`), « Surveillance Slack › Remise » et « Réglages Slack par projet » (fils de commande).
+- Schéma : aucun changement.
+- Vérifications sur l'instance de test : nouveau projet en « Dossier du projet » ; une réponse dans le fil de notification d'une session est tapée dans la session, et la fin de tour suivante revient dans ce fil (avec un bot Slack de test seulement, sinon par les tests automatisés).
+
+## Lot 2 · cadre de l'interface
+
+- Blocs : [SPEC-UI-1] à [SPEC-UI-15], sauf les écrans des lots suivants, qui gardent le contenu actuel dans le nouveau cadre ([SPEC-UI-6], [SPEC-UI-7]).
+- Travail : barre du haut, rail, barre d'état, portée, routes, accueil, Sessions et vue session, Git, Réglages, fenêtre « Nouvelle session », palette ⌘K et raccourcis, Council et Stats dans le schéma liste et inspecteur ; remplacement des 14 listes déroulantes du bureau ([SPEC-UI-15]) ; disparition de la barre latérale ; puce « prochaine réunion » avec le comportement actuel du widget.
+- SPEC.md : « UI web », « Interface » (hors vue mobile), « Surveillance Slack › Interface », « Calendrier Outlook › Widget », et les passages d'interface de « Inventaire indépendant des worktrees », « Commit / push en un clic », « Council › Résultats, Slack et interface », « Réglages Slack par projet » et [SPEC-PW-6].
+- Schéma : aucun changement.
+- Vérifications : rendu à 1440 × 900 et 1920 × 1080 comparé aux maquettes ; anciennes routes (`#/p/`, `#/s/`, `#/s/<id>/findings`, `#/c/`, `#/m/`) servies ; aucun `select` dans le DOM du bureau ; chaque fonction du tableau [SPEC-UI-2] atteinte à sa nouvelle place.
+
+## Lot 3 · dépendances et carte
+
+- Blocs : [SPEC-DP-1] à [SPEC-DP-5].
+- Travail : validation des dépendances vers un autre projet (`server/task-routes.ts`, `server/backlog-routes.ts`), résolution des dépendances dans les tâches de la machine côté interface, affichage « ↗ projet », vue Liste et gouttière, vue Carte et calcul des niveaux. La note d'historique d'une dépendance supprimée arrive au lot 4, avec `task_events` ([SPEC-DP-1]).
+- SPEC.md : nouvelle section « Dépendances et carte » ; commentaire de `Task.dependsOn`.
+- Schéma : aucun changement ; tests de validation et du calcul des niveaux (trois graphes dont un cycle).
+- Vérifications : sur la base de test, carte des quatre epics des maquettes ; dépendance vers un autre projet acceptée, cycle entre deux projets refusé.
+
+## Lot 4 · analyse, sous-tâches, questions
+
+- Blocs : [SPEC-PL-1] à [SPEC-PL-4] ; inspecteur de décision de [SPEC-PL-10] ; routes d'analyse et de questions de [SPEC-PL-12] ; tables `task_analyses`, `task_subtasks`, `task_questions`, `subtask_prerequisites`, `task_events` et colonnes `tasks.automation`, `tasks.validated_at`, `tasks.run_settings`, `projects.automation_settings` de [SPEC-PL-13] ; carte Automatisation de [SPEC-PL-11] ; messages Slack de [SPEC-SL-3].
+- SPEC.md : nouvelle section « Analyse des tâches » ; « Modèle de données ».
+- Tests de migration : projets existants en `launch: validated`, tâches existantes sans analyse, idempotence ; répétition sur une copie de la base réelle.
+- Vérifications : une tâche créée est analysée (sous-tâches, questions, fichiers prévus) ; répondre ajoute la décision au texte et relance l'analyse ; « Corriger le verdict » garde l'analyse d'origine ; aucune tâche ne part encore seule.
+
+## Lot 5 · file, places, lancement automatique, écran Pipeline
+
+- Blocs : [SPEC-PL-5] à [SPEC-PL-16] ; [SPEC-WS-2] ; tables `task_runs` et colonnes `tasks.queue_rank`, `tasks.subtasks_edited_at`, `sessions.subtask_id`, `projects.planning_settings` ; cartes Planification et Planificateur ; `cerebro-backlog --step-done` et `--step-fail`.
+- SPEC.md : nouvelle section « Planificateur et pipeline » ; « Opérations déterministes » (partage avec `EpicRunner`) ; « Choix du dossier de travail » (copie par tâche) ; « Inventaire indépendant des worktrees » (copies de tâches).
+- Tests de migration ; répétition sur une copie de la base réelle ; tests du planificateur (ordre de la file, plafonds machine et projet, sessions ouvertes à la main comptées, quota, suspension, analyse en cours qui retient la tâche, redémarrage pendant un lancement, suppression d'office des sessions de sous-tâche fermées). L'heure posée d'une tâche ou d'un epic attend les éléments planifiés du lot 6.
+- Vérifications sur l'instance de test, plafond à 1 : une tâche validée part seule ; ses sous-tâches s'enchaînent dans sa copie et leurs sessions se ferment sans apparaître dans « En sommeil » ; `cerebro-backlog --done` refusé dans une session de sous-tâche ; commit puis réintégration ; tâche à relire laissée « À valider » ; échec avec Relancer, Ouvrir, Annuler ; question en cours de travail ; « Suspendre ».
+
+## Lot 6 · agenda
+
+- Blocs : [SPEC-AG-1] à [SPEC-AG-9] ; dépend du planificateur du lot 5.
+- Travail : fenêtre ICS, `windowEnd` et lieu, rappels par message direct, éléments planifiés, heure posée d'une tâche et d'un epic (départ à l'heure, tête de file sans place libre, [SPEC-PL-6], [SPEC-PL-8]), récurrence, session imposée, garde-fous, rattrapage, écran Agenda, panneau « Aujourd'hui ».
+- SPEC.md : « Calendrier Outlook » réécrit.
+- Tests de migration (`scheduled_items`, `scheduled_runs`, `calendar_reminders`, colonnes de `todos`) ; tests de récurrence (jours ouvrés, cron, changement d'heure) et de rattrapage avec une horloge simulée ; répétition.
+- Vérifications : grille de la semaine avec le flux ICS de la machine ; un modèle récurrent part à l'heure dans une nouvelle session ; session imposée occupée, en sommeil, supprimée ; occurrence déplacée ; rappel envoyé une seule fois.
+
+## Lot 7 · topics
+
+- Blocs : [SPEC-TP-1] à [SPEC-TP-11].
+- Travail : collecte (Slack, pipelines, prompts, fins de tour, notes de réunion, fichiers suivis, tâches liées), rattachement par règle, lots de classement, propositions, synthèse, sessions abonnées et relais `bin/cerebro-hook.mjs`, `cerebro-topic`, écran Topics, réglages.
+- SPEC.md : nouvelle section « Topics » ; « Surveillance Slack » (surveillances de topic) ; « Relais de hook » (réponse de `UserPromptSubmit`).
+- Tests de migration ; tests de classement avec un agent simulé ; répétition.
+- Vérifications : un message d'un fil surveillé arrive dans la session et dans le topic ; un lot classe les éléments en attente ; une proposition attend la décision ; une session abonnée reçoit les nouveautés au tour suivant ; essai de la réponse du hook `UserPromptSubmit` sur une session Claude réelle (forme JSON, sinon texte brut, [SPEC-TP-5]).
+
+## Passages de SPEC.md contredits
+
+Lignes de SPEC.md de `master` au 20/12/2026. Dans SPEC.md du worktree, chacun de ces passages est suivi d'une ligne « Refonte : … » qui renvoie à son bloc (les numéros y sont décalés de ces ajouts).
+
+| Lignes | Section | Bloc | Lot |
+|---|---|---|---|
+| 92-93 | API REST : Advisor et Trust réglés dans la barre latérale | [SPEC-UI-2] | 2 |
+| 207-228 | UI web (routes, barre latérale, vue projet) | [SPEC-UI-1], [SPEC-UI-10], [SPEC-UI-15] ; [SPEC-SL-1] pour les sessions Slack | 2, 1 |
+| 286-313 | Interface | [SPEC-UI-2] à [SPEC-UI-5] | 2 |
+| 380-381 | Opérations déterministes : commandes Slack | [SPEC-SL-1] | 1 |
+| 383 | Opérations déterministes : `? etat` | [SPEC-SL-2] | 1 |
+| 395 | Inventaire indépendant des worktrees : inventaire visible dans le projet et sur l'accueil | [SPEC-UI-8], [SPEC-WS-2] | 2, 5 |
+| 418 | Commit / push en un clic : parcours d'une copie | [SPEC-UI-8] | 2 |
+| 420-428 | Choix du dossier de travail | [SPEC-WS-1], [SPEC-WS-2] | 1, 5 |
+| 432 | Council : fichiers (`server/slack-commands.ts`) | [SPEC-SL-2] | 1 |
+| 534 | Council : commande Slack `council:` | [SPEC-SL-1] | 1 |
+| 535 | Council : lancement depuis l'en-tête projet et l'accueil | [SPEC-UI-12], [SPEC-UI-5] | 2 |
+| 614 | Surveillance Slack › Remise : `DRAFT_PENDING_REPLY` | [SPEC-SL-2] | 1 |
+| 617-621 | Surveillance Slack › Interface : panneau de la barre latérale | [SPEC-UI-2], [SPEC-TP-2] | 2, 7 |
+| 628 | Réglages Slack par projet : fils de commande | [SPEC-SL-1], [SPEC-SL-2] | 1 |
+| 629 | Réglages Slack par projet : bouton « Slack » de l'en-tête projet | [SPEC-UI-2], [SPEC-UI-9] | 2 |
+| 699 | Surveillance des pipelines, [SPEC-PW-6] : pastille et tiroir de la vue session | [SPEC-UI-5], [SPEC-UI-8] | 2 |
+| 702-738 | Calendrier Outlook : fenêtre, widget, règle « nouveau » | [SPEC-UI-2], [SPEC-AG-1], [SPEC-AG-4] | 2, 6 |
+| 757 | Comptes Claude › Session : questions Slack (`server/ask.ts`) | [SPEC-SL-2] | 1 |
+
+## Choix tranchés en écrivant les specs
+
+Chacun est marqué « choix de cette spec » dans son bloc et reste réversible d'un mot. Les deux premiers ont le plus d'effet.
+
+- Projets existants en « après ma validation », nouveaux projets en « automatique » ; la maquette Réglages montrait Cerebro en « automatique » ([SPEC-PL-11]).
+- Tâche sans relecture demandée réintégrée sans regard humain, et poussée si le push automatique du projet est actif ([SPEC-PL-7], [SPEC-WS-2]).
+- Projets existants gardent leur mode de dossier ([SPEC-WS-1]).
+- Réponses dans le fil de notification d'une session gardées ([SPEC-SL-1]).
+- Analyse avec lecture du dépôt, une à la fois, sans relance automatique, tâches existantes non analysées d'office ([SPEC-PL-2]).
+- Décision ajoutée au texte de la tâche, un seul niveau d'analyse ([SPEC-PL-3]).
+- Validation gardée après une réanalyse ([SPEC-PL-4]).
+- Projet en pause : ni analyse ni lancement ([SPEC-PL-6]).
+- Sous-tâche suivante sur la place de la précédente ([SPEC-PL-6]).
+- Mode de permission des sessions de la file : celui des sessions par défaut du projet ([SPEC-PL-7]).
+- Échec jamais relancé seul ([SPEC-PL-7]) ; analyse interrompue rejouée ([SPEC-PL-14]).
+- Lieu des réunions lu ; session imposée jamais arrêtée par la durée maximale ([SPEC-AG-1], [SPEC-AG-2]).
+- Surveillances de topic dans le lecteur Slack existant ; abonnement d'office des sessions d'une tâche liée ; résumés envoyés en message direct ([SPEC-TP-2], [SPEC-TP-5], [SPEC-TP-7]).
+- Onglets mobiles calqués sur le rail hors périmètre ([SPEC-UI-13]).
+- Instance de test sans projet réel, base reconstruite ([SPEC-DEV-5]).
+
+Ajoutés à la relecture des specs (20/12/2026), marqués de même dans leur bloc :
+
+- Dépendance vers une tâche d'une autre machine hors périmètre, alors que les maquettes montrent 77c9 qui attend 7a41, tâche d'un autre projet en cours sur le PC ([SPEC-DP-5], [SPEC-PL-10]).
+- « Lancer » confie la tâche à la file ; l'ancien « Traiter » devient « Traiter dans une session… » et sort la tâche de l'automatisation ([SPEC-PL-4], [SPEC-UI-10]).
+- Aucune sous-tâche d'une tâche ne part tant qu'une de ses analyses est en file ou en cours ([SPEC-PL-2]).
+- Sessions de sous-tâche fermées : hors des listes de sessions, supprimées 30 jours après la fin de leur tâche ; relecture facultative classée d'office après 48 h ([SPEC-PL-7]).
+- « Confier à une session » vaut validation des tâches de l'epic ([SPEC-PL-8]).
+- Découpage modifié à la main gardé par les analyses suivantes ([SPEC-PL-10]).
+- Messages de Cerebro sur Slack réglés par la case « Confirmations » des réglages Slack ([SPEC-SL-3]).
+- Fenêtre de lecture de l'agenda étendue au mois en cours, au-delà de la semaine en cours et de la suivante décidées ([SPEC-AG-1]).
+- Rappel par message direct Slack décoché par défaut quand d'autres machines sont déclarées ([SPEC-AG-4]).
+- Prompts composés par Cerebro non collectés ; un élément ne se compare qu'aux topics de son projet et aux topics sans projet ([SPEC-TP-2], [SPEC-TP-3]).
+- Badge Topics du rail : topics suivis enrichis, comme dans les maquettes ; une proposition se notifie par le navigateur, Slack et la vue mobile ([SPEC-TP-3], [SPEC-UI-1], [SPEC-UI-13]).
+- Listes déroulantes du bureau remplacées par un groupe de boutons ou une recherche ([SPEC-UI-15]).
