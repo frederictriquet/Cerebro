@@ -4,6 +4,7 @@ import { CouncilRunView } from './CouncilRunView.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeView } from './HomeView.tsx';
 import { Brand, TopBar } from './frame/TopBar.tsx';
+import { MachineSettingsProvider } from './frame/MachineSettings.tsx';
 import { Rail } from './frame/Rail.tsx';
 import { routeProjectId, screenSpace } from './frame/scope.ts';
 import { StatusBar } from './frame/StatusBar.tsx';
@@ -127,38 +128,45 @@ function Shell() {
   }, [routeKey]);
 
   return (
-    <div className={`frame${navOpen ? ' nav-open' : ''}`}>
-      <Brand navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
-      <ErrorBoundary zone="Barre du haut" className="error-boundary-topbar">
-        <TopBar route={route} projectId={projectId} />
-      </ErrorBoundary>
-      {navOpen ? (
-        <button type="button" className="nav-backdrop" aria-label="Fermer le menu" onClick={() => setNavOpen(false)} />
-      ) : null}
-      <ErrorBoundary zone="Rail des espaces" className="error-boundary-rail">
-        <Rail route={route} projectId={projectId} onNavigate={() => setNavOpen(false)} />
-      </ErrorBoundary>
-      <main className="main">
-        <ErrorBoundary zone="Bandeaux">
-          <MachineCompatNotice />
-          <PeerNotices />
+    <MachineSettingsProvider>
+      <div className={`frame${navOpen ? ' nav-open' : ''}`}>
+        <Brand navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
+        <ErrorBoundary zone="Barre du haut" className="error-boundary-topbar">
+          <TopBar route={route} projectId={projectId} />
         </ErrorBoundary>
-        <ErrorBoundary zone="Vue principale" resetKey={routeKey}>
-          {route.kind === 'project' ? (
-            <ProjectView projectId={route.projectId} space={space} />
-          ) : route.kind === 'session' ? (
-            <SessionView sessionId={route.sessionId} />
-          ) : route.kind === 'council' ? (
-            <CouncilRunView key={route.councilId} councilId={route.councilId} />
-          ) : (
-            <HomeView space={space} />
-          )}
+        {navOpen ? (
+          <button
+            type="button"
+            className="nav-backdrop"
+            aria-label="Fermer le menu"
+            onClick={() => setNavOpen(false)}
+          />
+        ) : null}
+        <ErrorBoundary zone="Rail des espaces" className="error-boundary-rail">
+          <Rail route={route} projectId={projectId} onNavigate={() => setNavOpen(false)} />
         </ErrorBoundary>
-      </main>
-      <ErrorBoundary zone="Barre d’état" className="error-boundary-statusbar">
-        <StatusBar />
-      </ErrorBoundary>
-    </div>
+        <main className="main">
+          <ErrorBoundary zone="Bandeaux">
+            <MachineCompatNotice />
+            <PeerNotices />
+          </ErrorBoundary>
+          <ErrorBoundary zone="Vue principale" resetKey={routeKey}>
+            {route.kind === 'project' ? (
+              <ProjectView projectId={route.projectId} space={space} />
+            ) : route.kind === 'session' ? (
+              <SessionView sessionId={route.sessionId} />
+            ) : route.kind === 'council' ? (
+              <CouncilRunView key={route.councilId} councilId={route.councilId} />
+            ) : (
+              <HomeView space={space} />
+            )}
+          </ErrorBoundary>
+        </main>
+        <ErrorBoundary zone="Barre d’état" className="error-boundary-statusbar">
+          <StatusBar />
+        </ErrorBoundary>
+      </div>
+    </MachineSettingsProvider>
   );
 }
 

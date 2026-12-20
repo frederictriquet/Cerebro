@@ -385,33 +385,8 @@ test('project pull API endpoints run fast-forward pull and expose current operat
     }
   }));
 
-test('desktop GitActions, PullDialog and mobile ProjectGit reflect repository state and pull results', async () => {
+test('PullDialog and mobile ProjectGit reflect repository state and pull results', async () => {
   const stub = () => null;
-  const { GitActions } = await (
-    await compile('GitActions.tsx')
-  )({
-    react,
-    'react/jsx-runtime': jsx,
-    './SessionIcons.tsx': { CommitPushIcon: stub, ReviewIcon: stub },
-    './ActivityStatus.tsx': { ActivityStatus: ({ children }) => children },
-    './api.ts': { api: async () => null, apiParsed: async () => null, apiPath: () => '', markOperationSeen: stub },
-    './async-action.ts': asyncAction,
-    './Dialog.tsx': {
-      LaunchDialog: stub,
-      Modal: ({ title, children }) => react.createElement('div', { 'data-modal': title }, children),
-      usePrepared: () => ({ value: null, error: null }),
-    },
-    './store.tsx': {
-      useStore: () => ({ projects: [{ id: 'p1', autoPush: false }], sessions: [], updateProject: async () => {} }),
-    },
-    '../../shared/types.ts': sharedTypes,
-    './automatic-commits.css': {},
-    './AutomaticCommitDialog.tsx': { AutomaticCommitDialog: stub },
-    './format.ts': format,
-    './polling.tsx': { usePolling: () => async () => {} },
-    '../../shared/git.ts': sharedGit,
-  });
-
   const cleanGit = {
     repository: true,
     branch: 'main',
@@ -420,41 +395,6 @@ test('desktop GitActions, PullDialog and mobile ProjectGit reflect repository st
     hasCommits: true,
     hasUpstream: true,
   };
-  const cleanHtml = renderToStaticMarkup(
-    react.createElement(GitActions, { projectId: 'p1', git: cleanGit, changes: '0 fichiers', pendingCommits: null }),
-  );
-  assert.match(
-    cleanHtml,
-    /<button type="button" class="btn" title="Tirer les commits de l’upstream[^"]*">Pull<\/button>/,
-  );
-  assert.match(cleanHtml, /<button type="button" class="btn" disabled="" title="Rien à pousser">Push<\/button>/);
-
-  const dirtyHtml = renderToStaticMarkup(
-    react.createElement(GitActions, {
-      projectId: 'p1',
-      git: { ...cleanGit, dirty: 2 },
-      changes: '2 fichiers',
-      pendingCommits: null,
-    }),
-  );
-  assert.match(
-    dirtyHtml,
-    /<button type="button" class="btn" disabled="" title="Modifications en attente : commitez ou annulez-les avant de tirer">Pull<\/button>/,
-  );
-
-  const noUpstreamHtml = renderToStaticMarkup(
-    react.createElement(GitActions, {
-      projectId: 'p1',
-      git: { ...cleanGit, hasUpstream: false },
-      changes: '0 fichiers',
-      pendingCommits: null,
-    }),
-  );
-  assert.match(
-    noUpstreamHtml,
-    /<button type="button" class="btn" disabled="" title="Pas d’upstream configuré pour cette branche">Pull<\/button>/,
-  );
-
   const compiledMobile = await compile('mobile/MobileGit.tsx');
   const renderMobile = async (gitState) => {
     let callIndex = 0;
@@ -574,46 +514,7 @@ test('desktop GitActions, PullDialog and mobile ProjectGit reflect repository st
   });
   assert.match(rebasedDialog, /Projet mis à jour \(rebase et conflits résolus par l’IA\)\./);
 
-  // Pull-needed visual indicators on desktop (GitActions, GitStatus, ScopeTabs) and mobile (MobileGit, ProjectList, MobileShell).
-  const behindCleanHtml = renderToStaticMarkup(
-    react.createElement(GitActions, {
-      projectId: 'p1',
-      git: { ...cleanGit, behind: 2 },
-      changes: '0 fichiers',
-      incomingCommits: react.createElement('button', { className: 'git-toggle git-behind' }, '▸ ↓ 2 commits à tirer'),
-      pendingCommits: null,
-    }),
-  );
-  assert.match(behindCleanHtml, /git-behind">▸ ↓ 2 commits à tirer<\/button>/);
-  assert.match(
-    behindCleanHtml,
-    /<button type="button" class="btn primary git-pull-needed" title="Tirer 2 commits depuis l’upstream">Pull<span class="git-pull-badge">↓2<\/span><\/button>/,
-  );
-
-  const behindDirtyHtml = renderToStaticMarkup(
-    react.createElement(GitActions, {
-      projectId: 'p1',
-      git: { ...cleanGit, behind: 3, dirty: 1 },
-      changes: '1 fichier',
-      pendingCommits: null,
-    }),
-  );
-  assert.match(
-    behindDirtyHtml,
-    /<button type="button" class="btn git-pull-needed" disabled="" title="Modifications en attente : commitez ou annulez-les avant de tirer \(3 commits à tirer\)">Pull<span class="git-pull-badge">↓3<\/span><\/button>/,
-  );
-
-  const behindDivergedHtml = renderToStaticMarkup(
-    react.createElement(GitActions, {
-      projectId: 'p1',
-      git: { ...cleanGit, behind: 2, ahead: 1 },
-      changes: '0 fichiers',
-      pendingCommits: null,
-    }),
-  );
-  assert.match(behindDivergedHtml, /Tirer 2 commits et rebaser automatiquement 1 commit local/);
-  assert.match(behindDivergedHtml, /Rebaser sur l’upstream \(2 commits à tirer\) puis pousser vers les remotes/);
-
+  // Pull-needed visual indicators on desktop (ScopeTabs; the Git space has its own tests) and mobile (MobileGit, ProjectList, MobileShell).
   const mobileBehindClean = await renderMobile({ ...cleanGit, behind: 2 });
   assert.match(mobileBehindClean, /<span class="m-git-behind">↓ 2 commits à tirer<\/span>/);
   assert.match(mobileBehindClean, /<button type="button" class="m-button primary">Pull \(↓2\)<\/button>/);

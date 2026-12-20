@@ -44,7 +44,7 @@ export function versionLabel(info: VersionInfo): string {
   return info.commit === null ? info.version : `${info.version}+${info.commit}`;
 }
 
-function compatibilityText(status: RemoteVersionStatus | null): string {
+export function compatibilityText(status: RemoteVersionStatus | null): string {
   if (status === null) return 'version pas encore vérifiée';
   const version = status.version === null ? null : `Cerebro ${versionLabel(status.version)}`;
   switch (status.compatibility) {

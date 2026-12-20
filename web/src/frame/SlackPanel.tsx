@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { updateSlackSettings } from '../api.ts';
 import { errorMessage } from '../format.ts';
-import { projectSlackLabel } from '../ProjectSlackDialog.tsx';
 import { href, scopeHash } from '../route.ts';
+import { projectSlackLabel } from '../settings/slack-settings.ts';
 import { NumberSetting, SLACK_ALERT_TOGGLES, SlackWatchSettings } from '../SlackWatchSettings.tsx';
 import { useStore } from '../store.tsx';
 import type { SlackSettings, SlackStatus } from '../../../shared/machine.ts';
@@ -15,7 +15,8 @@ export function SlackPanel({
 }: {
   status: SlackStatus;
   onChange: (status: SlackStatus) => void;
-  onNavigate: () => void;
+  /** Called when a link of the panel leaves for another screen: the popover of the status bar closes. */
+  onNavigate?: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
 
@@ -67,7 +68,7 @@ export function SlackPanel({
 }
 
 // Ces réglages ne valent pas pour les projets qui ont les leurs : on les nomme pour éviter de chercher ici leur effet.
-function ProjectSlackOverrides({ onNavigate }: { onNavigate: () => void }) {
+function ProjectSlackOverrides({ onNavigate }: { onNavigate?: () => void }) {
   const { projects } = useStore();
   const overrides = projects.flatMap((project) => {
     const label = projectSlackLabel(project);

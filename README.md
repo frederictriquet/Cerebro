@@ -202,7 +202,7 @@ fil par une réponse par question, dans l'ordre (`2`, `1 3`, `1,3` pour un
 choix multiple), ou en texte libre. Cerebro ferme alors le dialogue (Échap) et
 envoie la réponse, avec le libellé des options choisies, comme message suivant.
 
-L'élément « Slack » de la barre d'état ouvre les réglages : activer
+L'élément « Slack » de la barre d'état ouvre les réglages (ce sont aussi ceux de la carte « Slack » de l'espace **Réglages**) : activer
 séparément les alertes de confirmation, les alertes de fin de tour et les
 messages des agents (`cerebro-notify`), et régler le délai avant alerte. Ils
 sont enregistrés dans `$CEREBRO_DATA_DIR/slack.json` et priment sur
@@ -210,8 +210,8 @@ sont enregistrés dans `$CEREBRO_DATA_DIR/slack.json` et priment sur
 valeurs initiales. Si les messages des agents sont désactivés, `cerebro-notify`
 échoue avec un message explicite.
 
-**Réglages par projet.** Le bouton « Slack » de l'en-tête d'un projet choisit
-ce que Cerebro poste dans Slack pour ce projet :
+**Réglages par projet.** La carte « Slack du projet » de l'espace **Réglages**
+(colonne Projet) choisit, à chaque clic, ce que Cerebro poste dans Slack pour ce projet :
 
 - **Réglages généraux** (par défaut) : le panneau Slack de la barre d'état
   s'applique.
@@ -224,7 +224,7 @@ ce que Cerebro poste dans Slack pour ce projet :
   des agents et remise des fils surveillés (session active ou terminée), à la
   place de ceux du panneau.
 
-Le délai avant alerte et la lecture des fils surveillés (intervalle, durée de vie, vos propres messages, surveillance après un post) restent communs. La fin de tour qui suit une réponse tapée dans le fil d'une session y revient toujours, quel que soit le réglage du projet. Le bouton affiche « Slack : coupé » ou « Slack : personnalisé » quand le projet ne suit pas les réglages généraux.
+Le délai avant alerte et la lecture des fils surveillés (intervalle, durée de vie, vos propres messages, surveillance après un post) restent communs. La fin de tour qui suit une réponse tapée dans le fil d'une session y revient toujours, quel que soit le réglage du projet. Le panneau Slack de la machine nomme les projets qui ne suivent pas les réglages généraux (« coupé » ou « personnalisé ») et renvoie vers leurs réglages.
 
 Les variables peuvent aussi être placées dans `$CEREBRO_DATA_DIR/env` (par défaut
 `~/.cerebro/env`, format `CLE=valeur`, à protéger avec `chmod 600`), chargé au démarrage par le serveur et par Vite en mode dev. Les consignes `cerebro-notify` sont données
@@ -875,16 +875,7 @@ partagé avec les autres conversations » : le clic vise explicitement tous les
 changements du projet. Pour une conversation isolée, l'action reste limitée à sa
 copie. Le périmètre est annoncé avant lancement et rappelé dans le suivi.
 
-Dans l'en-tête du projet, les boutons **Un seul commit** et **Un commit par intention**
-lancent directement la création des commits selon le découpage choisi, sans push.
-Le bouton **Push** permet ensuite de les envoyer. Ce choix vaut pour l'opération lancée.
-**Réglages LLM** mémorise l'agent, le modèle et l'effort. Ces réglages sont
-indépendants de ceux des sessions et du choix du dossier de travail. La migration
-initialise les réglages de commits avec l'agent, le modèle et l'effort déjà
-enregistrés pour le projet, puis les conserve séparément. Un changement d'agent remet le modèle et l'effort au défaut
-pour ne pas transmettre ceux de l'ancien agent. La même fenêtre règle aussi l'agent,
-le modèle, l'effort et le mode de la session lancée par **Résoudre avec l'IA**
-(par défaut Claude en mode auto).
+Dans l'espace **Git**, le bouton **Commit…** d'un dépôt lance la création des commits selon le **Découpage** du projet, sans push : un seul commit, ou un commit par intention. Le découpage se règle dans la carte **Commit et push** de l'espace **Réglages**, comme le champ **Message** qui mémorise l'agent, le modèle et l'effort. Le bouton **Push** envoie ensuite les commits. Ces réglages sont indépendants de ceux des sessions et du choix du dossier de travail. La migration initialise les réglages de commits avec l'agent, le modèle et l'effort déjà enregistrés pour le projet, puis les conserve séparément. Un changement d'agent remet le modèle et l'effort au défaut pour ne pas transmettre ceux de l'ancien agent. La carte **Résolution des conflits** règle de même l'agent, le modèle, l'effort et le mode de la session lancée par **Résoudre avec l'IA** (par défaut Claude en mode auto).
 
 Le serveur collecte HEAD, les diffs, l'index préexistant et les derniers messages.
 Les fichiers suspects, générés, contenant un secret reconnu ou dont
@@ -942,7 +933,7 @@ dans le worktree. Le push seul, sur un dépôt propre, ne lance aucune session.
 
 ## Choisir le dossier de travail par projet
 
-Dans l'en-tête du projet, le réglage **Travail des conversations** permet à chaque projet de choisir entre :
+Dans la carte **Sessions par défaut** de l'espace **Réglages**, le réglage **Travail des conversations** permet à chaque projet de choisir entre :
 
 - **Copie isolée par conversation** : un worktree et une branche par nouvelle conversation, puis intégration du travail au projet.
 - **Dossier du projet** (défaut d'un nouveau projet ; un projet déjà enregistré garde son mode) : les nouvelles conversations utilisent le chemin du projet et la branche qui y est déjà sélectionnée, sans créer de worktree, de branche ou de copie des fichiers. Ce mode convient aux tests liés à un chemin précis et au développement séquentiel sur une branche de longue durée.
@@ -1146,6 +1137,36 @@ ensemble avant de reprendre les opérations entre machines ; les anciennes donn�
 et sessions sont migrées/conservées, mais une instance au protocole 1 n'est pas
 relayée comme si elle supportait l'ordonnanceur.
 
+## Espace Réglages
+
+L'espace **Réglages** du rail rassemble ce que les en-têtes, les fenêtres et la barre d'état réglaient chacun de leur côté. Un menu liste les cartes et saute à celle qu'on clique ; le champ « Chercher un réglage… » filtre le menu et les cartes sur leur titre et sur les mots de leurs réglages (Échap l'efface). Deux colonnes se lisent côte à côte : Projet, pour le projet de l'onglet courant, et Machine. Quand la zone de travail est large, le menu occupe la colonne de gauche ; moyenne, il passe au-dessus des deux colonnes ; de moins de 760 px, tout s'empile. Avec la portée « Tous », la colonne Projet invite à choisir un projet dans la barre du haut.
+
+Un choix s'enregistre au clic et un texte libre à la sortie du champ. Le nom et le dossier du projet gardent leur bouton « Enregistrer » : « Parcourir » réécrit le champ à chaque dossier traversé, et un enregistrement automatique déplacerait le projet sans que personne l'ait décidé. Chaque réglage montre la valeur du serveur : si l'enregistrement est refusé, le message s'affiche sous le réglage et la valeur du serveur revient. Les enregistrements d'un même projet se suivent un par un.
+
+Cartes du projet :
+
+- Général : nom, dossier, couleur, épingle sur sa machine, pause, VS Code.
+- Sessions par défaut : agent, modèle, effort, mode, prompt et dossier de travail.
+- Commit et push : découpage, agent, modèle et effort du message, push automatique.
+- Résolution des conflits : agent, modèle, effort et mode de la session « Résoudre avec l'IA ».
+- Copies de travail : chemins régénérables.
+- Council : le projet suit les réglages globaux ou a les siens.
+- Slack du projet : ce que Cerebro poste pour ce projet, avec la prise de main Slack d'un projet présent sur plusieurs machines.
+- Extensions : celles qui sont actives par défaut dans le projet.
+- Supprimer le projet.
+
+Cartes de la machine :
+
+- Comptes LLM : jauges, réinitialisations, mises à jour des CLI.
+- Slack : alertes et fils surveillés.
+- Notifications et son : propres à ce navigateur.
+- Advisor et Trust.
+- Machines : version et compatibilité des pairs.
+
+Les cartes Planification, Topics, Automatisation, Agenda Outlook et Planificateur arrivent avec leur lot. Les encadrés « Portée » (la machine fixe les plafonds, le projet les valeurs par défaut, une tâche ses valeurs, le lancement le compte et les options Claude, jamais mémorisés) et « Rassemble ici » (où est passé chaque ancien écran) complètent le menu : sous lui quand l'espace est large, sous les colonnes sinon.
+
+La barre d'état garde ses raccourcis (Slack, Son, Notif, Advisor, Trust, Extensions, jauges). Elle et les cartes de la machine lisent le même état : un réglage modifié dans une carte s'affiche aussitôt dans la barre d'état. Le modèle de l'advisor se choisit dans la carte parmi les modèles Claude du catalogue ou par un champ libre ; le panneau de la barre d'état garde son champ à suggestions.
+
 ## Espace Git
 
 L'espace **Git** du rail réunit trois tableaux pour l'onglet courant : un projet, ou **Tous**.
@@ -1188,7 +1209,7 @@ prochaine action est aussi proposée directement sur la ligne de la copie.
    d'abord ses commits, pour que ce travail s'applique à la version à jour. Les
    fichiers qui ne peuvent pas être séparés restent à examiner dans les diffs, ou
    peuvent être confiés à **Résoudre avec l'IA** : une session, lancée dans la copie
-   avec les réglages de résolution du projet (**Réglages LLM**), reçoit pour chacun
+   avec les réglages de résolution du projet (carte **Résolution des conflits** des **Réglages**), reçoit pour chacun
    où lire son contenu de départ et le constat de Cerebro, et réécrit le fichier pour
    ne garder que la version de la copie plus le travail de la conversation. Elle ne
    touche pas aux autres fichiers et ne commite rien : relisez ses changements, puis
@@ -1207,7 +1228,7 @@ prochaine action est aussi proposée directement sur la ligne de la copie.
    cours dans la copie, à terminer une fois la cause corrigée. **Annuler la mise à
    jour** remet la copie dans son état précédent.
    **Résoudre avec l'IA** lance une session dans la copie, avec les réglages de
-   résolution du projet (**Réglages LLM**), sans ouvrir son terminal. Elle reçoit les
+   résolution du projet (carte **Résolution des conflits** des **Réglages**), sans ouvrir son terminal. Elle reçoit les
    fichiers en conflit (ce que chaque côté en a fait et les commits qui les ont
    touchés), les commits de la copie et ceux de la cible depuis leur base commune,
    et l'intention du travail : la demande initiale de la conversation d'origine et,

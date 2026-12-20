@@ -11,6 +11,8 @@ import {
   commitTitle,
   lastCommitCells,
   pullable,
+  pullTitle,
+  pushTitle,
   repositoryActions,
   repositoryGap,
   repositorySessions,
@@ -277,7 +279,7 @@ export function RepositoriesTable({
                           type="button"
                           className="btn"
                           disabled={actions.push !== null}
-                          title={actions.push ?? 'Pousser les commits locaux vers les remotes'}
+                          title={pushTitle(git, actions.push)}
                           onClick={() => setOpen({ kind: 'push', project })}
                         >
                           Push
@@ -286,12 +288,7 @@ export function RepositoriesTable({
                           type="button"
                           className={`btn${(git.behind ?? 0) > 0 && actions.pull === null ? ' primary' : ''}`}
                           disabled={actions.pull !== null}
-                          title={
-                            actions.pull ??
-                            ((git.behind ?? 0) > 0
-                              ? `Tirer ${plural(git.behind ?? 0, 'commit')}`
-                              : 'Tirer les commits de l’upstream')
-                          }
+                          title={pullTitle(git, actions.pull)}
                           onClick={() => setOpen({ kind: 'pull', project })}
                         >
                           Pull

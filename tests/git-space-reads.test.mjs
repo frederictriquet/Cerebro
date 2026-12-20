@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as react from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as types from '../shared/types.ts';
 import * as format from '../web/src/format.ts';
+import * as repositories from '../web/src/git/repositories.ts';
 
 // [SPEC-UI-8] What the Git space reads from the server and the folder the editor opens, compiled in memory with the
 // Vite transformer: no DOM, no server.
@@ -32,6 +34,9 @@ async function compile(name, extension = 'tsx') {
 // The answers of `api(path)` by project; a function throws, a value is the parsed JSON body.
 const answers = new Map();
 const paths = [];
+// What `useProjectGits` asked the polling hook for, and what it reported to the store.
+const polling = { load: null, interval: null, options: null };
+const reported = [];
 const { readAll, readGit, readGitPreviews, useProjectGits } = await (
   await compile('git/useProjectGits', 'ts')
 )({
@@ -47,8 +52,16 @@ const { readAll, readGit, readGitPreviews, useProjectGits } = await (
     },
   },
   '../format.ts': format,
-  '../polling.tsx': { usePolling: () => {} },
-  '../store.tsx': { useStore: () => ({}) },
+  '../polling.tsx': {
+    usePolling: (load, interval, options) => {
+      Object.assign(polling, { load, interval, options });
+      return async () => {};
+    },
+  },
+  '../store.tsx': {
+    useStore: () => ({ gitSyncVersion: 0, reportProjectBehind: (id, behind) => reported.push([id, behind]) }),
+  },
+  './repositories.ts': repositories,
 });
 const { copyEditor, projectEditor } = await (
   await compile('CodeEditor')
@@ -112,6 +125,27 @@ test('readAll lit chaque projet, quatre à la fois au plus, et un échec n’arr
   assert.equal(peak, 2);
   assert.deepEqual(await readAll([], read), {});
   assert.equal(typeof useProjectGits, 'function');
+});
+
+test('chaque lecture du tableau dit aux onglets combien de commits tirer, comme le fait leur propre relevé', () => {
+  const Probe = () => {
+    useProjectGits([{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }, { id: 'p4' }]);
+    return null;
+  };
+  renderToStaticMarkup(react.createElement(Probe));
+  assert.equal(polling.interval, 15_000);
+  reported.length = 0;
+  polling.options.onData({
+    p1: { git: { ...clean, behind: 3 }, error: null },
+    p2: { git: null, error: 'illisible' },
+    p3: { git: { ...clean, branch: null, behind: 2 }, error: null },
+    p4: { git: { ...clean, behind: undefined }, error: null },
+  });
+  assert.deepEqual(reported, [
+    ['p1', 3],
+    ['p3', 0],
+    ['p4', 0],
+  ]);
 });
 
 test('l’éditeur s’ouvre sur le dossier d’un projet ou sur celui d’une copie de l’inventaire', () => {

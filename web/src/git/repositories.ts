@@ -26,6 +26,11 @@ export function repositoryGap(git: GitInfo): { text: string; tone: GapTone; titl
   return { text: 'à jour', tone: 'clean', title: 'Identique à la branche distante' };
 }
 
+/** Commits to pull, as the tab badge « ↓N » counts them: none while HEAD is detached or without an upstream. */
+export function behindOf(git: GitInfo): number {
+  return git.branch !== null ? (git.behind ?? 0) : 0;
+}
+
 /** « Dernier commit » and « Quand »: dashes when the machine does not serve `lastCommit` or the repository has none. */
 export function lastCommitCells(
   git: GitInfo,
@@ -65,6 +70,27 @@ export function repositoryActions(git: GitInfo): RepositoryActions {
     push: readable ? pushBlockedReason(git) : 'Dépôt illisible',
     pull: readable ? pullBlockedReason(git) : 'Dépôt illisible',
   };
+}
+
+/** Tooltip of « Pull »: why it is blocked, or what it does (a diverged branch has its local commits rebased). */
+export function pullTitle(git: GitInfo, blocked: string | null): string {
+  const behind = git.behind ?? 0;
+  const ahead = git.ahead ?? 0;
+  if (blocked !== null) return behind > 0 ? `${blocked} (${plural(behind, 'commit')} à tirer)` : blocked;
+  if (behind > 0 && ahead > 0) {
+    return `Tirer ${plural(behind, 'commit')} et rebaser automatiquement ${plural(ahead, 'commit')} ${ahead > 1 ? 'locaux' : 'local'}`;
+  }
+  return behind > 0 ? `Tirer ${plural(behind, 'commit')} depuis l’upstream` : 'Tirer les commits de l’upstream';
+}
+
+/** Tooltip of « Push »: why it is blocked, or what it does (a diverged branch is rebased first). */
+export function pushTitle(git: GitInfo, blocked: string | null): string {
+  if (blocked !== null) return blocked;
+  const behind = git.behind ?? 0;
+  if (behind > 0 && (git.ahead ?? 0) > 0) {
+    return `Rebaser sur l’upstream (${plural(behind, 'commit')} à tirer) puis pousser vers les remotes`;
+  }
+  return 'Pousser les commits locaux vers les remotes';
 }
 
 /** The repositories « Tout tirer » pulls: commits to pull and a pull that is not blocked. */

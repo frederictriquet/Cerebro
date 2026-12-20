@@ -1020,16 +1020,6 @@ textarea {
   background: var(--bg);
 }
 
-.project-pause-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  font-size: 12px;
-  border-style: dashed;
-  border-color: var(--focus-border);
-}
-
 .pane {
   flex: 1;
   min-height: 0;
@@ -1295,102 +1285,6 @@ label.block {
   gap: 8px;
 }
 
-.project-head {
-  gap: 10px 16px;
-}
-
-.project-head > .pane-head-main {
-  flex: 1 1 240px;
-}
-
-.project-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  min-width: 0;
-}
-
-.project-title-row .path {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.project-title-row .slack-lead,
-.project-title-row .workspace-mode,
-.project-title-row .session-toggle {
-  margin: 0;
-  align-self: center;
-}
-
-.project-title-row .workspace-mode {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  font-size: 12px;
-}
-
-.project-head > .row-actions {
-  margin-left: auto;
-}
-
-.project-head-details {
-  flex: 0 0 100%;
-  min-width: 0;
-}
-
-.project-head-details .git-line {
-  margin-top: 0;
-  gap: 6px 8px;
-}
-
-.project-head-details .git-actions:not(.git-actions-publish) {
-  display: contents;
-}
-
-.project-head-details .git-actions-publish {
-  margin-left: 0;
-  padding-left: 0;
-  border-left: 0;
-}
-
-.project-head-details .btn,
-.project-head-details .git-dirty,
-.project-head-details .git-behind {
-  white-space: nowrap;
-}
-
-.project-head.colored {
-  margin: -8px -12px 20px;
-  padding: 10px 12px 12px;
-  border-left: 4px solid var(--project-color);
-  border-radius: var(--radius);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--project-color) 18%, transparent), transparent 70%);
-}
-
-.project-head h1 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.project-color-dot {
-  width: 10px;
-  height: 10px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--project-color);
-}
-
-.color-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 .color-swatches {
   display: flex;
   align-items: center;
@@ -1424,100 +1318,6 @@ label.block {
   border: none;
   background: none;
   cursor: pointer;
-}
-
-.git-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 6px 0 0;
-  font-size: 12px;
-}
-
-.git-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-left: 4px;
-}
-
-.git-actions-publish {
-  border-left: 1px solid var(--line);
-  padding-left: 12px;
-}
-
-.git-auto-push {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  color: var(--text);
-  font-size: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.git-auto-push input {
-  width: auto;
-  margin: 0;
-  cursor: pointer;
-}
-
-.git-toggle {
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  cursor: pointer;
-}
-
-.git-toggle:hover,
-.git-toggle[aria-expanded='true'] {
-  color: var(--text);
-}
-
-/* Le compteur des fichiers modifiés garde sa couleur d'alerte, déplié ou survolé. */
-.git-toggle.git-dirty {
-  color: var(--waiting);
-}
-
-.git-toggle.git-dirty:hover {
-  text-decoration: underline;
-}
-
-/* Le compteur des commits distants à tirer ressort en accent, déplié ou survolé. */
-.git-toggle.git-behind {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.git-toggle.git-behind:hover {
-  text-decoration: underline;
-}
-
-.git-pull-needed {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.git-pull-badge {
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: rgba(11, 13, 17, 0.55);
-  color: var(--on-primary);
-  font-size: 11px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  line-height: 16px;
-}
-
-.btn:not(.primary) .git-pull-badge {
-  border: 1px solid var(--accent);
-  background: var(--bg);
-  color: var(--accent);
 }
 
 .git-preview {
@@ -3191,18 +2991,6 @@ a.btn:hover {
   gap: 8px;
 }
 
-/* Onglet Réglages du projet : une carte par section, empilées. */
-.project-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 880px;
-}
-
-.settings-section > h2 {
-  margin: 0 0 12px;
-}
-
 /* Session : arborescence des fichiers (à la demande) et terminal. */
 .session-body {
   flex: 1;
@@ -3276,20 +3064,6 @@ a.btn:hover {
 }
 .project-extensions > p {
   margin: 0;
-}
-.project-extensions-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.project-extensions-head > h2 {
-  margin: 0;
-}
-.project-extensions-head .btn {
-  padding: 3px 8px;
-  font-size: 12px;
 }
 .project-extensions-list {
   display: grid;

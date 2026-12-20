@@ -1,0 +1,177 @@
+import type { ReactNode } from 'react';
+import { ChoiceGroup, type Choice } from '../ChoiceGroup.tsx';
+import { LlmSelector, type LlmSelection } from '../LlmSelector.tsx';
+import { useStore, type ProjectPatch } from '../store.tsx';
+import { useDraft, useProjectSave } from './use-autosave.ts';
+
+// [SPEC-UI-9] The controls of the cards that save by themselves. Each one owns its save: what it shows comes from the
+// project of the store (the server's copy, replaced only by the answer of a save), a refused save is told right under
+// the control, and the control is off while its save runs.
+
+/** Why a save was refused, under the control that asked for it. */
+export function SaveError({ message }: { message: string | null }) {
+  if (message === null) return null;
+  return (
+    <p className="form-error setting-error" role="alert">
+      {message}
+    </p>
+  );
+}
+
+/** One setting of a card: its label, its control, what it does, and why a save was refused. */
+export function Setting({
+  label,
+  hint,
+  error,
+  children,
+}: {
+  label: string;
+  hint?: ReactNode;
+  error: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="setting">
+      <span className="field-label">{label}</span>
+      {children}
+      {hint ? <p className="hint">{hint}</p> : null}
+      <SaveError message={error} />
+    </div>
+  );
+}
+
+/** A choice saved at the click. */
+export function ProjectChoice<T extends string>({
+  projectId,
+  label,
+  hint,
+  value,
+  options,
+  toPatch,
+}: {
+  projectId: string;
+  label: string;
+  hint?: ReactNode;
+  value: T;
+  options: Choice<T>[];
+  toPatch: (value: T) => ProjectPatch;
+}) {
+  const { run, busy, error } = useProjectSave(projectId);
+  return (
+    <Setting label={label} hint={hint} error={error}>
+      <ChoiceGroup
+        compact
+        label={label}
+        value={value}
+        options={options}
+        disabled={busy}
+        onChange={(next) => {
+          if (next !== value) void run(toPatch(next));
+        }}
+      />
+    </Setting>
+  );
+}
+
+/** A box saved at the click. */
+export function ProjectToggle({
+  projectId,
+  label,
+  title,
+  checked,
+  toPatch,
+}: {
+  projectId: string;
+  label: string;
+  title?: string;
+  checked: boolean;
+  toPatch: (checked: boolean) => ProjectPatch;
+}) {
+  const { run, busy, error } = useProjectSave(projectId);
+  return (
+    <div className="setting">
+      <label className="slack-toggle" title={title}>
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={busy}
+          onChange={(event) => void run(toPatch(event.target.checked))}
+        />
+        {label}
+      </label>
+      <SaveError message={error} />
+    </div>
+  );
+}
+
+/** Agent, model and effort, saved at each click; `children` join the same row (a mode, for instance). */
+export function ProjectLlm({
+  projectId,
+  label,
+  hint,
+  value,
+  toPatch,
+  children,
+}: {
+  projectId: string;
+  label?: string;
+  hint?: ReactNode;
+  value: LlmSelection;
+  toPatch: (selection: LlmSelection) => ProjectPatch;
+  children?: ReactNode;
+}) {
+  const { agents } = useStore();
+  const { run, busy, error } = useProjectSave(projectId);
+  const { agent, model, effort } = value;
+  return (
+    <div className="setting">
+      {label ? <span className="field-label">{label}</span> : null}
+      <LlmSelector
+        agents={agents}
+        value={{ agent, model, effort }}
+        disabled={busy}
+        onChange={(selection) => void run(toPatch(selection))}
+      >
+        {children}
+      </LlmSelector>
+      {hint ? <p className="hint">{hint}</p> : null}
+      <SaveError message={error} />
+    </div>
+  );
+}
+
+/** A free text, saved when the field is left; the field shows the server's value again once the save is over. */
+export function ProjectText({
+  projectId,
+  label,
+  hint,
+  stored,
+  rows,
+  placeholder,
+  toPatch,
+}: {
+  projectId: string;
+  label: string;
+  hint?: ReactNode;
+  stored: string;
+  rows: number;
+  placeholder?: string;
+  toPatch: (text: string) => ProjectPatch;
+}) {
+  const { run, busy, error } = useProjectSave(projectId);
+  const { draft, setDraft, leave } = useDraft(stored);
+  return (
+    <Setting label={label} hint={hint} error={error}>
+      <textarea
+        aria-label={label}
+        rows={rows}
+        value={draft}
+        disabled={busy}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => leave((text) => run(toPatch(text)))}
+      />
+    </Setting>
+  );
+}

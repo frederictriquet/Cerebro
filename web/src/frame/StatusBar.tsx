@@ -1,56 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AdvisorPanel, useAdvisor } from '../AdvisorSettings.tsx';
-import { getSlackStatus } from '../api.ts';
+import { useState } from 'react';
+import { AdvisorPanel } from '../AdvisorSettings.tsx';
 import { ExtensionsDialog } from '../ExtensionsDialog.tsx';
-import { errorMessage, plural } from '../format.ts';
+import { plural } from '../format.ts';
 import { AppVersion } from '../MachineSwitcher.tsx';
 import { useStore } from '../store.tsx';
-import { TrustFoldersPanel, useTrustFolders } from '../TrustFoldersSettings.tsx';
-import { UsageDetail, UsageSummary, useUsage } from '../UsageGauges.tsx';
+import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
+import { UsageDetail, UsageSummary } from '../UsageGauges.tsx';
+import { useMachineSettings } from './MachineSettings.tsx';
 import { Popover } from './Popover.tsx';
 import { SlackPanel } from './SlackPanel.tsx';
-import type { SlackStatus } from '../../../shared/machine.ts';
-
-// Slack status of the machine, loaded at mount and again at each reconnection while it is missing.
-function useSlackStatus(connected: boolean) {
-  const [slack, setSlack] = useState<SlackStatus | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const load = useCallback(() => {
-    void getSlackStatus().then(
-      (status) => {
-        if (!mounted.current) return;
-        setSlack(status);
-        setFailure(null);
-      },
-      (cause: unknown) => {
-        if (mounted.current) setFailure(errorMessage(cause, 'Statut Slack indisponible'));
-      },
-    );
-  }, []);
-  const loaded = slack !== null;
-  useEffect(() => {
-    if (!loaded) load();
-  }, [connected, loaded, load]);
-  return { slack, setSlack, failure, reload: load };
-}
 
 /**
  * [SPEC-UI-1] Status bar: connection, Slack, sound, notifications, Advisor, Trust, extensions, quota gauges and
- * version. A panel opens above its item; the settings screens take over the same panels ([SPEC-UI-2]).
+ * version. A panel opens above its item; the Settings space shows the same panels, over the same state
+ * (`MachineSettingsProvider`) ([SPEC-UI-2], [SPEC-UI-9]).
  */
 export function StatusBar() {
   const { extensions, connected, muted, setMuted, desktopNotif, setDesktopNotif } = useStore();
-  const { slack, setSlack, failure, reload } = useSlackStatus(connected);
-  const advisor = useAdvisor();
-  const trustFolders = useTrustFolders();
-  const usage = useUsage();
+  const { slack, setSlack, slackFailure, reloadSlack, advisor, trustFolders, usage } = useMachineSettings();
   const [showExtensions, setShowExtensions] = useState(false);
   const slackOn = slack?.enabled === true || slack?.watchEnabled === true;
 
@@ -88,9 +55,9 @@ export function StatusBar() {
           slack === null ? (
             <div className="popover-section">
               <p className="form-error" role="alert">
-                {failure ?? 'Chargement du statut Slack…'}
+                {slackFailure ?? 'Chargement du statut Slack…'}
               </p>
-              <button type="button" className="btn" onClick={reload}>
+              <button type="button" className="btn" onClick={reloadSlack}>
                 Réessayer
               </button>
             </div>

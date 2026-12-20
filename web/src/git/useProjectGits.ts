@@ -4,6 +4,7 @@ import { api } from '../api.ts';
 import { errorMessage } from '../format.ts';
 import { usePolling } from '../polling.tsx';
 import { useStore } from '../store.tsx';
+import { behindOf } from './repositories.ts';
 
 /** What one repository answered: its state, or the reason it could not be read (shown in its row). */
 export interface ProjectGit {
@@ -64,13 +65,22 @@ export function useProjectGits(projects: readonly Project[]): {
   states: Readonly<Record<string, ProjectGit>>;
   refresh: () => Promise<void>;
 } {
-  const { gitSyncVersion = 0 } = useStore();
+  const { gitSyncVersion = 0, reportProjectBehind } = useStore();
   const key = projects.map((project) => project.id).join('\0');
   const [states, setStates] = useState<Record<string, ProjectGit>>({});
   const load = useCallback((): Promise<Record<string, ProjectGit>> => {
     return readAll(key === '' ? [] : key.split('\0'), readGit);
   }, [key]);
-  const refresh = usePolling(load, REFRESH_MS, { onData: setStates });
+  const refresh = usePolling(load, REFRESH_MS, {
+    onData: (next) => {
+      setStates(next);
+      // The table and the « ↓N » of the scope tabs read the same repositories: report what this read found so that
+      // both show the same count.
+      for (const [id, state] of Object.entries(next)) {
+        if (state.git !== null) reportProjectBehind?.(id, behindOf(state.git));
+      }
+    },
+  });
   const seen = useRef(gitSyncVersion);
   useEffect(() => {
     if (seen.current === gitSyncVersion) return;

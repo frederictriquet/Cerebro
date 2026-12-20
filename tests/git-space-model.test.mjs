@@ -10,10 +10,13 @@ import {
 } from '../web/src/git/ci.ts';
 import { durationText, failedJobSummary, failuresTitle, pipelineRows } from '../web/src/git/pipelines.ts';
 import {
+  behindOf,
   commitTitle,
   lastCommitCells,
   previewError,
   pullable,
+  pullTitle,
+  pushTitle,
   repositoryActions,
   repositoryGap,
   repositorySessions,
@@ -397,6 +400,44 @@ test('les boutons d’une ligne ont les raisons de ceux de la page du projet', (
     [unreadable.commit, unreadable.review, unreadable.push, unreadable.pull],
     [false, false, 'Dépôt illisible', 'Dépôt illisible'],
   );
+});
+
+test('le nombre de commits à tirer des onglets est nul sans branche ou sans upstream', () => {
+  assert.equal(behindOf({ ...clean, behind: 3 }), 3);
+  assert.equal(behindOf({ ...clean, behind: 0 }), 0);
+  assert.equal(behindOf({ ...clean, behind: undefined }), 0);
+  assert.equal(behindOf({ ...clean, branch: null, behind: 3 }), 0, 'detached HEAD: nothing to compare');
+});
+
+test('les infobulles de Pull et de Push disent la raison du blocage, sinon ce que le clic fait', () => {
+  const titles = (git) => {
+    const actions = repositoryActions(git);
+    return { pull: pullTitle(git, actions.pull), push: pushTitle(git, actions.push) };
+  };
+  const idle = titles({ ...clean });
+  assert.equal(idle.pull, 'Tirer les commits de l’upstream');
+  assert.equal(idle.push, 'Rien à pousser');
+  // Commits to pull: the title counts them; blocked, it keeps the reason and the count.
+  assert.equal(titles({ ...clean, behind: 2 }).pull, 'Tirer 2 commits depuis l’upstream');
+  assert.equal(
+    titles({ ...clean, behind: 3, dirty: 1 }).pull,
+    'Modifications en attente : commitez ou annulez-les avant de tirer (3 commits à tirer)',
+  );
+  assert.equal(
+    titles({ ...clean, dirty: 2 }).pull,
+    'Modifications en attente : commitez ou annulez-les avant de tirer',
+  );
+  assert.equal(titles({ ...clean, hasUpstream: false }).pull, 'Pas d’upstream configuré pour cette branche');
+  // A diverged branch: the pull rebases the local commits, the push rebases first.
+  const diverged = titles({ ...clean, behind: 2, ahead: 1 });
+  assert.equal(diverged.pull, 'Tirer 2 commits et rebaser automatiquement 1 commit local');
+  assert.equal(diverged.push, 'Rebaser sur l’upstream (2 commits à tirer) puis pousser vers les remotes');
+  assert.equal(
+    titles({ ...clean, behind: 1, ahead: 3 }).pull,
+    'Tirer 1 commit et rebaser automatiquement 3 commits locaux',
+  );
+  assert.equal(titles({ ...clean, ahead: 3 }).push, 'Pousser les commits locaux vers les remotes');
+  assert.equal(titles({ ...clean, error: 'illisible' }).push, 'Dépôt illisible');
 });
 
 test('« Tout tirer » ne prend que les dépôts qui ont des commits à tirer et un pull permis', () => {

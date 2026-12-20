@@ -1,0 +1,254 @@
+/* [SPEC-UI-9] Settings space: a menu, the project column and the machine column side by side; one column when narrow. */
+
+.settings-space {
+  min-width: 0;
+  container: settings / inline-size;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+/* Narrow and middle widths: the menu comes first and the two boxes last, around the columns. */
+.settings-side {
+  display: contents;
+}
+
+.settings-menu {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 24px;
+  align-items: start;
+  min-width: 0;
+}
+
+.settings-search {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.settings-boxes {
+  order: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.settings-menu-section h3,
+.settings-box h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.settings-menu-section ul,
+.settings-box ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-menu-item {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-menu-item:hover {
+  background: var(--bg-2);
+}
+
+.settings-box {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.settings-box dl {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.settings-box dt {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-box dd {
+  margin: 0;
+}
+
+.settings-box li + li {
+  margin-top: 4px;
+}
+
+.settings-column {
+  order: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.settings-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.settings-column-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.settings-column-head p {
+  flex: 1 1 100%;
+  margin: 0;
+  order: 3;
+}
+
+.settings-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.settings-card:focus-visible {
+  outline: 2px solid var(--accent-ring);
+}
+
+.settings-card > h3 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.settings-card p {
+  margin: 0;
+}
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.setting > textarea,
+.setting > input[type='text'] {
+  width: 100%;
+}
+
+.setting.edit-project {
+  align-items: stretch;
+}
+
+.setting-error {
+  margin: 0;
+}
+
+.settings-warning {
+  color: var(--waiting);
+}
+
+.settings-card .row-actions {
+  margin: 0;
+}
+
+/* The panels of the status bar sit in a card here: the card is their box. */
+.settings-card .slack-panel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.settings-card .usage-grid {
+  max-width: 100%;
+}
+
+.settings-machines {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-invite p {
+  margin: 0;
+}
+
+/* The message of a search without result comes right after the (empty) columns. */
+.settings-none {
+  order: 1;
+}
+
+/* From 760px the project and machine columns sit side by side, under the menu and above the boxes. */
+@container settings (min-width: 760px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .settings-menu,
+  .settings-boxes,
+  .settings-none {
+    grid-column: 1 / -1;
+  }
+}
+
+/* From 1180px the menu takes the left column, with the boxes under it. */
+@container settings (min-width: 1180px) {
+  .settings-grid {
+    grid-template-columns: 210px minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .settings-side {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+    max-height: calc(100vh - 130px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .settings-menu,
+  .settings-boxes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .settings-none {
+    grid-column: 2 / -1;
+  }
+}

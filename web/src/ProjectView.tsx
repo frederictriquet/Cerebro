@@ -1,93 +1,25 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
-import { acquireProjectSlack, getProjectSlack } from './api.ts';
-import { useAsyncAction } from './async-action.ts';
 import { Backlog } from './backlog/Backlog.tsx';
-import { CodeEditor, projectEditor } from './CodeEditor.tsx';
 import { GitSpace } from './git/GitSpace.tsx';
-import { GitStatus } from './GitStatus.tsx';
-import { ProjectSettings } from './ProjectSettings.tsx';
 import { CouncilLaunch } from './CouncilLaunch.tsx';
 import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
+import { SettingsSpace } from './settings/SettingsSpace.tsx';
 import { href, type Space } from './route.ts';
-import { useNow, usePolling } from './polling.tsx';
-import { ProjectPause } from './ProjectPause.tsx';
-import { ProjectPin } from './ProjectPin.tsx';
+import { useNow } from './polling.tsx';
 import { useStore } from './store.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { LlmUsageStats } from './LlmUsageStats.tsx';
 
-import type { ProjectSlackStatus } from '../../shared/machine.ts';
-
-// Project present on several machines: only one sends the Slack results of its operations ([SPEC-SL-2]). The lead is
-// taken, never given back.
-function SlackLead({ projectId }: { projectId: string }) {
-  const { peersVersion } = useStore();
-  const [status, setStatus] = useState<ProjectSlackStatus | null>(null);
-  const {
-    run: acquire,
-    busy,
-    error,
-  } = useAsyncAction(async () => setStatus(await acquireProjectSlack(projectId)), {
-    fallback: 'Prise de main impossible',
-  });
-
-  // peersVersion relance le cycle : un changement de pairs se voit aussitôt.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- dépendance voulue : un nouveau fetcher relance usePolling.
-  const load = useCallback(() => getProjectSlack(projectId), [projectId, peersVersion]);
-  usePolling(load, 10_000, {
-    onData: setStatus,
-    onError: () => {
-      /* machine sans cette fonctionnalité ou injoignable : garder la dernière valeur */
-    },
-  });
-
-  // Same name but another repository: nobody holds the lead, each machine sends the results of its own project.
-  if (!status || !status.shared || status.conflict) return null;
-
-  const local = status.owner === 'local';
-
-  const state = local
-    ? `Cette machine a la main sur ce projet (aussi présent sur ${status.peerMachine ?? 'une autre machine'}) : elle envoie sur Slack les résultats des opérations lancées ici. Celles lancées sur ${status.peerMachine ?? 'l’autre machine'} ne donnent pas de message Slack. On ne rend pas la main : prends-la depuis l’autre machine.`
-    : status.owner === 'remote'
-      ? `${status.ownerMachine ?? status.peerMachine ?? 'Une autre machine'} a la main sur ce projet : les résultats des opérations lancées ici ne sont pas envoyés sur Slack. Cocher pour prendre la main.`
-      : 'Attribution en cours… Cocher pour prendre la main sur ce projet : les résultats des opérations lancées ici seront alors envoyés sur Slack.';
-  return (
-    <div className="slack-lead">
-      <label className="slack-toggle" title={state}>
-        <input
-          type="checkbox"
-          checked={local}
-          disabled={local || busy}
-          onChange={() => void acquire()}
-          aria-label={state}
-        />
-        Slack
-      </label>
-      {error ? <span className="form-error">{error}</span> : null}
-    </div>
-  );
-}
-
 /**
- * [SPEC-UI-1] Screen of the scope of one project: the home (header, indicators and panels of [SPEC-UI-4], filtered by
- * the project) without a space, then the space picked in the rail. The project header and its functions stay on the
- * home until Git and the settings take them.
+ * [SPEC-UI-1] Screen of the scope of one project: the home (indicators and panels of [SPEC-UI-4], filtered by the
+ * project) without a space, then the space picked in the rail. What the project header held lives in the Git space
+ * ([SPEC-UI-8]) and in the Settings space ([SPEC-UI-9]).
  */
 export function ProjectView({ projectId, space }: { projectId: string; space?: Space }) {
   const { projects, sessions } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const projectSessions = sessions.filter((s) => s.projectId === projectId);
   const now = useNow();
-  const hasProtectedSessions = projectSessions.some((s) => s.protected);
-
-  const [error, setError] = useState<string | null>(null);
-  const [codeOpen, setCodeOpen] = useState(false);
-
-  useEffect(() => {
-    setCodeOpen(false);
-    setError(null);
-  }, [projectId]);
 
   if (!project) {
     return (
@@ -98,49 +30,8 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
     );
   }
 
-  if (codeOpen) return <CodeEditor target={projectEditor(project)} onClose={() => setCodeOpen(false)} />;
-
   return (
     <div className={`pane padded${space === undefined ? ' home' : ''}`}>
-      {space === undefined ? (
-        <header
-          className={project.color ? 'pane-head project-head colored' : 'pane-head project-head'}
-          style={project.color ? ({ '--project-color': project.color } as CSSProperties) : undefined}
-        >
-          <div className="pane-head-main">
-            <div className="project-title-row">
-              <h1>
-                {project.color ? (
-                  <span className="project-color-dot" title="Couleur du projet" aria-hidden="true" />
-                ) : null}
-                {project.name}
-              </h1>
-              <ProjectPin project={project} onError={setError} />
-              <ProjectPause project={project} onError={setError} />
-              <span className="path">{project.path}</span>
-              <SlackLead key={`slack-${project.id}`} projectId={project.id} />
-            </div>
-          </div>
-          <div className="row-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setCodeOpen(true)}
-              title="Ouvrir le projet dans VS Code"
-            >
-              VS Code
-            </button>
-          </div>
-          <div className="project-head-details">
-            <ErrorBoundary zone="État Git" resetKey={project.id}>
-              <GitStatus key={project.id} projectId={project.id} />
-            </ErrorBoundary>
-          </div>
-        </header>
-      ) : null}
-
-      {error ? <p className="form-error">{error}</p> : null}
-
       {space === undefined ? (
         <HomeBoard projectId={project.id} />
       ) : (
@@ -169,7 +60,7 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
             </ErrorBoundary>
           ) : space === 'settings' ? (
             <ErrorBoundary zone="Réglages" resetKey={project.id}>
-              <ProjectSettings key={project.id} project={project} hasProtectedSessions={hasProtectedSessions} />
+              <SettingsSpace project={project} />
             </ErrorBoundary>
           ) : (
             <SessionsSpace project={project} />

@@ -543,9 +543,6 @@ test('layout CSS des extensions : case à cocher et métadonnées alignées en l
   const checkboxRule = css.match(/\.project-extension-toggle input\[type='checkbox'\]\s*\{[^}]*\}/)?.[0] ?? '';
   assert.match(checkboxRule, /width:\s*auto/);
   assert.match(checkboxRule, /margin:\s*0/);
-  const headRule = css.match(/\.project-extensions-head\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(headRule, /justify-content:\s*space-between/);
-  assert.match(headRule, /align-items:\s*center/);
 });
 
 test('skills : parsing frontmatter YAML, détection skill unique / pack et injection multi-agents sans polluer Git', () => {

@@ -1,0 +1,249 @@
+import { useState, type ReactNode } from 'react';
+import { CodeEditor, projectEditor } from '../CodeEditor.tsx';
+import { ErrorBoundary } from '../ErrorBoundary.tsx';
+import { useMachineInfo } from '../MachineSwitcher.tsx';
+import { href } from '../route.ts';
+import { useStore } from '../store.tsx';
+import {
+  cardDomId,
+  GATHERED,
+  MACHINE_CARDS,
+  matchingCards,
+  PROJECT_CARDS,
+  SCOPE_LEVELS,
+  type SettingsCard,
+} from './catalog.ts';
+import { AccountsCard, AdvisorTrustCard, MachinesCard, NotificationsCard, SlackMachineCard } from './MachineCards.tsx';
+import {
+  CommitCard,
+  CopiesCard,
+  CouncilCard,
+  DeleteCard,
+  GeneralCard,
+  ResolutionCard,
+  SessionsCard,
+} from './ProjectCards.tsx';
+import { ProjectExtensions } from './ProjectExtensions.tsx';
+import { ProjectSlackCard } from './ProjectSlackCard.tsx';
+import type { Project } from '../../../shared/types.ts';
+import './settings.css';
+
+function ProjectCardBody({
+  card,
+  project,
+  onOpenCode,
+}: {
+  card: SettingsCard;
+  project: Project;
+  onOpenCode: () => void;
+}) {
+  const { sessions } = useStore();
+  switch (card.id) {
+    case 'general':
+      return <GeneralCard project={project} onOpenCode={onOpenCode} />;
+    case 'sessions':
+      return <SessionsCard project={project} />;
+    case 'commit':
+      return <CommitCard project={project} />;
+    case 'resolution':
+      return <ResolutionCard project={project} />;
+    case 'copies':
+      return <CopiesCard project={project} />;
+    case 'council':
+      return <CouncilCard project={project} />;
+    case 'slack':
+      return <ProjectSlackCard project={project} />;
+    case 'extensions':
+      return <ProjectExtensions project={project} />;
+    case 'delete':
+      return (
+        <DeleteCard
+          project={project}
+          hasProtectedSessions={sessions.some((session) => session.projectId === project.id && session.protected)}
+        />
+      );
+    default:
+      return null;
+  }
+}
+
+function MachineCardBody({ card }: { card: SettingsCard }) {
+  switch (card.id) {
+    case 'accounts':
+      return <AccountsCard />;
+    case 'slack':
+      return <SlackMachineCard />;
+    case 'notifications':
+      return <NotificationsCard />;
+    case 'advisor':
+      return <AdvisorTrustCard />;
+    case 'machines':
+      return <MachinesCard />;
+    default:
+      return null;
+  }
+}
+
+function Card({ card, resetKey, children }: { card: SettingsCard; resetKey?: string; children: ReactNode }) {
+  const domId = cardDomId(card);
+  return (
+    <section id={domId} className="card settings-card" aria-labelledby={`${domId}-title`} tabIndex={-1}>
+      <h3 id={`${domId}-title`}>{card.title}</h3>
+      <ErrorBoundary zone={card.title} resetKey={resetKey}>
+        {children}
+      </ErrorBoundary>
+    </section>
+  );
+}
+
+function reveal(card: SettingsCard): void {
+  const element = document.getElementById(cardDomId(card));
+  if (element === null) return;
+  element.scrollIntoView({ block: 'start' });
+  element.focus({ preventScroll: true });
+}
+
+function MenuSection({ title, cards, empty }: { title: string; cards: readonly SettingsCard[]; empty?: string }) {
+  return (
+    <div className="settings-menu-section">
+      <h3>{title}</h3>
+      {cards.length === 0 && empty !== undefined ? <p className="meta">{empty}</p> : null}
+      <ul>
+        {cards.map((card) => (
+          <li key={cardDomId(card)}>
+            <button type="button" className="settings-menu-item" onClick={() => reveal(card)}>
+              {card.title}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * [SPEC-UI-9] Settings space: a menu with a search, the settings of the project of the tab and those of the machine
+ * side by side, and the two boxes that say who sets what and where the old screens went. Everything saves by itself,
+ * except the name and the folder of the project. With the scope « Tous » the project column asks to pick a project.
+ */
+export function SettingsSpace({ project }: { project: Project | null }) {
+  const { projects } = useStore();
+  const machine = useMachineInfo()?.local.name ?? 'cette machine';
+  const [query, setQuery] = useState('');
+  const [codeOpen, setCodeOpen] = useState(false);
+  const projectCards = project === null ? [] : matchingCards(PROJECT_CARDS, query);
+  const machineCards = matchingCards(MACHINE_CARDS, query);
+
+  if (project !== null && codeOpen) {
+    return <CodeEditor target={projectEditor(project)} onClose={() => setCodeOpen(false)} />;
+  }
+
+  const projectTitle = project === null ? 'Projet' : `Projet · ${project.name}`;
+  return (
+    <div className="settings-space">
+      <h1 className="sr-only">Réglages</h1>
+      <div className="settings-grid">
+        <div className="settings-side">
+          <nav className="settings-menu" aria-label="Menu des réglages">
+            <input
+              type="search"
+              className="settings-search"
+              aria-label="Chercher un réglage"
+              placeholder="Chercher un réglage…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setQuery('');
+              }}
+            />
+            <MenuSection
+              title={projectTitle}
+              cards={projectCards}
+              empty={project === null ? 'Choisissez un projet dans la barre du haut.' : undefined}
+            />
+            <MenuSection title={`Machine · ${machine}`} cards={machineCards} />
+          </nav>
+          <div className="settings-boxes">
+            <section className="settings-box" aria-label="Portée">
+              <h3>Portée</h3>
+              <dl>
+                {SCOPE_LEVELS.map(({ level, rule }) => (
+                  <div key={level}>
+                    <dt>{level}</dt>
+                    <dd>{rule}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <section className="settings-box" aria-label="Rassemble ici">
+              <h3>Rassemble ici</h3>
+              <ul>
+                {GATHERED.map(({ was, now }) => (
+                  <li key={was}>
+                    {was} <span aria-hidden="true">→</span> {now.join(' · ')}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        </div>
+
+        <section className="settings-column" aria-label="Réglages du projet">
+          <header className="settings-column-head">
+            <h2>{projectTitle}</h2>
+            {project === null ? null : (
+              <p className="meta">S’applique aux sessions de ce projet ; change avec l’onglet de projet.</p>
+            )}
+            {project === null ? null : (
+              <span
+                className="pill"
+                title="Un choix s’enregistre au clic, un texte à la sortie du champ. Le nom et le dossier ont leur bouton « Enregistrer »."
+              >
+                enregistrement automatique
+              </span>
+            )}
+          </header>
+          {project === null ? (
+            <div className="card settings-invite">
+              {projects.length === 0 ? (
+                <p>
+                  Aucun projet pour le moment : créez-en un depuis <a href={href('#/')}>l’accueil</a>.
+                </p>
+              ) : (
+                <p>
+                  Choisissez un projet dans la barre du haut pour régler ses sessions par défaut, ses commits, son
+                  council ou son Slack.
+                </p>
+              )}
+            </div>
+          ) : (
+            projectCards.map((card) => (
+              <Card key={`${project.id}-${card.id}`} card={card} resetKey={project.id}>
+                <ProjectCardBody card={card} project={project} onOpenCode={() => setCodeOpen(true)} />
+              </Card>
+            ))
+          )}
+        </section>
+
+        <section className="settings-column" aria-label="Réglages de la machine">
+          <header className="settings-column-head">
+            <h2>{`Machine · ${machine}`}</h2>
+            <p className="meta">S’applique à toutes les sessions de cette machine, quel que soit le projet.</p>
+            <span className="pill" title="Un choix s’enregistre au clic, un texte à la sortie du champ.">
+              enregistrement automatique
+            </span>
+          </header>
+          {machineCards.map((card) => (
+            <Card key={card.id} card={card}>
+              <MachineCardBody card={card} />
+            </Card>
+          ))}
+        </section>
+
+        {(project === null || projectCards.length === 0) && machineCards.length === 0 ? (
+          <p className="empty-hint settings-none">Aucun réglage ne correspond à « {query} ».</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}

@@ -1,14 +1,12 @@
 import { CommitPushIcon, ReviewIcon } from './SessionIcons.tsx';
 import { ActivityStatus } from './ActivityStatus.tsx';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, apiParsed, apiPath, markOperationSeen } from './api.ts';
-import { useAsyncAction } from './async-action.ts';
 import { LaunchDialog, Modal, usePrepared } from './Dialog.tsx';
 import { useStore } from './store.tsx';
-import { pullBlockedReason, pushBlockedReason, type GitInfo } from '../../shared/types.ts';
 import './automatic-commits.css';
 import { AutomaticCommitDialog } from './AutomaticCommitDialog.tsx';
-import { errorMessage, plural } from './format.ts';
+import { errorMessage } from './format.ts';
 import { usePolling } from './polling.tsx';
 import {
   parseOptionalPullOperation,
@@ -23,142 +21,6 @@ import {
   type PushRemoteResult,
   type SessionGitContext,
 } from '../../shared/git.ts';
-
-export function GitActions({
-  projectId,
-  git,
-  changes,
-  incomingCommits,
-  pendingCommits,
-  onRefresh,
-}: {
-  projectId: string;
-  git: GitInfo;
-  // Compteur des fichiers modifiés, fourni par GitStatus qui en gère le dépliage.
-  changes: ReactNode;
-  incomingCommits?: ReactNode;
-  pendingCommits: ReactNode;
-  onRefresh?: () => void;
-}) {
-  const { projects } = useStore();
-  const [open, setOpen] = useState<'review' | 'single' | 'atomic' | 'pull' | 'push' | null>(null);
-  const close = (): void => {
-    setOpen(null);
-    onRefresh?.();
-  };
-  const hasChanges = git.dirty > 0;
-  const behind = git.behind ?? 0;
-  const ahead = git.ahead ?? 0;
-  const pullNeeded = behind > 0;
-  const pullDiverged = pullNeeded && ahead > 0;
-  const pullBlocked = pullBlockedReason(git);
-  const pushBlocked = pushBlockedReason(git);
-  const autoPush = projects.find((project) => project.id === projectId)?.autoPush === true;
-  const pullTitle =
-    pullBlocked !== null
-      ? pullNeeded
-        ? `${pullBlocked} (${plural(behind, 'commit')} à tirer)`
-        : pullBlocked
-      : pullDiverged
-        ? `Tirer ${plural(behind, 'commit')} et rebaser automatiquement ${plural(ahead, 'commit')} ${ahead > 1 ? 'locaux' : 'local'}`
-        : pullNeeded
-          ? `Tirer ${plural(behind, 'commit')} depuis l’upstream`
-          : 'Tirer les commits de l’upstream';
-  const pushTitle =
-    pushBlocked ??
-    (pullDiverged
-      ? `Rebaser sur l’upstream (${plural(behind, 'commit')} à tirer) puis pousser vers les remotes`
-      : 'Pousser les commits locaux vers les remotes');
-
-  return (
-    <>
-      <span className="git-actions" role="group" aria-label="Changements à commiter">
-        {changes}
-        <button
-          type="button"
-          className="btn"
-          onClick={() => setOpen('review')}
-          title="Lancer une session de code review"
-        >
-          Code review
-        </button>
-        {(['single', 'atomic'] as const).map((strategy) => (
-          <button
-            key={strategy}
-            type="button"
-            className="btn"
-            onClick={() => setOpen(strategy)}
-            disabled={!hasChanges}
-            title={
-              hasChanges
-                ? `${strategy === 'single' ? 'Créer un seul commit' : 'Créer un commit par intention'}, ${autoPush ? 'puis pousser (push auto)' : 'sans pousser'}`
-                : 'Rien à commiter'
-            }
-          >
-            {strategy === 'single' ? 'Un seul commit' : 'Un commit par intention'}
-          </button>
-        ))}
-      </span>
-      <span className="git-actions git-actions-publish" role="group" aria-label="Synchronisation avec les remotes">
-        {incomingCommits}
-        {pendingCommits}
-        {git.branch !== null && !git.hasUpstream ? <span className="meta">pas d’upstream</span> : null}
-        <button
-          type="button"
-          className={
-            pullNeeded ? (pullBlocked === null ? 'btn primary git-pull-needed' : 'btn git-pull-needed') : 'btn'
-          }
-          onClick={() => setOpen('pull')}
-          disabled={pullBlocked !== null}
-          title={pullTitle}
-        >
-          Pull
-          {pullNeeded ? <span className="git-pull-badge">↓{behind}</span> : null}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => setOpen('push')}
-          disabled={pushBlocked !== null}
-          title={pushTitle}
-        >
-          Push
-        </button>
-        <AutoPushToggle projectId={projectId} checked={autoPush} />
-      </span>
-      {open === 'review' ? <RepoReviewDialog projectId={projectId} onClose={close} /> : null}
-      {open === 'single' || open === 'atomic' ? (
-        <AutomaticCommitDialog projectId={projectId} push={autoPush} strategy={open} onClose={close} />
-      ) : null}
-      {open === 'pull' ? <PullDialog projectId={projectId} onSettled={onRefresh} onClose={close} /> : null}
-      {open === 'push' ? <PushDialog projectId={projectId} onSettled={onRefresh} onClose={close} /> : null}
-    </>
-  );
-}
-
-function AutoPushToggle({ projectId, checked }: { projectId: string; checked: boolean }) {
-  const { updateProject } = useStore();
-  const { run, busy, error } = useAsyncAction((autoPush: boolean) => updateProject(projectId, { autoPush }), {
-    fallback: 'Modification impossible',
-  });
-  return (
-    <label
-      className="git-auto-push"
-      title={
-        error ??
-        'Pousse la branche du dossier du projet dès qu’un nouveau commit y apparaît, qu’il vienne de Cerebro, d’un agent ou d’un merge'
-      }
-    >
-      <input type="checkbox" checked={checked} disabled={busy} onChange={(e) => void run(e.target.checked)} />
-      Push auto
-      {error ? (
-        <span className="form-error" role="alert">
-          {error}
-        </span>
-      ) : null}
-    </label>
-  );
-}
 
 const REMOTE_STATUS: Record<PushRemoteResult['status'], string> = {
   pending: 'en attente',

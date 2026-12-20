@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ExtensionsDialog, extensionBadgeLabel, extensionTargetSummary } from './ExtensionsDialog.tsx';
-import { errorMessage } from './format.ts';
+import { extensionTargetSummary } from './ExtensionsDialog.tsx';
 import { useStore } from './store.tsx';
-import type { Extension, Project } from '../../shared/types.ts';
+import type { Extension } from '../../shared/types.ts';
 
 function extensionHint(ext: Extension, isProjectDefault: boolean): string {
   const details = [
@@ -14,83 +12,6 @@ function extensionHint(ext: Extension, isProjectDefault: boolean): string {
     isProjectDefault ? 'activé par défaut sur ce projet' : null,
   ].filter(Boolean);
   return details.join(' · ');
-}
-
-/** Project Settings section: toggles which extensions are enabled by default for this project. */
-export function ProjectExtensionsSection({ project, onSaved }: { project: Project; onSaved?: () => void }) {
-  const { extensions, refreshExtensions, updateProject } = useStore();
-  const [catalogOpen, setCatalogOpen] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void refreshExtensions?.().catch(() => {});
-  }, [refreshExtensions]);
-
-  const toggle = async (extId: string, checked: boolean): Promise<void> => {
-    setError(null);
-    setBusyId(extId);
-    const nextIds = extensions
-      .map((ext) => ext.id)
-      .filter((id) => (id === extId ? checked : project.extensionIds.includes(id)));
-    try {
-      await updateProject(project.id, { extensionIds: nextIds });
-      onSaved?.();
-    } catch (err) {
-      setError(errorMessage(err, 'Enregistrement impossible'));
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  return (
-    <section className="card settings-section project-extensions" aria-label="Fonctionnalités supplémentaires">
-      <div className="project-extensions-head">
-        <h2>Fonctionnalités supplémentaires</h2>
-        <button type="button" className="btn" onClick={() => setCatalogOpen(true)}>
-          {extensions.length === 0 ? 'Configurer le catalogue…' : 'Gérer le catalogue…'}
-        </button>
-      </div>
-      <p className="hint">
-        Serveurs MCP et dossiers de skills activés par défaut dans ce projet ; modifiables ponctuellement au lancement
-        d’une session.
-      </p>
-      {extensions.length === 0 ? (
-        <p className="empty-hint">
-          Aucune fonctionnalité supplémentaire (serveur MCP ou skills) n’est configurée sur cette machine.
-        </p>
-      ) : (
-        <div className="project-extensions-list">
-          {extensions.map((ext) => {
-            const checked = project.extensionIds.includes(ext.id);
-            return (
-              <label key={ext.id} className="project-extension-toggle">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={busyId !== null}
-                  onChange={(event) => void toggle(ext.id, event.target.checked)}
-                />
-                <strong className="project-extension-name">{ext.name}</strong>
-                <span className="pill">{extensionBadgeLabel(ext)}</span>
-                {ext.kind === 'skill' && ext.missing ? (
-                  <span className="pill ext-missing-pill">Dossier introuvable</span>
-                ) : null}
-                {ext.description ? <span className="project-extension-desc">{ext.description}</span> : null}
-                <code className="project-extension-target">{extensionTargetSummary(ext)}</code>
-              </label>
-            );
-          })}
-        </div>
-      )}
-      {error ? (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {catalogOpen ? <ExtensionsDialog onClose={() => setCatalogOpen(false)} /> : null}
-    </section>
-  );
 }
 
 /**

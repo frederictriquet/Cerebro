@@ -10,7 +10,7 @@ import { useStore } from './store.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
-import { ProjectChooser } from './ProjectChooser.tsx';
+import { SettingsSpace } from './settings/SettingsSpace.tsx';
 import type { Space } from './route.ts';
 
 /**
@@ -76,7 +76,9 @@ export function HomeView({ space }: { space?: Space }) {
               </ErrorBoundary>
             </>
           ) : space === 'settings' ? (
-            <ProjectChooser />
+            <ErrorBoundary zone="Réglages">
+              <SettingsSpace project={null} />
+            </ErrorBoundary>
           ) : (
             <SessionsSpace />
           )}

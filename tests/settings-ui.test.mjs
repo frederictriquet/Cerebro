@@ -1,0 +1,1147 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as react from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import * as jsx from 'react/jsx-runtime';
+import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as machineTypes from '../shared/machine.ts';
+import * as sharedTypes from '../shared/types.ts';
+import * as format from '../web/src/format.ts';
+import * as catalog from '../web/src/settings/catalog.ts';
+import * as general from '../web/src/settings/general.ts';
+import * as slackSettings from '../web/src/settings/slack-settings.ts';
+
+// [SPEC-UI-9] The Settings space rendered in memory with the Vite transformer: no DOM, no server. The stubs stand for
+// what reads the server (store, machine settings, saves) or opens a window; what is checked is what each card shows
+// from the project of the store, what a refused save looks like, and what a click asks the server for.
+async function compile(name) {
+  const url = new URL(`../web/src/${name}.tsx`, import.meta.url);
+  const source = await readFile(url, 'utf8');
+  const { code } = await transformWithOxc(source, url.pathname, { jsx: { runtime: 'automatic' } });
+  const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
+  return async (modules) => {
+    const exports = {};
+    await execute(
+      (id) => {
+        assert.ok(Object.hasOwn(modules, id), `Import inattendu : ${id}`);
+        return modules[id];
+      },
+      (exportName, get) => Object.defineProperty(exports, exportName, { get }),
+    );
+    return exports;
+  };
+}
+
+const h = react.createElement;
+// React separates two adjacent texts with a comment: the assertions read the text as the user sees it.
+const html = (element) => renderToStaticMarkup(element).replaceAll('<!-- -->', '');
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const marker = (name) => (props) =>
+  h('div', { 'data-stub': name, 'data-value': JSON.stringify(props.value ?? null) }, props.children);
+
+/**
+ * A component called as a plain function returns a tree of components that call plain functions too (their hooks are
+ * stubbed): this expands it into host nodes (`div`, `button`, `input`...), whose handlers a test can call. `keep`:
+ * components left as they are, to read their props.
+ */
+function expand(node, keep = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((child) => expand(child, keep));
+  if (typeof node.type === 'function' && !keep.includes(node.type)) return expand(node.type(node.props), keep);
+  return { ...node, props: { ...node.props, children: expand(node.props?.children, keep) } };
+}
+
+function find(node, predicate, found = []) {
+  if (node === null || typeof node !== 'object') return found;
+  if (Array.isArray(node)) {
+    for (const child of node) find(child, predicate, found);
+    return found;
+  }
+  if (predicate(node)) found.push(node);
+  find(node.props?.children, predicate, found);
+  return found;
+}
+const byText = (tree, type, text) => {
+  const [element] = find(tree, (node) => node.type === type && node.props.children === text);
+  assert.ok(element, `${type} « ${text} » absent`);
+  return element;
+};
+const radio = (tree, text) =>
+  find(tree, (node) => node.type === 'button' && node.props.role === 'radio' && node.props.children === text)[0];
+const inputs = (tree) => find(tree, (node) => node.type === 'input');
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** The radios of the group `label` in a markup: their text and whether each is checked. */
+function radios(markup, label) {
+  const group = new RegExp(`role="radiogroup" aria-label="${escapeRegExp(label)}">(.*?)</div>`, 's').exec(markup);
+  assert.ok(group, `groupe « ${label} » absent`);
+  return [...group[1].matchAll(/<button[^>]*aria-checked="(true|false)"[^>]*>(.*?)<\/button>/gs)].map((match) => ({
+    checked: match[1] === 'true',
+    text: match[2].replace(/<[^>]+>/g, ''),
+  }));
+}
+const checkedText = (markup, label) =>
+  radios(markup, label)
+    .filter((item) => item.checked)
+    .map((item) => item.text);
+const texts = (markup, label) => radios(markup, label).map((item) => item.text);
+
+/** State of the checkbox just before the text `label`. */
+function checkbox(markup, label) {
+  const match = new RegExp(`<input type="checkbox"([^>]*)/>${escapeRegExp(label)}`).exec(markup);
+  assert.ok(match, `case « ${label} » absente`);
+  return { checked: / checked=""/.test(match[1]), disabled: / disabled=""/.test(match[1]) };
+}
+const alerts = (markup) =>
+  [...markup.matchAll(/<p class="form-error setting-error" role="alert">(.*?)<\/p>/g)].map((m) => m[1]);
+/** What the stubbed selectors received: `{ agent, model, effort }` of each. */
+const llmValues = (markup) =>
+  [...markup.matchAll(/data-stub="llm" data-value="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll('&quot;', '"')));
+const selects = (markup) => [...markup.matchAll(/<select|<datalist/g)].length;
+
+// What the saves do: the stub of `use-autosave.ts` records what each control asked for, and reports the busy state and
+// the error that a test sets.
+const autosave = {
+  saves: [],
+  errors: [],
+  draft: null,
+  busy: false,
+  error: null,
+  reset() {
+    this.saves.length = 0;
+    this.errors.length = 0;
+    this.draft = null;
+    this.busy = false;
+    this.error = null;
+  },
+  useProjectSave(projectId) {
+    return {
+      run: async (patch) => {
+        autosave.saves.push([projectId, patch]);
+        return true;
+      },
+      busy: autosave.busy,
+      error: autosave.error,
+      setError: (message) => autosave.errors.push(message),
+    };
+  },
+  useProjectAction(projectId, action) {
+    return {
+      run: async (...args) => {
+        autosave.saves.push([projectId, ...args]);
+        await action(...args);
+        return true;
+      },
+      busy: autosave.busy,
+      error: autosave.error,
+      setError() {},
+    };
+  },
+  useDraft(stored) {
+    // What the field holds when it is left: the text a test « typed » in `autosave.draft`, else the stored one.
+    return { draft: autosave.draft ?? stored, setDraft() {}, leave: (save) => save(autosave.draft ?? stored) };
+  },
+};
+// What the cards that call `useAsyncAction` themselves (deletion, advisor) get from it.
+const asyncAction = {
+  runs: [],
+  busy: false,
+  error: null,
+  useAsyncAction(fn) {
+    return {
+      run: async (...args) => {
+        asyncAction.runs.push(args);
+        await fn(...args);
+        return true;
+      },
+      busy: asyncAction.busy,
+      error: asyncAction.error,
+      setError() {},
+    };
+  },
+};
+const navigations = [];
+const store = {
+  agents: [{ agent: 'claude', models: [{ value: 'opus', label: 'Opus 5.5', description: 'Le plus capable' }] }],
+  extensions: [],
+  refreshExtensions: async () => {},
+  sessions: [],
+  projects: [],
+  muted: false,
+  setMuted() {},
+  desktopNotif: true,
+  setDesktopNotif() {},
+  setProjectPinned: async () => {},
+  setProjectPaused: async () => {},
+  deleteProject: async () => {},
+};
+const useStore = () => store;
+const posting = (overrides = {}) => ({
+  waiting: true,
+  idle: false,
+  agentMessages: true,
+  watchDeliveryLive: ['inject'],
+  watchDeliveryEnded: ['dm'],
+  ...overrides,
+});
+const advisorCalls = [];
+const machineSettings = {};
+function machine(overrides = {}) {
+  for (const key of Object.keys(machineSettings)) delete machineSettings[key];
+  Object.assign(
+    machineSettings,
+    {
+      slack: { enabled: true, ...posting() },
+      slackFailure: null,
+      setSlack() {},
+      reloadSlack() {},
+      advisor: { model: 'opus', setModel: (model) => advisorCalls.push(model) },
+      trustFolders: { enabled: true, setEnabled() {} },
+      usage: { usage: [], failed: false, updates: [], replaceUpdate() {} },
+    },
+    overrides,
+  );
+}
+const machineInfo = { value: null };
+
+const { ChoiceGroup } = await (await compile('ChoiceGroup'))({ 'react/jsx-runtime': jsx });
+const LlmSelector = (props) =>
+  h(
+    'div',
+    { 'data-stub': 'llm', 'data-value': JSON.stringify(props.value), 'data-disabled': String(props.disabled === true) },
+    props.children,
+  );
+const controls = await (
+  await compile('settings/controls')
+)({
+  'react/jsx-runtime': jsx,
+  '../ChoiceGroup.tsx': { ChoiceGroup },
+  '../LlmSelector.tsx': { LlmSelector },
+  '../store.tsx': { useStore },
+  './use-autosave.ts': autosave,
+});
+const { ModeChoiceGroup } = await (
+  await compile('ModeChoiceGroup')
+)({
+  'react/jsx-runtime': jsx,
+  './ChoiceGroup.tsx': { ChoiceGroup },
+  './format.ts': format,
+  './ModeIcon.tsx': { ModeText: ({ mode, text }) => h('span', { 'data-mode': mode }, text) },
+  '../../shared/types.ts': sharedTypes,
+});
+// The state of the identity form (name, folder, last project seen) as a test scripts it.
+const formState = { values: [] };
+const projectCardModules = (reactModule) => ({
+  react: reactModule,
+  'react/jsx-runtime': jsx,
+  '../async-action.ts': asyncAction,
+  '../CouncilSettingsDialog.tsx': { CouncilSettingsDialog: marker('council-settings') },
+  '../DelayedActionButton.tsx': {
+    DelayedActionButton: ({ children, disabled, title, onAction }) =>
+      h('button', { type: 'button', disabled, title, onClick: onAction }, children),
+  },
+  '../ModeChoiceGroup.tsx': {
+    ModeChoiceGroup: ({ label, value, disabled }) =>
+      h('div', {
+        'data-stub': 'mode',
+        'data-label': label,
+        'data-value': value,
+        'data-disabled': String(disabled === true),
+      }),
+  },
+  '../PathInput.tsx': { PathInput: ({ value }) => h('div', { 'data-stub': 'path', 'data-value': value }) },
+  '../PersonasDialog.tsx': { PersonasDialog: marker('personas') },
+  '../route.ts': { go: (target) => navigations.push(target) },
+  '../store.tsx': { useStore },
+  '../WorkspaceModeControl.tsx': {
+    WorkspaceModeControl: ({ project }) => h('div', { 'data-stub': 'workspace', 'data-project': project.id }),
+  },
+  './controls.tsx': controls,
+  './general.ts': general,
+  './use-autosave.ts': autosave,
+  '../../../shared/types.ts': sharedTypes,
+});
+// `cards` renders with React; `direct` calls the cards as functions, with a form state that a test scripts.
+const cards = await (await compile('settings/ProjectCards'))(projectCardModules(react));
+const direct = await (
+  await compile('settings/ProjectCards')
+)(
+  projectCardModules({
+    ...react,
+    useState: (initial) => [formState.values.length > 0 ? formState.values.shift() : initial, () => {}],
+  }),
+);
+
+let counter = 0;
+function project(overrides = {}) {
+  counter += 1;
+  return {
+    id: `p${counter}`,
+    name: 'Fournil',
+    path: '/work/fournil',
+    color: '#46a758',
+    pinned: false,
+    paused: false,
+    autoPush: false,
+    regenerablePaths: ['web/dist', 'node_modules'],
+    extensionIds: [],
+    councilSettings: null,
+    slackSettings: null,
+    workspaceMode: 'worktree',
+    sessionDefaults: { agent: 'claude', model: 'opus', effort: 'high', mode: 'auto', prompt: 'Relire le diff' },
+    commitSettings: { agent: 'claude', model: 'sonnet', effort: 'medium', strategy: 'single' },
+    resolutionSettings: { agent: 'claude', model: 'opus', effort: 'high', mode: 'auto' },
+    ...overrides,
+  };
+}
+function withState(state, render) {
+  autosave.reset();
+  Object.assign(autosave, state);
+  const result = render();
+  autosave.reset();
+  return result;
+}
+
+test('un choix, une case et un texte montrent la valeur du serveur, et l’échec d’un enregistrement sous le contrôle', () => {
+  const choice = () =>
+    html(
+      h(controls.ProjectChoice, {
+        projectId: 'p1',
+        label: 'Découpage',
+        hint: 'Appliqué par « Commit… ».',
+        value: 'atomic',
+        options: [
+          { value: 'single', label: 'Un seul commit' },
+          { value: 'atomic', label: 'Un commit par intention' },
+        ],
+        toPatch: (strategy) => ({ commitSettings: { strategy } }),
+      }),
+    );
+  const quiet = withState({}, choice);
+  assert.deepEqual(checkedText(quiet, 'Découpage'), ['Un commit par intention']);
+  assert.deepEqual(alerts(quiet), []);
+  assert.doesNotMatch(quiet, /disabled=""/);
+
+  // A refused save: the message sits right under the control, which still shows the server's value.
+  const refused = withState({ error: 'Paramètres de commits invalides' }, choice);
+  assert.deepEqual(checkedText(refused, 'Découpage'), ['Un commit par intention']);
+  assert.deepEqual(alerts(refused), ['Paramètres de commits invalides']);
+  assert.match(
+    refused,
+    /<p class="hint">Appliqué par « Commit… »\.<\/p><p class="form-error setting-error" role="alert">/,
+  );
+
+  // While a save runs, the control is off.
+  assert.equal([...withState({ busy: true }, choice).matchAll(/disabled=""/g)].length, 2);
+
+  const toggle = (checked) =>
+    html(
+      h(controls.ProjectToggle, {
+        projectId: 'p1',
+        label: 'Push auto',
+        checked,
+        toPatch: (autoPush) => ({ autoPush }),
+      }),
+    );
+  assert.deepEqual(
+    checkbox(
+      withState({}, () => toggle(true)),
+      'Push auto',
+    ),
+    { checked: true, disabled: false },
+  );
+  assert.deepEqual(
+    checkbox(
+      withState({}, () => toggle(false)),
+      'Push auto',
+    ),
+    { checked: false, disabled: false },
+  );
+  const busyToggle = withState({ busy: true, error: 'Refusé' }, () => toggle(true));
+  assert.deepEqual(checkbox(busyToggle, 'Push auto'), { checked: true, disabled: true });
+  assert.deepEqual(alerts(busyToggle), ['Refusé']);
+
+  const text = withState({ error: 'Chemins invalides' }, () =>
+    html(
+      h(controls.ProjectText, {
+        projectId: 'p1',
+        label: 'Prompt',
+        stored: 'Relire le diff',
+        rows: 3,
+        toPatch: (prompt) => ({ prompt }),
+      }),
+    ),
+  );
+  assert.match(text, /<textarea[^>]*>Relire le diff<\/textarea>/);
+  assert.deepEqual(alerts(text), ['Chemins invalides']);
+});
+
+test('un clic enregistre la valeur choisie, sauf si elle est déjà celle du serveur', () => {
+  autosave.reset();
+  const group = expand(
+    controls.ProjectChoice({
+      projectId: 'p1',
+      label: 'Découpage',
+      value: 'single',
+      options: [
+        { value: 'single', label: 'Un seul commit' },
+        { value: 'atomic', label: 'Un commit par intention' },
+      ],
+      toPatch: (strategy) => ({ commitSettings: { strategy } }),
+    }),
+  );
+  radio(group, 'Un seul commit').props.onClick();
+  assert.deepEqual(autosave.saves, [], 'the value the server already has is not sent again');
+  radio(group, 'Un commit par intention').props.onClick();
+  assert.deepEqual(autosave.saves, [['p1', { commitSettings: { strategy: 'atomic' } }]]);
+
+  autosave.reset();
+  const [box] = inputs(
+    expand(
+      controls.ProjectToggle({
+        projectId: 'p2',
+        label: 'Push auto',
+        checked: false,
+        toPatch: (autoPush) => ({ autoPush }),
+      }),
+    ),
+  );
+  box.props.onChange({ target: { checked: true } });
+  assert.deepEqual(autosave.saves, [['p2', { autoPush: true }]]);
+
+  // A text leaves the field: what was typed goes through `toPatch`.
+  autosave.reset();
+  autosave.draft = 'Premier\nSecond';
+  const [area] = find(
+    expand(
+      controls.ProjectText({
+        projectId: 'p3',
+        label: 'Prompt',
+        stored: '',
+        rows: 2,
+        toPatch: (prompt) => ({ prompt }),
+      }),
+    ),
+    (node) => node.type === 'textarea',
+  );
+  assert.equal(area.props.value, 'Premier\nSecond');
+  area.props.onBlur();
+  assert.deepEqual(autosave.saves, [['p3', { prompt: 'Premier\nSecond' }]]);
+
+  // Agent, model and effort: only these three keys reach the selector, and its choice comes back through `toPatch`.
+  autosave.reset();
+  const [selector] = find(
+    expand(
+      controls.ProjectLlm({
+        projectId: 'p4',
+        value: { agent: 'claude', model: 'opus', effort: 'high', mode: 'plan', prompt: 'x' },
+        toPatch: (selection) => ({ sessionDefaults: selection }),
+      }),
+      [LlmSelector],
+    ),
+    (node) => node.type === LlmSelector,
+  );
+  assert.deepEqual(selector.props.value, { agent: 'claude', model: 'opus', effort: 'high' });
+  assert.equal(selector.props.agents, store.agents);
+  selector.props.onChange({ agent: 'codex', model: 'gpt', effort: 'low' });
+  assert.deepEqual(autosave.saves, [['p4', { sessionDefaults: { agent: 'codex', model: 'gpt', effort: 'low' } }]]);
+  autosave.reset();
+});
+
+test('le mode par défaut s’affiche « auto » quand le projet garde « default »', () => {
+  const render = (value) => html(h(ModeChoiceGroup, { label: 'Mode des sessions', value, onChange() {} }));
+  assert.deepEqual(texts(render('auto'), 'Mode des sessions'), ['auto', 'accept edits', 'plan', 'bypass']);
+  assert.deepEqual(checkedText(render('default'), 'Mode des sessions'), ['auto']);
+  assert.deepEqual(checkedText(render('plan'), 'Mode des sessions'), ['plan']);
+  assert.match(render('auto'), /class="choice danger"[^>]*><span data-mode="bypass">/);
+  // A click gives the mode back to the caller.
+  const picked = [];
+  const tree = expand(ModeChoiceGroup({ label: 'Mode', value: 'default', onChange: (mode) => picked.push(mode) }));
+  find(tree, (node) => node.type === 'button' && node.props.role === 'radio')[2].props.onClick();
+  assert.deepEqual(picked, ['plan']);
+});
+
+test('« Général » montre le projet tel que le serveur le garde, et ne déplace rien sans le bouton « Enregistrer »', async () => {
+  autosave.reset();
+  const render = (overrides) => html(h(cards.GeneralCard, { project: project(overrides), onOpenCode() {} }));
+  const green = render({});
+  assert.match(green, /<input required="" value="Fournil"\/>/);
+  assert.match(green, /data-stub="path" data-value="\/work\/fournil"/);
+  // Nothing changed: « Enregistrer » is off.
+  assert.match(green, /<button type="submit" class="btn primary" disabled="">Enregistrer<\/button>/);
+  assert.equal([...green.matchAll(/class="color-swatch[ "]/g)].length, 9, 'eight colours and « Aucune couleur »');
+  assert.match(green, /class="color-swatch selected" style="background:#46a758" title="#46a758"/);
+  assert.match(render({ color: null }), /class="color-swatch none selected"/);
+  assert.doesNotMatch(render({ color: null }), /class="color-swatch selected"/);
+  assert.deepEqual(checkbox(green, 'Projet épinglé sur sa machine'), { checked: false, disabled: false });
+  assert.deepEqual(checkbox(render({ pinned: true }), 'Projet épinglé sur sa machine'), {
+    checked: true,
+    disabled: false,
+  });
+  assert.deepEqual(checkbox(render({ paused: true }), 'En pause'), { checked: true, disabled: false });
+  assert.match(green, /<button type="button" class="btn" title="Ouvrir le projet dans VS Code">VS Code<\/button>/);
+
+  // A swatch saves at the click, « Aucune couleur » clears the colour, the custom field saves when it is left.
+  const opened = [];
+  const tree = expand(direct.GeneralCard({ project: project({ id: 'pg' }), onOpenCode: () => opened.push(true) }));
+  const swatch = (label) => find(tree, (node) => node.type === 'button' && node.props['aria-label'] === label)[0];
+  swatch('Couleur #e5484d').props.onClick();
+  swatch('Aucune couleur').props.onClick();
+  assert.deepEqual(autosave.saves, [
+    ['pg', { color: '#e5484d' }],
+    ['pg', { color: null }],
+  ]);
+  autosave.reset();
+  autosave.draft = '#123456';
+  find(tree, (node) => node.type === 'input' && node.props.type === 'color')[0].props.onBlur();
+  assert.deepEqual(autosave.saves, [['pg', { color: '#123456' }]]);
+  byText(tree, 'button', 'VS Code').props.onClick();
+  assert.deepEqual(opened, [true]);
+
+  // The pin and the pause go through the store; pausing brings back to the home.
+  autosave.reset();
+  const calls = [];
+  store.setProjectPinned = async (...args) => calls.push(['pin', ...args]);
+  store.setProjectPaused = async (...args) => calls.push(['pause', ...args]);
+  navigations.length = 0;
+  // The card reads the store functions when it is built: build it after they are replaced.
+  const stored = expand(direct.GeneralCard({ project: project({ id: 'pg' }), onOpenCode() {} }));
+  const [pin, pause] = inputs(stored).filter((box) => box.props.type === 'checkbox');
+  pin.props.onChange({ target: { checked: true } });
+  pause.props.onChange({ target: { checked: true } });
+  await tick();
+  assert.deepEqual(calls, [
+    ['pin', 'pg', true],
+    ['pause', 'pg', true],
+  ]);
+  assert.deepEqual(navigations, ['#/'], 'pausing leaves the project');
+  pause.props.onChange({ target: { checked: false } });
+  await tick();
+  assert.deepEqual(navigations, ['#/'], 'resuming stays on the page');
+  store.setProjectPinned = async () => {};
+  store.setProjectPaused = async () => {};
+  autosave.reset();
+});
+
+test('le nom et le dossier ne s’enregistrent qu’au bouton : taper ou parcourir n’envoie rien', () => {
+  autosave.reset();
+  const identity = (values, overrides = {}) => {
+    formState.values = values;
+    return expand(direct.GeneralCard({ project: project({ id: 'pi', ...overrides }), onOpenCode() {} }));
+  };
+  const form = (tree) => find(tree, (node) => node.type === 'form')[0];
+  // Typing in a field only changes the form, and a submit with nothing changed sends nothing.
+  const quiet = identity([]);
+  find(quiet, (node) => node.type === 'input' && node.props.required === true)[0].props.onChange({
+    target: { value: 'Autre' },
+  });
+  form(quiet).props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(autosave.saves, []);
+
+  // A changed name and folder: one save with both, trimmed.
+  const changed = identity(['  Boulangerie ', '/work/pain']);
+  let prevented = 0;
+  form(changed).props.onSubmit({ preventDefault: () => prevented++ });
+  assert.equal(prevented, 1);
+  assert.deepEqual(autosave.saves, [['pi', { name: 'Boulangerie', path: '/work/pain' }]]);
+
+  // An empty name is refused in the form, before any request.
+  autosave.reset();
+  form(identity(['', '/work/fournil'])).props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(autosave.saves, []);
+  assert.deepEqual(autosave.errors, ['Le nom et le dossier sont requis']);
+
+  // « Enregistrer » is on as soon as something differs, off while a save runs.
+  const enabled = html(h(cards.GeneralCard, { project: project(), onOpenCode() {} }));
+  assert.match(enabled, /disabled="">Enregistrer/);
+  formState.values = [];
+});
+
+test('« Sessions par défaut » reprend les valeurs du projet, et le prompt n’enregistre qu’à la sortie du champ', () => {
+  autosave.reset();
+  const sessions = (overrides) => html(h(cards.SessionsCard, { project: project(overrides) }));
+  const markup = sessions({});
+  assert.deepEqual(llmValues(markup), [{ agent: 'claude', model: 'opus', effort: 'high' }]);
+  assert.match(markup, /data-stub="mode" data-label="Mode des sessions" data-value="auto"/);
+  assert.match(markup, /<textarea[^>]*>Relire le diff<\/textarea>/);
+  assert.match(markup, /data-stub="workspace" data-project="p\d+"/);
+  assert.match(markup, /les deux écrans partagent ces valeurs/);
+  assert.match(
+    sessions({ sessionDefaults: { agent: 'codex', model: 'gpt', effort: 'low', mode: 'plan', prompt: '' } }),
+    /data-value="plan"/,
+  );
+
+  // The mode and the prompt go to `sessionDefaults` one key at a time: the server merges them.
+  autosave.draft = 'Nouveau prompt';
+  const tree = expand(direct.SessionsCard({ project: project({ id: 'ps' }) }));
+  assert.equal(selects(markup), 0);
+  find(tree, (node) => node.type === 'textarea')[0].props.onBlur();
+  assert.deepEqual(autosave.saves, [['ps', { sessionDefaults: { prompt: 'Nouveau prompt' } }]]);
+  autosave.reset();
+});
+
+test('« Commit et push » : découpage, message et push auto viennent du projet', () => {
+  autosave.reset();
+  const commit = (overrides) => html(h(cards.CommitCard, { project: project(overrides) }));
+  const single = commit({});
+  assert.deepEqual(texts(single, 'Découpage'), ['Un seul commit', 'Un commit par intention']);
+  assert.deepEqual(checkedText(single, 'Découpage'), ['Un seul commit']);
+  assert.match(single, /title="Créer un commit par intention"/);
+  const atomic = commit({ commitSettings: { agent: 'claude', model: 'sonnet', effort: 'medium', strategy: 'atomic' } });
+  assert.deepEqual(checkedText(atomic, 'Découpage'), ['Un commit par intention']);
+  // The selector gets the agent, the model and the effort of the commit settings, not the split.
+  assert.deepEqual(llmValues(single), [{ agent: 'claude', model: 'sonnet', effort: 'medium' }]);
+  assert.deepEqual(checkbox(single, 'Push auto'), { checked: false, disabled: false });
+  assert.deepEqual(checkbox(commit({ autoPush: true }), 'Push auto'), { checked: true, disabled: false });
+
+  // Clicking the other split saves `commitSettings.strategy` alone: the server merges it with the rest.
+  const tree = expand(direct.CommitCard({ project: project({ id: 'pc' }) }));
+  radio(tree, 'Un commit par intention').props.onClick();
+  inputs(tree)[0].props.onChange({ target: { checked: true } });
+  assert.deepEqual(autosave.saves, [
+    ['pc', { commitSettings: { strategy: 'atomic' } }],
+    ['pc', { autoPush: true }],
+  ]);
+  autosave.reset();
+});
+
+test('« Résolution des conflits » avertit en mode plan seulement', () => {
+  autosave.reset();
+  const resolution = (mode) =>
+    html(
+      h(cards.ResolutionCard, {
+        project: project({ resolutionSettings: { agent: 'claude', model: 'opus', effort: 'high', mode } }),
+      }),
+    );
+  assert.match(resolution('plan'), /En mode plan, la session ne peut pas modifier les fichiers/);
+  for (const mode of ['auto', 'default', 'bypass']) assert.doesNotMatch(resolution(mode), /En mode plan/, mode);
+  assert.match(resolution('default'), /data-label="Mode de la session de résolution" data-value="default"/);
+});
+
+test('« Copies de travail » liste les chemins régénérables un par ligne et enregistre la liste à la sortie du champ', () => {
+  autosave.reset();
+  const copies = (regenerablePaths) => html(h(cards.CopiesCard, { project: project({ regenerablePaths }) }));
+  assert.match(copies(['web/dist', 'node_modules']), />web\/dist\nnode_modules<\/textarea>/);
+  assert.match(copies([]), /placeholder="web\/dist"[^>]*><\/textarea>/);
+  autosave.draft = ' web/dist \n\n.cache\n';
+  const [area] = find(
+    expand(direct.CopiesCard({ project: project({ id: 'p9', regenerablePaths: ['web/dist'] }) })),
+    (node) => node.type === 'textarea',
+  );
+  area.props.onBlur();
+  assert.deepEqual(autosave.saves, [['p9', { regenerablePaths: ['web/dist', '.cache'] }]]);
+  autosave.reset();
+});
+
+test('« Council » dit si le projet suit les réglages globaux, et ne propose le retour qu’avec ses propres réglages', () => {
+  autosave.reset();
+  const council = (councilSettings) => html(h(cards.CouncilCard, { project: project({ councilSettings }) }));
+  const global = council(null);
+  assert.match(global, /Ce projet suit les réglages globaux du council\./);
+  assert.match(global, />Réglages du council…</);
+  assert.match(global, />Personas…</);
+  assert.doesNotMatch(global, /Revenir aux réglages globaux/);
+  const own = council({ chairman: 'a', advisors: [] });
+  assert.match(own, /Ce projet a ses propres réglages du council\./);
+  assert.match(own, />Revenir aux réglages globaux</);
+  // The way back saves « follow the global settings ».
+  const tree = expand(
+    direct.CouncilCard({ project: project({ id: 'p8', councilSettings: { chairman: 'a', advisors: [] } }) }),
+  );
+  byText(tree, 'button', 'Revenir aux réglages globaux').props.onClick();
+  assert.deepEqual(autosave.saves, [['p8', { councilSettings: null }]]);
+  autosave.reset();
+});
+
+test('« Supprimer le projet » est coupé avec sa raison tant qu’une session protégée existe, et dit l’échec', () => {
+  asyncAction.error = null;
+  const remove = (hasProtectedSessions) => html(h(cards.DeleteCard, { project: project(), hasProtectedSessions }));
+  const free = remove(false);
+  assert.match(free, /<button type="button" title="Supprime le projet et ses conversations/);
+  assert.doesNotMatch(free, /disabled=""/);
+  const guarded = remove(true);
+  assert.match(
+    guarded,
+    /<button type="button" disabled="" title="Décochez la protection des sessions de ce projet avant de le supprimer\.">Supprimer<\/button>/,
+  );
+  assert.match(guarded, /<span class="hint">Décochez la protection/);
+  asyncAction.error = 'Suppression impossible';
+  assert.deepEqual(alerts(remove(false)), ['Suppression impossible']);
+  asyncAction.error = null;
+});
+
+const slackCard = await (
+  await compile('settings/ProjectSlackCard')
+)({
+  'react/jsx-runtime': jsx,
+  '../frame/MachineSettings.tsx': { useMachineSettings: () => machineSettings },
+  '../ChoiceGroup.tsx': { ChoiceGroup },
+  '../SlackWatchSettings.tsx': await (
+    await compile('SlackWatchSettings')
+  )({ react, 'react/jsx-runtime': jsx, '../../shared/machine.ts': machineTypes }),
+  './controls.tsx': controls,
+  './SlackLead.tsx': { SlackLead: ({ projectId }) => h('div', { 'data-stub': 'lead', 'data-project': projectId }) },
+  './slack-settings.ts': slackSettings,
+  './use-autosave.ts': autosave,
+  '../../../shared/types.ts': sharedTypes,
+});
+
+test('« Slack du projet » : réglages de la machine, aucun envoi, ou réglages propres, avec la prise de main dessous', () => {
+  autosave.reset();
+  machine();
+  const render = (slack) => html(h(slackCard.ProjectSlackCard, { project: project({ slackSettings: slack }) }));
+  const follow = render(null);
+  assert.deepEqual(checkedText(follow, 'Envois Slack du projet'), ['Réglages généraux']);
+  assert.match(follow, /Le projet suit les réglages Slack de la machine/);
+  assert.doesNotMatch(follow, /<fieldset/);
+  assert.match(follow, /data-stub="lead"/);
+
+  const off = render({ mode: 'off', ...posting() });
+  assert.deepEqual(checkedText(off, 'Envois Slack du projet'), ['Aucun envoi']);
+  assert.match(off, /<code>cerebro-notify<\/code> est refusé/);
+  assert.doesNotMatch(off, /<fieldset/);
+
+  const own = render({
+    mode: 'custom',
+    ...posting({ idle: true, watchDeliveryLive: ['inject', 'dm'], watchDeliveryEnded: [] }),
+  });
+  assert.deepEqual(checkedText(own, 'Envois Slack du projet'), ['Personnalisé']);
+  assert.equal([...own.matchAll(/<fieldset/g)].length, 3);
+  assert.deepEqual(checkbox(own, 'Confirmations'), { checked: true, disabled: false });
+  assert.deepEqual(checkbox(own, 'Fins de tour'), { checked: true, disabled: false });
+  assert.deepEqual(checkbox(own, 'Messages des agents'), { checked: true, disabled: false });
+  assert.match(own, /Aucun : les messages sont ignorés\./);
+  assert.doesNotMatch(own, /jeton du bot requis/, 'the machine status says the bot token is there');
+
+  // A running session keeps one way to receive a watched message: the last one cannot be switched off.
+  const lastLive = render({ mode: 'custom', ...posting({ watchDeliveryLive: ['inject'] }) });
+  assert.deepEqual(checkbox(lastLive, 'Injecter'), { checked: true, disabled: true });
+  assert.deepEqual(checkbox(lastLive, 'DM'), { checked: false, disabled: false });
+
+  // The bot token is named once the machine's status says it is missing.
+  machine({ slack: { enabled: false, ...posting() } });
+  assert.match(render({ mode: 'custom', ...posting() }), /DM \(jeton du bot requis\)/);
+
+  // The machine status is unknown: the card says so and still lets the project follow it.
+  machine({ slack: null, slackFailure: 'Serveur injoignable' });
+  assert.match(render(null), /Statut Slack de la machine indisponible \(Serveur injoignable\)/);
+
+  // A refused save shows under the card.
+  machine();
+  assert.deepEqual(alerts(withState({ error: 'Slack refusé' }, () => render(null))), ['Slack refusé']);
+});
+
+test('un clic sur « Slack du projet » enregistre le réglage suivant, jamais un réglage vide ni le même', () => {
+  autosave.reset();
+  machine();
+  const card = (slack) => expand(slackCard.ProjectSlackCard({ project: project({ id: 'p5', slackSettings: slack }) }));
+  radio(card(null), 'Réglages généraux').props.onClick();
+  assert.deepEqual(autosave.saves, [], 'already the machine settings');
+  // The choice already made is not saved again, whichever it is.
+  radio(card({ mode: 'off', ...posting() }), 'Aucun envoi').props.onClick();
+  radio(card({ mode: 'custom', ...posting() }), 'Personnalisé').props.onClick();
+  assert.deepEqual(autosave.saves, [], 'already off, already custom');
+  radio(card(null), 'Aucun envoi').props.onClick();
+  assert.deepEqual(autosave.saves, [['p5', { slackSettings: { mode: 'off', ...posting() } }]]);
+  autosave.reset();
+  radio(card({ mode: 'custom', ...posting() }), 'Réglages généraux').props.onClick();
+  assert.deepEqual(autosave.saves, [['p5', { slackSettings: null }]]);
+
+  autosave.reset();
+  const boxes = inputs(card({ mode: 'custom', ...posting({ watchDeliveryLive: ['inject'] }) }));
+  // In order: three alerts, three deliveries to a running session, two to a session that has ended.
+  assert.equal(boxes.length, 8);
+  boxes[1].props.onChange({ target: { checked: true } });
+  assert.deepEqual(autosave.saves, [['p5', { slackSettings: { mode: 'custom', ...posting({ idle: true }) } }]]);
+  autosave.reset();
+  boxes[3].props.onChange({ target: { checked: false } });
+  assert.deepEqual(autosave.saves, [], 'the last delivery to a running session cannot be switched off');
+  boxes[7].props.onChange({ target: { checked: true } });
+  assert.deepEqual(autosave.saves, [
+    ['p5', { slackSettings: { mode: 'custom', ...posting({ watchDeliveryEnded: ['dm', 'notify'] }) } }],
+  ]);
+  autosave.reset();
+});
+
+const extensionsState = { listError: null };
+
+test('« Extensions » enregistre la liste du catalogue avec la case cliquée, et dit l’échec', async () => {
+  autosave.reset();
+  const extensions = await (
+    await compile('settings/ProjectExtensions')
+  )({
+    // The catalogue error is the only text state of the card: a test sets it in `extensionsState`.
+    react: {
+      ...react,
+      useState: (initial) => [initial === null ? extensionsState.listError : initial, () => {}],
+      useEffect() {},
+    },
+    'react/jsx-runtime': jsx,
+    '../ExtensionsDialog.tsx': {
+      ExtensionsDialog: marker('catalog'),
+      extensionBadgeLabel: (ext) => ext.kind.toUpperCase(),
+      extensionTargetSummary: (ext) => ext.target,
+    },
+    '../format.ts': format,
+    '../store.tsx': { useStore },
+    './controls.tsx': controls,
+    './use-autosave.ts': autosave,
+  });
+  store.extensions = [
+    { id: 'e1', name: 'Fichiers', kind: 'mcp', target: 'npx fichiers', description: '' },
+    { id: 'e2', name: 'Outils', kind: 'skill', target: '~/skills', description: 'Skills maison', missing: true },
+    { id: 'e3', name: 'Agenda', kind: 'mcp', target: 'npx agenda', description: '' },
+  ];
+  const render = (overrides) => html(h(extensions.ProjectExtensions, { project: project(overrides) }));
+  const markup = render({ extensionIds: ['e2'] });
+  const checked = ['Fichiers', 'Outils', 'Agenda'].map((name) => {
+    const match = new RegExp(`<input type="checkbox"([^>]*)/><strong class="project-extension-name">${name}`).exec(
+      markup,
+    );
+    assert.ok(match, name);
+    return match[1].includes('checked');
+  });
+  assert.deepEqual(checked, [false, true, false]);
+  assert.match(markup, /Dossier introuvable/);
+  assert.match(markup, />Gérer le catalogue…</);
+
+  // A click keeps the catalog order and drops nothing else the project had enabled.
+  autosave.reset();
+  const boxes = inputs(expand(extensions.ProjectExtensions({ project: project({ id: 'p6', extensionIds: ['e3'] }) })));
+  boxes[0].props.onChange({ target: { checked: true } });
+  boxes[2].props.onChange({ target: { checked: false } });
+  assert.deepEqual(autosave.saves, [
+    ['p6', { extensionIds: ['e1', 'e3'] }],
+    ['p6', { extensionIds: [] }],
+  ]);
+  assert.deepEqual(alerts(withState({ error: 'Enregistrement impossible' }, () => render({}))), [
+    'Enregistrement impossible',
+  ]);
+
+  // A catalogue that cannot be read is told next to the list.
+  extensionsState.listError = 'Catalogue des extensions indisponible';
+  assert.deepEqual(alerts(render({})), ['Catalogue des extensions indisponible']);
+  extensionsState.listError = null;
+
+  store.extensions = [];
+  assert.match(render({}), /Aucune fonctionnalité supplémentaire/);
+  assert.match(render({}), />Configurer le catalogue…</);
+  autosave.reset();
+});
+
+const machineCards = await (
+  await compile('settings/MachineCards')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../api.ts': { setAdvisor: async (model) => ({ model }) },
+  '../async-action.ts': asyncAction,
+  '../ChoiceGroup.tsx': { ChoiceGroup },
+  '../frame/MachineSettings.tsx': { useMachineSettings: () => machineSettings },
+  '../frame/SlackPanel.tsx': {
+    SlackPanel: ({ status }) => h('div', { 'data-stub': 'slack-panel', 'data-enabled': String(status.enabled) }),
+  },
+  '../MachineSwitcher.tsx': {
+    compatibilityText: (status) => `compat ${status}`,
+    useMachineInfo: () => machineInfo.value,
+    versionLabel: (version) => `v${version}`,
+  },
+  '../store.tsx': { useStore },
+  '../TrustFoldersSettings.tsx': {
+    TrustFoldersPanel: ({ enabled }) => h('div', { 'data-stub': 'trust', 'data-enabled': String(enabled) }),
+  },
+  '../UsageGauges.tsx': { UsageDetail: () => h('div', { 'data-stub': 'usage' }) },
+  './controls.tsx': controls,
+  './use-autosave.ts': autosave,
+});
+
+test('les cartes de la machine lisent les réglages que la barre d’état lit', () => {
+  autosave.reset();
+  machine();
+  assert.match(html(h(machineCards.AccountsCard)), /data-stub="usage"/);
+  assert.match(html(h(machineCards.SlackMachineCard)), /data-stub="slack-panel" data-enabled="true"/);
+
+  machine({ slack: null, slackFailure: 'Statut illisible' });
+  const failed = html(h(machineCards.SlackMachineCard));
+  assert.match(failed, /role="alert">Statut illisible</);
+  assert.match(failed, />Réessayer</);
+  machine({ slack: null });
+  assert.match(html(h(machineCards.SlackMachineCard)), /Chargement du statut Slack…/);
+  machine();
+
+  store.muted = true;
+  store.desktopNotif = false;
+  const quiet = html(h(machineCards.NotificationsCard));
+  assert.deepEqual(checkbox(quiet, 'Son des alertes'), { checked: false, disabled: false });
+  assert.deepEqual(checkbox(quiet, 'Notifications système'), { checked: false, disabled: false });
+  assert.match(quiet, /valent pour ce navigateur/);
+  store.muted = false;
+  store.desktopNotif = true;
+  const loud = html(h(machineCards.NotificationsCard));
+  assert.deepEqual(checkbox(loud, 'Son des alertes').checked, true);
+  assert.deepEqual(checkbox(loud, 'Notifications système').checked, true);
+});
+
+test('« Advisor et Trust » : le modèle se choisit au clic ou se tape, sans liste déroulante', async () => {
+  autosave.reset();
+  asyncAction.error = null;
+  asyncAction.runs.length = 0;
+  advisorCalls.length = 0;
+  machine();
+  const render = () => html(h(machineCards.AdvisorTrustCard));
+  const known = render();
+  assert.deepEqual(texts(known, 'Modèle de l’advisor'), ['Désactivé', 'Opus 5.5']);
+  assert.deepEqual(checkedText(known, 'Modèle de l’advisor'), ['Opus 5.5']);
+  assert.match(known, /aria-label="Autre modèle de l’advisor"[^>]*value="opus"/);
+  assert.match(known, /data-stub="trust" data-enabled="true"/);
+  assert.equal(selects(known), 0);
+
+  // A model outside the catalog shows in the free field, with nothing checked among the models.
+  machine({ advisor: { model: 'modèle-maison', setModel() {} } });
+  const custom = render();
+  assert.deepEqual(checkedText(custom, 'Modèle de l’advisor'), []);
+  assert.match(custom, /value="modèle-maison"/);
+  machine({ advisor: { model: null, setModel() {} } });
+  assert.deepEqual(checkedText(render(), 'Modèle de l’advisor'), ['Désactivé']);
+  machine({ advisor: { model: undefined, setModel() {} } });
+  assert.match(render(), /Chargement…/);
+
+  // A refused save is told under the control.
+  machine();
+  asyncAction.error = 'Enregistrement impossible';
+  assert.deepEqual(alerts(render()), ['Enregistrement impossible']);
+  asyncAction.error = null;
+
+  // The current model is not saved again; « Désactivé » saves the empty value; the free field saves a trimmed text.
+  const tree = expand(machineCards.AdvisorTrustCard());
+  radio(tree, 'Opus 5.5').props.onClick();
+  await tick();
+  assert.deepEqual(asyncAction.runs, []);
+  radio(tree, 'Désactivé').props.onClick();
+  await tick();
+  assert.deepEqual(asyncAction.runs, [['']]);
+  assert.deepEqual(advisorCalls, [null], 'an empty model disables the advisor');
+  autosave.draft = '  modèle-maison ';
+  const [field] = find(tree, (node) => node.type === 'input' && node.props.type === 'text');
+  field.props.onBlur();
+  await tick();
+  assert.deepEqual(advisorCalls, [null, 'modèle-maison']);
+  // Enter leaves the field, which saves it.
+  const blurredBy = [];
+  for (const key of ['Enter', 'a', 'Tab'])
+    field.props.onKeyDown({ key, currentTarget: { blur: () => blurredBy.push(key) } });
+  assert.deepEqual(blurredBy, ['Enter']);
+  autosave.reset();
+});
+
+test('« Machines » liste la machine et ses pairs avec leur version et leur compatibilité', () => {
+  machineInfo.value = null;
+  assert.match(html(h(machineCards.MachinesCard)), /Chargement…/);
+  machineInfo.value = { local: { name: 'atelier', version: '1.0.0+abc' }, remotes: [] };
+  const alone = html(h(machineCards.MachinesCard));
+  assert.match(alone, /<strong>atelier<\/strong> <span class="pill">cette machine<\/span>/);
+  assert.match(alone, /Cerebro v1\.0\.0\+abc/);
+  assert.match(alone, /Aucune autre machine n’est reliée à celle-ci\./);
+  machineInfo.value = {
+    local: { name: 'atelier', version: null },
+    remotes: [{ id: 'm2', name: 'labo', status: 'compatible' }],
+  };
+  const paired = html(h(machineCards.MachinesCard));
+  assert.match(paired, /version inconnue/);
+  assert.match(paired, /<strong>labo<\/strong> <span class="meta">compat compatible<\/span>/);
+  assert.doesNotMatch(paired, /Aucune autre machine/);
+});
+
+// The space itself: every card is a marker, so what is checked is the menu, the columns and the invitation.
+const spaceState = { projects: [{ id: 'p1' }], query: '', sets: [] };
+const cardMarker = (name) => (props) => h('div', { 'data-card': name, 'data-project': props.project?.id ?? '' });
+const space = await (
+  await compile('settings/SettingsSpace')
+)({
+  // The query is the only text state of the component.
+  react: {
+    ...react,
+    useState: (initial) => [
+      typeof initial === 'string' ? spaceState.query : initial,
+      (value) => spaceState.sets.push(value),
+    ],
+  },
+  'react/jsx-runtime': jsx,
+  '../CodeEditor.tsx': { CodeEditor: marker('code'), projectEditor: (item) => ({ key: item.id }) },
+  '../ErrorBoundary.tsx': { ErrorBoundary: ({ children }) => children },
+  '../MachineSwitcher.tsx': { useMachineInfo: () => ({ local: { name: 'atelier' } }) },
+  '../route.ts': { href: (path) => path },
+  '../store.tsx': {
+    useStore: () => ({
+      projects: spaceState.projects,
+      // A protected session of another project does not stop the deletion of this one.
+      sessions: [
+        { projectId: 'p1', protected: false },
+        { projectId: 'other', protected: true },
+        { projectId: 'p-guarded', protected: true },
+      ],
+    }),
+  },
+  './catalog.ts': catalog,
+  './MachineCards.tsx': {
+    AccountsCard: cardMarker('accounts'),
+    AdvisorTrustCard: cardMarker('advisor'),
+    MachinesCard: cardMarker('machines'),
+    NotificationsCard: cardMarker('notifications'),
+    SlackMachineCard: cardMarker('slack-machine'),
+  },
+  './ProjectCards.tsx': {
+    CommitCard: cardMarker('commit'),
+    CopiesCard: cardMarker('copies'),
+    CouncilCard: cardMarker('council'),
+    DeleteCard: (props) => h('div', { 'data-card': 'delete', 'data-protected': String(props.hasProtectedSessions) }),
+    GeneralCard: cardMarker('general'),
+    ResolutionCard: cardMarker('resolution'),
+    SessionsCard: cardMarker('sessions'),
+  },
+  './ProjectExtensions.tsx': { ProjectExtensions: cardMarker('extensions') },
+  './ProjectSlackCard.tsx': { ProjectSlackCard: cardMarker('slack-project') },
+  './settings.css': {},
+});
+const cardsOf = (markup) =>
+  [...markup.matchAll(/<h3 id="settings-(project|machine)-[a-z]+-title">([^<]*)<\/h3>/g)].map((m) => `${m[1]}:${m[2]}`);
+
+test('l’espace Réglages pose le projet et la machine côte à côte, sans les cartes d’un lot suivant', () => {
+  spaceState.query = '';
+  spaceState.projects = [{ id: 'p1' }];
+  const markup = html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }));
+  assert.deepEqual(cardsOf(markup), [
+    'project:Général',
+    'project:Sessions par défaut',
+    'project:Commit et push',
+    'project:Résolution des conflits',
+    'project:Copies de travail',
+    'project:Council',
+    'project:Slack du projet',
+    'project:Extensions',
+    'project:Supprimer le projet',
+    'machine:Comptes LLM',
+    'machine:Slack',
+    'machine:Notifications et son',
+    'machine:Advisor et Trust',
+    'machine:Machines',
+  ]);
+  assert.match(markup, /<h1 class="sr-only">Réglages<\/h1>/);
+  assert.match(markup, /placeholder="Chercher un réglage…"/);
+  assert.match(markup, /<h2>Projet · Fournil<\/h2>/);
+  assert.match(markup, /<h2>Machine · atelier<\/h2>/);
+  assert.equal([...markup.matchAll(/enregistrement automatique/g)].length, 2);
+  assert.match(markup, /data-card="delete" data-protected="false"/);
+  const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
+  assert.match(guarded, /data-card="delete" data-protected="true"/);
+  for (const hidden of ['Planification', 'Topics', 'Automatisation', 'Agenda', 'Planificateur']) {
+    assert.doesNotMatch(markup, new RegExp(`<h3[^>]*>${hidden}`), hidden);
+  }
+  // The two boxes of the menu.
+  assert.match(markup, /aria-label="Portée"/);
+  assert.match(markup, /<dt>Lancement<\/dt><dd>compte et options Claude, jamais mémorisés<\/dd>/);
+  assert.match(markup, /Réglages LLM <span aria-hidden="true">→<\/span> Commit et push · Résolution des conflits/);
+  assert.equal(selects(markup), 0);
+});
+
+test('avec la portée « Tous », la colonne Projet invite à choisir un projet, et la machine reste complète', () => {
+  spaceState.query = '';
+  spaceState.projects = [{ id: 'p1' }];
+  const all = html(h(space.SettingsSpace, { project: null }));
+  assert.deepEqual(cardsOf(all), [
+    'machine:Comptes LLM',
+    'machine:Slack',
+    'machine:Notifications et son',
+    'machine:Advisor et Trust',
+    'machine:Machines',
+  ]);
+  assert.match(all, /Choisissez un projet dans la barre du haut pour régler ses sessions par défaut/);
+  assert.match(all, /<p class="meta">Choisissez un projet dans la barre du haut\.<\/p>/);
+  assert.match(all, /<h2>Projet<\/h2>/);
+  assert.equal([...all.matchAll(/enregistrement automatique/g)].length, 1, 'only the machine column saves by itself');
+
+  spaceState.projects = [];
+  const none = html(h(space.SettingsSpace, { project: null }));
+  assert.match(none, /Aucun projet pour le moment : créez-en un depuis <a href="#\/">l’accueil<\/a>\./);
+  assert.doesNotMatch(none, /Choisissez un projet dans la barre du haut pour régler/);
+  spaceState.projects = [{ id: 'p1' }];
+});
+
+test('la recherche garde les cartes concernées dans le menu et les colonnes, et dit quand il n’y en a aucune', () => {
+  spaceState.projects = [{ id: 'p1' }];
+  spaceState.query = 'slack';
+  const found = html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }));
+  assert.deepEqual(cardsOf(found), ['project:Slack du projet', 'machine:Slack']);
+  // The menu follows the search: one entry per card that stays.
+  assert.equal([...found.matchAll(/class="settings-menu-item"/g)].length, 2);
+  assert.doesNotMatch(found, /Aucun réglage ne correspond/);
+
+  spaceState.query = 'introuvable';
+  const nothing = html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }));
+  assert.deepEqual(cardsOf(nothing), []);
+  assert.match(nothing, /Aucun réglage ne correspond à « introuvable »\./);
+
+  // A word that only a project card knows keeps that card, and says nothing about the machine column.
+  spaceState.query = 'couleur';
+  const projectOnly = html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }));
+  assert.deepEqual(cardsOf(projectOnly), ['project:Général']);
+  assert.doesNotMatch(projectOnly, /Aucun réglage ne correspond/);
+
+  // With « Tous » the project column is empty anyway: only the machine cards decide.
+  spaceState.query = 'quota';
+  const machineOnly = html(h(space.SettingsSpace, { project: null }));
+  assert.deepEqual(cardsOf(machineOnly), ['machine:Comptes LLM']);
+  spaceState.query = '';
+});
+
+test('le champ de recherche transmet ce qu’on tape, et Échap l’efface', () => {
+  spaceState.query = 'slack';
+  spaceState.sets.length = 0;
+  const tree = expand(space.SettingsSpace({ project: null }));
+  const [field] = find(tree, (node) => node.type === 'input' && node.props.type === 'search');
+  field.props.onChange({ target: { value: 'quo' } });
+  field.props.onKeyDown({ key: 'a' });
+  field.props.onKeyDown({ key: 'Escape' });
+  assert.deepEqual(spaceState.sets, ['quo', '']);
+  spaceState.query = '';
+});
+
+// The provider of the machine settings: one state for the status bar and the cards.
+const sharedSettings = {
+  advisor: { model: 'opus', setModel() {} },
+  trustFolders: { enabled: true, setEnabled() {} },
+  usage: { usage: [], failed: false, updates: [], replaceUpdate() {} },
+};
+const provided = await (
+  await compile('frame/MachineSettings')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../AdvisorSettings.tsx': { useAdvisor: () => sharedSettings.advisor },
+  '../api.ts': { getSlackStatus: async () => ({ enabled: true }) },
+  '../format.ts': format,
+  '../store.tsx': { useStore: () => ({ connected: true }) },
+  '../TrustFoldersSettings.tsx': { useTrustFolders: () => sharedSettings.trustFolders },
+  '../UsageGauges.tsx': { useUsage: () => sharedSettings.usage },
+});
+
+test('le cadre fournit une seule fois l’état de la machine aux cartes et à la barre d’état, et refuse de s’en passer', () => {
+  const Reader = () => {
+    const settings = provided.useMachineSettings();
+    return h('p', {
+      'data-same': [
+        settings.advisor === sharedSettings.advisor,
+        settings.trustFolders === sharedSettings.trustFolders,
+        settings.usage === sharedSettings.usage,
+      ].join(','),
+      'data-slack': String(settings.slack),
+      'data-failure': String(settings.slackFailure),
+    });
+  };
+  const markup = html(h(provided.MachineSettingsProvider, null, h(Reader)));
+  assert.match(markup, /data-same="true,true,true" data-slack="null" data-failure="null"/);
+  assert.throws(() => html(h(Reader)), /hors du MachineSettingsProvider/);
+});

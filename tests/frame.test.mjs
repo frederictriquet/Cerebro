@@ -235,7 +235,9 @@ const homeModules = (state) => ({
     HomeBoard: ({ projectId }) => h('i', { 'data-part': 'home-board', 'data-project': String(projectId) }),
   },
   './sessions/SessionsSpace.tsx': { SessionsSpace: part('sessions') },
-  './ProjectChooser.tsx': { ProjectChooser: part('chooser') },
+  './settings/SettingsSpace.tsx': {
+    SettingsSpace: ({ project }) => h('i', { 'data-part': 'settings', 'data-project': String(project) }),
+  },
 });
 
 test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte son écran', async () => {
@@ -257,7 +259,9 @@ test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte
   assert.deepEqual(parts('git'), ['git']);
   assert.deepEqual(parts('council'), ['council-launch']);
   assert.deepEqual(parts('stats'), ['stats', 'weekly']);
-  assert.deepEqual(parts('settings'), ['chooser']);
+  // The scope « Tous » has no project: the column of the project asks to pick one.
+  assert.deepEqual(parts('settings'), ['settings']);
+  assert.match(renderToStaticMarkup(h(HomeView, { space: 'settings' })), /data-project="null"/);
   // A space screen has neither the board nor the title of the home.
   assert.doesNotMatch(renderToStaticMarkup(h(HomeView, { space: 'git' })), /home-board|Accueil/);
 });
@@ -323,17 +327,24 @@ async function statusBar(state, advisor = { model: null, setModel() {} }, trust 
   )({
     react,
     'react/jsx-runtime': jsx,
-    '../AdvisorSettings.tsx': { AdvisorPanel: part('advisor-panel'), useAdvisor: () => advisor },
-    '../api.ts': { getSlackStatus: async () => null },
+    '../AdvisorSettings.tsx': { AdvisorPanel: part('advisor-panel') },
     '../ExtensionsDialog.tsx': { ExtensionsDialog: part('extensions-dialog') },
     '../format.ts': format,
     '../MachineSwitcher.tsx': { AppVersion: () => h('p', { className: 'app-version' }, 'Cerebro v1.0.0') },
     '../store.tsx': { useStore: () => state },
-    '../TrustFoldersSettings.tsx': { TrustFoldersPanel: part('trust-panel'), useTrustFolders: () => trust },
-    '../UsageGauges.tsx': {
-      UsageDetail: part('usage-detail'),
-      UsageSummary: part('usage-summary'),
-      useUsage: () => ({ usage: [], failed: false, updates: [], replaceUpdate() {} }),
+    '../TrustFoldersSettings.tsx': { TrustFoldersPanel: part('trust-panel') },
+    '../UsageGauges.tsx': { UsageDetail: part('usage-detail'), UsageSummary: part('usage-summary') },
+    // The frame reads the settings of the machine once; the Settings space reads the same state.
+    './MachineSettings.tsx': {
+      useMachineSettings: () => ({
+        slack: null,
+        setSlack() {},
+        slackFailure: null,
+        reloadSlack() {},
+        advisor,
+        trustFolders: trust,
+        usage: { usage: [], failed: false, updates: [], replaceUpdate() {} },
+      }),
     },
     './Popover.tsx': { Popover },
     './SlackPanel.tsx': { SlackPanel: part('slack-panel') },
