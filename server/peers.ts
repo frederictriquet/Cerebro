@@ -7,20 +7,14 @@ import { git } from './git.ts';
 import { remoteRequest } from './peer-network.ts';
 import { compatibility, VERSION_INFO, versionInfoFrom, versionLabel } from './version.ts';
 import type { Project } from '../shared/types.ts';
-import type {
-  GeneralSlackStatus,
-  PeerNotice,
-  ProjectSlackStatus,
-  RemoteVersionStatus,
-  VersionInfo,
-} from '../shared/machine.ts';
+import type { PeerNotice, ProjectSlackStatus, RemoteVersionStatus, VersionInfo } from '../shared/machine.ts';
 import { errorMessage, isRecord } from './util.ts';
 
 /*
- * Coordination entre instances Cerebro qui partagent le même bot Slack. Un projet présent sur
- * plusieurs machines (même nom, même origin git) n'est traité sur Slack que par une seule d'entre
- * elles : celle qui détient le « claim » du nom. Les claims se fusionnent en dernier-écrit-gagne,
- * si bien qu'un seul sens de connexion (remotes.json d'un côté) suffit à faire converger les deux.
+ * Coordination between Cerebro instances that share the same Slack bot. For a project present on several machines
+ * (same name, same git origin), only one of them sends the Slack results of its operations: the one holding the
+ * name's "claim" ([SPEC-SL-2]). Claims merge last-writer-wins, so a single direction of connection (remotes.json on
+ * one side only) is enough for both to converge.
  */
 
 const ID_FILE = join(DATA_DIR, 'instance-id');
@@ -33,11 +27,9 @@ const GIT_TIMEOUT_MS = 5_000;
 const RUN_SYNC_TIMEOUT_MS = 60_000;
 const PEER_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 const MAX_NOTICES = 50;
-// Pair encore joignable : vu lors des dernières synchronisations.
-const ACTIVE_PEER_MS = 4 * SYNC_INTERVAL_MS;
-// Claim des commandes Slack générales (aide, liste, questions…). Un nom de projet normalisé est trimé :
-// il ne commence jamais par une espace, d'où aucune collision.
-const GENERAL_CLAIM = ' general';
+// Key of the claim of the general Slack responder, removed by [SPEC-SL-2]. A normalized project name is trimmed, so
+// it never starts with a space and never collided with this key. Older machines still send it: it is ignored.
+const RETIRED_GENERAL_CLAIM = ' general';
 
 export interface Claim {
   owner: string;
@@ -63,8 +55,6 @@ interface PeerState {
   renamedAt: Record<string, number>;
   peers: Record<string, PeerInfo>;
   notices: PeerNotice[];
-  // Conflits de nom déjà signalés : on n'avertit qu'une fois tant qu'ils durent.
-  announced: string[];
 }
 
 export interface SyncPayload {
@@ -122,7 +112,7 @@ function claimsFrom(value: unknown): Record<string, Claim> {
   if (!isRecord(value)) return claims;
   for (const [name, raw] of Object.entries(value)) {
     const claim = claimFrom(raw);
-    if (claim !== null && name !== '') claims[name] = claim;
+    if (claim !== null && name !== '' && name !== RETIRED_GENERAL_CLAIM) claims[name] = claim;
   }
   return claims;
 }
@@ -164,7 +154,7 @@ export function incompatibleMessage(machine: string, remote: VersionInfo): strin
 }
 
 function stateFrom(value: unknown): PeerState {
-  const state: PeerState = { claims: {}, renamedAt: {}, peers: {}, notices: [], announced: [] };
+  const state: PeerState = { claims: {}, renamedAt: {}, peers: {}, notices: [] };
   if (!isRecord(value)) return state;
   state.claims = claimsFrom(value.claims);
   if (isRecord(value.renamedAt)) {
@@ -186,16 +176,12 @@ function stateFrom(value: unknown): PeerState {
         typeof raw.text === 'string',
     );
   }
-  if (Array.isArray(value.announced)) {
-    state.announced = value.announced.filter((key): key is string => typeof key === 'string');
-  }
+  // An older file may hold `announced` (name conflicts already notified, announcement removed by [SPEC-SL-2]): it is not
+  // read and disappears at the next write.
   return state;
 }
 
-/**
- * Convention d'élection entre machines : à égalité, le plus petit identifiant d'instance l'emporte (machine qui
- * répond pendant un conflit de nom, commandes Slack générales, attribution automatique d'un projet commun).
- */
+/** Election convention between machines: on a tie, the smallest instance id wins (automatic attribution). */
 function elected(ids: string[]): string | undefined {
   return [...ids].sort()[0];
 }
@@ -288,7 +274,7 @@ export class PeerSync {
     clearInterval(this.timer);
   }
 
-  /** Messages d'information sur Slack (attribution automatique, conflit de nom). */
+  /** Information messages on Slack (automatic attribution of a shared project). */
   setSlackPoster(poster: (text: string) => Promise<void>): void {
     this.slackPoster = poster;
   }
@@ -363,36 +349,6 @@ export class PeerSync {
   owns(projectName: string): boolean {
     const owner = this.ownerOf(normalizeProjectName(projectName));
     return owner === null || owner === this.instanceId;
-  }
-
-  /** Cette machine traite-t-elle les commandes Slack générales (aide, liste, questions « ? », messages non reconnus) ? */
-  generalResponder(): boolean {
-    return this.generalOwner().id === this.instanceId;
-  }
-
-  generalStatus(): GeneralSlackStatus {
-    const owner = this.generalOwner();
-    const local = owner.id === this.instanceId;
-    return {
-      shared: this.activePeers().length > 0,
-      owner: local ? 'local' : 'remote',
-      ownerMachine: local ? MACHINE_NAME : (this.state.peers[owner.id]?.machine ?? owner.id),
-      manual: owner.manual,
-    };
-  }
-
-  /** Prend la main sur les commandes Slack générales. */
-  acquireGeneral(): GeneralSlackStatus {
-    this.mutate(() => {
-      this.state.claims[GENERAL_CLAIM] = {
-        owner: this.instanceId,
-        ownerName: MACHINE_NAME,
-        at: Math.max(Date.now(), (this.state.claims[GENERAL_CLAIM]?.at ?? 0) + 1),
-        auto: false,
-      };
-    });
-    void this.sync();
-    return this.generalStatus();
   }
 
   notices(): PeerNotice[] {
@@ -528,22 +484,6 @@ export class PeerSync {
     return result;
   }
 
-  private activePeers(): string[] {
-    return Object.entries(this.state.peers)
-      .filter(([id, peer]) => id !== this.instanceId && Date.now() - peer.lastSeen <= ACTIVE_PEER_MS)
-      .map(([id]) => id);
-  }
-
-  /** Le détenteur du claim s'il est actif, sinon le plus petit identifiant parmi les machines actives. */
-  private generalOwner(): { id: string; manual: boolean } {
-    const active = this.activePeers();
-    const claim = this.state.claims[GENERAL_CLAIM];
-    if (claim !== undefined && (claim.owner === this.instanceId || active.includes(claim.owner))) {
-      return { id: claim.owner, manual: true };
-    }
-    return { id: elected([this.instanceId, ...active]) ?? this.instanceId, manual: false };
-  }
-
   /** Propriétaire effectif : un claim ne compte que si son détenteur a toujours le même projet. */
   private ownerOf(name: string, projects = this.db.listProjects()): string | null {
     const claim = this.state.claims[name];
@@ -591,7 +531,6 @@ export class PeerSync {
     }
     this.applyAutoClaims(projects);
     projects.forEach((project, index) => this.announceOwnership(project, before[index], projects));
-    this.announceConflicts(projects);
     if (!this.save()) return;
     this.onChange();
   }
@@ -606,7 +545,7 @@ export class PeerSync {
     if (owner === this.instanceId) {
       // Prise de main manuelle : l'utilisateur vient de cliquer, inutile de le lui dire.
       if (!claim.auto) return;
-      const text = `« ${project.name} » existe aussi sur ${peerMachine} (même dépôt) : Cerebro a choisi ${MACHINE_NAME} pour traiter ses commandes Slack.`;
+      const text = `« ${project.name} » existe aussi sur ${peerMachine} (même dépôt) : Cerebro a choisi ${MACHINE_NAME} pour envoyer sur Slack les résultats de ses opérations.`;
       this.addNotice(project.name, text);
       void this.slackPoster?.(`:twisted_rightwards_arrows: ${text}`).catch((error: unknown) => this.logError(error));
       return;
@@ -615,27 +554,9 @@ export class PeerSync {
     this.addNotice(
       project.name,
       claim.auto
-        ? `« ${project.name} » existe aussi sur ${ownerMachine} (même dépôt) : Cerebro lui a confié les commandes Slack, cette machine les ignore.`
-        : `${ownerMachine} a pris la main sur « ${project.name} » : cette machine ignore désormais ses commandes Slack.`,
+        ? `« ${project.name} » existe aussi sur ${ownerMachine} (même dépôt) : Cerebro lui a confié l'envoi sur Slack des résultats de ses opérations, cette machine ne les envoie pas.`
+        : `${ownerMachine} a pris la main sur « ${project.name} » : cette machine n'envoie plus sur Slack les résultats de ses opérations.`,
     );
-  }
-
-  private announceConflicts(projects: Project[]): void {
-    const active = new Set<string>();
-    for (const project of projects) {
-      for (const match of this.matches(normalizeProjectName(project.name), this.origins.get(project.id))) {
-        if (match.sameRepository) continue;
-        const key = `${project.id}:${match.id}`;
-        active.add(key);
-        if (this.state.announced.includes(key)) continue;
-        const text = `« ${project.name} » existe aussi sur ${match.machine} mais pointe vers un autre dépôt git : ses commandes Slack sont bloquées sur les deux machines tant que l'un des projets n'est pas renommé.`;
-        this.addNotice(project.name, text);
-        if (elected([this.instanceId, match.id]) === this.instanceId) {
-          void this.slackPoster?.(`:no_entry: ${text}`).catch((error: unknown) => this.logError(error));
-        }
-      }
-    }
-    this.state.announced = [...active];
   }
 
   private addNotice(projectName: string, text: string): void {

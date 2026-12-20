@@ -3,7 +3,7 @@ import { AgentLabel } from './AgentLabel.tsx';
 import { ExtensionsDialog } from './ExtensionsDialog.tsx';
 import { TrustFoldersPanel, useTrustFolders } from './TrustFoldersSettings.tsx';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { acquireGeneralSlack, getGeneralSlack, getSlackStatus, updateSlackSettings } from './api.ts';
+import { getSlackStatus, updateSlackSettings } from './api.ts';
 import { errorMessage, needsAttention, plural, relativeTime, sessionTitle } from './format.ts';
 import { AppVersion, MachineSwitcher } from './MachineSwitcher.tsx';
 import { href, useMachine, type Route } from './route.ts';
@@ -18,7 +18,7 @@ import { SessionEpicBadge } from './SessionEpicBadge.tsx';
 import { NumberSetting, SLACK_ALERT_TOGGLES, SlackWatchSettings } from './SlackWatchSettings.tsx';
 import { projectSlackLabel } from './ProjectSlackDialog.tsx';
 import type { Session } from '../../shared/types.ts';
-import type { GeneralSlackStatus, SlackSettings, SlackStatus } from '../../shared/machine.ts';
+import type { SlackSettings, SlackStatus } from '../../shared/machine.ts';
 import { attentionTone, SessionAttention } from './SessionMeta.tsx';
 
 export function Sidebar({ route, onNavigate }: { route: Route; onNavigate: () => void }) {
@@ -237,7 +237,6 @@ function SlackPanel({
         onSave={(value) => void save({ delaySeconds: value })}
         onError={setError}
       />
-      <GeneralSlackLead />
       <SlackWatchSettings status={status} save={(patch) => void save(patch)} onError={setError} />
       {error ? <p className="form-error">{error}</p> : null}
     </div>
@@ -270,68 +269,6 @@ function ProjectSlackOverrides({ onNavigate }: { onNavigate: () => void }) {
       ))}
       .
     </p>
-  );
-}
-
-// Plusieurs machines lisent le même DM : une seule traite les commandes sans projet. On prend la main, on ne la rend pas.
-function GeneralSlackLead() {
-  const { peersVersion } = useStore();
-  const [status, setStatus] = useState<GeneralSlackStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void getGeneralSlack()
-      .then((value) => {
-        if (!cancelled) setStatus(value);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(errorMessage(err, 'État de la prise de main indisponible'));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [peersVersion]);
-
-  if (!status?.shared && error === null) return null;
-  const local = status?.owner === 'local';
-  const acquire = async (): Promise<void> => {
-    setBusy(true);
-    setError(null);
-    try {
-      setStatus(await acquireGeneralSlack());
-    } catch (err) {
-      setError(errorMessage(err, 'Prise de main impossible'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      {status ? (
-        <label
-          className="slack-toggle"
-          title={
-            local
-              ? "On ne rend pas la main : prends-la depuis l'autre machine."
-              : 'Traiter ici help, list et les questions « ? »'
-          }
-        >
-          <input type="checkbox" checked={local} disabled={local || busy} onChange={() => void acquire()} />
-          Commandes générales
-        </label>
-      ) : null}
-      {status ? (
-        <p className="meta">
-          {local
-            ? `help, list et « ? » traités par cette machine${status.manual ? '' : ' (choix automatique)'}`
-            : `help, list et « ? » traités par ${status.ownerMachine}${status.manual ? '' : ' (choix automatique)'}`}
-        </p>
-      ) : null}
-      {error ? <p className="form-error">{error}</p> : null}
-    </>
   );
 }
 

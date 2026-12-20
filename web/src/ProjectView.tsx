@@ -24,7 +24,8 @@ import { TabBar, tabIds, useStoredTab } from './TabBar.tsx';
 
 import type { ProjectSlackStatus } from '../../shared/machine.ts';
 
-// Projet présent sur plusieurs machines : une seule traite ses commandes Slack. On prend la main, on ne la rend pas.
+// Project present on several machines: only one sends the Slack results of its operations ([SPEC-SL-2]). The lead is
+// taken, never given back.
 function SlackLead({ projectId }: { projectId: string }) {
   const { peersVersion } = useStore();
   const [status, setStatus] = useState<ProjectSlackStatus | null>(null);
@@ -46,23 +47,16 @@ function SlackLead({ projectId }: { projectId: string }) {
     },
   });
 
-  if (!status || (!status.shared && !status.conflict)) return null;
-  if (status.conflict) {
-    return (
-      <p className="peer-conflict" role="alert">
-        Même nom que sur {status.peerMachine ?? 'une autre machine'}, mais un autre dépôt git : les commandes Slack de
-        ce projet sont bloquées sur les deux machines. Renomme l'un des projets.
-      </p>
-    );
-  }
+  // Same name but another repository: nobody holds the lead, each machine sends the results of its own project.
+  if (!status || !status.shared || status.conflict) return null;
 
   const local = status.owner === 'local';
 
   const state = local
-    ? `Cette machine traite les commandes Slack (projet aussi présent sur ${status.peerMachine ?? 'une autre machine'}). On ne rend pas la main : prends-la depuis l'autre machine.`
+    ? `Cette machine envoie les résultats des opérations de ce projet sur Slack (projet aussi présent sur ${status.peerMachine ?? 'une autre machine'}). On ne rend pas la main : prends-la depuis l'autre machine.`
     : status.owner === 'remote'
-      ? `Traité par ${status.ownerMachine ?? status.peerMachine ?? 'une autre machine'}. Cocher pour traiter ici les commandes Slack de ce projet.`
-      : 'Attribution en cours… Cocher pour traiter ici les commandes Slack de ce projet.';
+      ? `Les résultats des opérations de ce projet sont envoyés sur Slack par ${status.ownerMachine ?? status.peerMachine ?? 'une autre machine'}. Cocher pour les envoyer depuis cette machine.`
+      : 'Attribution en cours… Cocher pour envoyer depuis cette machine les résultats des opérations de ce projet sur Slack.';
   return (
     <div className="slack-lead">
       <label className="slack-toggle" title={state}>

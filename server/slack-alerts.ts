@@ -404,8 +404,8 @@ export class SlackAlerts {
   async sendOperationResult(result: OperationResult, operations: OperationResults): Promise<boolean> {
     await this.peers.ready;
     if (this.client.stopped) return false;
-    // Les résultats hors projet restent locaux : leur machine d’origine les notifie.
-    // L’élection du répondeur général ne déduplique que les commandes entrantes.
+    // Results outside a project stay local: the machine that ran them notifies them. For a project, only the machine
+    // holding its lead sends the result ([SPEC-SL-2]).
     const project = result.projectId === null ? null : this.db.getProject(result.projectId);
     if (result.projectId !== null && (!project || !this.peers.owns(project.name))) return false;
     const councilId = result.kind === 'council' ? result.id.replace(/^council:/, '') : null;

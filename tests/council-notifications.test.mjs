@@ -62,9 +62,8 @@ async function until(read, ready) {
   assert.fail('État de notification attendu non atteint.');
 }
 
-test('a web council outside projects posts once from its machine even when another machine handles general commands', async (t) => {
-  let general = false;
-  t.mock.method(PeerSync.prototype, 'generalResponder', () => general);
+test('a web council outside projects posts once from its machine, whichever machine leads the projects', async (t) => {
+  // `owns` is false for every project here: the result has no project, so its own machine sends it all the same.
   t.mock.method(PeerSync.prototype, 'owns', () => false);
   const accepted = Promise.withResolvers();
   const posts = [];
@@ -102,7 +101,7 @@ test('a web council outside projects posts once from its machine even when anoth
     assert.equal(response.json().origin, 'web');
     assert.equal(response.json().projectId, null);
     const pending = await until(operation, (result) => result && (posts.length > 0 || result.notifiedAt !== null));
-    assert.equal(posts.length, 1, 'la machine B doit envoyer son résultat local sans attendre le répondeur général A');
+    assert.equal(posts.length, 1, 'la machine B doit envoyer son résultat local sans attendre une autre machine');
     assert.equal(posts[0].channel, 'DM');
     assert.equal(posts[0].thread_ts, undefined);
     assert.match(posts[0].text, /Hors projet.*council : Faire X\./);
@@ -113,15 +112,10 @@ test('a web council outside projects posts once from its machine even when anoth
     await until(operation, (result) => result && result.notifiedAt !== null);
     assert.equal((await app.inject({ method: 'POST', url: '/api/councils', payload: input })).statusCode, 202);
     await app.close();
-    general = true;
     app = await buildServer();
     assert.ok((await operation()).notifiedAt);
     await delay(30);
-    assert.equal(
-      posts.length,
-      1,
-      'ni le redémarrage ni la prise des commandes générales ne doivent renvoyer le résultat',
-    );
+    assert.equal(posts.length, 1, 'le redémarrage ne doit pas renvoyer le résultat');
   } finally {
     accepted.resolve();
     await app.close();
@@ -130,7 +124,6 @@ test('a web council outside projects posts once from its machine even when anoth
 
 // The 30 s in-process retry is covered by operation-results-retry.test.mjs; a restart also redelivers.
 test('a failed Slack post stays unacknowledged and retries from the same machine after restart', async (t) => {
-  t.mock.method(PeerSync.prototype, 'generalResponder', () => false);
   const errors = [];
   t.mock.method(SlackNotifier.prototype, 'logError', (cause) => errors.push(cause));
   let attempts = 0;

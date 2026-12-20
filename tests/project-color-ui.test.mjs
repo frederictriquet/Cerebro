@@ -99,8 +99,6 @@ const { Sidebar } = await (
   './ExtensionsDialog.tsx': { ExtensionsDialog: stub },
   './CalendarWidget.tsx': { CalendarWidget: stub },
   './api.ts': {
-    acquireGeneralSlack: async () => {},
-    getGeneralSlack: async () => null,
     getSlackStatus: async () => null,
     updateSlackSettings: async () => null,
   },

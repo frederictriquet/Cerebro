@@ -5,7 +5,6 @@ import {
   parseAgentUsages,
   parseClaudeAccounts,
   parseCalendarStatus,
-  parseGeneralSlackStatus,
   parseMachinesInfo,
   parsePeerNotices,
   parseProjectSlackStatus,
@@ -18,7 +17,6 @@ import {
   type AgentUpdate,
   type AgentUsage,
   type CalendarStatus,
-  type GeneralSlackStatus,
   type MachinesInfo,
   type PeerNotice,
   type ProjectSlackStatus,
@@ -261,14 +259,6 @@ export async function setSlackWatchLabel(sessionId: string, watchId: string, lab
 
 export async function removeSlackWatch(sessionId: string, watchId: string): Promise<void> {
   await api(apiPath`/api/slack/watches/${sessionId}/${watchId}`, { method: 'DELETE' });
-}
-
-export function getGeneralSlack(): Promise<GeneralSlackStatus> {
-  return apiParsed('/api/slack/general', parseGeneralSlackStatus);
-}
-
-export function acquireGeneralSlack(): Promise<GeneralSlackStatus> {
-  return apiParsed('/api/slack/general/acquire', parseGeneralSlackStatus, { method: 'POST' });
 }
 
 export function getProjectSlack(projectId: string): Promise<ProjectSlackStatus> {

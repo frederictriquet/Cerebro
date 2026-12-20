@@ -46,16 +46,6 @@ export interface MachinesInfo {
   remotes: { id: string; name: string; status: RemoteVersionStatus | null }[];
 }
 
-/** Machine qui traite les commandes Slack générales, quand plusieurs machines lisent le même DM. */
-export interface GeneralSlackStatus {
-  // Au moins une autre machine active : sinon la question ne se pose pas.
-  shared: boolean;
-  owner: 'local' | 'remote';
-  ownerMachine: string;
-  // Choisie par l'utilisateur (sinon : plus petit identifiant parmi les machines actives).
-  manual: boolean;
-}
-
 /** Prise de main Slack d'un projet présent sur plusieurs machines. */
 export interface ProjectSlackStatus {
   shared: boolean;
@@ -365,14 +355,6 @@ export interface TrustFoldersSettings {
 
 export const parseTrustFoldersSettings = parser(object<TrustFoldersSettings>({ enabled: boolean }));
 
-export const parseGeneralSlackStatus = parser(
-  object<GeneralSlackStatus>({
-    shared: boolean,
-    owner: literal('local', 'remote'),
-    ownerMachine: string,
-    manual: boolean,
-  }),
-);
 export const parseProjectSlackStatus = parser(
   object<ProjectSlackStatus>({
     shared: boolean,

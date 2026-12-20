@@ -742,28 +742,15 @@ plus tard à la fin de ce délai, sans redémarrage. Si MagicDNS ne répond plus
 (`tailscale status`). Gardez le nom dans l'URL de `remotes.json` : le certificat HTTPS de `tailscale serve` est émis
 pour ce nom, pas pour l'IP.
 
-**Slack partagé entre machines.** Si plusieurs machines utilisent le même bot Slack, elles
-lisent la même conversation. Pour qu'une commande `projet: …` ne soit pas exécutée deux
-fois, les instances échangent toutes les 15 s la liste de leurs projets via
-`POST /api/peer/sync`. Il suffit qu'une seule des deux déclare l'autre dans `remotes.json`.
-Un projet est commun quand il porte le même nom et le même `origin` git (`git@host:a/b.git`
-et `https://host/a/b` sont équivalents) :
+**Slack partagé entre machines.** Si plusieurs machines utilisent le même bot Slack, les instances échangent toutes les 15 s la liste de leurs projets via `POST /api/peer/sync`. Il suffit qu'une seule des deux déclare l'autre dans `remotes.json`. Un projet est commun quand il porte le même nom et le même `origin` git (`git@host:a/b.git` et `https://host/a/b` sont équivalents) :
 
-- une seule machine traite ses commandes Slack. Quand le projet apparaît sur une deuxième
-  machine, la machine dont le projet est le plus récent (créé ou renommé en dernier) prend
-  la main automatiquement. Un avertissement s'affiche des deux côtés, et un message Slack
-  est envoyé ;
-- le switch « Slack » de la vue projet permet de prendre la main à tout moment depuis
-  l'autre machine. On ne peut pas rendre la main : il faut la prendre ailleurs. La machine
-  qui perd la main ignore les commandes de ce projet et abandonne leurs fils. Elle continue
-  d'envoyer ses alertes de session et de suivre leurs fils ;
-- si un projet du même nom pointe vers un autre dépôt, ses commandes Slack sont bloquées
-  sur les deux machines jusqu'à ce que l'un des projets soit renommé. Une seule machine le
-  signale dans le fil.
+- une seule machine envoie sur Slack les résultats d'opérations du projet (pushes, commits, commandes, exécutions d'epic, councils). Quand le projet apparaît sur une deuxième machine, la machine dont le projet est le plus récent (créé ou renommé en dernier) prend la main automatiquement. Un avertissement s'affiche des deux côtés, et un message Slack est envoyé ;
+- le switch « Slack » de la vue projet permet de prendre la main à tout moment depuis l'autre machine. On ne peut pas rendre la main : il faut la prendre ailleurs. La machine qui perd la main n'envoie plus ces résultats. Elle continue d'envoyer ses alertes de session et de suivre leurs fils ;
+- si un projet du même nom pointe vers un autre dépôt, aucune machine n'a la main : chacune envoie les résultats de son propre projet, sans avertissement.
 
 L'état est conservé dans `$CEREBRO_DATA_DIR/peers.json`, et l'identifiant de l'instance
 dans `instance-id`. Le nom affiché pour chaque machine vient de `CEREBRO_MACHINE_NAME`
-(par défaut le nom d'hôte). `help` et `list` restent traités par toutes les machines.
+(par défaut le nom d'hôte).
 
 **Versions.** Cerebro suit [SemVer](https://semver.org) : la version de `package.json`
 (validée au démarrage) s'incrémente en MAJEURE pour tout changement incompatible du contrat
@@ -1163,15 +1150,14 @@ lancement dont l'issue est incertaine n'est rejoué automatiquement.
 
 Les résultats structurés des pushes, commits, commandes, exécutions d'epic et
 councils produisent leurs notifications en code, avec durée et statut effectif.
-Un council lancé depuis le web hors projet est notifié par la machine qui l'exécute,
-même si une autre machine traite les commandes générales Slack. Un résultat est marqué
+Un council lancé depuis le web hors projet est notifié par la machine qui l'exécute. Un résultat est marqué
 notifié uniquement après confirmation de l'envoi par Slack ; un envoi en erreur
 (429, réseau, délai dépassé) est retenté après 30 s, 2 min puis 10 min tant que le
 résultat n'est ni vu ni notifié et date de moins de 24 h, puis au prochain
 redémarrage dans cette même fenêtre. Le succès
 d'une commande ou la fin d'un tour n'attestent pas la validation du travail.
 Les préférences existantes s'appliquent : résultats réussis via **idle**, échecs ou
-blocages via **waiting**, délai configurable et choix de la machine répondante.
+blocages via **waiting**, délai configurable et machine qui a la main sur le projet.
 Les résultats vus dans leur panneau avant l'envoi annulent l'alerte ; leur
 identifiant et leur notification sont persistés pour éviter les doubles envois.
 Un résultat provenant d'une session rejoint son fil existant, sans remplacer une

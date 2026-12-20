@@ -2324,10 +2324,6 @@ label.block {
   font-size: 12px;
 }
 
-.project-title-row .peer-conflict {
-  flex: 0 0 100%;
-}
-
 .project-head > .row-actions {
   margin-left: auto;
 }
@@ -4235,15 +4231,6 @@ a.btn:hover {
 
 .session-drawer .slack-watches .slack-toggle input {
   margin: 0;
-}
-
-.peer-conflict {
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  border: 1px solid var(--danger);
-  border-radius: var(--radius);
-  color: var(--danger);
-  font-size: 12px;
 }
 
 .peer-notices {
