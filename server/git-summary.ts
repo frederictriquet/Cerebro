@@ -35,6 +35,8 @@ export interface GitSummary {
   behind: number | null;
   hasCommits: boolean;
   hasUpstream: boolean;
+  /** [SPEC-UI-8] Subject and committer date (ISO 8601) of HEAD; absent on an unborn branch or when it cannot be read. */
+  lastCommit?: { subject: string; date: string };
   pendingCommits?: {
     upstream: string;
     commits: { hash: string; subject: string; author: string }[];
@@ -71,6 +73,15 @@ async function readCommitPreview(
     commits.push({ hash: fields[i], subject: fields[i + 1], author: fields[i + 2] });
   }
   return { upstream: upstreamName, commits, truncated: count > commits.length };
+}
+
+/** Subject and committer date of the commit HEAD points to, from a single `git log -1`. */
+async function readLastCommit(path: string): Promise<NonNullable<GitSummary['lastCommit']>> {
+  const [subject, date] = (
+    await git(path, ['log', '-1', '--no-decorate', '--no-show-signature', '--format=%s%x00%cI', 'HEAD', '--'])
+  ).split('\0');
+  if (subject === undefined || date === undefined) throw new Error('sortie de git log illisible');
+  return { subject, date };
 }
 
 /**
@@ -129,6 +140,14 @@ export async function gitSummary(path: string, includeCommits = false, includeIn
       hasCommits: head !== null,
       hasUpstream: upstream !== null,
     };
+    if (head) {
+      try {
+        result.lastCommit = await readLastCommit(path);
+      } catch (error) {
+        // An enrichment of the table of repositories: the rest of the summary stays valid and the cell shows a dash.
+        console.warn(`[git-summary] dernier commit illisible pour ${path} :`, message(error));
+      }
+    }
     if (head && upstream) {
       let behindCount = 0;
       let aheadCount = 0;

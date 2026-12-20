@@ -559,6 +559,9 @@ export interface GitInfo {
   behind?: number | null;
   hasCommits: boolean;
   hasUpstream: boolean;
+  // [SPEC-UI-8] Sujet et date (ISO 8601) du commit de `HEAD`, lus par un `git log -1` ; absent sans commit, quand la
+  // lecture échoue ou sur une instance antérieure : l'interface affiche alors un tiret.
+  lastCommit?: { subject: string; date: string };
   pendingCommits?: GitCommitPreview;
   pendingCommitsError?: string;
   incomingCommits?: GitCommitPreview;
@@ -1272,6 +1275,15 @@ export function parseGitInfo(v: unknown): GitInfo | null {
       ? { paths: files.paths as string[], truncated: files.truncated }
       : undefined;
   const staged = typeof v.staged === 'number' && Number.isSafeInteger(v.staged) && v.staged >= 0 ? v.staged : undefined;
+  // Un dernier commit mal formé est ignoré, comme la liste ci-dessus : le reste de l'état Git reste affiché.
+  const last = v.lastCommit;
+  const lastCommit =
+    isRecord(last) &&
+    typeof last.subject === 'string' &&
+    typeof last.date === 'string' &&
+    Number.isFinite(Date.parse(last.date))
+      ? { subject: last.subject, date: last.date }
+      : undefined;
   return {
     repository,
     ...(error ? { error } : {}),
@@ -1283,6 +1295,7 @@ export function parseGitInfo(v: unknown): GitInfo | null {
     ...(behind !== undefined ? { behind } : {}),
     hasCommits,
     hasUpstream,
+    ...(lastCommit ? { lastCommit } : {}),
     ...(pendingCommits ? { pendingCommits } : {}),
     ...(pendingCommitsError ? { pendingCommitsError } : {}),
     ...(incomingCommits ? { incomingCommits } : {}),

@@ -199,6 +199,29 @@ test('dirty file list names each counted path once, unquoted, and a malformed li
   assert.equal(malformed.dirtyFiles, undefined);
 });
 
+test('[SPEC-UI-8] the last commit gives the subject and the committer date of HEAD; an older server or a bad value leaves it out', async () => {
+  const repo = fixture();
+  assert.equal((await gitSummary(repo)).lastCommit, undefined); // Unborn branch: no commit to read.
+  assert.equal('lastCommit' in (await gitSummary(repo)), false);
+  base(repo);
+  commit(repo, 'Corriger les accents : « é »');
+  const summary = await gitSummary(repo);
+  assert.equal(summary.lastCommit.subject, 'Corriger les accents : « é »');
+  assert.equal(Date.parse(summary.lastCommit.date), Number(git(repo, 'log', '-1', '--format=%ct')) * 1000);
+  const parsed = parseGitInfo(summary);
+  assert.deepEqual(parsed.lastCommit, summary.lastCommit);
+  // A response without the field (older machine) is read as before, with no last commit.
+  const { lastCommit: _, ...older } = summary;
+  assert.equal(parseGitInfo(older).lastCommit, undefined);
+  assert.equal(parseGitInfo(older).branch, 'main');
+  // A malformed value is dropped without hiding the rest of the state.
+  for (const bad of [{ subject: 3, date: summary.lastCommit.date }, { subject: 'x', date: 'hier' }, 'x', null]) {
+    const malformed = parseGitInfo({ ...summary, lastCommit: bad });
+    assert.equal(malformed.branch, 'main');
+    assert.equal(malformed.lastCommit, undefined);
+  }
+});
+
 test('detached HEAD disables Push with an explanation, even with commits and no upstream', async () => {
   const repo = fixture();
   base(repo);
@@ -276,7 +299,10 @@ test('project API exposes previews on request without launching an agent', async
     });
     assert.equal(created.statusCode, 201);
     const url = `/api/projects/${created.json().id}/git`;
-    assert.equal((await app.inject({ method: 'GET', url })).json().pendingCommits, undefined);
+    const plain = (await app.inject({ method: 'GET', url })).json();
+    assert.equal(plain.pendingCommits, undefined);
+    // [SPEC-UI-8] The route serves the last commit without any query.
+    assert.equal(parseGitInfo(plain).lastCommit.subject, 'API preview');
     const response = await app.inject({ method: 'GET', url: `${url}?commits=true` });
     assert.equal(response.statusCode, 200);
     assert.equal(parseGitInfo(response.json()).pendingCommits.commits[0].subject, 'API preview');
