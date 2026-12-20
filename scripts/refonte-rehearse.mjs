@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Rehearsal of the migrations on a copy of a real database. [SPEC-DEV-3]
-//   sqlite3 -readonly ~/.cerebro/cerebro.db ".backup <dossier temporaire>/cerebro.db"
-//   node scripts/refonte-rehearse.mjs <dossier temporaire>/cerebro.db
+//   sqlite3 -readonly ~/.cerebro/cerebro.db ".backup <temp dir>/cerebro.db"
+//   node scripts/refonte-rehearse.mjs <temp dir>/cerebro.db
 // Opening a database with CerebroDatabase runs every migration and seed of the constructor (server/db.ts), so the
 // copy is never opened as given: it is copied once more to a private directory, which is deleted at the end, and
 // the given file is only read. The script refuses the main instance's own database (scripts/refonte-guard.mjs).

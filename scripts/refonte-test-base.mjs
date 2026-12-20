@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Rebuilds the data of the refonte test instance from nothing, never in place. [SPEC-DEV-5]
-//   node scripts/refonte-test-base.mjs [--yes] [--data-dir <dossier>] [--port <n>]
+//   node scripts/refonte-test-base.mjs [--yes] [--data-dir <directory>] [--port <n>]
 // It deletes ~/.cerebro-refonte (after a confirmation, or with --yes), creates a fresh database with the code of this
 // worktree, then fills it with test projects that point at throwaway Git repositories under <data>/repos/, and with
 // the epics, tasks and dependencies of SCENARIO below, which follow the structure of the mockups under invented names.
