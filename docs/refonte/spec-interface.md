@@ -105,7 +105,7 @@ Lot 2 du plan (`docs/refonte/PLAN.md`) pour le cadre et les écrans réorganisé
 ## [SPEC-UI-10] Nouvelle session
 
 - Fenêtre ouverte par « + Session » (projet de l'onglet courant), « Nouvelle session depuis la sélection » (la sélection devient le prompt), « Traiter dans une session… » sur une tâche (session rattachée à la tâche, [SPEC-PL-4]) et ⌘K « Nouvelle session avec ce texte… ». Le bouton « Lancer » d'une tâche ne l'ouvre pas : il confie la tâche à la file ([SPEC-PL-4]). Avec la portée « Tous », la fenêtre commence par un champ de recherche du projet ([SPEC-UI-15]).
-- Champs du formulaire actuel (`NewSessionForm`) : Agent, Modèle, Effort, Mode ; pour Claude, Mode code et Chrome ; Compte Claude (« Auto » et chaque compte avec sa charge) ; Extensions ; Dossier (« Worktree Git par conversation », « Dossier du projet ») ; Prompt (⌘+Entrée, images jointes). Bouton « Lancer dans le dossier du projet » ou « Lancer dans un worktree ».
+- Champs du formulaire actuel (`NewSessionForm`) : Agent, Modèle, Effort, Mode ; pour Claude, Mode code et Chrome ; Compte Claude (« Auto » et chaque compte avec sa charge : le pourcentage le plus haut de ses fenêtres de quota, une fenêtre dont la réinitialisation est passée comptant 0, comme le choix automatique du serveur ; un compte à 100 % reste sélectionnable, sa charge en rouge, parce que le serveur lance sur le compte demandé quelle que soit sa charge, et les maquettes le montrent grisé) ; Extensions ; Dossier (« Worktree Git par conversation », « Dossier du projet ») ; Prompt (⌘+Entrée, images jointes). Bouton « Lancer dans le dossier du projet » ou « Lancer dans un worktree ».
 - Règles de mémorisation inchangées (SPEC.md, « UI web › Vue projet »).
 
 ## [SPEC-UI-11] Palette et raccourcis
