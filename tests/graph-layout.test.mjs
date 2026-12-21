@@ -6,7 +6,7 @@ import { createTree } from './fixtures/component-harness.mjs';
 
 const tree = createTree({});
 const { analyse, taskGraph } = await tree.load('backlog/graph.ts');
-const { CARD, GRID, layoutGraph, linkPath } = await tree.load('backlog/graph-layout.ts');
+const { CARD, GRID, dropPath, layoutGraph, linkPath } = await tree.load('backlog/graph-layout.ts');
 
 const task = (id, projectId, over = {}) => ({
   id,
@@ -113,10 +113,69 @@ test('the control points of a link keep it sideways at both ends, and reach no f
   assert.equal(linkPath(0, 10, 40, 30), 'M0 10 C36 10, 4 30, 40 30', 'a short link still leaves sideways, at least 36');
   assert.equal(
     linkPath(100, 10, 20, 90),
-    'M100 10 C140 10, -20 90, 20 90',
-    'backward: it loops round to enter from the left',
+    'M100 10 C60 10, 60 90, 20 90',
+    'toward the left: it leaves and enters the other way round',
   );
   assert.equal(linkPath(0.04, 0.06, 10.26, 0), 'M0 0.1 C36 0.1, -25.7 0, 10.3 0', 'one decimal');
+});
+
+test('a link between two cards of a column drops from the bottom of the upper to the top of the lower, and the other way', () => {
+  assert.equal(
+    dropPath(50, 10, 50, 110),
+    'M50 10 C50 60, 50 60, 50 110',
+    'half the distance when it is between 14 and 60',
+  );
+  assert.equal(dropPath(50, 10, 50, 300), 'M50 10 C50 70, 50 240, 50 300', 'at most 60');
+  assert.equal(dropPath(50, 10, 50, 20), 'M50 10 C50 24, 50 6, 50 20', 'at least 14');
+  assert.equal(dropPath(50, 110, 50, 10), 'M50 110 C50 60, 50 60, 50 10', 'upward');
+  assert.equal(dropPath(50, 10, 50, 10), 'M50 10 C50 24, 50 -4, 50 10', 'at the same height it drops downward');
+  assert.equal(dropPath(50, 10, 90, 110), 'M50 10 C50 60, 90 60, 90 110', 'leaning when the columns differ');
+});
+
+test('a finished prerequisite may sit in the same column or after the task that waits: the link follows', () => {
+  // d2 is finished, so e does not count it: e is on the level 0 although d2 is on the level 1; a2 shares the level of a1.
+  const finished = [
+    task('a1', 'a', { epicId: 'e1', status: 'done' }),
+    task('a2', 'a', { epicId: 'e1', dependsOn: ['a1'] }),
+    task('d1', 'a', { epicId: 'e2' }),
+    task('d2', 'a', { epicId: 'e2', status: 'done', dependsOn: ['d1'] }),
+    task('e', 'a', { epicId: 'e2', dependsOn: ['d2'] }),
+  ];
+  const { layout } = map(finished, { projectId: 'a', hideDone: false, showOthers: true });
+  const at = (id) => layout.cards.get(id);
+  const link = (id) => layout.links.find((candidate) => candidate.id === id);
+  const x = at('a1').x + CARD.width / 2;
+  assert.equal(at('a2').x, at('a1').x);
+  assert.equal(
+    link('dependency:a1>a2').d,
+    dropPath(x, at('a1').y + CARD.height, x, at('a2').y),
+    'the same column: from the bottom of a1 to the top of a2',
+  );
+  assert.deepEqual(link('dependency:a1>a2').mid, { x, y: (at('a1').y + CARD.height + at('a2').y) / 2 });
+  assert.ok(at('d2').x > at('e').x, 'e is on an earlier column than the prerequisite it waited for');
+  assert.equal(
+    link('dependency:d2>e').d,
+    linkPath(at('d2').x, at('d2').y + CARD.height / 2, at('e').x + CARD.width, at('e').y + CARD.height / 2),
+    'from the left edge of d2 to the right edge of e',
+  );
+  assert.deepEqual(link('dependency:d2>e').mid, {
+    x: (at('d2').x + at('e').x + CARD.width) / 2,
+    y: (at('d2').y + at('e').y + CARD.height) / 2,
+  });
+  // c1 is finished and in a lane below b1, which waits for it: the link goes up.
+  const upward = [
+    task('b1', 'a', { epicId: 'e1', dependsOn: ['c1'] }),
+    task('c1', 'a', { epicId: 'e2', status: 'done' }),
+  ];
+  const { layout: up } = map(upward, { projectId: 'a', hideDone: false, showOthers: true });
+  const [b1, c1] = ['b1', 'c1'].map((id) => up.cards.get(id));
+  assert.ok(c1.y > b1.y);
+  const centre = b1.x + CARD.width / 2;
+  assert.equal(
+    up.links[0].d,
+    dropPath(centre, c1.y, centre, b1.y + CARD.height),
+    'the prerequisite is below the task: from its top to the bottom of the task',
+  );
 });
 
 test('a link whose end is not on the map is not drawn, the strip « Hors graphe » has no place', () => {
