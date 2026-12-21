@@ -629,7 +629,7 @@ refusé tant que l'epic s'exécute. Leurs copies de travail sans rien à conserv
 sont ensuite nettoyées automatiquement.
 
 Un epic se crée avant ou après ses tâches, depuis l'interface (« Nouvel epic »,
-puis le sélecteur « Epic » d'une tâche ou du champ d'ajout) ou par l'agent :
+puis le champ « Epic » d'une tâche ou de la saisie) ou par l'agent :
 
 ```sh
 cerebro-backlog --epic-create "Titre" --description "Contexte"   # epic vide

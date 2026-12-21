@@ -1,0 +1,46 @@
+/* [SPEC-UI-15] Search fields that replace the drop-down lists: the matches take their place in the layout. */
+.picker-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Open, the field leaves the line it was on and takes a whole row for its matches. */
+.picker-field:has(.search-picker) {
+  flex-basis: 100%;
+  align-items: stretch;
+}
+
+.picker-field-button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-field-value {
+  font-weight: 600;
+}
+
+.picker-confirm {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.picker-chosen {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.picker-chosen-label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

@@ -13,11 +13,14 @@ import {
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { errorMessage } from '../format.ts';
 import { isSubmitShortcut, SUBMIT_HINT } from '../keys.ts';
+import { projectPickerItems } from '../picker.ts';
+import { PickerField } from '../PickerField.tsx';
 import { usePolling } from '../polling.tsx';
 import { readStored, writeStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import { byDueDate } from './due.ts';
 import { DueControl, DuePill } from './DueControl.tsx';
+import { EpicChoice } from './EpicChoice.tsx';
 import { EpicForm } from './EpicForm.tsx';
 import { taskTitle } from './tasks.ts';
 
@@ -30,28 +33,6 @@ type Act = (fn: () => Promise<unknown>, fallback: string) => void;
 interface Refresh {
   reload: () => Promise<void>;
   onError: (message: string | null) => void;
-}
-
-function EpicChoice({
-  epics,
-  value,
-  onChange,
-}: {
-  epics: GlobalEpic[];
-  value: string;
-  onChange: (id: string) => void;
-}) {
-  if (epics.length === 0) return null;
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Epic de la tâche">
-      <option value="">Sans epic</option>
-      {epics.map((epic) => (
-        <option key={epic.id} value={epic.id}>
-          {epic.title.slice(0, 60)}
-        </option>
-      ))}
-    </select>
-  );
 }
 
 function GlobalTaskRow({
@@ -311,32 +292,16 @@ export function GlobalBacklog() {
             {tasks.length}
           </span>
         </h2>
-        <label className="row-actions">
-          <span className="meta">Projet cible</span>
-          <select
-            value={target}
-            onChange={(e) => {
-              setStoredTarget(e.target.value);
-              writeStored(TARGET_KEY, e.target.value);
-            }}
-          >
-            <option value="">Choisir un projet…</option>
-            {activeProjects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-            {pausedProjects.length > 0 ? (
-              <optgroup label="En pause">
-                {pausedProjects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
-          </select>
-        </label>
+        <PickerField
+          label="Projet cible"
+          value={projects.find((project) => project.id === target)?.name ?? 'Choisir un projet…'}
+          items={projectPickerItems([...activeProjects, ...pausedProjects])}
+          placeholder="Rechercher un projet…"
+          onPick={(item) => {
+            setStoredTarget(item.id);
+            writeStored(TARGET_KEY, item.id);
+          }}
+        />
       </div>
       <form
         className="task-add"

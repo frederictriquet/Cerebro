@@ -1,7 +1,8 @@
-import { useState } from 'react';
 import type { Epic, Task } from '../../../shared/types.ts';
 import { delegateItem } from '../api.ts';
-import { errorMessage, TASK_STATUS_LABEL } from '../format.ts';
+import { TASK_STATUS_LABEL } from '../format.ts';
+import { projectPickerItems } from '../picker.ts';
+import { PickAndConfirm } from '../PickerField.tsx';
 import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
 
@@ -79,45 +80,18 @@ export function DelegateButton({
 }) {
   const { projects } = useStore();
   const others = projects.filter((p) => p.id !== projectId);
-  const [open, setOpen] = useState(false);
-  const [target, setTarget] = useState('');
-  const [busy, setBusy] = useState(false);
-  if (others.length === 0) return null;
-  if (!open)
-    return (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
-        Traiter dans un autre projet…
-      </button>
-    );
-  const submit = async (): Promise<void> => {
-    if (busy || target === '') return;
-    setBusy(true);
-    onError(null);
-    try {
-      await delegateItem(kind, id, target);
-      setOpen(false);
-    } catch (err) {
-      onError(errorMessage(err, 'Délégation impossible'));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
-    <span className="row-actions">
-      <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Projet qui traitera">
-        <option value="">Projet qui traitera…</option>
-        {others.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <button type="button" className="btn primary" disabled={busy || target === ''} onClick={() => void submit()}>
-        Déléguer
-      </button>
-      <button type="button" className="btn" onClick={() => setOpen(false)}>
-        Annuler
-      </button>
-    </span>
+    <PickAndConfirm
+      opener="Traiter dans un autre projet…"
+      label="Projet qui traitera"
+      placeholder="Rechercher un projet…"
+      items={projectPickerItems(others)}
+      confirmLabel="Déléguer"
+      failure="Délégation impossible"
+      onError={onError}
+      onConfirm={async (item) => {
+        await delegateItem(kind, id, item.id);
+      }}
+    />
   );
 }

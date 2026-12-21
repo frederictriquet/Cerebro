@@ -8,7 +8,7 @@ import { useStore } from '../store.tsx';
 import { CommandTasks } from './CommandTasks.tsx';
 import { useBacklog } from './context.ts';
 import { EpicForm } from './EpicForm.tsx';
-import { EpicSelect } from './EpicSelect.tsx';
+import { EpicChoice } from './EpicChoice.tsx';
 
 // Ajout d'une tâche, confiée à un agent ou à une commande du projet, et création d'un epic.
 // Le texte non ajouté et ses images sont conservés dans le navigateur, comme les brouillons de session.
@@ -134,7 +134,7 @@ export function TaskComposer() {
           <AttachmentStrip {...stripProps} />
           {draftError ? <p className="form-error">Brouillon non sauvegardé : {draftError}</p> : null}
           <div className="task-add-actions">
-            <EpicSelect epics={epics} value={selectedEpic} onChange={setDraftEpic} />
+            <EpicChoice epics={epics} value={selectedEpic} onChange={setDraftEpic} />
             <input
               type="date"
               value={draftDue}

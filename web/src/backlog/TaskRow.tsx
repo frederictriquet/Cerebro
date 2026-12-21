@@ -3,13 +3,15 @@ import type { Task } from '../../../shared/types.ts';
 import { ClaimToSessionButton } from '../ClaimControls.tsx';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { errorMessage, sessionTitle } from '../format.ts';
+import { PickerField } from '../PickerField.tsx';
 import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { CommandRunView } from './CommandRunView.tsx';
 import { useBacklog } from './context.ts';
 import { DelegateButton, TaskDelegation } from './Delegation.tsx';
 import { DueControl, DuePill } from './DueControl.tsx';
-import { EpicSelect } from './EpicSelect.tsx';
+import { EpicChoice } from './EpicChoice.tsx';
+import { taskPickerItems } from './pickers.ts';
 import { dependents, openBlockers, taskLabel, taskPill, taskTitle } from './tasks.ts';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
 
@@ -154,20 +156,12 @@ export function TaskRow({
                   </span>
                 ))}
                 {candidates.length > 0 ? (
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (e.target.value !== '') setDependencies([...task.dependsOn, e.target.value]);
-                    }}
-                  >
-                    <option value="">Ajouter une dépendance…</option>
-                    {candidates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {taskLabel(t, 80)}
-                        {t.status === 'done' ? ' (terminée)' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <PickerField
+                    label="Ajouter une dépendance…"
+                    items={taskPickerItems(candidates)}
+                    placeholder="Rechercher une tâche…"
+                    onPick={(item) => setDependencies([...task.dependsOn, item.id])}
+                  />
                 ) : null}
               </div>
               <DueControl
@@ -178,7 +172,7 @@ export function TaskRow({
               {epics.length > 0 ? (
                 <div className="task-deps">
                   <span className="meta">Epic :</span>
-                  <EpicSelect
+                  <EpicChoice
                     epics={epics}
                     value={task.epicId ?? ''}
                     maxTitle={80}

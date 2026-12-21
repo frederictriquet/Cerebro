@@ -3,8 +3,10 @@ import { parseProjectCommand, parseProjectCommands, type ProjectCommand } from '
 import type { Epic } from '../../../shared/types.ts';
 import { apiParsed } from '../api.ts';
 import { errorMessage } from '../format.ts';
+import { PickerField } from '../PickerField.tsx';
 import { useStore } from '../store.tsx';
-import { EpicSelect } from './EpicSelect.tsx';
+import { EpicChoice } from './EpicChoice.tsx';
+import { commandPickerItems } from './pickers.ts';
 
 const EMPTY_COMMAND = JSON.stringify({ name: '', executable: '', args: [], cwd: '.', timeoutSeconds: 300 }, null, 2);
 
@@ -120,14 +122,13 @@ export function CommandTasks({
     >
       {!loaded ? <p className="hint">Chargement des commandes…</p> : null}
       {commands.length > 0 ? (
-        <select value={selected} onChange={(e) => setSelected(e.target.value)} aria-label="Commande du projet">
-          <option value="">Choisir une commande</option>
-          {commands.map((command) => (
-            <option key={command.id} value={command.id}>
-              {command.name}
-            </option>
-          ))}
-        </select>
+        <PickerField
+          label="Commande"
+          value={commands.find((command) => command.id === selected)?.name ?? 'à choisir'}
+          items={commandPickerItems(commands)}
+          placeholder="Rechercher une commande…"
+          onPick={(item) => setSelected(item.id)}
+        />
       ) : null}
       <input
         value={text}
@@ -140,7 +141,7 @@ export function CommandTasks({
         Dans un epic, clore automatiquement si le code de sortie vaut zéro
       </label>
       <div className="task-add-actions">
-        <EpicSelect epics={epics} value={epicId} onChange={onEpicChange} />
+        <EpicChoice epics={epics} value={epicId} onChange={onEpicChange} />
         <button type="submit" className="btn primary" disabled={!selected || text.trim() === ''}>
           Ajouter
         </button>

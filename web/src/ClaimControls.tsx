@@ -1,71 +1,46 @@
-import { useState } from 'react';
 import { claimTasksForSession } from './api.ts';
+import { sessionPickerItems, taskPickerItems } from './backlog/pickers.ts';
 import { claimableTask, taskLabel } from './backlog/tasks.ts';
-import { errorMessage, sessionTitle, TASK_STATUS_LABEL } from './format.ts';
+import { TASK_STATUS_LABEL } from './format.ts';
+import { PickAndConfirm } from './PickerField.tsx';
+import type { PickerItem } from './picker.ts';
 import { href } from './route.ts';
 import { useStore } from './store.tsx';
 import type { Session, Task } from '../../shared/types.ts';
 
 /**
- * Choix dans une liste puis « Rattacher » : forme commune aux deux boutons de rattachement. Le résultat
+ * Choix dans un champ de recherche puis « Rattacher » : forme commune aux deux boutons de rattachement. Le résultat
  * arrive par le flux temps réel (événement `task`).
  */
 function ClaimPicker({
   opener,
-  placeholder,
-  options,
+  label,
+  items,
   onClaim,
   onError,
 }: {
   opener: string;
-  placeholder: string;
-  options: { value: string; label: string }[];
+  label: string;
+  items: PickerItem[];
   onClaim: (value: string) => Promise<boolean>;
   onError: (message: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState(false);
-  if (options.length === 0) return null;
-  if (!open)
-    return (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
-        {opener}
-      </button>
-    );
-  const submit = async (): Promise<void> => {
-    if (busy || value === '') return;
-    setBusy(true);
-    onError(null);
-    try {
-      const notified = await onClaim(value);
-      setOpen(false);
-      setValue('');
-      if (!notified)
-        onError('Tâche rattachée, mais le message n’a pas pu être tapé dans la session : prévenez l’agent vous-même.');
-    } catch (err) {
-      onError(errorMessage(err, 'Rattachement impossible'));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
-    <span className="row-actions claim-picker">
-      <select value={value} onChange={(e) => setValue(e.target.value)} aria-label={placeholder}>
-        <option value="">{placeholder}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <button type="button" className="btn primary" disabled={busy || value === ''} onClick={() => void submit()}>
-        Rattacher
-      </button>
-      <button type="button" className="btn" onClick={() => setOpen(false)}>
-        Annuler
-      </button>
-    </span>
+    <PickAndConfirm
+      opener={opener}
+      label={label}
+      items={items}
+      confirmLabel="Rattacher"
+      failure="Rattachement impossible"
+      onError={onError}
+      onConfirm={async (item) => {
+        const notified = await onClaim(item.id);
+        if (!notified)
+          onError(
+            'Tâche rattachée, mais le message n’a pas pu être tapé dans la session : prévenez l’agent vous-même.',
+          );
+      }}
+    />
   );
 }
 
@@ -80,8 +55,8 @@ export function ClaimToSessionButton({ task, onError }: { task: Task; onError: (
   return (
     <ClaimPicker
       opener="Rattacher à une session…"
-      placeholder="Session en cours…"
-      options={active.map((s) => ({ value: s.id, label: sessionTitle(s.title) }))}
+      label="Session en cours"
+      items={sessionPickerItems(active)}
       onClaim={(sessionId) => claimTasksForSession(sessionId, [task.id])}
       onError={onError}
     />
@@ -96,8 +71,8 @@ export function ClaimTaskButton({ session, onError }: { session: Session; onErro
   return (
     <ClaimPicker
       opener="Rattacher une tâche…"
-      placeholder="Tâche du backlog…"
-      options={open.map((t) => ({ value: t.id, label: taskLabel(t, 80) }))}
+      label="Tâche du backlog"
+      items={taskPickerItems(open)}
       onClaim={(taskId) => claimTasksForSession(session.id, [taskId])}
       onError={onError}
     />
