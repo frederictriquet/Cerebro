@@ -1,0 +1,291 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+
+// [SPEC-WS-2] [SPEC-PL-7] The copy of a task launched by the scheduler: made for the first sub-task whatever the mode
+// of the project, joined by the next ones, committed and merged when the task ends, kept while a run of it is open.
+const root = mkdtempSync(join(tmpdir(), 'cerebro-task-workspaces-'));
+process.env.CEREBRO_DATA_DIR = join(root, 'data');
+process.env.HOME = root;
+process.env.CODEX_HOME = join(root, 'codex');
+(await import('../server/config.ts')).ensureDataDirs();
+const { CerebroDatabase } = await import('../server/db.ts');
+const { createWorkspace, createWorkspaceInContext, sessionWorkspaces, PROJECT_CHANGED } =
+  await import('../server/provenance.ts');
+const { WorktreeManager } = await import('../server/worktrees.ts');
+const { AutomaticCommits } = await import('../server/automatic-commits.ts');
+const { automaticCommitContexts } = await import('../server/automatic-commit-routes.ts');
+const { createServices } = await import('../server/services.ts');
+const { SessionManager } = await import('../server/sessions.ts');
+const { TaskWorkspaces, retryWhileProjectChanges } = await import('../server/task-workspaces.ts');
+
+const git = (path, ...args) =>
+  execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+after(() => rmSync(root, { recursive: true, force: true }));
+
+async function fixture({ mode = 'shared', history = true } = {}) {
+  const directory = mkdtempSync(join(root, 'case-'));
+  const repo = join(directory, 'source');
+  mkdirSync(repo);
+  if (history) {
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test');
+    writeFileSync(join(repo, 'file'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-m', 'base');
+  } else writeFileSync(join(repo, 'file'), 'base\n');
+  const db = new CerebroDatabase(join(directory, 'db.sqlite'));
+  const project = db.createProject('Projet', repo, mode);
+  const services = createServices(db);
+  const worktrees = new WorktreeManager(db, services);
+  const commits = new AutomaticCommits(db, services);
+  commits.proposeCommits = async (input) => ({
+    commits: [{ message: 'feat: the work of the task', paths: input.files.map((file) => file.path) }],
+  });
+  const workspaces = new TaskWorkspaces(worktrees, commits, automaticCommitContexts(db, worktrees, services));
+  const task = db.createTask(project.id, 'Une tâche', null);
+  const session = () => {
+    const id = randomUUID();
+    db.createSession(
+      {
+        id,
+        projectId: project.id,
+        agent: 'codex',
+        mode: 'auto',
+        model: null,
+        effort: null,
+        prompt: '',
+        title: 'Sous-tâche',
+        status: 'exited',
+        agentSessionId: 'fake',
+      },
+      'token',
+    );
+    return id;
+  };
+  const openRun = (status = 'active') =>
+    db.connection
+      .prepare('INSERT INTO task_runs (id, task_id, status, started_at, updated_at) VALUES (?, ?, ?, 1, 1)')
+      .run(randomUUID(), task.id, status);
+  const closeRuns = () => db.connection.prepare("UPDATE task_runs SET status = 'done' WHERE task_id = ?").run(task.id);
+  return { directory, repo, db, project, services, worktrees, commits, workspaces, task, session, openRun, closeRuns };
+}
+
+test('a task started alone gets a copy of its own in a project that works in its folder', async () => {
+  const f = await fixture({ mode: 'shared' });
+  const plain = await createWorkspace(f.db, f.session(), f.project);
+  assert.equal(plain.mode, 'shared', 'a session opened by hand follows the project');
+  assert.equal(f.workspaces.launchOptions(f.task.id).isolateForTask, f.task.id, 'no copy yet: the first one makes it');
+
+  const first = f.session();
+  const copy = await createWorkspace(f.db, first, f.project, f.workspaces.launchOptions(f.task.id));
+  assert.equal(copy.mode, 'isolated');
+  assert.equal(copy.taskId, f.task.id);
+  assert.notEqual(copy.path, f.repo);
+  assert.equal(copy.branch, `cerebro/session-${first}`);
+  // The copy is in the inventory with its task, and the folder of the project is untouched.
+  await (await import('../server/worktrees.ts')).rememberWorktree(f.db, copy).catch(() => {});
+  const record = f.worktrees.taskCopy(f.task.id);
+  assert.equal(record.taskId, f.task.id);
+  assert.equal(record.sessionId, first);
+  assert.equal(git(f.repo, 'status', '--porcelain'), '');
+  assert.equal(f.worktrees.taskCopy('another-task'), null);
+});
+
+test('the next sub-tasks join the copy and start from the code the previous one left', async () => {
+  const f = await fixture({ mode: 'isolated' });
+  const first = f.session();
+  const copy = await createWorkspace(f.db, first, f.project, f.workspaces.launchOptions(f.task.id));
+  writeFileSync(join(copy.path, 'step-1'), 'left by the first sub-task\n');
+
+  const options = f.workspaces.launchOptions(f.task.id);
+  assert.deepEqual(options, { workspace: { path: copy.root, mode: 'isolated' } });
+  const second = f.session();
+  const joined = await createWorkspaceInContext(f.db, second, f.project, options.workspace);
+  assert.equal(joined.path, copy.path, 'the same folder');
+  assert.equal(joined.taskId, f.task.id);
+  assert.equal(readFileSync(join(joined.path, 'step-1'), 'utf8'), 'left by the first sub-task\n');
+  assert.ok(joined.initialDirty.includes('step-1'), 'what the first sub-task wrote is inherited, not the second one’s');
+  assert.equal(sessionWorkspaces(f.db).get(second).taskId, f.task.id);
+  assert.equal(f.workspaces.describe(f.task.id).path, copy.root);
+  assert.equal(f.workspaces.describe(f.task.id).branch, `cerebro/session-${first}`);
+  assert.equal(f.workspaces.describe('another-task'), null);
+});
+
+test('a project without Git history gives a task no copy', async () => {
+  const f = await fixture({ mode: 'shared', history: false });
+  await assert.rejects(createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id }), /historique Git/);
+});
+
+test('the end of a task commits its copy, then merges it into the branch of the project folder', async () => {
+  const f = await fixture({ mode: 'shared' });
+  const first = f.session();
+  const copy = await createWorkspace(f.db, first, f.project, { isolateForTask: f.task.id });
+  await (await import('../server/worktrees.ts')).rememberWorktree(f.db, copy);
+  writeFileSync(join(copy.path, 'file'), 'changed by the task\n');
+  writeFileSync(join(copy.path, 'added'), 'new file\n');
+
+  const committed = await f.workspaces.commit(f.task.id);
+  assert.deepEqual(committed, { ok: true, detail: '1 commit(s)' });
+  assert.equal(git(copy.path, 'status', '--porcelain'), '');
+  assert.match(git(copy.path, 'log', '-1', '--format=%s'), /the work of the task/);
+  assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), 'base\n', 'nothing reached the project folder yet');
+
+  const merged = await f.workspaces.integrate(f.task.id);
+  assert.equal(merged.ok, true, JSON.stringify(merged));
+  assert.equal(merged.merged, true);
+  assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), 'changed by the task\n');
+  assert.equal(readFileSync(join(f.repo, 'added'), 'utf8'), 'new file\n');
+  assert.match(git(f.repo, 'log', '-1', '--format=%s'), /the work of the task|Merge/);
+});
+
+test('a dirty project folder blocks the merge, names the blocker and forces nothing', async () => {
+  const f = await fixture({ mode: 'shared' });
+  const copy = await createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id });
+  await (await import('../server/worktrees.ts')).rememberWorktree(f.db, copy);
+  writeFileSync(join(copy.path, 'added'), 'new file\n');
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  writeFileSync(join(f.repo, 'file'), 'edited by hand in the project folder\n');
+
+  const blocked = await f.workspaces.integrate(f.task.id);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /Le dossier cible doit être propre/);
+  assert.equal(existsSync(join(f.repo, 'added')), false, 'nothing merged');
+  assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), 'edited by hand in the project folder\n');
+  // The owner cleans the folder: the same call now succeeds.
+  git(f.repo, 'checkout', '--', 'file');
+  assert.equal((await f.workspaces.integrate(f.task.id)).ok, true);
+  assert.equal(existsSync(join(f.repo, 'added')), true);
+});
+
+test('a task whose sub-tasks changed nothing has nothing to merge, and a file set aside is a reason', async () => {
+  const f = await fixture({ mode: 'shared' });
+  const copy = await createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id });
+  await (await import('../server/worktrees.ts')).rememberWorktree(f.db, copy);
+  assert.deepEqual(await f.workspaces.commit(f.task.id), { ok: true, detail: null });
+  assert.deepEqual(await f.workspaces.integrate(f.task.id), { ok: true, merged: false, detail: 'Rien à réintégrer.' });
+
+  writeFileSync(join(copy.path, '.env'), 'API_TOKEN=abcdef1234567890abcdef1234567890\n');
+  writeFileSync(join(copy.path, 'kept'), 'ordinary file\n');
+  const incomplete = await f.workspaces.commit(f.task.id);
+  assert.equal(incomplete.ok, false);
+  assert.match(incomplete.reason, /écarté/);
+  assert.match(incomplete.reason, /\.env/);
+  assert.equal(git(copy.path, 'ls-files', 'kept'), 'kept', 'the other files were committed');
+
+  assert.equal((await f.workspaces.commit('another-task')).ok, false);
+  assert.match((await f.workspaces.integrate('another-task')).reason, /introuvable/);
+});
+
+test('the automatic cleanup keeps the copy of a task while one of its runs is open, then removes it once merged', async () => {
+  const f = await fixture({ mode: 'shared' });
+  const copy = await createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id });
+  await (await import('../server/worktrees.ts')).rememberWorktree(f.db, copy);
+  writeFileSync(join(copy.path, 'added'), 'new file\n');
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  assert.equal((await f.workspaces.integrate(f.task.id)).ok, true);
+
+  f.openRun('to-validate');
+  await f.workspaces.release(f.project.id);
+  assert.equal(existsSync(copy.path), true, 'an open run keeps its copy, merged or not');
+  assert.notEqual(f.worktrees.taskCopy(f.task.id), null);
+
+  f.closeRuns();
+  await f.workspaces.release(f.project.id);
+  assert.equal(existsSync(copy.path), false, 'the copy is merged, clean and unused: it is removed');
+  assert.equal(f.worktrees.taskCopy(f.task.id), null);
+});
+
+test('a copy made while the project changes is tried again, any other failure stops at once', async () => {
+  let calls = 0;
+  const flaky = async () => {
+    if (++calls < 3) throw new Error(`${PROJECT_CHANGED} : relancez la session.`);
+    return 'launched';
+  };
+  assert.equal(await retryWhileProjectChanges(flaky, 3, 1), 'launched');
+  assert.equal(calls, 3);
+
+  calls = 0;
+  await assert.rejects(
+    retryWhileProjectChanges(
+      async () => {
+        calls++;
+        throw new Error(`${PROJECT_CHANGED} : relancez la session.`);
+      },
+      3,
+      1,
+    ),
+    /Le projet a changé pendant son isolation/,
+  );
+  assert.equal(calls, 3, 'it gives up after the last attempt');
+
+  calls = 0;
+  await assert.rejects(
+    retryWhileProjectChanges(
+      async () => {
+        calls++;
+        throw new Error('Quota atteint');
+      },
+      3,
+      1,
+    ),
+    /Quota atteint/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('SessionManager.create puts the sessions of a task in its copy and records their sub-task (fake CLI)', async () => {
+  const f = await fixture({ mode: 'shared' });
+  const bin = join(f.directory, 'bin');
+  mkdirSync(bin);
+  const capture = join(bin, 'cwd');
+  writeFileSync(join(bin, 'codex'), `#!/bin/sh\npwd >> '${capture}'\nexec /bin/sleep 2\n`, { mode: 0o755 });
+  const subtask = f.db.connection.prepare(
+    "INSERT INTO task_subtasks (id, task_id, position, title, status, created_at, updated_at) VALUES (?, ?, ?, 'Étape', 'todo', 1, 1)",
+  );
+  subtask.run('st-1', f.task.id, 1);
+  subtask.run('st-2', f.task.id, 2);
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous}`;
+  const manager = new SessionManager(f.db, f.services);
+  const launched = [];
+  try {
+    const overrides = { agent: 'codex', mode: 'auto', prompt: 'work' };
+    const create = async (subtaskId) => {
+      const session = await manager.create(f.project, overrides, {
+        rememberDefaults: false,
+        subtaskId,
+        ...f.workspaces.launchOptions(f.task.id),
+      });
+      launched.push(session.id);
+      // The copy enters the inventory once the session exists, like for any session.
+      return f.db.getSession(session.id);
+    };
+    const first = await create('st-1');
+    assert.equal(first.subtaskId, 'st-1');
+    const copy = sessionWorkspaces(f.db).get(first.id);
+    assert.equal(copy.mode, 'isolated');
+    assert.equal(copy.taskId, f.task.id);
+    const second = await create('st-2');
+    assert.equal(second.subtaskId, 'st-2');
+    assert.equal(sessionWorkspaces(f.db).get(second.id).path, copy.path, 'the next sub-task works in the same copy');
+    for (let i = 0; i < 100 && readFileSync(capture, 'utf8').trim().split('\n').length < 2; i++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(readFileSync(capture, 'utf8').trim().split('\n'), [copy.path, copy.path]);
+    assert.notEqual(copy.path, f.repo);
+    assert.equal(
+      (await manager.create(f.project, overrides, { rememberDefaults: false })).subtaskId,
+      null,
+      'a session opened by hand has no sub-task',
+    );
+  } finally {
+    process.env.PATH = previous;
+    for (const session of f.db.listSessions()) await manager.terminate(session.id).catch(() => {});
+    await manager.shutdown();
+  }
+});

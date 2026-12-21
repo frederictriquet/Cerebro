@@ -133,6 +133,8 @@ export interface Workspace {
   /** Legacy: commit (under refs/cerebro/starting/) that held that content before it was kept out of Git. */
   startingSnapshot?: string;
   sharedIgnored?: string[];
+  /** [SPEC-WS-2] The task this copy was created for by the scheduler; its sub-tasks' sessions join it. */
+  taskId?: string;
   reason: string;
   createdAt: number;
 }
@@ -272,6 +274,7 @@ const provenanceSchema = object<Provenance>({
     startingCopy: optional(string),
     startingSnapshot: optional(string),
     sharedIgnored: optional(strings),
+    taskId: optional(string),
     reason: string,
     createdAt: number,
   }),

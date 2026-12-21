@@ -89,6 +89,10 @@ export interface CreateSessionOptions {
   claudeOptions?: ClaudeOptions;
   /** [SPEC Comptes Claude › Session] Claude only: absent, chosen automatically; null, the main account. */
   claudeAccount?: string | null;
+  /** [SPEC-WS-2] The scheduler starts a task: the session works in a copy made for it, whatever the project's mode. */
+  isolateForTask?: string;
+  /** [SPEC-PL-7] The sub-task this session works on. */
+  subtaskId?: string;
 }
 
 interface LaunchOptions {
@@ -109,6 +113,8 @@ interface LaunchOptions {
   claudeOptions?: ClaudeOptions | null;
   /** Absent: chosen automatically (new Claude conversation); null: the main account. */
   claudeAccount?: string | null;
+  isolateForTask?: string;
+  subtaskId?: string;
 }
 
 interface Runtime {
@@ -421,6 +427,8 @@ export class SessionManager {
         extensionIds: selectedExtensionIds,
         claudeOptions: options.claudeOptions,
         ...(options.claudeAccount === undefined ? {} : { claudeAccount: options.claudeAccount }),
+        ...(options.isolateForTask === undefined ? {} : { isolateForTask: options.isolateForTask }),
+        ...(options.subtaskId === undefined ? {} : { subtaskId: options.subtaskId }),
       },
     );
   }
@@ -543,6 +551,7 @@ export class SessionManager {
           extensionIds: resolvedExtensions.map((ext) => ext.id),
           claudeOptions,
           claudeAccount: claudeAccount?.id ?? null,
+          subtaskId: options.subtaskId ?? null,
         },
         token,
         epicId,
@@ -564,7 +573,16 @@ export class SessionManager {
     this.emit({ type: 'session', session });
 
     const configPath = holderPaths(SESSIONS_DIR, id).config;
-    const preparation = this.prepareWorkspace(id, project, existingId, context, joined, epicId, validate);
+    const preparation = this.prepareWorkspace(
+      id,
+      project,
+      existingId,
+      context,
+      joined,
+      epicId,
+      validate,
+      options.isolateForTask,
+    );
     this.preparing.set(
       id,
       preparation.then(
@@ -701,6 +719,7 @@ export class SessionManager {
     joined: Workspace | null,
     epicId: string | null,
     validate?: () => Promise<void>,
+    isolateForTask?: string,
   ): Promise<{ cwd: string; root: string }> {
     if (existingId !== null)
       for (const restored of await restoreSessionWorktree(this.db, id)) {
@@ -714,7 +733,7 @@ export class SessionManager {
           ? await createWorkspaceInContext(this.db, id, project, context)
           : joined
             ? await joinWorkspace(this.db, id, joined)
-            : await createWorkspace(this.db, id, project);
+            : await createWorkspace(this.db, id, project, isolateForTask === undefined ? {} : { isolateForTask });
     const cwd = workspace?.path ?? project.path;
     const root = workspace?.root ?? cwd;
     if (workspace?.removedAt) throw new Error('Le worktree de cette conversation a été supprimé.');

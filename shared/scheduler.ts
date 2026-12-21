@@ -152,3 +152,8 @@ export function inPlanningWindow(window: PlanningSettings['window'], minutes: nu
   if (start === end) return true;
   return start < end ? minutes >= start && minutes < end : minutes >= start || minutes < end;
 }
+
+/** [SPEC-PL-13] Where a run of a task stands. The first four are open: a task has at most one open run. */
+export type TaskRunStatus = 'launching' | 'active' | 'failed' | 'to-validate' | 'done' | 'cancelled';
+export const OPEN_RUN_STATUSES: readonly TaskRunStatus[] = ['launching', 'active', 'failed', 'to-validate'];
+export const isOpenRun = (status: TaskRunStatus): boolean => OPEN_RUN_STATUSES.includes(status);

@@ -172,6 +172,11 @@ export class AutomaticCommits {
     this.active.set(path, { operation, abort, done });
     return operation;
   }
+  /** [SPEC-PL-7] Waits for the end of an operation started here and returns its final state. */
+  async completion(id: string): Promise<AutomaticCommit | null> {
+    await [...this.active.values()].find((item) => item.operation.id === id)?.done;
+    return this.get(id);
+  }
   cancel(id: string): AutomaticCommit {
     const active = [...this.active.values()].find((item) => item.operation.id === id);
     if (!active) throw new Error('Cette opération est déjà terminée.');

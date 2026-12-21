@@ -8,15 +8,16 @@ import { WorktreeError, type WorktreeManager } from './worktrees.ts';
 import { routeErrors, statusCodeOf } from './routes-util.ts';
 import { DEFAULT_COMMIT_SETTINGS } from '../shared/types.ts';
 
-export function registerAutomaticCommitRoutes(
-  app: FastifyInstance,
+/**
+ * How each scope (a project, a session, a copy) says where to commit and which of its files may go in. The routes and
+ * the scheduler (the commit that ends a task, [SPEC-PL-7]) share them.
+ */
+export function automaticCommitContexts(
   db: CerebroDatabase,
   worktrees: WorktreeManager,
   services: Services,
-): AutomaticCommits {
-  const manager = new AutomaticCommits(db, services);
-  const { attempt } = routeErrors(statusCodeOf(WorktreeError, 409));
-  const contexts: Record<string, (id: string) => Promise<AutomaticCommitContext>> = {
+): Record<'projects' | 'sessions' | 'worktrees', (id: string) => Promise<AutomaticCommitContext>> {
+  return {
     projects: async (id) => {
       const project = db.getProject(id);
       if (!project) throw new WorktreeError('Projet introuvable.', 404);
@@ -84,6 +85,17 @@ export function registerAutomaticCommitRoutes(
       return context;
     },
   };
+}
+
+export function registerAutomaticCommitRoutes(
+  app: FastifyInstance,
+  db: CerebroDatabase,
+  worktrees: WorktreeManager,
+  services: Services,
+): AutomaticCommits {
+  const manager = new AutomaticCommits(db, services);
+  const { attempt } = routeErrors(statusCodeOf(WorktreeError, 409));
+  const contexts = automaticCommitContexts(db, worktrees, services);
   for (const [scope, context] of Object.entries(contexts)) {
     app.post<{ Params: { id: string } }>(`/api/${scope}/:id/git/auto-commit`, async (request, reply) =>
       attempt(

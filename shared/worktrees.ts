@@ -28,6 +28,8 @@ export interface WorktreeRecord {
   expectedBranch: string | null;
   targetBranch: string | null;
   sharedIgnored?: string[];
+  /** [SPEC-WS-2] The task whose sub-tasks work in this copy; `sessionId` is the first of their sessions. */
+  taskId?: string;
   createdAt: number;
   removedAt: number | null;
   commitSettings?: CommitSettings;
@@ -205,6 +207,7 @@ const worktreeView = object<WorktreeView>({
   expectedBranch: nullable(string),
   targetBranch: nullable(string),
   sharedIgnored: optional(strings),
+  taskId: optional(string),
   createdAt: number,
   removedAt: nullable(number),
   commitSettings: optional(commitSettingsSchema),

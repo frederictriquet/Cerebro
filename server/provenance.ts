@@ -134,10 +134,23 @@ export async function copyIgnoredContext(sourceRoot: string, targetRoot: string)
   return shared;
 }
 
+/** Start of the error of a copy made while the project changed: the launch can be repeated. */
+export const PROJECT_CHANGED = 'Le projet a changé pendant son isolation';
+
+export interface WorkspaceOptions {
+  /** [SPEC-WS-2] A copy even in a project that works in its own folder, kept in the inventory for this task. */
+  isolateForTask?: string;
+}
+
 /** Isolation is persisted before launching the holder. Historical sessions keep their cwd. */
-export async function createWorkspace(db: CerebroDatabase, sessionId: string, project: Project): Promise<Workspace> {
+export async function createWorkspace(
+  db: CerebroDatabase,
+  sessionId: string,
+  project: Project,
+  options: WorkspaceOptions = {},
+): Promise<Workspace> {
   const registeredProject = db.getProject(project.id) ?? project;
-  if (registeredProject.workspaceMode === 'shared')
+  if (registeredProject.workspaceMode === 'shared' && options.isolateForTask === undefined)
     return save(db, await sharedWorkspace(sessionId, registeredProject));
   const common: Workspace = {
     sessionId,
@@ -153,12 +166,15 @@ export async function createWorkspace(db: CerebroDatabase, sessionId: string, pr
     baseline: {},
     reason: 'Projet sans historique Git : sélection explicite nécessaire.',
     createdAt: Date.now(),
+    ...(options.isolateForTask === undefined ? {} : { taskId: options.isolateForTask }),
   };
   let root: string;
   try {
     root = await repositoryRoot(project.path);
     common.base = await git(root, ['rev-parse', '--verify', 'HEAD']);
   } catch {
+    if (options.isolateForTask !== undefined)
+      throw new Error('Le projet n’a pas d’historique Git : aucune copie isolée possible pour cette tâche.');
     return save(db, common);
   }
   common.projectRoot =
@@ -286,7 +302,7 @@ async function assertProjectUnchanged(root: string, base: string, state: Project
     !state.index.equals(await readFile(state.indexPath)) ||
     signature(state.manifest) !== signature(await workspaceManifest(root))
   )
-    throw new Error('Le projet a changé pendant son isolation : relancez la session.');
+    throw new Error(`${PROJECT_CHANGED} : relancez la session.`);
 }
 
 /** Removes a copy whose creation failed, with its branch and its starting content. */

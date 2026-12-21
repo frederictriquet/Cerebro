@@ -29,6 +29,7 @@ import type {
 import type { Workspace } from '../shared/git.ts';
 import { errorMessage } from './util.ts';
 import { isActiveRun } from '../shared/backlog.ts';
+import { OPEN_RUN_STATUSES } from '../shared/scheduler.ts';
 
 const gitBytes = (path: string, args: string[]): Promise<Buffer> =>
   git(path, args, { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
@@ -170,6 +171,7 @@ export async function rememberWorktree(
     expectedBranch: workspace.branch ? `refs/heads/${workspace.branch}` : null,
     targetBranch: target,
     sharedIgnored: workspace.sharedIgnored,
+    ...(workspace.taskId === undefined ? {} : { taskId: workspace.taskId }),
     createdAt: workspace.createdAt,
     removedAt,
     ...(project ? { commitSettings: project.commitSettings } : {}),
@@ -2053,6 +2055,29 @@ export class WorktreeManager {
     });
     return { token, view };
   }
+  /** [SPEC-WS-2] The live copy made for a task, or null: the record of the first of its sessions. */
+  taskCopy(taskId: string): WorktreeRecord | null {
+    return records(this.db).find((r) => r.taskId === taskId && r.managed && !r.removedAt) ?? null;
+  }
+  /**
+   * [SPEC-WS-2] « Valider » for the scheduler: merges the copy into its target and waits for the outcome. A blocker
+   * (dirty target folder, session at work, forecast conflict) throws a WorktreeError that names it; nothing is forced.
+   */
+  async integrate(id: string): Promise<WorktreeOperation> {
+    const { token } = await this.prepareAction(id, 'merge');
+    const { operation, done } = await this.begin(id, 'merge', token, false);
+    await done;
+    return this.operations().find((op) => op.id === operation.id) ?? operation;
+  }
+  /** A task of this copy still has an open run: its next sub-task, or its owner's decision, needs the copy. */
+  private taskRunOpen(taskId: string): boolean {
+    const statuses = OPEN_RUN_STATUSES.map(() => '?').join(',');
+    return (
+      this.db.connection
+        .prepare(`SELECT 1 FROM task_runs WHERE task_id = ? AND status IN (${statuses}) LIMIT 1`)
+        .get(taskId, ...OPEN_RUN_STATUSES) !== undefined
+    );
+  }
   /** Paths the project of the copy declares regenerable. */
   private declaredRegenerable(record: WorktreeRecord): ReadonlySet<string> {
     return new Set(record.projectId ? (this.db.getProject(record.projectId)?.regenerablePaths ?? []) : []);
@@ -2270,6 +2295,8 @@ export class WorktreeManager {
   private async cleanAutomatically(id: string): Promise<void> {
     const record = records(this.db).find((r) => r.id === id && !r.removedAt);
     if (!record?.managed || !record.sessionId || this.closed) return;
+    // [SPEC-WS-2] A task's copy outlives each of its sessions: it is released once the task has no open run left.
+    if (record.taskId !== undefined && this.taskRunOpen(record.taskId)) return;
     const session = this.db.getSession(record.sessionId);
     // An idle or open conversation is not over: only an effective stop or a deletion releases its copy.
     if (session && session.status !== 'exited') return;
