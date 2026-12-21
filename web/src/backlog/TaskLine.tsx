@@ -4,16 +4,18 @@ import { useStore } from '../store.tsx';
 import { CommandRunTracker } from './CommandRunView.tsx';
 import { useBacklog } from './context.ts';
 import { TaskDelegation } from './Delegation.tsx';
+import { GutterCell } from './DepGutter.tsx';
 import { DuePill } from './DueControl.tsx';
+import type { Gutter } from './gutter.ts';
 import { executionLabel, taskState } from './task-state.ts';
 import { taskCode, taskTitle } from './tasks.ts';
 import { Blockers } from './TaskRelations.tsx';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
 import './backlog.css';
 
-// [SPEC-UI-6] [SPEC-DP-3] One task in the list, a row of its table: its code, its title with what holds it back, its
-// status, its due date, how it runs and the button that starts it. Everything else (text, dependencies, due date,
-// epic, claim, delegation, closing, deleting) is in the inspector of the selected line.
+// [SPEC-UI-6] [SPEC-DP-3] One task in the list, a row of its table: its part of the dependency gutter, its code, its
+// title with what holds it back, its status, its due date, how it runs and the button that starts it. Everything else
+// (text, dependencies, due date, epic, claim, delegation, closing, deleting) is in the inspector of the selected line.
 // [SPEC-UI-15] The row is one line high: the title and what comes with it (epic, session, delegation, what it waits for)
 // share the line of the cell, cut to the width that is left, the whole text in the tooltips. The button shows when the
 // row is pointed at, has the focus or is selected (stylesheet); it stays in the row, so the keyboard reaches it.
@@ -22,6 +24,7 @@ export function TaskLine({
   index,
   run = null,
   epicTitle,
+  gutter,
   selected,
   onSelect,
 }: {
@@ -32,6 +35,8 @@ export function TaskLine({
   run?: EpicRun | null;
   // The epic of the task, named when the list does not group the tasks under it.
   epicTitle?: string;
+  // The dependency lanes of the table: this row draws its part.
+  gutter: Gutter;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -46,6 +51,7 @@ export function TaskLine({
   const blocked = state.blockers.length > 0 && task.status !== 'done';
   return (
     <tr className={`task-line ${task.status}${selected ? ' selected' : ''}`} data-id={task.id}>
+      <GutterCell gutter={gutter} row={task.id} />
       <td className="task-code">{taskCode(task)}</td>
       <td className="task-cell">
         <div className="task-line-main">

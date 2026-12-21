@@ -34,11 +34,16 @@ export function taskLabelIn(
   return task.projectId === homeProjectId ? label : `${label} ↗ ${projectName(task.projectId)}`;
 }
 
+/** A task that holds back the tasks that depend on it: one that is not finished. The line and the gutter agree on it. */
+export function holdsDependents(task: Task): boolean {
+  return task.status !== 'done';
+}
+
 // Dépendances de `task` encore ouvertes parmi `tasks` : tant qu'il en reste, la tâche ne se lance pas. `tasks` : celles
 // de la machine, une dépendance pouvant être d'un autre projet ([SPEC-DP-2]) ; une dépendance absente est ignorée.
 export function openBlockers(task: Task, tasks: readonly Task[]): Task[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  return task.dependsOn.map((id) => byId.get(id)).filter((t): t is Task => t !== undefined && t.status !== 'done');
+  return task.dependsOn.map((id) => byId.get(id)).filter((t): t is Task => t !== undefined && holdsDependents(t));
 }
 
 /** A task reached from another through dependencies. */

@@ -1,16 +1,19 @@
 import type { ReactNode } from 'react';
 import './backlog.css';
 
-/** Columns of the table: the header row of an epic and the note under it span all of them. */
-export const TASK_TABLE_COLUMNS = 6;
+/** Columns of the table, the gutter included. */
+export const TASK_TABLE_COLUMNS = 7;
+/** What a row that is no task spans next to its gutter cell: the header of an epic, of a group, the note under an epic. */
+export const TASK_TABLE_BODY_SPAN = TASK_TABLE_COLUMNS - 1;
 
 // [SPEC-DP-3] The table of the Liste: the code of a task, its title, its status, its due date, how it runs and the
-// button that starts it. « État » is where « Triage » comes with the analysis of the tasks ([SPEC-PL-1]); the « Dép. »
-// gutter of the dependencies is the first column of the step that draws it. `children`: one `tbody` per group.
+// button that starts it. « État » is where « Triage » comes with the analysis of the tasks ([SPEC-PL-1]). « Dép. » is the
+// gutter of the dependencies, drawn by the cells of the rows ([SPEC-DP-3]). `children`: one `tbody` per group.
 export function TaskTable({ children }: { children: ReactNode }) {
   return (
     <table className="task-table">
       <colgroup>
+        <col className="col-gutter" />
         <col className="col-code" />
         <col className="col-task" />
         <col className="col-state" />
@@ -20,6 +23,9 @@ export function TaskTable({ children }: { children: ReactNode }) {
       </colgroup>
       <thead>
         <tr>
+          <th scope="col" title="Dépendances">
+            Dép.
+          </th>
           <th scope="col">#</th>
           <th scope="col">Tâche</th>
           <th scope="col">État</th>

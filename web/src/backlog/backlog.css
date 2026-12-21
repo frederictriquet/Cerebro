@@ -234,6 +234,10 @@ li.task-line.selected {
   table-layout: fixed;
 }
 
+.task-table .col-gutter {
+  width: 56px;
+}
+
 .task-table .col-code {
   width: 50px;
 }
@@ -277,15 +281,22 @@ li.task-line.selected {
   border-bottom: 0;
 }
 
+.task-table .group-head > th,
+.task-table .group-head > td {
+  background: var(--bg-2);
+}
+
 .task-table .group-head th {
   padding-top: 6px;
-  background: var(--bg-2);
 }
 
 .task-table .epic-line > td {
   position: relative;
   padding: 0;
   background: var(--bg-2);
+}
+
+.task-table .epic-line > td:first-child {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
@@ -374,6 +385,81 @@ li.task-line.selected {
 
 .task-table tr.task-line.selected > td:first-child {
   box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* [SPEC-DP-3] The « Dép. » gutter: each row draws the part of every dependency lane that runs through it (a solid line
+   while the task waited for is not finished, faded once it is, a diamond for a task of another project), the lanes
+   overlapping the borders between rows by a pixel to read as one line. Decoration only: the text of the row says the
+   same. Positions are left to the model (`gutter.ts`), the row heights being unequal. */
+.task-table td.dep-gutter {
+  position: relative;
+  padding: 0;
+}
+
+.dep-lane,
+.dep-stub {
+  position: absolute;
+  background: var(--accent);
+}
+
+.dep-lane {
+  width: 2px;
+  margin-left: -1px;
+}
+
+.dep-stub {
+  height: 2px;
+  margin-top: -1px;
+}
+
+.dep-lane.satisfied,
+.dep-stub.satisfied {
+  background: var(--line-strong);
+}
+
+/* The arrow comes in on the row that waits, pointing at its node. */
+.dep-stub.dependent::before {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  border-top: 3px solid transparent;
+  border-right: 5px solid var(--accent);
+  border-bottom: 3px solid transparent;
+  content: '';
+}
+
+.dep-stub.dependent.satisfied::before {
+  border-right-color: var(--line-strong);
+}
+
+.dep-node {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+/* A folded epic stands for the tasks it hides: its node is square. */
+.dep-node.epic {
+  border-radius: 2px;
+}
+
+.dep-external {
+  position: absolute;
+  top: 50%;
+  left: 1.5px;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border: 1.5px solid var(--accent);
+  transform: rotate(45deg);
+}
+
+.dep-external.satisfied {
+  border-color: var(--line-strong);
 }
 
 .task-code {

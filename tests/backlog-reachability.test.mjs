@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { gutter } from '../web/src/backlog/gutter.ts';
 import { claimableTask, epicPrompt } from '../web/src/backlog/tasks.ts';
 import { createTree, fakeReact, findAll, h, provide, settle, textOf } from './fixtures/component-harness.mjs';
 
@@ -61,6 +62,12 @@ const stubs = {
       state.asked.push(key);
       return [state.collapsed.has(key) || fallback, (next) => state.calls.push(['stored', key, next])];
     },
+    // The folds of the epics, which the list keeps ([SPEC-DP-3]).
+    readFlag: (key, fallback) => {
+      state.asked.push(key);
+      return state.collapsed.has(key) || fallback;
+    },
+    writeFlag: (key, next) => state.calls.push(['stored', key, next]),
   },
   'DelayedActionButton.tsx': {
     DelayedActionButton: ({ children }) => h('button', { type: 'button', 'data-fn': 'delayed' }, children),
@@ -200,8 +207,10 @@ const buttons = (html) =>
 const markers = (html) => [...html.matchAll(/data-fn="([^"]+)"/g)].map((match) => match[1]);
 
 const noop = () => {};
+// The lanes of a table that has none: what a row draws without a dependency to show.
+const NO_LANES = gutter([], [], 'p');
 const line = (candidate, over = {}, index) =>
-  render(h(TaskLine, { task: candidate, index, selected: false, onSelect: noop }), over);
+  render(h(TaskLine, { task: candidate, index, gutter: NO_LANES, selected: false, onSelect: noop }), over);
 // The buttons of a line after its title, which selects it.
 const lineButtons = (html) => buttons(html).slice(1);
 
@@ -253,7 +262,9 @@ test('a line is one row high: the title and what comes with it share one line, w
   const first = task('first', { text: 'Task first\nthe rest of the text is for the inspector' });
   const waiting = task('second', { dependsOn: ['first'], text: 'A title that the line may have to cut' });
   setWorld({ tasks: [first, waiting] });
-  const html = render(h(TaskLine, { task: waiting, epicTitle: 'Epic e', selected: false, onSelect: noop }));
+  const html = render(
+    h(TaskLine, { task: waiting, epicTitle: 'Epic e', gutter: NO_LANES, selected: false, onSelect: noop }),
+  );
   const cell = html.match(/<td class="task-cell"[^>]*>(.*?)<\/td>/)[1];
   assert.match(cell, /^<div class="task-line-main"><button type="button" class="task-line-title" title="A title that/);
   assert.match(cell, /<\/button><div class="task-line-meta"><span class="pill task-status epic-tag"/);
@@ -289,7 +300,7 @@ test('a line of a command task carries the tracker that follows its command, and
   setWorld({ tasks: [cmd] });
   assert.deepEqual(markers(line(cmd)), ['task-delegation', 'command-tracker']);
   assert.deepEqual(markers(line(task('a'))), ['task-delegation']);
-  const selected = render(h(TaskLine, { task: cmd, selected: true, onSelect: noop }));
+  const selected = render(h(TaskLine, { task: cmd, gutter: NO_LANES, selected: true, onSelect: noop }));
   assert.match(selected, /class="task-line todo selected"/);
   assert.match(selected, /aria-current="true"/);
 });
@@ -400,8 +411,19 @@ const group = (e, over = {}) => {
   );
   return list.groups.find((candidate) => candidate.epic.id === e.id);
 };
-const header = (e, selection = null, over) =>
-  render(h(EpicGroup, { group: group(e), run: state.run, selection, onSelect: noop }), over);
+const header = (e, selection = null, over, folded = false) =>
+  render(
+    h(EpicGroup, {
+      group: group(e),
+      run: state.run,
+      selection,
+      onSelect: noop,
+      collapsed: folded,
+      onCollapse: noop,
+      gutter: NO_LANES,
+    }),
+    over,
+  );
 
 test("an epic header shows its progress, the session working on it, « Traiter l'epic » and « Déléguer »", () => {
   const e = epic('e', { dueDate: '2000-01-01' });
@@ -428,20 +450,34 @@ test("an epic header shows its progress, the session working on it, « Traiter l
 test('an epic folded in this browser unfolds when the selection moves onto one of its tasks, and only then', async () => {
   const e = epic('e');
   setWorld({
-    tasks: [task('a', { epicId: 'e' }), task('b')],
+    // `e` is a task of the epic and its id: only the kind of the selection tells which one is picked. `h` is hidden by
+    // the filters of the list.
+    tasks: [
+      task('a', { epicId: 'e' }),
+      task('b'),
+      task('e', { epicId: 'e' }),
+      task('h', { epicId: 'e', status: 'done' }),
+    ],
     epics: [e],
     collapsed: ['cerebro.epicCollapsed.e'],
   });
-  const unfolded = async (selection) => {
+  const unfolded = async (selection, grouping = 'epic') => {
     state.calls.length = 0;
-    const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx', [], undefined, { effects: true });
-    Group({ group: group(e), run: state.run, selection, onSelect: noop });
+    const { ListBody: Body } = await plain('backlog/ListBody.tsx', [], undefined, { effects: true });
+    const list = backlogList(state.tasks, state.epics, { ...OPEN_VIEW, grouping });
+    Body({ list, grouping, epics: state.epics, runs: new Map(), selection, onSelect: noop });
     return state.calls.filter(([name]) => name === 'stored');
   };
   assert.deepEqual(await unfolded({ kind: 'task', id: 'a' }), [['stored', 'cerebro.epicCollapsed.e', false]]);
   assert.deepEqual(await unfolded({ kind: 'task', id: 'b' }), [], 'a task of another epic leaves this one folded');
   assert.deepEqual(await unfolded({ kind: 'epic', id: 'e' }), [], 'selecting the epic itself does not unfold it');
+  assert.deepEqual(await unfolded({ kind: 'task', id: 'h' }), [], 'a task that the filters hide is not on a line');
   assert.deepEqual(await unfolded(null), []);
+  assert.deepEqual(
+    await unfolded({ kind: 'task', id: 'a' }, 'status'),
+    [],
+    'the other groupings show no epic header: what the epic was left at is not touched',
+  );
 });
 
 test('an epic header links the live session working on it and shows its delegation', async () => {
@@ -492,15 +528,18 @@ test("an epic header writes why « Traiter l'epic » is disabled, and names wher
   assert.ok(!buttons(held).includes('Traiter dans un autre projet…'));
 });
 
-test('an epic header folds its tasks, remembers it per epic, and says when it is empty or finished', () => {
+test('an epic header folds its tasks, and says when it is empty or finished', () => {
   const e = epic('e');
-  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e], collapsed: ['cerebro.epicCollapsed.e'] });
-  const folded = header(e);
-  assert.deepEqual(state.asked, ['cerebro.epicCollapsed.e']);
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
+  const folded = header(e, null, undefined, true);
   assert.match(folded, /aria-expanded="false" aria-label="Déplier l&#x27;epic Epic e">▸/);
   assert.ok(!folded.includes('Task a'));
+  const open = header(e);
+  assert.match(open, /aria-expanded="true" aria-label="Replier l&#x27;epic Epic e">▾/);
+  assert.ok(open.includes('Task a'));
   setWorld({ tasks: [], epics: [e] });
   assert.match(header(e), /Epic vide : rangez-y des tâches \(champ « Epic » d’une tâche ou de la saisie\)\./);
+  assert.ok(!header(e, null, undefined, true).includes('Epic vide'), 'a folded epic does not say it is empty');
   setWorld({ tasks: [task('a', { epicId: 'e', status: 'done' }), task('b', { epicId: 'e' })], epics: [e] });
   const finished = render(
     h(EpicGroup, {
@@ -508,6 +547,9 @@ test('an epic header folds its tasks, remembers it per epic, and says when it is
       run: null,
       selection: null,
       onSelect: noop,
+      collapsed: false,
+      onCollapse: noop,
+      gutter: NO_LANES,
     }),
   );
   assert.ok(finished.includes('Task b'));
@@ -524,6 +566,9 @@ test('selecting an epic header or a line is told to the list, and the selected o
     run: null,
     selection: { kind: 'epic', id: 'e' },
     onSelect: (selection) => picks.push(selection),
+    collapsed: false,
+    onCollapse: noop,
+    gutter: NO_LANES,
   });
   assert.equal(findAll(rendered, (node) => node.props?.className === 'epic-line selected').length, 1);
   const [title] = findAll(rendered, (node) => node.props?.className === 'epic-line-title');
@@ -536,13 +581,21 @@ test('selecting an epic header or a line is told to the list, and the selected o
     { kind: 'epic', id: 'e' },
     { kind: 'task', id: 'a' },
   ]);
-  const other = Group({ group: group(e), run: null, selection: { kind: 'task', id: 'a' }, onSelect: () => {} });
+  const other = Group({
+    group: group(e),
+    run: null,
+    selection: { kind: 'task', id: 'a' },
+    onSelect: () => {},
+    collapsed: false,
+    onCollapse: noop,
+    gutter: NO_LANES,
+  });
   assert.equal(findAll(other, (node) => node.props?.className === 'epic-line').length, 1, 'the header is not selected');
   const [selectedRow] = findAll(other, (node) => typeof node.type === 'function' && node.props?.task?.id === 'a');
   assert.equal(selectedRow.props.selected, true);
   const { TaskLine: Line } = await plain('backlog/TaskLine.tsx');
   const lineTitle = findAll(
-    Line({ task: inside, index: 1, selected: false, onSelect: () => picks.push('line') }),
+    Line({ task: inside, index: 1, gutter: NO_LANES, selected: false, onSelect: () => picks.push('line') }),
     (node) => node.props?.className === 'task-line-title',
   );
   lineTitle[0].props.onClick();
@@ -597,7 +650,10 @@ test('the space puts the entry above the list and the inspector of the first lin
   assert.ok(html.indexOf('<h1>Tâches</h1>') < html.indexOf('data-fn="composer"'));
   assert.ok(html.indexOf('data-fn="composer"') < html.indexOf('class="space-split"'));
   assert.match(html, /<h1>Tâches<\/h1><span class="space-count">2 tâches ouvertes<\/span>/);
-  assert.match(html, /<tr class="group-head"><th[^>]*>Sans epic<\/th><\/tr>/);
+  assert.match(
+    html,
+    /<tr class="group-head"><td class="dep-gutter" aria-hidden="true"><\/td><th[^>]*>Sans epic<\/th><\/tr>/,
+  );
   assert.match(html, /<aside class="space-inspector" aria-label="Epic">.*Supprimer l&#x27;epic/s);
   setWorld({ tasks: [task('only')], epics: [] });
   assert.match(spaceMarkup(), /<aside class="space-inspector" aria-label="Tâche">.*Marquer terminée/s);
@@ -780,7 +836,15 @@ test('the header of an epic starts it with its prompt, delegates it and folds it
   const e = epic('e', { description: 'Common context' });
   setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
   const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx');
-  const view = Group({ group: group(e), run: null, selection: null, onSelect: () => {} });
+  const view = Group({
+    group: group(e),
+    run: null,
+    selection: null,
+    onSelect: () => {},
+    collapsed: false,
+    onCollapse: (folded) => state.calls.push(['collapse', 'e', folded]),
+    gutter: NO_LANES,
+  });
   click(view, byLabel("Traiter l'epic dans un worktree"));
   click(view, (node) => node.props?.className === 'epic-line-caret');
   const [delegate] = findAll(view, byComponent('DelegateButton'));
@@ -788,7 +852,7 @@ test('the header of an epic starts it with its prompt, delegates it and folds it
   delegate.props.onError('Delegation refused');
   assert.deepEqual(state.calls, [
     ['scope.startEpic', 'e', epicPrompt(e)],
-    ['stored', 'cerebro.epicCollapsed.e', true],
+    ['collapse', 'e', true],
     ['reportError', 'Delegation refused'],
   ]);
 });
@@ -1052,7 +1116,7 @@ test('a task is a row: its code, title, status, due date without the word, how i
   const row = cells(html);
   assert.deepEqual(
     row.map(([name]) => name),
-    ['task-code', 'task-cell', 'task-state', 'task-due', 'task-execution', 'task-actions'],
+    ['dep-gutter', 'task-code', 'task-cell', 'task-state', 'task-due', 'task-execution', 'task-actions'],
   );
   const text = Object.fromEntries(row.map(([name, body]) => [name, plainText(body)]));
   assert.equal(text['task-code'], 'a1b2');
@@ -1089,19 +1153,23 @@ test('a row says how its task runs from the run of its epic: step and state', ()
   assert.match(header(e), /étape 2 · session de l&#x27;epic/);
 });
 
-test('the space lists a project as one table: six columns, a tbody per epic, the loose tasks under their title', () => {
+test('the space lists a project as one table: seven columns, a tbody per epic, the loose tasks under their title', () => {
   const e = epic('e');
   setWorld({ tasks: [task('a', { epicId: 'e' }), task('loose')], epics: [e] });
   const html = spaceMarkup();
   assert.match(html, /<div class="task-table-wrap"><table class="task-table">/);
-  const heads = [...html.match(/<thead>.*?<\/thead>/)[0].matchAll(/<th scope="col">(.*?)<\/th>/g)].map(([, text]) =>
-    plainText(text),
+  const heads = [...html.match(/<thead>.*?<\/thead>/)[0].matchAll(/<th scope="col"[^>]*>(.*?)<\/th>/g)].map(
+    ([, text]) => plainText(text),
   );
-  assert.deepEqual(heads, ['#', 'Tâche', 'État', 'Échéance', 'Exécution', 'Actions']);
-  assert.equal(html.match(/<col /g).length, 6);
+  assert.deepEqual(heads, ['Dép.', '#', 'Tâche', 'État', 'Échéance', 'Exécution', 'Actions']);
+  assert.equal(html.match(/<col /g).length, 7);
   const bodies = [...html.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name);
   assert.deepEqual(bodies, ['epic-group', 'loose-group']);
-  assert.match(html, /<tr class="epic-line selected" data-id="e"><td colSpan="6">/);
+  assert.match(
+    html,
+    /<tr class="epic-line selected" data-id="e"><td class="dep-gutter" aria-hidden="true"><\/td><td colSpan="6">/,
+    'the gutter is the first cell of every row; the header spans the other six',
+  );
   assert.equal(html.match(/<tr class="task-line/g).length, 2);
   assert.ok(!html.includes('<li class="task-line'), 'no list left');
 });
@@ -1135,6 +1203,183 @@ const body = (view, runs = new Map(), selection = null) =>
   );
 const executions = (html) =>
   [...html.matchAll(/<td class="task-execution">(.*?)<\/td>/g)].map(([, text]) => plainText(text));
+
+test('the list keeps which epics are folded in this browser, one flag per epic', () => {
+  const e = epic('e');
+  const f = epic('f');
+  setWorld({
+    tasks: [task('a', { epicId: 'e' }), task('b', { epicId: 'f' })],
+    epics: [e, f],
+    collapsed: ['cerebro.epicCollapsed.e'],
+  });
+  const html = body(OPEN_VIEW);
+  assert.deepEqual([...new Set(state.asked)].sort(), ['cerebro.epicCollapsed.e', 'cerebro.epicCollapsed.f']);
+  assert.match(html, /aria-expanded="false" aria-label="Déplier l&#x27;epic Epic e">▸/);
+  assert.match(html, /aria-expanded="true" aria-label="Replier l&#x27;epic Epic f">▾/);
+  assert.ok(!html.includes('Task a'), 'the folded epic hides its tasks');
+  assert.ok(html.includes('Task b'));
+});
+
+// What the gutter cell of each row draws: its lane pieces as `lane:part`, its node, whether it has a diamond.
+const gutterRows = (html) =>
+  [
+    ...html.matchAll(
+      /<tr class="([^"]*)"(?: data-id="([^"]*)")?><td class="dep-gutter" aria-hidden="true">(.*?)<\/td>/g,
+    ),
+  ].map(([, className, id, inner]) => ({
+    row: id ?? className,
+    lanes: [...inner.matchAll(/data-lane="(\d+)" data-part="(\w+)"/g)].map(([, lane, part]) => `${lane}:${part}`),
+    node: inner.match(/dep-node (task|epic)/)?.[1] ?? null,
+    diamond: inner.includes('dep-external'),
+  }));
+const drawn = (html) => gutterRows(html).map(({ row, lanes, node }) => [row, lanes.join(' '), node ?? '']);
+
+test('the list draws a lane between the rows of two linked tasks, and every row in between lets it through [SPEC-DP-3]', () => {
+  const e = epic('e');
+  setWorld({
+    tasks: [task('a', { epicId: 'e', dependsOn: ['x'] }), task('b', { epicId: 'e' }), task('x')],
+    epics: [e],
+  });
+  const rows = drawn(body(OPEN_VIEW));
+  assert.deepEqual(
+    rows.filter(([row]) => row !== 'epic-note'),
+    [
+      ['e', '', ''],
+      ['a', '0:first', 'task'],
+      ['b', '0:through', ''],
+      ['group-head', '0:through', ''],
+      ['x', '0:last', 'task'],
+    ],
+    'the header of the epic is above the link; the header of « Sans epic » and the task between are crossed',
+  );
+});
+
+test('the note and the hint under an epic header let the lanes that run under it through', () => {
+  const [e, f] = [epic('e'), epic('f')];
+  setWorld({ tasks: [task('a', { epicId: 'e', dependsOn: ['x'] }), task('x')], epics: [e, f] });
+  // Both epics say why their start is blocked; the empty one says it is empty too. The lane of a to x runs behind
+  // everything under the header of the empty epic, and not behind the note of the first one, which is above a.
+  assert.deepEqual(drawn(body(OPEN_VIEW)), [
+    ['e', '', ''],
+    ['epic-note', '', ''],
+    ['a', '0:first', 'task'],
+    ['f', '0:through', ''],
+    ['epic-note', '0:through', ''],
+    ['epic-note', '0:through', ''],
+    ['group-head', '0:through', ''],
+    ['x', '0:last', 'task'],
+  ]);
+});
+
+test('a folded epic carries the links of its tasks on its header, with a square node, and its lines are gone', () => {
+  const e = epic('e');
+  setWorld({
+    tasks: [task('a', { epicId: 'e', dependsOn: ['x'] }), task('b', { epicId: 'e' }), task('x')],
+    epics: [e],
+    collapsed: ['cerebro.epicCollapsed.e'],
+  });
+  assert.deepEqual(
+    drawn(body(OPEN_VIEW)).filter(([row]) => row !== 'epic-note'),
+    [
+      ['e', '0:first', 'epic'],
+      ['group-head', '0:through', ''],
+      ['x', '0:last', 'task'],
+    ],
+  );
+});
+
+test('a task that waits for a task of another project has a diamond on its row, a finished one a faded diamond', () => {
+  setWorld({
+    tasks: [
+      task('a', { dependsOn: ['f'] }),
+      task('b', { dependsOn: ['g'] }),
+      task('f', { projectId: 'other' }),
+      task('g', { projectId: 'other', status: 'done' }),
+    ],
+  });
+  const html = body(OPEN_VIEW);
+  assert.deepEqual(
+    gutterRows(html).map(({ row, diamond, node }) => [row, diamond, node]),
+    [
+      ['a', true, 'task'],
+      ['b', true, 'task'],
+    ],
+  );
+  assert.match(html, /data-id="a"><td class="dep-gutter" aria-hidden="true">.*?dep-external blocking/);
+  assert.match(html, /data-id="b"><td class="dep-gutter" aria-hidden="true">.*?dep-external satisfied/);
+});
+
+test('a prerequisite of the project that the filters hide draws nothing: no lane, no diamond', () => {
+  setWorld({ tasks: [task('d', { status: 'done' }), task('a', { dependsOn: ['d'] })] });
+  const html = body(OPEN_VIEW);
+  assert.deepEqual(drawn(html), [['a', '', '']]);
+  assert.ok(!html.includes('dep-external') && !html.includes('dep-node'));
+  assert.ok(html.includes('Attend') === false, 'it is finished, the line does not wait for it either');
+  setWorld({ tasks: [task('d', { status: 'started' }), task('a', { dependsOn: ['d'] })] });
+  const hidden = body({ ...OPEN_VIEW, statuses: new Set(['todo']) });
+  assert.deepEqual(drawn(hidden), [['a', '', '']]);
+  assert.match(hidden, /Attend : Task d/, 'the line still names what it waits for');
+});
+
+test('the caret of an epic header in the list folds it for this browser, and unfolds it', async () => {
+  const e = epic('e');
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e], collapsed: ['cerebro.epicCollapsed.f'] });
+  const { ListBody: Body } = await plain('backlog/ListBody.tsx');
+  const list = backlogList(state.tasks, state.epics, OPEN_VIEW);
+  const [group] = findAll(
+    Body({ list, grouping: 'epic', epics: state.epics, runs: new Map(), selection: null, onSelect: noop }),
+    byComponent('EpicGroup'),
+  );
+  assert.equal(group.props.collapsed, false);
+  group.props.onCollapse(true);
+  group.props.onCollapse(false);
+  assert.deepEqual(
+    state.calls.filter(([name]) => name === 'stored'),
+    [
+      ['stored', 'cerebro.epicCollapsed.e', true],
+      ['stored', 'cerebro.epicCollapsed.e', false],
+    ],
+  );
+});
+
+test('every row of the table spans its seven columns: the gutter cell, then the cells or one that spans the rest', () => {
+  const [e, f] = [epic('e'), epic('f')];
+  setWorld({ tasks: [task('a', { epicId: 'e', dependsOn: ['x'] }), task('x')], epics: [e, f] });
+  const rows = (html) => [...html.matchAll(/<tr [^>]*>.*?<\/tr>/g)].map(([row]) => row);
+  const span = (row) =>
+    [...row.matchAll(/<t[dh]([^>]*)>/g)].reduce(
+      (sum, [, attributes]) => sum + Number(/colSpan="(\d+)"/.exec(attributes)?.[1] ?? 1),
+      0,
+    );
+  for (const view of [OPEN_VIEW, { ...OPEN_VIEW, grouping: 'status' }, { ...OPEN_VIEW, grouping: 'none' }]) {
+    const found = rows(body(view));
+    assert.ok(found.length >= 2);
+    for (const row of found) assert.equal(span(row), 7, row.slice(0, 80));
+  }
+  const kinds = rows(body(OPEN_VIEW)).map((row) => /^<tr class="([a-z-]+)/.exec(row)[1]);
+  assert.deepEqual(new Set(kinds), new Set(['epic-line', 'epic-note', 'task-line', 'group-head']));
+});
+
+test('under « Grouper : Statut » the lanes follow the order of the groups and cross the header between them', () => {
+  setWorld({ tasks: [task('a'), task('b', { status: 'started', dependsOn: ['a'] })] });
+  assert.deepEqual(drawn(body({ ...OPEN_VIEW, grouping: 'status' })), [
+    ['group-head', '', ''],
+    ['a', '0:first', 'task'],
+    ['group-head', '0:through', ''],
+    ['b', '0:last', 'task'],
+  ]);
+});
+
+test('every row of the table starts with its gutter cell, a task of the flat list included', () => {
+  setWorld({ tasks: [task('a'), task('b', { dependsOn: ['a'] })] });
+  const html = body({ ...OPEN_VIEW, grouping: 'none' });
+  assert.equal(html.match(/<tr /g).length, 2);
+  assert.equal(html.match(/<tr [^>]*><td class="dep-gutter"/g).length, 2);
+  assert.deepEqual(drawn(html), [
+    ['a', '0:first', 'task'],
+    ['b', '0:last', 'task'],
+  ]);
+});
 
 test('the filter bar toggles a status, picks an epic and a grouping, each from its own group of buttons', async () => {
   const seen = [];
@@ -1274,9 +1519,11 @@ test('« Grouper : Statut » lists the tasks under one header per status, each l
     epics: [e],
   });
   const html = body({ ...WITH_DONE, grouping: 'status' });
-  const heads = [...html.matchAll(/<tr class="group-head"><th[^>]*>(.*?)<\/th><\/tr>/g)].map(([, text]) =>
-    plainText(text),
-  );
+  const heads = [
+    ...html.matchAll(
+      /<tr class="group-head"><td class="dep-gutter" aria-hidden="true"><\/td><th[^>]*>(.*?)<\/th><\/tr>/g,
+    ),
+  ].map(([, text]) => plainText(text));
   assert.deepEqual(heads, ['À faire · 1', 'En cours · 1', 'Terminées · 1']);
   assert.deepEqual(
     [...html.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name),

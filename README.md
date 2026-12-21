@@ -516,8 +516,10 @@ Chaque projet a un backlog de tâches, affiché sur sa page, à confier une par 
 à de nouvelles sessions. Typiquement : lancer une code review dans une session,
 mettre ses findings dans le backlog, puis les traiter séparément.
 
-- **Dans l'espace Tâches** : la liste est un tableau (code, tâche, état, échéance,
-  exécution). Trois groupes de boutons règlent la vue : « Statut » (à faire, en cours, terminées,
+- **Dans l'espace Tâches** : la liste est un tableau (dépendances, code, tâche, état, échéance,
+  exécution) ; la première colonne trace une voie par dépendance entre deux lignes
+  (pleine tant que la tâche attendue n'est pas terminée, estompée ensuite, un losange pour une
+  tâche d'un autre projet). Trois groupes de boutons règlent la vue : « Statut » (à faire, en cours, terminées,
   combinables), « Epic » et « Grouper » (par epic, par statut ou sans groupe). En « Tous », sous le
   backlog global, une section repliable par projet montre ses tâches.
 - **Depuis le terminal** : sélectionnez du texte dans une session ; une barre
