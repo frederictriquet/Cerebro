@@ -10,13 +10,16 @@ import { useStore, type ProjectPatch } from '../store.tsx';
 import { WorkspaceModeControl } from '../WorkspaceModeControl.tsx';
 import { ProjectChoice, ProjectLlm, ProjectText, ProjectToggle, SaveError, Setting } from './controls.tsx';
 import {
+  formatThreshold,
   identityChange,
   NO_COLOR_FIELD,
   parseRegenerablePaths,
+  parseThreshold,
   PROJECT_COLORS,
   regenerablePathsText,
 } from './general.ts';
 import { useDraft, useProjectAction, useProjectSave } from './use-autosave.ts';
+import { neverAnalyzedOpenTasks } from '../../../shared/analysis.ts';
 import { normalizeMode, type Mode, type ModeChoice, type Project } from '../../../shared/types.ts';
 
 // [SPEC-UI-9] The cards of the project column. Each control saves by itself, except the name and the folder.
@@ -254,6 +257,117 @@ export function CommitCard({ project }: { project: Project }) {
         toPatch={(autoPush) => ({ autoPush })}
       />
       <p className="hint">Ces réglages sont propres à ce projet et indépendants de ceux des sessions.</p>
+    </>
+  );
+}
+
+/** The confidence threshold, saved when the field is left; a text that is not a number from 0 to 1 is told, not sent. */
+function ThresholdSetting({ project }: { project: Project }) {
+  const { run, busy, error, setError } = useProjectSave(project.id);
+  const stored = formatThreshold(project.automationSettings.threshold);
+  const { draft, setDraft, leave } = useDraft(stored);
+  return (
+    <Setting
+      label="Seuil"
+      hint="En dessous : la question « lancer seul ? » est posée dès l’analyse. Un nombre de 0 à 1."
+      error={error}
+    >
+      <input
+        className="threshold-field"
+        aria-label="Seuil de confiance"
+        inputMode="decimal"
+        value={draft}
+        disabled={busy}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() =>
+          leave(async (text) => {
+            const threshold = parseThreshold(text);
+            if (threshold === null) {
+              setError('Le seuil est un nombre de 0 à 1, par exemple 0,90');
+              return false;
+            }
+            return run({ automationSettings: { threshold } });
+          })
+        }
+      />
+    </Setting>
+  );
+}
+
+/** « Analyser les N tâches ouvertes jamais analysées » ([SPEC-PL-2]): nothing is analyzed back in time on its own. */
+function AnalyzeOpenTasks({ project }: { project: Project }) {
+  const { tasks, analyzeOpenTasks } = useStore();
+  const waiting = neverAnalyzedOpenTasks(tasks, project.id).length;
+  const { run, busy, error } = useProjectAction(project.id, () => analyzeOpenTasks(project.id), 'Analyse impossible');
+  if (waiting === 0) return null;
+  return (
+    <div className="setting">
+      <div className="row-actions">
+        <button type="button" className="btn" disabled={busy} onClick={() => void run()}>
+          {waiting === 1
+            ? 'Analyser la tâche ouverte jamais analysée'
+            : `Analyser les ${waiting} tâches ouvertes jamais analysées`}
+        </button>
+      </div>
+      <p className="hint">Les tâches existantes ne sont analysées que sur votre demande, une à la fois.</p>
+      <SaveError message={error} />
+    </div>
+  );
+}
+
+export function AutomationCard({ project }: { project: Project }) {
+  const settings = project.automationSettings;
+  return (
+    <>
+      <div className="setting">
+        <span className="field-label">Analyse</span>
+        <p className="hint">Quand une tâche est analysée et découpée en sous-tâches.</p>
+      </div>
+      <ProjectToggle
+        projectId={project.id}
+        label="à la création"
+        checked={settings.analysis.onCreate}
+        toPatch={(onCreate) => ({ automationSettings: { analysis: { onCreate } } })}
+      />
+      <ProjectToggle
+        projectId={project.id}
+        label="quand une dépendance se termine"
+        checked={settings.analysis.onDependencyDone}
+        toPatch={(onDependencyDone) => ({ automationSettings: { analysis: { onDependencyDone } } })}
+      />
+      <ProjectToggle
+        projectId={project.id}
+        label="quand sa description change"
+        checked={settings.analysis.onDescriptionChange}
+        toPatch={(onDescriptionChange) => ({ automationSettings: { analysis: { onDescriptionChange } } })}
+      />
+      <ProjectLlm
+        projectId={project.id}
+        label="Découpage"
+        hint="Sous-tâches et prérequis de chacune : l’agent, le modèle et l’effort qui analysent une tâche."
+        value={settings.split}
+        toPatch={(selection) => ({ automationSettings: { split: selection } })}
+      />
+      <ThresholdSetting project={project} />
+      <ProjectChoice
+        projectId={project.id}
+        label="Lancement"
+        value={settings.launch}
+        options={[
+          { value: 'auto', label: 'automatique', title: 'Une tâche sûre part sans vous' },
+          {
+            value: 'validated',
+            label: 'après ma validation',
+            title: 'Chaque tâche demande votre accord avant de partir',
+          },
+        ]}
+        toPatch={(launch) => ({ automationSettings: { launch } })}
+      />
+      <AnalyzeOpenTasks project={project} />
+      <p className="hint">
+        Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche. Les questions sont toutes
+        posées dès l’analyse.
+      </p>
     </>
   );
 }

@@ -1,6 +1,7 @@
 // [SPEC-PL-13] What the analysis of the tasks exchanges between the server and the web interface.
 import type { SessionTaskStatus } from './backlog.ts';
-import type { Agent, Effort } from './types.ts';
+import { isReviewTask } from './epic-review.ts';
+import type { Agent, Effort, Task } from './types.ts';
 import { asNumber, asString, isRecord, parseItems } from './parse.ts';
 
 export const TASK_EVENT_KINDS = [
@@ -462,4 +463,21 @@ export function subtasksBlockedBy(input: TriageInput, questionId: string): strin
       }
   }
   return todo.filter((subtask) => blocked.has(subtask.id)).map((subtask) => subtask.id);
+}
+
+/**
+ * [SPEC-PL-2] The open tasks of a project that no analysis ever looked at and that one can analyze: « Analyser les N
+ * tâches ouvertes ». Same rule as the server's, read from the tasks the interface holds.
+ */
+export function neverAnalyzedOpenTasks(tasks: readonly Task[], projectId: string): Task[] {
+  const delegated = new Set(tasks.flatMap((task) => (task.originTaskId === null ? [] : [task.originTaskId])));
+  return tasks.filter(
+    (task) =>
+      task.projectId === projectId &&
+      task.status === 'todo' &&
+      task.execution.type === 'llm' &&
+      task.triage === null &&
+      !isReviewTask(task) &&
+      !delegated.has(task.id),
+  );
 }

@@ -15,6 +15,7 @@ import {
 } from './catalog.ts';
 import { AccountsCard, AdvisorTrustCard, MachinesCard, NotificationsCard, SlackMachineCard } from './MachineCards.tsx';
 import {
+  AutomationCard,
   CommitCard,
   CopiesCard,
   CouncilCard,
@@ -49,6 +50,8 @@ function ProjectCardBody({
       return <ResolutionCard project={project} />;
     case 'copies':
       return <CopiesCard project={project} />;
+    case 'automation':
+      return <AutomationCard project={project} />;
     case 'council':
       return <CouncilCard project={project} />;
     case 'slack':

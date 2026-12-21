@@ -13,6 +13,7 @@ import {
   isMode,
   normalizeMode,
   type Agent,
+  type AutomationSettings,
   type CouncilSettings,
   type Project,
 } from '../shared/types.ts';
@@ -66,6 +67,52 @@ function patchLlmSettings<T extends { agent: Agent }>(
 }
 
 const TUNING_ERROR = 'Modèle ou effort invalide pour cet agent';
+
+const ANALYSIS_FLAGS = ['onCreate', 'onDependencyDone', 'onDescriptionChange'] as const;
+
+/**
+ * [SPEC-PL-11] A patch of the automation settings of a project, merged into the settings it has: `analysis` flags,
+ * `split` (agent, model, effort, checked like the other LLM settings), `threshold` between 0 and 1, `launch`. `null`
+ * gives the project the defaults again. The error is the message of the 400.
+ */
+function patchAutomationSettings(
+  catalog: Catalog,
+  previous: AutomationSettings,
+  raw: unknown,
+): AutomationSettings | null | { error: string } {
+  if (raw === null) return null;
+  const patch = asRecord(raw);
+  if (patch === null || Object.keys(patch).some((key) => !['analysis', 'split', 'threshold', 'launch'].includes(key)))
+    return { error: 'Réglages d’automatisation invalides' };
+  const merged: AutomationSettings = { ...previous, analysis: { ...previous.analysis }, split: { ...previous.split } };
+  if ('analysis' in patch) {
+    const flags = asRecord(patch.analysis);
+    if (
+      flags === null ||
+      Object.keys(flags).some((key) => !(ANALYSIS_FLAGS as readonly string[]).includes(key)) ||
+      Object.values(flags).some((value) => typeof value !== 'boolean')
+    )
+      return { error: 'Déclencheurs d’analyse invalides' };
+    Object.assign(merged.analysis, flags);
+  }
+  if ('split' in patch) {
+    const split = patchLlmSettings(catalog, previous.split, patch.split, ['agent', 'model', 'effort'], () => true);
+    if (split === 'invalid') return { error: 'Réglages de découpage invalides' };
+    if (split === 'tuning') return { error: TUNING_ERROR };
+    merged.split = split;
+  }
+  if ('threshold' in patch) {
+    if (typeof patch.threshold !== 'number' || !(patch.threshold >= 0 && patch.threshold <= 1))
+      return { error: 'Le seuil de confiance est un nombre entre 0 et 1' };
+    merged.threshold = patch.threshold;
+  }
+  if ('launch' in patch) {
+    if (patch.launch !== 'auto' && patch.launch !== 'validated')
+      return { error: 'Le lancement est « automatique » (auto) ou « après validation » (validated)' };
+    merged.launch = patch.launch;
+  }
+  return merged;
+}
 
 export function registerProjectRoutes(ctx: RouteContext): void {
   const {
@@ -171,7 +218,9 @@ export function registerProjectRoutes(ctx: RouteContext): void {
     // Réglages LLM : validés contre le catalogue réel, pas contre le repli du démarrage.
     if (
       body !== null &&
-      ['sessionDefaults', 'commitSettings', 'resolutionSettings', 'councilSettings'].some((key) => key in body)
+      ['sessionDefaults', 'commitSettings', 'resolutionSettings', 'councilSettings', 'automationSettings'].some(
+        (key) => key in body,
+      )
     )
       await catalog.ready();
     const project = requireProject(request, reply);
@@ -273,6 +322,12 @@ export function registerProjectRoutes(ctx: RouteContext): void {
         return error(reply, 400, 'Réglages Slack du projet invalides');
       changes.slackSettings = settings;
     }
+    let automation: AutomationSettings | null | undefined;
+    if ('automationSettings' in body) {
+      const patched = patchAutomationSettings(catalog, project.automationSettings, body.automationSettings);
+      if (patched !== null && 'error' in patched) return error(reply, 400, patched.error);
+      automation = patched;
+    }
     if ('resolutionSettings' in body) {
       const settings = patchLlmSettings(
         catalog,
@@ -285,8 +340,9 @@ export function registerProjectRoutes(ctx: RouteContext): void {
       if (settings === 'tuning') return error(reply, 400, TUNING_ERROR);
       changes.resolutionSettings = { ...settings, mode: normalizeMode(settings.mode) };
     }
-    const updated = db.updateProject(project.id, changes);
+    let updated = db.updateProject(project.id, changes);
     if (updated === null) return error(reply, 404, 'Projet introuvable');
+    if (automation !== undefined) updated = db.setProjectAutomationSettings(project.id, automation) ?? updated;
     if (updated.path !== project.path) sessions.forgetInputContexts();
     // Copies kept only because of a newly declared path can now go.
     if (JSON.stringify(updated.regenerablePaths) !== JSON.stringify(project.regenerablePaths))

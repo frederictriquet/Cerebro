@@ -5,6 +5,8 @@ import * as react from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as analysis from '../shared/analysis.ts';
+import * as epicReview from '../shared/epic-review.ts';
 import * as machineTypes from '../shared/machine.ts';
 import * as sharedTypes from '../shared/types.ts';
 import * as format from '../web/src/format.ts';
@@ -192,6 +194,12 @@ const store = {
   setProjectPinned: async () => {},
   setProjectPaused: async () => {},
   deleteProject: async () => {},
+  tasks: [],
+  analyzeOpenCalls: [],
+  analyzeOpenTasks: async (projectId) => {
+    store.analyzeOpenCalls.push(projectId);
+    return 2;
+  },
 };
 const useStore = () => store;
 const posting = (overrides = {}) => ({
@@ -277,6 +285,7 @@ const projectCardModules = (reactModule) => ({
   './controls.tsx': controls,
   './general.ts': general,
   './use-autosave.ts': autosave,
+  '../../../shared/analysis.ts': analysis,
   '../../../shared/types.ts': sharedTypes,
 });
 // `cards` renders with React; `direct` calls the cards as functions, with a form state that a test scripts.
@@ -309,6 +318,7 @@ function project(overrides = {}) {
     sessionDefaults: { agent: 'claude', model: 'opus', effort: 'high', mode: 'auto', prompt: 'Relire le diff' },
     commitSettings: { agent: 'claude', model: 'sonnet', effort: 'medium', strategy: 'single' },
     resolutionSettings: { agent: 'claude', model: 'opus', effort: 'high', mode: 'auto' },
+    automationSettings: structuredClone(sharedTypes.DEFAULT_AUTOMATION_SETTINGS),
     ...overrides,
   };
 }
@@ -621,6 +631,125 @@ test('« Commit et push » : découpage, message et push auto viennent du projet
     ['pc', { autoPush: true }],
   ]);
   autosave.reset();
+});
+
+test('« Automatisation » : déclencheurs, découpage, seuil et lancement viennent du projet, et chaque clic envoie sa part', () => {
+  autosave.reset();
+  const card = (overrides) => html(h(cards.AutomationCard, { project: project(overrides) }));
+  const defaults = card({});
+  for (const label of ['à la création', 'quand une dépendance se termine', 'quand sa description change'])
+    assert.deepEqual(checkbox(defaults, label), { checked: true, disabled: false }, label);
+  assert.deepEqual(texts(defaults, 'Lancement'), ['automatique', 'après ma validation']);
+  assert.deepEqual(checkedText(defaults, 'Lancement'), ['automatique']);
+  assert.deepEqual(llmValues(defaults), [{ agent: 'claude', model: 'sonnet', effort: 'high' }]);
+  assert.match(defaults, /value="0,90"/);
+  assert.match(defaults, /Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche/);
+  assert.match(defaults, /Les questions sont toutes posées dès l’analyse/);
+  assert.equal(selects(defaults), 0, 'aucune liste déroulante');
+
+  const own = card({
+    automationSettings: {
+      analysis: { onCreate: false, onDependencyDone: true, onDescriptionChange: false },
+      split: { agent: 'codex', model: null, effort: null },
+      threshold: 0.75,
+      launch: 'validated',
+    },
+  });
+  assert.deepEqual(checkbox(own, 'à la création'), { checked: false, disabled: false });
+  assert.deepEqual(checkbox(own, 'quand sa description change'), { checked: false, disabled: false });
+  assert.deepEqual(checkedText(own, 'Lancement'), ['après ma validation']);
+  assert.deepEqual(llmValues(own), [{ agent: 'codex', model: null, effort: null }]);
+  assert.match(own, /value="0,75"/);
+
+  const tree = expand(direct.AutomationCard({ project: project({ id: 'pa' }) }));
+  const boxes = inputs(tree).filter((node) => node.props.type === 'checkbox');
+  boxes[0].props.onChange({ target: { checked: false } });
+  boxes[1].props.onChange({ target: { checked: false } });
+  boxes[2].props.onChange({ target: { checked: false } });
+  radio(tree, 'après ma validation').props.onClick();
+  assert.deepEqual(autosave.saves, [
+    ['pa', { automationSettings: { analysis: { onCreate: false } } }],
+    ['pa', { automationSettings: { analysis: { onDependencyDone: false } } }],
+    ['pa', { automationSettings: { analysis: { onDescriptionChange: false } } }],
+    ['pa', { automationSettings: { launch: 'validated' } }],
+  ]);
+  autosave.reset();
+});
+
+test('« Automatisation » : le seuil s’enregistre à la sortie du champ, et un texte hors de 0 à 1 est refusé sans rien envoyer', async () => {
+  const leaveWith = async (text) => {
+    autosave.reset();
+    autosave.draft = text;
+    const tree = expand(direct.AutomationCard({ project: project({ id: 'pt' }) }));
+    const field = find(tree, (node) => node.type === 'input' && node.props['aria-label'] === 'Seuil de confiance')[0];
+    assert.ok(field, 'champ du seuil absent');
+    field.props.onBlur();
+    await tick();
+    const outcome = { saves: [...autosave.saves], errors: [...autosave.errors] };
+    autosave.reset();
+    return outcome;
+  };
+  assert.deepEqual((await leaveWith('0,8')).saves, [['pt', { automationSettings: { threshold: 0.8 } }]]);
+  assert.deepEqual((await leaveWith('0.95')).saves, [['pt', { automationSettings: { threshold: 0.95 } }]]);
+  assert.deepEqual((await leaveWith('1')).saves, [['pt', { automationSettings: { threshold: 1 } }]]);
+  for (const text of ['1,5', '-0,1', 'abc', '']) {
+    const outcome = await leaveWith(text);
+    assert.deepEqual(outcome.saves, [], `« ${text} » n’est pas envoyé`);
+    assert.deepEqual(outcome.errors, ['Le seuil est un nombre de 0 à 1, par exemple 0,90'], text);
+  }
+});
+
+test('« Automatisation » propose d’analyser les tâches ouvertes jamais analysées, avec leur nombre, et dit l’échec', async () => {
+  const llmTask = (id, overrides = {}) => ({
+    id,
+    projectId: 'pn',
+    text: `Tâche ${id}`,
+    status: 'todo',
+    execution: { type: 'llm' },
+    triage: null,
+    originTaskId: null,
+    ...overrides,
+  });
+  const analyzed = { verdict: 'autonomous', confidence: 0.95 };
+  const before = store.tasks;
+  store.tasks = [
+    llmTask('t1'),
+    llmTask('t2'),
+    llmTask('t3', { triage: analyzed }),
+    llmTask('t4', { status: 'done' }),
+    llmTask('t5', { execution: { type: 'command' } }),
+    llmTask('t6', { text: epicReview.REVIEW_TASK_TITLE }),
+    llmTask('t7', { projectId: 'other' }),
+    llmTask('t8', { originTaskId: 't1' }),
+  ];
+  try {
+    const waiting = html(h(cards.AutomationCard, { project: project({ id: 'pn' }) }));
+    assert.match(waiting, /Analyser les 2 tâches ouvertes jamais analysées/);
+    store.tasks = [llmTask('t1')];
+    assert.match(
+      html(h(cards.AutomationCard, { project: project({ id: 'pn' }) })),
+      /Analyser la tâche ouverte jamais analysée/,
+    );
+    store.tasks = [llmTask('t3', { triage: analyzed })];
+    assert.doesNotMatch(html(h(cards.AutomationCard, { project: project({ id: 'pn' }) })), /jamais analysée/);
+
+    store.tasks = [llmTask('t1')];
+    autosave.reset();
+    store.analyzeOpenCalls.length = 0;
+    const tree = expand(direct.AutomationCard({ project: project({ id: 'pn' }) }));
+    byText(tree, 'button', 'Analyser la tâche ouverte jamais analysée').props.onClick();
+    await tick();
+    assert.deepEqual(store.analyzeOpenCalls, ['pn']);
+    autosave.reset();
+    autosave.error = 'Analyse impossible';
+    assert.deepEqual(
+      alerts(html(h(cards.AutomationCard, { project: project({ id: 'pn' }) }))).includes('Analyse impossible'),
+      true,
+    );
+  } finally {
+    store.tasks = before;
+    autosave.reset();
+  }
 });
 
 test('« Résolution des conflits » avertit en mode plan seulement', () => {
@@ -1176,6 +1305,7 @@ const space = await (
     SlackMachineCard: cardMarker('slack-machine'),
   },
   './ProjectCards.tsx': {
+    AutomationCard: cardMarker('automation'),
     CommitCard: cardMarker('commit'),
     CopiesCard: cardMarker('copies'),
     CouncilCard: cardMarker('council'),
@@ -1201,6 +1331,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'project:Commit et push',
     'project:Résolution des conflits',
     'project:Copies de travail',
+    'project:Automatisation',
     'project:Council',
     'project:Slack du projet',
     'project:Extensions',
@@ -1219,7 +1350,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /data-card="delete" data-protected="false"/);
   const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
   assert.match(guarded, /data-card="delete" data-protected="true"/);
-  for (const hidden of ['Planification', 'Topics', 'Automatisation', 'Agenda', 'Planificateur']) {
+  for (const hidden of ['Planification', 'Topics', 'Agenda', 'Planificateur']) {
     assert.doesNotMatch(markup, new RegExp(`<h3[^>]*>${hidden}`), hidden);
   }
   // The two boxes of the menu.

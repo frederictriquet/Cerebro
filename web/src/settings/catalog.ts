@@ -2,7 +2,7 @@ import { filterPickerItems } from '../picker.ts';
 
 /**
  * [SPEC-UI-9] The cards of the Settings space, in the order of their column. A card whose data arrives with a later
- * lot (Planification, Topics, Automatisation, Agenda Outlook, Planificateur) is not here until that lot adds it
+ * lot (Planification, Topics, Agenda Outlook, Planificateur) is not here until that lot adds it
  * ([SPEC-UI-1]).
  */
 export interface SettingsCard {
@@ -43,6 +43,13 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
     column: 'project',
     title: 'Copies de travail',
     keywords: 'chemins régénérables web/dist node_modules nettoyage',
+  },
+  {
+    id: 'automation',
+    column: 'project',
+    title: 'Automatisation',
+    keywords:
+      'analyse découpage sous-tâches seuil confiance lancement automatique validation agent modèle effort création dépendance description',
   },
   {
     id: 'council',

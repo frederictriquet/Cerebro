@@ -23,6 +23,15 @@ export function identityChange(project: Pick<Project, 'name' | 'path'>, name: st
   return { kind: 'patch', patch };
 }
 
+/** [SPEC-PL-11] The confidence threshold as the card writes it: two decimals, a comma. */
+export const formatThreshold = (value: number): string => value.toFixed(2).replace('.', ',');
+
+/** The threshold typed in the card (« 0,9 » or « 0.90 »), or null when it is not a number from 0 to 1. */
+export function parseThreshold(text: string): number | null {
+  const value = Number(text.trim().replace(',', '.'));
+  return text.trim() !== '' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+}
+
 export const regenerablePathsText = (paths: readonly string[]): string => paths.join('\n');
 
 /** One path per line, blank lines dropped. */

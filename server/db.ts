@@ -1473,10 +1473,11 @@ export class CerebroDatabase {
   }
 
   /** [SPEC-PL-11] Written apart from `updateProject`: a project that follows the defaults keeps a null column. */
-  setProjectAutomationSettings(id: string, settings: AutomationSettings): Project | null {
+  /** `null`: the project follows the defaults again. */
+  setProjectAutomationSettings(id: string, settings: AutomationSettings | null): Project | null {
     this.connection
       .prepare('UPDATE projects SET automation_settings = ? WHERE id = ?')
-      .run(JSON.stringify(settings), id);
+      .run(settings === null ? null : JSON.stringify(settings), id);
     return this.getProject(id);
   }
 

@@ -108,6 +108,8 @@ export interface Store {
   setSessionPinned: (id: string, value: boolean) => Promise<void>;
   setProjectPinned: (id: string, value: boolean) => Promise<void>;
   setProjectPaused: (id: string, value: boolean) => Promise<void>;
+  /** [SPEC-PL-2] Queues the analysis of the tasks of the project that never had one; resolves with their number. */
+  analyzeOpenTasks: (projectId: string) => Promise<number>;
   purgeProjectSessions: (projectId: string) => Promise<void>;
   /** Supprime les sessions non protégées d'un epic. */
   deleteEpicSessions: (epicId: string) => Promise<void>;
@@ -157,6 +159,13 @@ export interface ProjectPatch {
   color?: string | null;
   sessionDefaults?: Partial<SessionDefaults>;
   commitSettings?: Partial<import('../../shared/types.ts').CommitSettings>;
+  // [SPEC-PL-11] A part of the automation settings, merged by the server; null : the defaults again.
+  automationSettings?: {
+    analysis?: Partial<import('../../shared/types.ts').AutomationSettings['analysis']>;
+    split?: Partial<import('../../shared/types.ts').AutomationSettings['split']>;
+    threshold?: number;
+    launch?: import('../../shared/types.ts').TaskLaunch;
+  } | null;
   resolutionSettings?: Partial<import('../../shared/types.ts').ResolutionSettings>;
   workspaceMode?: import('../../shared/types.ts').WorkspaceMode;
   autoPush?: boolean;
@@ -612,6 +621,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return session;
   }, []);
 
+  const analyzeOpenTasks = useCallback(async (projectId: string): Promise<number> => {
+    const parse = (raw: unknown): number | null =>
+      typeof raw === 'object' && raw !== null && typeof (raw as { queued?: unknown }).queued === 'number'
+        ? (raw as { queued: number }).queued
+        : null;
+    return apiParsed(apiPath`/api/projects/${projectId}/analyze-open`, parse, { method: 'POST', body: '{}' });
+  }, []);
+
   const updateProject = useCallback(async (id: string, patch: ProjectPatch): Promise<Project> => {
     const project = await apiParsed(apiPath`/api/projects/${id}`, parseProject, {
       method: 'PATCH',
@@ -824,6 +841,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setSessionPinned,
       setProjectPinned,
       setProjectPaused,
+      analyzeOpenTasks,
       purgeProjectSessions,
       deleteEpicSessions,
       markSeen,
@@ -887,6 +905,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setSessionPinned,
       setProjectPinned,
       setProjectPaused,
+      analyzeOpenTasks,
       purgeProjectSessions,
       deleteEpicSessions,
       markSeen,

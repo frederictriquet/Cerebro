@@ -29,6 +29,7 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Commit et push',
     'Résolution des conflits',
     'Copies de travail',
+    'Automatisation',
     'Council',
     'Slack du projet',
     'Extensions',
@@ -42,8 +43,8 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Machines',
   ]);
   const all = titles([...PROJECT_CARDS, ...MACHINE_CARDS]).join('|');
-  // Planification, Topics du projet, Automatisation, Agenda Outlook, Planificateur, Topics de la machine: lots 3 to 7.
-  for (const absent of ['Planification', 'Topics', 'Automatisation', 'Agenda', 'Planificateur']) {
+  // Planification, Topics du projet, Agenda Outlook, Planificateur, Topics de la machine: lots 3, 5 and 7.
+  for (const absent of ['Planification', 'Topics', 'Agenda', 'Planificateur']) {
     assert.ok(!all.includes(absent), `${absent} ne doit pas exister avant son lot`);
   }
   const ids = [...PROJECT_CARDS, ...MACHINE_CARDS].map(cardDomId);
@@ -68,13 +69,16 @@ test('la recherche garde les cartes dont le titre ou un réglage contient chaque
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, '   ')), titles(PROJECT_CARDS));
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'slack')), ['Slack du projet']);
   assert.deepEqual(titles(matchingCards(MACHINE_CARDS, 'slack')), ['Slack']);
-  // A control found by its own name: the colour is in « Général », the split in « Commit et push ».
+  // A control found by its own name: the colour is in « Général », the split in « Commit et push » and in the
+  // Automatisation card, whose « Découpage » is the one of the tasks.
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'couleur')), ['Général']);
-  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'découpage')), ['Commit et push']);
+  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'découpage')), ['Commit et push', 'Automatisation']);
+  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'seuil')), ['Automatisation']);
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'MODÈLE effort')), [
     'Sessions par défaut',
     'Commit et push',
     'Résolution des conflits',
+    'Automatisation',
   ]);
   assert.deepEqual(matchingCards(MACHINE_CARDS, 'introuvable'), []);
 });
