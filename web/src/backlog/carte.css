@@ -1,0 +1,462 @@
+/* [SPEC-DP-4] The Carte of the Tâches space: lanes, columns, cards and links. The sizes of the cards and the columns come
+   from `graph-layout.ts` (inline); this sheet holds the looks. */
+
+.carte {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.carte-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+
+.carte-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.carte-zoom .btn {
+  min-width: 28px;
+}
+
+.carte-zoom-value {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The map scrolls in its frame, both ways; the zoom is a scale of the canvas, the sizer takes the scaled room. */
+.carte-scroll {
+  position: relative;
+  max-height: 66vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.carte-sizer {
+  position: relative;
+  min-width: 100%;
+}
+
+.carte-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.carte-band {
+  position: absolute;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--line);
+}
+
+.carte-band.odd {
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.carte-column {
+  position: absolute;
+  top: 0;
+  border-left: 1px solid var(--line);
+}
+
+.carte-level {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.carte-links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.carte-link {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.carte-link.blocking {
+  stroke: var(--accent);
+}
+
+.carte-link.satisfied {
+  stroke: var(--line-strong);
+}
+
+.carte-link.critical {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.carte-link.delegation {
+  stroke: var(--review);
+  stroke-dasharray: 5 4;
+}
+
+.carte-link-group.touching .carte-link {
+  stroke-width: 2.5;
+}
+
+.carte-arrow.blocking path,
+.carte-arrow.critical path {
+  fill: var(--accent);
+}
+
+.carte-arrow.satisfied path {
+  fill: var(--line-strong);
+}
+
+.carte-arrow.delegation path {
+  fill: var(--review);
+}
+
+/* Another project: the diamond of the gutter, at the middle of the link. */
+.carte-diamond {
+  fill: var(--bg-1);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.carte-diamond.satisfied {
+  stroke: var(--line-strong);
+}
+
+.carte-diamond-key {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--accent);
+  transform: rotate(45deg);
+}
+
+.carte-lane {
+  display: contents;
+}
+
+.carte-lane-head {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  overflow: hidden;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+}
+
+button.carte-lane-head {
+  cursor: pointer;
+}
+
+button.carte-lane-head:hover {
+  background: var(--bg-2);
+}
+
+.carte-lane-head[aria-current='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.carte-lane-project {
+  display: block;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.carte-lane-title {
+  overflow-wrap: anywhere;
+}
+
+.carte-lane-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.carte-lane-bar {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.carte-lane-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--running);
+}
+
+.carte-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  padding: 5px 8px 4px 8px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.carte-card:hover {
+  border-color: var(--accent-ring);
+}
+
+.carte-card.started {
+  border-left-color: var(--running);
+}
+
+.carte-card.waiting {
+  border-left-color: var(--waiting);
+}
+
+.carte-card.review {
+  border-left-color: var(--idle);
+}
+
+.carte-card.blocked {
+  border-left-style: dashed;
+}
+
+.carte-card.critical {
+  border-color: var(--accent);
+}
+
+.carte-card.cyclic {
+  border-color: var(--danger);
+}
+
+.carte-card.done {
+  opacity: 0.55;
+}
+
+.carte-card.done .carte-card-title,
+.carte-strip-card.done .carte-strip-title {
+  text-decoration: line-through;
+}
+
+.carte-card[aria-current='true'],
+.carte-strip-card[aria-current='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.carte-card:focus-visible,
+.carte-strip-card:focus-visible,
+.carte-lane-head:focus-visible,
+.carte-strip-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.carte-card-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.carte-card-code {
+  flex-shrink: 0;
+  color: var(--faint);
+  font-family: var(--font-mono);
+}
+
+.carte-card-state {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.carte-card.started .carte-card-state {
+  color: var(--running);
+}
+
+.carte-card.waiting .carte-card-state {
+  color: var(--waiting);
+}
+
+.carte-card.review .carte-card-state {
+  color: var(--idle);
+}
+
+.carte-card-note {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--faint);
+  text-overflow: ellipsis;
+}
+
+.carte-card.cyclic .carte-card-note {
+  color: var(--danger);
+}
+
+.carte-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 15px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+/* The strip « Hors graphe »: the tasks without epic and without link, folded until asked. */
+.carte-strip {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.carte-strip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.carte-strip-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+
+.carte-strip-card {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 200px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.carte-strip-card.done {
+  opacity: 0.55;
+}
+
+.carte-strip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.carte-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.carte-legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.carte-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.carte-summary {
+  margin-left: auto;
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.carte-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.carte-dot.started {
+  background: var(--running);
+}
+
+.carte-dot.waiting {
+  background: var(--waiting);
+}
+
+.carte-dot.review {
+  background: var(--idle);
+}
+
+.carte-swatch {
+  flex-shrink: 0;
+}
