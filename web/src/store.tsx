@@ -989,3 +989,7 @@ export function useStore(): Store {
   if (!ctx) throw new Error('Store manquant');
   return ctx;
 }
+
+// A hot update that reaches this module evaluates it again and creates another context: the components that keep the old
+// one then fail with « Store manquant ». The page reloads instead (the dev server only; the build has no `hot`).
+if (import.meta.hot) import.meta.hot.accept(() => window.location.reload());
