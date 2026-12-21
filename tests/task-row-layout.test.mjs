@@ -109,3 +109,28 @@ test('what spans the table or fills « Tâche » adds nothing to the width of th
     assert.equal(rule(backlogCss, content).contain, 'inline-size', `${content}: cut to the room the columns leave`);
   }
 });
+
+// [SPEC-DP-3] With the inspector open on a laptop screen the table is short of room: the title keeps its place (28
+// characters at least on the test base), so the Exécution column leaves the table first (the inspector says what it
+// says), then the button of the row (« Traiter dans une session… » is as long as a column, and the inspector has it too).
+test('short of room, the Exécution column leaves the table first, then the button of the row', () => {
+  assert.equal(rule(backlogCss, '.task-table-wrap').container, 'task-table / inline-size', 'the table is measured');
+  const queries = [...backlogCss.matchAll(/@container task-table \(max-width: (\d+)px\) \{([\s\S]*?)\n\}/g)].map(
+    ([, width, body]) => ({ width: Number(width), body }),
+  );
+  assert.equal(queries.length, 2);
+  const hiding = (selectors) =>
+    queries.find((query) => selectors.every((selector) => rule(query.body, selector).display === 'none'));
+  const execution = hiding([
+    '.task-table .col-execution',
+    '.task-table .col-head-execution',
+    '.task-table td.task-execution',
+  ]);
+  const actions = hiding(['.task-table .col-actions', '.task-table .col-head-actions', '.task-table td.task-actions']);
+  assert.ok(execution, 'the column, its heading and its cells go together');
+  assert.ok(actions, 'so do the column, the heading and the cells of the buttons');
+  assert.ok(execution.width > actions.width, 'the Exécution column goes at a width where the button still stays');
+  const table = readFileSync(new URL('../web/src/backlog/TaskTable.tsx', import.meta.url), 'utf8');
+  assert.match(table, /className="col-head-execution"/, 'the heading of Exécution carries the class the query hides');
+  assert.match(table, /className="col-head-actions"/, 'so does the heading of the buttons');
+});

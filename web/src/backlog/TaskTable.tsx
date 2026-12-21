@@ -32,8 +32,10 @@ export function TaskTable({ children }: { children: ReactNode }) {
           <th scope="col">État</th>
           <th scope="col">Triage</th>
           <th scope="col">Échéance</th>
-          <th scope="col">Exécution</th>
-          <th scope="col">
+          <th scope="col" className="col-head-execution">
+            Exécution
+          </th>
+          <th scope="col" className="col-head-actions">
             <span className="sr-only">Actions</span>
           </th>
         </tr>

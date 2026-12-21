@@ -239,6 +239,7 @@ li.task-line.selected {
 /* [SPEC-DP-3] The Liste: one table, the header row of each epic over its tasks. */
 .task-table-wrap {
   min-width: 0;
+  container: task-table / inline-size;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -280,7 +281,28 @@ li.task-line.selected {
 }
 
 .task-table .col-actions {
-  width: 92px;
+  width: 192px;
+}
+
+/* [SPEC-DP-3] The title first. When the table is short of room (the inspector is open on a laptop screen), the
+   Exécution column goes first: what it says is in the inspector. The button of the row goes next (« Traiter dans une
+   session… » is as long as a column, and the inspector has the same button), and the « Attend : … » mention is cut
+   before the title (see `.task-cell .task-line-meta`). The widths are those at which the title of the longest tasks
+   of the test base keeps 28 characters with the columns State, Triage and Due date at their usual width. */
+@container task-table (max-width: 1125px) {
+  .task-table .col-execution,
+  .task-table .col-head-execution,
+  .task-table td.task-execution {
+    display: none;
+  }
+}
+
+@container task-table (max-width: 1020px) {
+  .task-table .col-actions,
+  .task-table .col-head-actions,
+  .task-table td.task-actions {
+    display: none;
+  }
 }
 
 .task-table .task-line-main,
