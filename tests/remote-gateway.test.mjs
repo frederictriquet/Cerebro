@@ -83,6 +83,12 @@ test('only interface routes are relayable, whatever their encoding', () => {
     'extensions',
     'extensions/e1',
     'claude-accounts',
+    'calendar',
+    'global-backlog',
+    'global-backlog/tasks/t1/dispatch',
+    'pipelines/watches',
+    'pipelines/watches/s1/w1',
+    'weekly-metrics',
   ])
     assert.equal(relayableApiPath(rest), true, rest);
   for (const rest of [
@@ -94,6 +100,10 @@ test('only interface routes are relayable, whatever their encoding', () => {
     'machines',
     'peer/sync',
     'peer',
+    // Only the watches are relayed under /api/pipelines: the interface calls nothing else there.
+    'pipelines',
+    'pipelines/other',
+    'pipelines/watchesx',
     'unknown/route',
     '',
     '%68ook/s',

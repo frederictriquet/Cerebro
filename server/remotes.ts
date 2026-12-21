@@ -53,9 +53,11 @@ function vscodeHeaders(request: FastifyRequest, remote: RemoteMachine, base: Out
 // Routes /api relayées vers une machine distante : celles de l'interface. Les routes des agents
 // (hook, notify, backlog, session-tasks), l'authentification et l'échange entre machines restent locales ;
 // une nouvelle route n'est relayée qu'une fois ajoutée ici.
+// tests/relay-routes.test.mjs fails when web/src calls a route that is neither listed here nor declared local there.
 const RELAYED_API_ROUTES = new Set([
   'advisor',
   'agents',
+  'calendar',
   'claude-accounts',
   'command-runs',
   'council',
@@ -65,9 +67,11 @@ const RELAYED_API_ROUTES = new Set([
   'extensions',
   'fs',
   'git',
+  'global-backlog',
   'operations',
   'peer/notices',
   'personas',
+  'pipelines/watches',
   'projects',
   'sessions',
   'slack',
@@ -77,6 +81,7 @@ const RELAYED_API_ROUTES = new Set([
   'updates',
   'usage',
   'version',
+  'weekly-metrics',
   'worktrees',
 ]);
 
