@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import {
+  ANALYSIS_SCENARIO,
   MARKER,
   PIPELINE_SCENARIO,
   SCENARIO,
@@ -287,9 +288,17 @@ test('deletable states and flags', () => {
     port: 9,
     yes: true,
     addSessions: false,
+    addAnalyses: false,
   });
-  assert.deepEqual(parseArguments([], home), { dataDir, port: 4318, yes: false, addSessions: false });
+  assert.deepEqual(parseArguments([], home), {
+    dataDir,
+    port: 4318,
+    yes: false,
+    addSessions: false,
+    addAnalyses: false,
+  });
   assert.equal(parseArguments(['--add-sessions'], home).addSessions, true);
+  assert.equal(parseArguments(['--add-analyses'], home).addAnalyses, true);
   assert.throws(() => parseArguments(['--force'], home), /argument inconnu/);
 });
 
@@ -655,5 +664,129 @@ test('--add-sessions refuses a missing base, a foreign directory and the main da
   assert.equal(other.status, 1);
   assert.match(other.stderr, /refus : .*pas une base de test/);
   assert.deepEqual(readdirSync(foreign), ['thesis.txt']);
+  assert.deepEqual(mainState(home), before);
+});
+
+// [SPEC-PL-13] --add-analyses: finished analyses on the sample tasks, never one the instance would run.
+function readAnalysisState(dataDir) {
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  try {
+    return {
+      analyses: db.prepare('SELECT * FROM task_analyses ORDER BY created_at, rowid').all(),
+      subtasks: count(db, 'task_subtasks'),
+      questions: db.prepare('SELECT * FROM task_questions ORDER BY created_at, rowid').all(),
+      tasks: count(db, 'tasks'),
+      dependencies: count(db, 'task_dependencies'),
+      projects: db.prepare('SELECT name, automation_settings FROM projects ORDER BY name').all(),
+      validated: db.prepare('SELECT text FROM tasks WHERE validated_at IS NOT NULL').all(),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+test('--add-analyses sets « Découpage » to the cheapest model and writes only finished analyses', () => {
+  const { home, dataDir } = rebuiltBase();
+  const before = mainState(home);
+  const baseline = readAnalysisState(dataDir);
+  assert.equal(baseline.analyses.length, 0);
+  const result = run(home, '--add-analyses');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(mainState(home), before, 'the main data directory is untouched');
+  assert.ok(!result.stdout.includes('ics-secret-sentinel'));
+
+  const state = readAnalysisState(dataDir);
+  const entries = ANALYSIS_SCENARIO.analyses;
+  assert.equal(state.analyses.length, entries.length + entries.filter((entry) => entry.correction).length);
+  for (const row of state.analyses) {
+    assert.ok(['done', 'failed'].includes(row.status), `status ${row.status}: never queued nor running`);
+    assert.notEqual(row.finished_at, null);
+  }
+  assert.equal(state.analyses.filter((row) => row.status === 'failed').length, 1);
+  assert.equal(state.analyses.filter((row) => row.trigger === 'correction').length, 1);
+  assert.deepEqual(
+    [
+      ...new Set(
+        state.analyses
+          .filter((row) => row.trigger !== 'correction')
+          .map((row) => `${row.agent}/${row.model}/${row.effort}`),
+      ),
+    ],
+    ['claude/haiku/low'],
+  );
+  // The three sample projects follow the cheapest split; the migration's launch setting stays what it was.
+  assert.equal(state.projects.length, SCENARIO.projects.length);
+  for (const project of state.projects) {
+    assert.deepEqual(JSON.parse(project.automation_settings).split, ANALYSIS_SCENARIO.split, project.name);
+  }
+  assert.ok(state.subtasks >= entries.reduce((sum, entry) => sum + (entry.subtasks?.length ?? 0), 0));
+  // Every kind of verdict, an open question that blocks sub-tasks, an answered one and a validated task.
+  const verdicts = new Set(state.analyses.map((row) => row.verdict));
+  for (const verdict of ['autonomous', 'human', 'prerequisite']) assert.ok(verdicts.has(verdict), verdict);
+  assert.ok(state.questions.some((row) => row.status === 'open' && row.kind === 'question'));
+  assert.ok(state.questions.some((row) => row.status === 'answered'));
+  assert.ok(state.questions.some((row) => row.kind === 'confirm' && row.status === 'open'));
+  assert.deepEqual(
+    state.validated.map((row) => row.text),
+    ['Corriger la faute dans le bandeau d’accueil'],
+  );
+  // No task, no dependency was added: the prerequisite verdict names dependencies the scenario already has.
+  assert.equal(state.tasks, baseline.tasks);
+  assert.equal(state.dependencies, baseline.dependencies);
+});
+
+test('--add-analyses replaces its own rows when run again, and leaves an analysis of the instance alone', () => {
+  const { home, dataDir } = rebuiltBase();
+  assert.equal(run(home, '--add-analyses').status, 0);
+  const first = readAnalysisState(dataDir);
+  // A real analysis waiting on a task the scenario does not touch: the instance's own, never removed nor counted.
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+  const touched = new Set(first.analyses.map((row) => row.task_id));
+  const other = db
+    .prepare('SELECT id FROM tasks')
+    .all()
+    .find((row) => !touched.has(row.id));
+  db.prepare(
+    `INSERT INTO task_analyses (id, task_id, "trigger", status, created_at) VALUES ('stray', ?, 'created', 'queued', ?)`,
+  ).run(other.id, Date.now());
+  db.close();
+  const again = run(home, '--add-analyses');
+  assert.equal(again.status, 0, again.stderr);
+  const second = readAnalysisState(dataDir);
+  assert.equal(second.analyses.length, first.analyses.length + 1);
+  assert.equal(second.analyses.filter((row) => row.status === 'queued').length, 1);
+  assert.equal(second.analyses.find((row) => row.status === 'queued').id, 'stray');
+  assert.equal(second.subtasks, first.subtasks);
+  assert.equal(second.questions.length, first.questions.length);
+  assert.deepEqual(second.validated, first.validated);
+});
+
+test('--add-analyses refuses, writing nothing, while an analysis waits on a task it would rewrite', () => {
+  const { home, dataDir } = rebuiltBase();
+  assert.equal(run(home, '--add-analyses').status, 0);
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+  const analyzed = db.prepare('SELECT task_id FROM task_analyses LIMIT 1').get();
+  db.prepare(
+    `INSERT INTO task_analyses (id, task_id, "trigger", status, created_at) VALUES ('live', ?, 'manual', 'running', ?)`,
+  ).run(analyzed.task_id, Date.now());
+  db.close();
+  const snapshot = readAnalysisState(dataDir);
+  const blocked = run(home, '--add-analyses');
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /refus : une analyse attend ou tourne sur/);
+  assert.deepEqual(readAnalysisState(dataDir), snapshot, 'nothing was written');
+});
+
+test('--add-analyses refuses a missing base, a foreign directory and the main data directory', () => {
+  const home = scratchHome();
+  const before = mainState(home);
+  const missing = run(home, '--add-analyses');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /refus : .*pas une base de test/);
+  assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
+  const main = run(home, '--add-analyses', '--data-dir', join(home, '.cerebro'));
+  assert.equal(main.status, 1);
+  assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
   assert.deepEqual(mainState(home), before);
 });

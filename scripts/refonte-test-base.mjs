@@ -2,6 +2,7 @@
 // Rebuilds the data of the refonte test instance from nothing, never in place. [SPEC-DEV-5]
 //   node scripts/refonte-test-base.mjs [--yes] [--data-dir <directory>] [--port <n>]
 //   node scripts/refonte-test-base.mjs --add-sessions [--data-dir <directory>]
+//   node scripts/refonte-test-base.mjs --add-analyses [--data-dir <directory>]
 // It deletes ~/.cerebro-refonte (after a confirmation, or with --yes), creates a fresh database with the code of this
 // worktree, then fills it with test projects that point at throwaway Git repositories under <data>/repos/, and with
 // the epics, tasks and dependencies of SCENARIO below, which follow the structure of the mockups under invented names.
@@ -12,6 +13,11 @@
 // --add-sessions does not rebuild: it adds invented sessions to the existing base (see SESSION_SCENARIO), and invented
 // finished pipeline watches to <data>/pipeline-watches.json (see PIPELINE_SCENARIO). The instance reads that file only
 // when it starts: restart it, then run --add-sessions again for the sessions, which the server closes at start.
+// --add-analyses does not rebuild either: it sets « Découpage » of the sample projects to the cheapest model and the
+// lowest effort, and adds invented analyses, sub-tasks, questions and decisions to the tasks of SCENARIO (see
+// ANALYSIS_SCENARIO), replacing what an earlier call added and the decisions taken on those tasks since. It writes only
+// finished analyses: none is ever queued or running, so the instance calls no agent for them (checked before the write
+// is committed). Run it right after the first start of an instance that has the analyzer, before creating a task.
 // Not done yet: the low caps (one simultaneous session). They are columns and settings of [SPEC-PL-5], which the
 // schema does not have before lot 5; the lot that adds them adds the call here.
 import { execFileSync } from 'node:child_process';
@@ -45,7 +51,8 @@ import {
 export const MARKER = '.refonte-test-base';
 const USAGE =
   'Usage : node scripts/refonte-test-base.mjs [--yes] [--data-dir <dossier>] [--port <n>]\n' +
-  '        node scripts/refonte-test-base.mjs --add-sessions [--data-dir <dossier>]';
+  '        node scripts/refonte-test-base.mjs --add-sessions [--data-dir <dossier>]\n' +
+  '        node scripts/refonte-test-base.mjs --add-analyses [--data-dir <dossier>]';
 
 // Invented names only: no real project, person or channel. `after` lists the tasks to finish first (same project);
 // `afterOther` lists tasks of another project of the machine, as { project, key } ([SPEC-DP-2]).
@@ -487,7 +494,13 @@ export const SESSION_SCENARIO = {
 
 /** The flags: --yes skips the confirmation, --data-dir and --port exist for the tests. */
 export function parseArguments(argv, home = homedir()) {
-  const options = { dataDir: refonteDataDirectory(home), port: REFONTE_PORT, yes: false, addSessions: false };
+  const options = {
+    dataDir: refonteDataDirectory(home),
+    port: REFONTE_PORT,
+    yes: false,
+    addSessions: false,
+    addAnalyses: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === '--yes') {
@@ -496,6 +509,10 @@ export function parseArguments(argv, home = homedir()) {
     }
     if (flag === '--add-sessions') {
       options.addSessions = true;
+      continue;
+    }
+    if (flag === '--add-analyses') {
+      options.addAnalyses = true;
       continue;
     }
     if (flag !== '--data-dir' && flag !== '--port') throw new Refusal(`argument inconnu : ${flag}\n${USAGE}`);
@@ -1000,10 +1017,351 @@ export async function addSessions({ dataDir }, home = homedir(), now = Date.now(
   }
 }
 
+/**
+ * Invented analyses for the screens of the task analysis, added by --add-analyses. Every row is written finished
+ * (`done` or `failed`) through the same store as the analyzer: none is ever `queued` or `running`, so the instance
+ * calls no agent for them. `task` is a key of SCENARIO; the questions and sub-tasks name each other by key.
+ */
+export const ANALYSIS_SCENARIO = {
+  /** « Découpage » of the sample projects: the cheapest model and the lowest effort, so a real analysis costs little. */
+  split: { agent: 'claude', model: 'haiku', effort: 'low' },
+  analyses: [
+    {
+      project: 'Fournil',
+      task: 'cmd-panier',
+      trigger: 'created',
+      verdict: 'autonomous',
+      confidence: 0.94,
+      reasons: ['Le périmètre tient dans un module et ses tests.', 'Aucune décision de produit n’est en suspens.'],
+      files: ['src/panier.js', 'tests/panier.test.js'],
+      subtasks: [
+        {
+          key: 'a',
+          title: 'Ajouter et retirer une ligne',
+          detail: 'Fonctions pures sur la liste des lignes, quantités entières positives.',
+          doneCriterion: 'Les tests d’ajout, de retrait et de quantité nulle passent.',
+          confidence: 0.97,
+        },
+        {
+          key: 'b',
+          title: 'Calculer le total',
+          detail: 'Somme des prix par quantité, arrondie au centime.',
+          doneCriterion: 'Le total d’un panier vide est zéro, celui d’un panier de trois lignes est exact.',
+          confidence: 0.95,
+          after: ['a'],
+        },
+        {
+          key: 'c',
+          title: 'Afficher le panier dans la page',
+          detail: 'Liste des lignes avec un bouton de retrait et le total en pied.',
+          doneCriterion: 'Un clic sur « Retirer » met la page à jour sans la recharger.',
+          confidence: 0.94,
+          after: ['b'],
+        },
+      ],
+    },
+    {
+      project: 'Fournil',
+      task: 'cmd-paiement',
+      trigger: 'created',
+      verdict: 'human',
+      confidence: 0.61,
+      reasons: ['Le prestataire de paiement n’est pas choisi.', 'Le retrait en boutique change le parcours.'],
+      files: ['src/paiement.js'],
+      subtasks: [
+        {
+          key: 'a',
+          title: 'Choisir le prestataire',
+          detail: 'Comparer les frais et le mode de paiement à la livraison.',
+          doneCriterion: 'Un prestataire est retenu et son compte de test existe.',
+          confidence: 0.42,
+          questions: ['q1'],
+        },
+        {
+          key: 'b',
+          title: 'Page de paiement',
+          detail: 'Formulaire, confirmation et message d’échec.',
+          doneCriterion: 'Un paiement de test aboutit et un refus affiche son motif.',
+          confidence: 0.71,
+          after: ['a'],
+          questions: ['q1'],
+        },
+      ],
+      questions: [
+        {
+          key: 'q1',
+          kind: 'question',
+          text: 'Quel prestataire de paiement utiliser ?',
+          options: [
+            { label: 'Prestataire A', detail: 'Frais fixes, intégration par formulaire hébergé.', proposed: true },
+            { label: 'Prestataire B', detail: 'Frais au pourcentage, intégration par API.', proposed: false },
+            {
+              label: 'Paiement au retrait',
+              detail: 'Aucun prestataire : le client paie en boutique.',
+              proposed: false,
+            },
+          ],
+          blocks: ['a', 'b'],
+        },
+      ],
+    },
+    {
+      project: 'Fournil',
+      task: 'tour-pdf',
+      trigger: 'dependency-done',
+      verdict: 'prerequisite',
+      confidence: 0.9,
+      reasons: ['L’export lit le regroupement par quartier et la carte, qui ne sont pas terminés.'],
+      files: ['src/export-tournee.js'],
+      dependsOn: ['tour-quartiers', 'tour-carte'],
+      subtasks: [
+        {
+          key: 'a',
+          title: 'Gabarit du PDF',
+          detail: 'Une page par quartier, la carte en en-tête.',
+          doneCriterion: 'Un PDF de test de trois quartiers s’ouvre sans erreur.',
+          confidence: 0.9,
+        },
+      ],
+    },
+    {
+      project: 'Fournil',
+      task: 'libre-bandeau',
+      trigger: 'created',
+      verdict: 'autonomous',
+      confidence: 0.99,
+      reasons: ['Une faute de frappe dans un texte, sans effet ailleurs.'],
+      files: ['src/accueil.html'],
+      validated: true,
+      subtasks: [
+        {
+          key: 'a',
+          title: 'Corriger le bandeau',
+          detail: 'Remplacer le mot fautif dans le texte du bandeau.',
+          doneCriterion: 'Le bandeau s’affiche sans la faute.',
+          confidence: 0.99,
+        },
+      ],
+    },
+    {
+      project: 'Fournil',
+      task: 'cmd-courriel',
+      trigger: 'manual',
+      failed: 'La réponse de l’agent n’était pas un JSON valide.',
+    },
+    {
+      project: 'Potager',
+      task: 'semis-liste',
+      trigger: 'created',
+      verdict: 'autonomous',
+      confidence: 0.92,
+      reasons: ['La table des régions existe déjà.'],
+      files: ['src/semis.js'],
+      subtasks: [
+        {
+          key: 'a',
+          title: 'Liste des semis du mois',
+          detail: 'Filtrer la table par région et par mois courant.',
+          doneCriterion: 'Chaque mois affiche au moins un semis pour chaque région.',
+          confidence: 0.92,
+        },
+      ],
+      correction: {
+        verdict: 'human',
+        note: 'Je veux relire la table des régions avant qu’on s’appuie dessus.',
+      },
+    },
+    {
+      project: 'Potager',
+      task: 'semis-rappels',
+      trigger: 'created',
+      verdict: 'autonomous',
+      confidence: 0.83,
+      reasons: ['Le jour d’envoi du rappel reste à fixer.'],
+      files: ['src/rappels.js'],
+      subtasks: [
+        {
+          key: 'a',
+          title: 'Planifier le rappel hebdomadaire',
+          detail: 'Une tâche récurrente qui lit la liste des semis du mois.',
+          doneCriterion: 'Le rappel part le jour choisi, avec la liste du mois.',
+          confidence: 0.83,
+          questions: ['q1'],
+        },
+      ],
+      questions: [
+        {
+          key: 'q1',
+          kind: 'question',
+          text: 'Quel jour envoyer le rappel hebdomadaire ?',
+          options: [
+            { label: 'Lundi matin', detail: 'Pour préparer la semaine.', proposed: true },
+            { label: 'Samedi matin', detail: 'Pour semer le week-end.', proposed: false },
+          ],
+          blocks: ['a'],
+        },
+      ],
+      answered: { q1: { answer: 'Samedi matin', note: null } },
+    },
+  ],
+};
+
+const sampleTasks = (db) => {
+  const projects = new Map(db.listProjects().map((project) => [project.name, project]));
+  const tasks = db.listTasks();
+  const found = [];
+  for (const spec of SCENARIO.projects) {
+    const project = projects.get(spec.name);
+    if (project === undefined) continue;
+    for (const task of spec.tasks) {
+      const row = tasks.find((candidate) => candidate.projectId === project.id && candidate.text === task.text);
+      if (row !== undefined) found.push({ project: spec.name, key: task.key, task: row });
+    }
+  }
+  return found;
+};
+
+/** What an earlier --add-analyses wrote on the tasks of ANALYSIS_SCENARIO, and the decisions taken on them since. */
+function removeInventedAnalyses(db) {
+  const sql = db.connection;
+  const touched = (sample) =>
+    ANALYSIS_SCENARIO.analyses.some((entry) => entry.project === sample.project && entry.task === sample.key);
+  for (const { task } of sampleTasks(db).filter(touched)) {
+    const running = sql
+      .prepare(`SELECT COUNT(*) AS n FROM task_analyses WHERE task_id = ? AND status IN ('queued', 'running')`)
+      .get(task.id).n;
+    if (running > 0) {
+      throw new Refusal(`une analyse attend ou tourne sur « ${task.text} » : laissez-la finir, puis relancez`);
+    }
+    sql
+      .prepare(
+        `DELETE FROM subtask_prerequisites WHERE subtask_id IN (SELECT id FROM task_subtasks WHERE task_id = ?)
+         OR (kind = 'question' AND ref IN (SELECT id FROM task_questions WHERE task_id = ?))`,
+      )
+      .run(task.id, task.id);
+    sql.prepare('DELETE FROM task_questions WHERE task_id = ?').run(task.id);
+    sql.prepare('DELETE FROM task_subtasks WHERE task_id = ?').run(task.id);
+    sql.prepare('DELETE FROM task_analyses WHERE task_id = ?').run(task.id);
+    sql
+      .prepare(
+        `DELETE FROM task_events WHERE task_id = ? AND (kind IN ('validated', 'dependency-refused')
+         OR (kind = 'note' AND text LIKE 'Réponse à « %'))`,
+      )
+      .run(task.id);
+    sql.prepare('UPDATE tasks SET validated_at = NULL WHERE id = ?').run(task.id);
+  }
+}
+
+/** Writes ANALYSIS_SCENARIO into an open database; the modules are loaded by the caller, once the environment is set. */
+function insertInventedAnalyses(db, { TaskAnalysisStore, taskVersion }) {
+  const counts = { projects: 0, analyses: 0, failed: 0, subtasks: 0, questions: 0, corrections: 0 };
+  const store = new TaskAnalysisStore(db);
+  const waitingNow = () =>
+    db.connection.prepare(`SELECT COUNT(*) AS n FROM task_analyses WHERE status IN ('queued', 'running')`).get().n;
+  removeInventedAnalyses(db);
+  const waitingBefore = waitingNow();
+  for (const project of db.listProjects()) {
+    if (!SCENARIO.projects.some((spec) => spec.name === project.name)) continue;
+    const current = project.automationSettings;
+    db.setProjectAutomationSettings(project.id, { ...current, split: { ...ANALYSIS_SCENARIO.split } });
+    counts.projects += 1;
+  }
+  const samples = sampleTasks(db);
+  const taskOf = (projectName, key) => {
+    const found = samples.find((sample) => sample.project === projectName && sample.key === key);
+    if (found === undefined)
+      throw new Refusal(`ANALYSIS_SCENARIO : tâche d'exemple « ${projectName} / ${key} » absente`);
+    return db.getTask(found.task.id);
+  };
+  for (const entry of ANALYSIS_SCENARIO.analyses) {
+    const task = taskOf(entry.project, entry.task);
+    const project = db.getProject(task.projectId);
+    const analysis = store.enqueue(task.id, entry.trigger);
+    store.start(analysis.id, { version: taskVersion(task.text), ...ANALYSIS_SCENARIO.split });
+    if (entry.failed !== undefined) {
+      store.close(analysis.id, 'failed', entry.failed);
+      counts.failed += 1;
+      continue;
+    }
+    const result = {
+      verdict: entry.verdict,
+      confidence: entry.confidence,
+      reasons: entry.reasons,
+      files: entry.files,
+      subtasks: entry.subtasks.map((subtask) => ({ after: [], questions: [], ...subtask })),
+      questions: entry.questions ?? [],
+      dependsOn: (entry.dependsOn ?? []).map((key) => taskOf(entry.project, key).id),
+    };
+    const applied = store.apply(task, store.get(analysis.id), result, {
+      threshold: project.automationSettings.threshold,
+      launch: project.automationSettings.launch,
+    });
+    counts.analyses += 1;
+    counts.subtasks += applied.subtasks;
+    counts.questions += applied.questions.length;
+    for (const [key, decision] of Object.entries(entry.answered ?? {})) {
+      const question = applied.questions.find(
+        (candidate) => candidate.text === result.questions.find((q) => q.key === key).text,
+      );
+      store.markAnswered(question.id, decision.answer, decision.note);
+      db.recordTaskEvent(task.id, 'note', `Réponse à « ${question.text.slice(0, 60)} » : ${decision.answer}.`);
+    }
+    if (entry.validated) {
+      db.updateTask(task.id, { validatedAt: Date.now() });
+      db.recordTaskEvent(task.id, 'validated', 'Tâche validée.');
+    }
+    if (entry.correction !== undefined) {
+      store.recordCorrection(task.id, entry.correction.verdict, entry.correction.note, []);
+      counts.corrections += 1;
+    }
+  }
+  // The instance would call an agent for a queued analysis: this option leaves none, whatever the scenario says.
+  const added = waitingNow() - waitingBefore;
+  if (added > 0) throw new Refusal(`${added} analyse(s) en file ou en cours écrite(s) : rien n'est écrit`);
+  return counts;
+}
+
+/**
+ * Sets « Découpage » of the sample projects to the cheapest model and the lowest effort, and adds ANALYSIS_SCENARIO to
+ * the existing test base, replacing what an earlier call added. Same write rules as addSessions: one IMMEDIATE
+ * transaction, tried again when the instance holds the lock. The instance may be running; it shows the rows at its
+ * next read of the tasks.
+ */
+export async function addAnalyses({ dataDir }, home = homedir()) {
+  const target = assertRefonteDataDirectory(dataDir, home);
+  if (!existsSync(join(target, MARKER)) || !existsSync(join(target, 'cerebro.db'))) {
+    throw new Refusal(`${target} n'est pas une base de test (pas de ${MARKER}) : reconstruisez-la d'abord`);
+  }
+  for (let attempt = 1; ; attempt += 1) {
+    let db;
+    try {
+      db = await openDatabase(target);
+      const modules = await import(new URL('../server/task-analysis-store.ts', import.meta.url).href);
+      return { dataDir: target, ...db.transaction(() => insertInventedAnalyses(db, modules), 'IMMEDIATE') };
+    } catch (error) {
+      if (!isLocked(error) || attempt === 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } finally {
+      db?.close();
+    }
+  }
+}
+
 async function main() {
   try {
     const options = parseArguments(process.argv.slice(2));
     const say = (line) => console.log(`[refonte] ${line}`);
+    if (options.addAnalyses) {
+      const added = await addAnalyses(options);
+      say(`analyses inventées ajoutées dans ${added.dataDir}`);
+      say(
+        `  « Découpage » réglé sur ${ANALYSIS_SCENARIO.split.model}, effort ${ANALYSIS_SCENARIO.split.effort}, pour ${added.projects} projets d’exemple`,
+      );
+      say(
+        `  ${added.analyses} analyses terminées, ${added.failed} échouée, ${added.subtasks} sous-tâches, ${added.questions} questions, ${added.corrections} correction ; aucune analyse en file ni en cours`,
+      );
+      return;
+    }
     if (options.addSessions) {
       const added = await addSessions(options);
       say(`sessions inventées ajoutées dans ${added.dataDir}`);
