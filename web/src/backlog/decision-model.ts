@@ -157,7 +157,11 @@ export function historyLines(analyses: readonly AnalysisSummary[], events: reado
         break;
     }
   }
-  for (const event of events) lines.push({ at: event.at, kind: 'event', text: event.text });
+  // The server writes « created » without a text: the line says what happened.
+  for (const event of events) {
+    const text = event.text !== '' ? event.text : event.kind === 'created' ? 'Tâche créée.' : null;
+    if (text !== null) lines.push({ at: event.at, kind: 'event', text });
+  }
   return lines.sort((a, b) => b.at - a.at);
 }
 

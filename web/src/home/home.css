@@ -388,6 +388,11 @@
     flex-grow: 1.1;
   }
 
+  /* The decisions to take come first: the panel gets most of the height of its column while it is there. */
+  .home-decide {
+    flex-grow: 2.4;
+  }
+
   .home-git {
     flex-grow: 0.9;
   }

@@ -266,6 +266,34 @@ test('a click on an option answers with that option and the precision typed abov
   assert.equal(calls.at(-1)?.[2], 'Lancer');
 });
 
+test('a question takes an answer of the owner’s own, a confirmation does not', async () => {
+  full();
+  const own = await interactive(
+    'backlog/DecisionQuestions.tsx',
+    'DecisionQuestions',
+    { questions: scripted.decision.questions, subtasks: scripted.decision.subtasks },
+    ['Pour la v1', 'Un autre prestataire'],
+  );
+  const forms = findAll(own.tree, (node) => node.type === 'form' && node.props.className === 'decision-other');
+  assert.equal(forms.length, 1, 'only the question has one: a confirmation answers with its three buttons');
+  forms[0].props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(calls, [['answerQuestion', 'q1', 'Un autre prestataire', 'Pour la v1']]);
+  calls.length = 0;
+  const blank = await interactive(
+    'backlog/DecisionQuestions.tsx',
+    'DecisionQuestions',
+    { questions: scripted.decision.questions, subtasks: scripted.decision.subtasks },
+    ['', '   '],
+  );
+  findAll(blank.tree, (node) => node.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(calls, [], 'a blank answer is not sent');
+  const submit = findAll(blank.tree, (node) => node.type === 'button' && node.props.type === 'submit')[0];
+  assert.equal(submit.props.disabled, true);
+  assert.match(html(h(DecisionPanel, { task: task() })), /placeholder="Autre réponse…"/);
+});
+
 test('a question already answered is not offered again', async () => {
   full();
   const answered = [{ ...question('q1'), status: 'answered', answer: 'Prestataire A' }];

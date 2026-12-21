@@ -983,3 +983,13 @@ li.task-line.selected {
   gap: 6px;
   padding: 8px;
 }
+
+.decision-other {
+  display: flex;
+  gap: 6px;
+}
+
+.decision-other input {
+  flex: 1;
+  min-width: 0;
+}

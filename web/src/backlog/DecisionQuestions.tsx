@@ -19,6 +19,7 @@ export function QuestionItem({
   context?: ReactNode;
 }) {
   const [note, setNote] = useState('');
+  const [other, setOther] = useState('');
   const { run, busy, error } = useAsyncAction((answer: string) => answerQuestion(question.id, answer, note.trim()), {
     fallback: 'Réponse impossible',
   });
@@ -55,6 +56,27 @@ export function QuestionItem({
           );
         })}
       </div>
+      {question.kind === 'question' ? (
+        // [SPEC-PL-3] « Autre réponse… » : a question also takes an answer of the owner's own.
+        <form
+          className="decision-other"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (other.trim() !== '') void run(other.trim());
+          }}
+        >
+          <input
+            aria-label="Autre réponse"
+            placeholder="Autre réponse…"
+            value={other}
+            disabled={busy}
+            onChange={(event) => setOther(event.target.value)}
+          />
+          <button type="submit" className="btn" disabled={busy || other.trim() === ''}>
+            Répondre
+          </button>
+        </form>
+      ) : null}
       {error === null ? null : (
         <p className="form-error" role="alert">
           {error}

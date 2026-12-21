@@ -123,6 +123,16 @@ test('the history mixes analyses and events, the latest first, and names what fa
   assert.equal(lines.find((line) => line.at === 300).detail, 'Délai dépassé');
 });
 
+test('an event that the server left without text says what it is, and one that has nothing to say is dropped', () => {
+  const event = (kind, text, at) => ({ id: kind, taskId: 'c2d8aaaa', at, kind, text });
+  assert.deepEqual(
+    historyLines([], [event('created', '', 10), event('note', '', 20), event('validated', 'Tâche validée.', 30)]).map(
+      (line) => line.text,
+    ),
+    ['Tâche validée.', 'Tâche créée.'],
+  );
+});
+
 test('the analysis the inspector explains is the latest finished one that has a result', () => {
   const old = analysis({ id: 'old', result: { reasons: ['a'], files: [] } });
   const newer = analysis({ id: 'new', result: { reasons: ['b'], files: ['x.js'] } });
