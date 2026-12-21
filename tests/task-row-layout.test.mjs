@@ -82,11 +82,12 @@ test('the columns State, Due date and Execution are as wide as their content, «
     undefined,
     'not a fixed layout: it cannot fit a content',
   );
-  for (const column of ['.col-state', '.col-due', '.col-execution']) {
+  // 1 % is less than any content, so the content decides; the sections of « Tâche » replace it with their shared width.
+  for (const column of ['state', 'due', 'execution']) {
     assert.equal(
-      rule(backlogCss, `.task-table ${column}`).width,
-      '1%',
-      `${column}: less than any content, so it decides`,
+      rule(backlogCss, `.task-table .col-${column}`).width,
+      `var(--col-${column}, 1%)`,
+      `.col-${column}: the width the sections share, else less than any content`,
     );
   }
   assert.equal(rule(backlogCss, '.task-table .col-task').width, undefined, '« Tâche » has no width of its own');

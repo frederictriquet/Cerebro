@@ -181,6 +181,10 @@ li.task-line.selected {
   text-transform: uppercase;
 }
 
+.project-sections {
+  display: contents;
+}
+
 .project-section {
   display: flex;
   flex-direction: column;
@@ -230,7 +234,8 @@ li.task-line.selected {
 
 /* [SPEC-DP-3] The columns State, Due date and Execution are as wide as their content (1 % is less than any of them, so
    the content decides), the gutter, the code and the buttons have a width of their own, and « Tâche » takes what is
-   left. The cells that span the row and the content of « Tâche » add nothing to the width of the columns (`contain`):
+   left. The sections of the scope « Tous » have one width for each of the three, the widest content of any of them: the
+   element that holds them carries it (`useSharedColumns`), and takes no box of its own. The cells that span the row and the content of « Tâche » add nothing to the width of the columns (`contain`):
    their text is cut to the room the columns leave. */
 .task-table {
   width: 100%;
@@ -245,10 +250,16 @@ li.task-line.selected {
   width: 50px;
 }
 
-.task-table .col-state,
-.task-table .col-due,
+.task-table .col-state {
+  width: var(--col-state, 1%);
+}
+
+.task-table .col-due {
+  width: var(--col-due, 1%);
+}
+
 .task-table .col-execution {
-  width: 1%;
+  width: var(--col-execution, 1%);
 }
 
 .task-table .col-actions {

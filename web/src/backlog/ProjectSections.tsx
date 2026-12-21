@@ -16,6 +16,7 @@ import {
   type Selection,
 } from './list-model.ts';
 import { ListBody } from './ListBody.tsx';
+import { useSharedColumns } from './shared-columns.ts';
 import { TaskInspector } from './TaskInspector.tsx';
 import { TaskTable } from './TaskTable.tsx';
 import './backlog.css';
@@ -38,7 +39,8 @@ export function useProjectItems(projectId: string): { projectTasks: Task[]; ownE
 
 // [SPEC-UI-6] [SPEC-DP-3] The tasks of every project of the machine in the scope « Tous »: a section per project that
 // has something to list under the view, each folded or not as this browser left it. A project id belongs to one machine
-// only, so the folded state it is kept under is the machine's.
+// only, so the folded state it is kept under is the machine's. The tables of the sections share the width of their
+// columns State, Due date and Execution, so that their headers line up.
 export function ProjectSections({
   view,
   scopeFor,
@@ -54,6 +56,7 @@ export function ProjectSections({
   onReset: () => void;
 }) {
   const { projects, tasks, epics } = useStore();
+  const root = useSharedColumns();
   const sections = useMemo(
     () =>
       projects
@@ -65,31 +68,31 @@ export function ProjectSections({
         .filter(({ list }) => list.groups.length + list.loose.length + list.sections.length > 0),
     [projects, tasks, epics, view],
   );
-  if (sections.length === 0) {
-    return (
-      <p className="empty-hint">
-        Aucune tâche ne correspond à ces filtres.{' '}
-        <button type="button" className="btn" onClick={onReset}>
-          Remettre les filtres
-        </button>
-      </p>
-    );
-  }
+  // The element is there whatever the sections are: the shared widths are measured under it from the first display.
   return (
-    <>
-      {sections.map(({ project, projectTasks, ownEpics, list }) => (
-        <ProjectSection
-          key={project.id}
-          project={project}
-          list={list}
-          grouping={view.grouping}
-          epics={ownEpics}
-          scope={scopeFor(project.id, projectTasks, ownEpics)}
-          selection={picked?.projectId === project.id ? picked.selection : null}
-          onSelect={(selection) => onPick({ projectId: project.id, selection })}
-        />
-      ))}
-    </>
+    <div className="project-sections" ref={root}>
+      {sections.length === 0 ? (
+        <p className="empty-hint">
+          Aucune tâche ne correspond à ces filtres.{' '}
+          <button type="button" className="btn" onClick={onReset}>
+            Remettre les filtres
+          </button>
+        </p>
+      ) : (
+        sections.map(({ project, projectTasks, ownEpics, list }) => (
+          <ProjectSection
+            key={project.id}
+            project={project}
+            list={list}
+            grouping={view.grouping}
+            epics={ownEpics}
+            scope={scopeFor(project.id, projectTasks, ownEpics)}
+            selection={picked?.projectId === project.id ? picked.selection : null}
+            onSelect={(selection) => onPick({ projectId: project.id, selection })}
+          />
+        ))
+      )}
+    </div>
   );
 }
 

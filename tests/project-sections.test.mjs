@@ -8,7 +8,10 @@ import { createTree, fakeReact, findAll, h, textOf } from './fixtures/component-
 // in one of them. The real components run; the store, the runs, the storage and the lists themselves are replaced.
 
 const world = { projects: [], tasks: [], epics: [], folded: new Set(), runReads: [], keys: [], calls: [] };
+// What the hook that measures the shared column widths hands out: the element of the sections must carry it.
+const sharedColumnsRef = { current: null };
 const stubs = {
+  'backlog/shared-columns.ts': { useSharedColumns: () => sharedColumnsRef },
   'store.tsx': { useStore: () => ({ projects: world.projects, tasks: world.tasks, epics: world.epics }) },
   'epic-runs.ts': {
     useEpicRuns: (ids) => {
@@ -205,6 +208,18 @@ test('when the view hides every task of every project, it says so and « Remettr
   assert.equal(textOf(button), 'Remettre les filtres');
   button.props.onClick();
   assert.deepEqual(world.calls, [['reset']]);
+});
+
+test('the sections, or the line that says there are none, sit under the element that carries the shared column widths', async () => {
+  const { ProjectSections: Called } = await asFunctions();
+  for (const over of [{}, { tasks: [], epics: [] }]) {
+    reset(over);
+    const tree = Called(props());
+    assert.equal(tree.type, 'div');
+    assert.equal(tree.props.className, 'project-sections');
+    // The measure attaches when the element is first shown: it must be there before the first section is.
+    assert.equal(tree.props.ref, sharedColumnsRef, 'the ref the tables are measured through');
+  }
 });
 
 test('the inspector of a picked line is the one of the project space, under the scope of its project', async () => {
