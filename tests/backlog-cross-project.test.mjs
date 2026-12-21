@@ -84,12 +84,13 @@ test('une session ajoute et consulte dans le backlog d’un autre projet, sans y
     assert.equal((await send('GET', '/epics?project=Cerebro')).json()[0].mine, true);
     assert.equal((await send('POST', '?project=Cerebro', { epic: epic.id, tasks: ['Troisième'] })).statusCode, 201);
 
-    // Dépendance ou epic d'un autre projet : refusés.
+    // [SPEC-DP-2] Une dépendance peut viser une tâche de n'importe quel projet de la machine, ici celui de la session ;
+    // un epic d'un autre projet reste refusé.
     const own = db.createTask(home.id, 'Tâche EDOP', null);
-    assert.equal(
-      (await send('POST', '?project=Cerebro', { tasks: [{ text: 'x', dependsOn: [own.id] }] })).statusCode,
-      400,
-    );
+    const linked = await send('POST', '?project=Cerebro', { tasks: [{ text: 'x', dependsOn: [own.id] }] });
+    assert.equal(linked.statusCode, 201);
+    assert.deepEqual(linked.json().tasks[0].dependsOn, [own.id]);
+    assert.equal(db.getTask(linked.json().tasks[0].id).projectId, cerebro.id);
     const homeEpic = db.createEpic(home.id, 'Epic EDOP', '', null);
     assert.equal((await send('POST', '?project=Cerebro', { epic: homeEpic.id, tasks: ['x'] })).statusCode, 400);
 

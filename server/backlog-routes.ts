@@ -191,7 +191,8 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
   );
 
   // Ajoute des tâches. Chacune est un texte ou { text, dependsOn } ; une dépendance est l'identifiant
-  // d'une tâche du projet ou le numéro (à partir de 1) d'une tâche précédente du même envoi.
+  // d'une tâche de la machine, de n'importe quel projet ([SPEC-DP-2]), ou le numéro (à partir de 1) d'une tâche
+  // précédente du même envoi.
   app.post<{ Params: { id: string } }>(
     '/api/backlog/:id',
     { bodyLimit: BACKLOG_BODY_LIMIT },
@@ -211,7 +212,7 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
       ) {
         return error(reply, 400, `tasks doit contenir entre 1 et ${MAX_BACKLOG_TASKS} tâches`);
       }
-      const existing = new Set(projectTasks(projectId).map((t) => t.id));
+      const existing = new Set(db.listTasks().map((t) => t.id));
       const epics = db.listEpics();
       // `epic` : epic de toutes les tâches de l'envoi, existant (identifiant) ou à créer ({ title, description? }).
       let defaultEpic: string | null = null;
@@ -249,7 +250,7 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
             return error(
               reply,
               400,
-              `Tâche ${index + 1} : dépendance invalide ${JSON.stringify(dep)} (identifiant d'une tâche du projet ou numéro d'une tâche précédente de l'envoi)`,
+              `Tâche ${index + 1} : dépendance invalide ${JSON.stringify(dep)} (identifiant d'une tâche de cette machine ou numéro d'une tâche précédente de l'envoi)`,
             );
           }
         }
@@ -305,7 +306,7 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
     }
     const changes: { dependsOn?: string[]; epicId?: string | null } = {};
     if (body.dependsOn !== undefined) {
-      const checked = checkDependencies(current, body.dependsOn, projectTasks(session.projectId));
+      const checked = checkDependencies(current, body.dependsOn, db.listTasks(), (id) => db.getProject(id)?.name ?? id);
       if (!checked.ok) return error(reply, 400, checked.message);
       changes.dependsOn = checked.ids;
     }

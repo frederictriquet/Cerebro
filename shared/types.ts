@@ -493,7 +493,8 @@ export interface Task {
   status: TaskStatus;
   sessionId: string | null;
   sourceSessionId: string | null;
-  // Tâches du même projet à terminer avant de pouvoir lancer celle-ci.
+  // Tasks to finish before this one can be started, from the same project or from another project of this machine
+  // ([SPEC-DP-2]).
   dependsOn: string[];
   execution: TaskExecution;
   // Epic du même projet qui regroupe la tâche, ou null.

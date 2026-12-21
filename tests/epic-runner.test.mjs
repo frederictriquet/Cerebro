@@ -194,6 +194,31 @@ test('external prerequisites block explicitly; backlog mutations replan automati
     await f.until(() => f.latest().status === 'waiting-validation');
     assert.equal(f.latest().order.length, 3);
   }));
+test('a prerequisite in another project of the machine blocks the plan like one outside the epic [SPEC-DP-2]', async () =>
+  fixture(async (f) => {
+    const other = f.db.createProject('Other', root);
+    const foreign = f.db.createTask(other.id, 'foreign', null);
+    const a = f.task('first');
+    f.db.setTaskDependencies(a.id, [foreign.id]);
+    // Open: the same refusal as for a prerequisite of the project, not « Dépendance introuvable ».
+    await assert.rejects(f.runner.start(f.epic.id, DEFAULT_SESSION_DEFAULTS), /hors epic/);
+    f.db.updateTask(foreign.id, { status: 'done' });
+    await f.runner.start(f.epic.id, DEFAULT_SESSION_DEFAULTS);
+    await f.until(() => f.latest().status === 'waiting-validation');
+    // A later change that adds an open prerequisite of the other project blocks the replanning with its reason.
+    const later = f.task('later');
+    await f.until(() => f.latest().order.includes(later.id));
+    const pending = f.db.createTask(other.id, 'foreign again', null);
+    f.db.setTaskDependencies(later.id, [pending.id]);
+    await f.until(() => f.latest().status === 'blocked');
+    assert.match(f.latest().error, /hors epic/);
+    f.db.updateTask(pending.id, { status: 'done' });
+    f.runner.stop(f.latest().id);
+    await new Promise((r) => setTimeout(r, 10));
+    f.runner.resume(f.latest().id, true);
+    await f.until(() => f.latest().status === 'waiting-validation');
+    assert.equal(f.latest().order.length, 2);
+  }));
 test('server topological order detects cycles', () => {
   const a = { id: 'a', dependsOn: ['b'], status: 'todo' },
     b = { id: 'b', dependsOn: ['a'], status: 'todo' };

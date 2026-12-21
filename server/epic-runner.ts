@@ -292,7 +292,8 @@ export class EpicRunner {
   private plan(epicId: string) {
     const epic = this.db.getEpic(epicId);
     if (!epic) throw new Error('Epic introuvable.');
-    const all = this.db.listTasks().filter((t) => t.projectId === epic.projectId);
+    // [SPEC-DP-2] A prerequisite may belong to another project of the machine: `taskOrder` reads every task.
+    const all = this.db.listTasks();
     const members = all.filter((t) => t.epicId === epicId);
     const open = members.filter((t) => t.status !== 'done');
     for (const task of open)
@@ -512,7 +513,7 @@ export class EpicRunner {
   // Recomputes the order from the epic's current tasks, keeping the active step if it still belongs to the epic.
   private replanOrder(run: EpicRunView): void {
     if (!this.db.getEpic(run.epicId)) throw new Error('Epic supprimé.');
-    const all = this.db.listTasks().filter((t) => t.projectId === run.projectId);
+    const all = this.db.listTasks();
     const members = all.filter((t) => t.epicId === run.epicId);
     if (run.currentTaskId && !members.some((t) => t.id === run.currentTaskId))
       throw new Error('L’étape active a quitté l’epic : arrêtez son exécution avant de recalculer.');

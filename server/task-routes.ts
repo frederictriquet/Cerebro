@@ -44,28 +44,58 @@ export function checkEpic(
   return { ok: true, id: value };
 }
 
-// Valide la liste de dépendances proposée pour `task` : tâches existantes du même projet, sans cycle.
+// First line of the text of a task, cut to 50 characters: how an error message names a task.
+function taskExcerpt(task: Task): string {
+  const line = (task.text.trim().split('\n', 1)[0] ?? '').trim();
+  return line.length > 50 ? `${line.slice(0, 49)}…` : line;
+}
+
+const CYCLE_MESSAGE = 'Cette dépendance créerait un cycle';
+const CYCLE_MESSAGE_TASKS = 4;
+
+// [SPEC-DP-2] `chain` runs from the dependency being added to the task that waits for `task`: each one waits for the
+// next. A cycle inside one project keeps the short message; one that crosses projects names its tasks and their
+// projects (four at most), so that the user knows where to look.
+function cycleMessage(task: Task, chain: Task[], projectName: (projectId: string) => string): string {
+  if (new Set([task, ...chain].map((t) => t.projectId)).size === 1) return CYCLE_MESSAGE;
+  const named = (t: Task): string => `« ${taskExcerpt(t)} » (projet ${projectName(t.projectId)})`;
+  const [first, ...rest] = chain.slice(0, CYCLE_MESSAGE_TASKS) as [Task, ...Task[]];
+  const by = rest.length > 0 ? `, par ${rest.map(named).join(', ')}` : '';
+  return `${CYCLE_MESSAGE} : ${named(first)} dépend déjà de cette tâche${by}${chain.length > CYCLE_MESSAGE_TASKS ? ', …' : ''}`;
+}
+
+// [SPEC-DP-2] Validates the dependency list proposed for `task`: existing tasks of the machine, from any project,
+// without a cycle. `machineTasks` holds every task of the machine: a cycle can run through several projects.
 export function checkDependencies(
   task: Task,
   value: unknown,
-  projectTasks: Task[],
+  machineTasks: Task[],
+  projectName: (projectId: string) => string,
 ): { ok: true; ids: string[] } | { ok: false; message: string } {
   if (!Array.isArray(value) || !value.every((id) => typeof id === 'string')) {
     return { ok: false, message: "dependsOn doit être une liste d'identifiants" };
   }
   const ids = [...new Set(value as string[])];
-  const byId = new Map(projectTasks.map((t) => [t.id, t]));
-  if (ids.some((id) => !byId.has(id))) return { ok: false, message: 'Dépendance introuvable dans ce projet' };
+  const byId = new Map(machineTasks.map((t) => [t.id, t]));
+  if (ids.some((id) => !byId.has(id))) return { ok: false, message: 'Dépendance introuvable sur cette machine' };
   if (ids.includes(task.id)) return { ok: false, message: "Une tâche ne peut pas dépendre d'elle-même" };
-  // Cycle si `task` est atteignable depuis l'une des nouvelles dépendances.
-  const seen = new Set<string>();
+  // Cycle if `task` can be reached from one of the new dependencies; `via` remembers which task led to each one.
+  const via = new Map<string, string | null>(ids.map((id) => [id, null]));
   const stack = [...ids];
   while (stack.length > 0) {
     const id = stack.pop() as string;
-    if (id === task.id) return { ok: false, message: 'Cette dépendance créerait un cycle' };
-    if (seen.has(id)) continue;
-    seen.add(id);
-    stack.push(...(byId.get(id)?.dependsOn ?? []));
+    if (id === task.id) {
+      const chain: Task[] = [];
+      for (let from = via.get(id) ?? null; from !== null; from = via.get(from) ?? null) {
+        chain.unshift(byId.get(from) as Task);
+      }
+      return { ok: false, message: cycleMessage(task, chain, projectName) };
+    }
+    for (const next of byId.get(id)?.dependsOn ?? []) {
+      if (via.has(next)) continue;
+      via.set(next, id);
+      stack.push(next);
+    }
   }
   return { ok: true, ids };
 }
@@ -167,11 +197,7 @@ export function registerTaskRoutes(ctx: RouteContext): void {
     }
     if (body.dependsOn !== undefined) {
       const current = db.getTask(request.params.id) as Task;
-      const checked = checkDependencies(
-        current,
-        body.dependsOn,
-        db.listTasks().filter((t) => t.projectId === current.projectId),
-      );
+      const checked = checkDependencies(current, body.dependsOn, db.listTasks(), (id) => db.getProject(id)?.name ?? id);
       if (!checked.ok) return error(reply, 400, checked.message);
       changes.dependsOn = checked.ids;
     }
