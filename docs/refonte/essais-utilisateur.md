@@ -2,7 +2,7 @@
 
 Ce que les tests automatiques et les captures de la branche `refonte` ne peuvent pas vérifier, lot par lot. Chaque lot ajoute ses points à sa clôture.
 
-Ces essais se font sur l'instance de test permanente (interface sur le port 5174, API sur le port 4318), jamais sur l'instance principale. Aucun ne lance de session réelle : là où un bouton de lancement existe, la procédure dit de ne pas cliquer dessus.
+Ces essais se font sur l'instance de test permanente (interface sur le port 5174, API sur le port 4318), jamais sur l'instance principale. Aucun ne lance de session réelle, sauf les essais du lot 5 qui le disent : là où un bouton de lancement existe, la procédure dit de ne pas cliquer dessus.
 
 Un résultat attendu qui n'a pas été observé dans Chrome porte la mention « déduit, non vérifié ».
 
@@ -162,4 +162,62 @@ Seules des tâches inventées ont été mesurées (13 tâches, titres de 16 à 4
 Seule l'émulation à 390×844 a été vue. Le téléphone sert `web/dist` : `npm run build` sur la machine cible avant l'essai.
 
 1. Onglet « À traiter ». Attendu : une section « À trancher » avec les questions ouvertes ; une question de session n'y figure pas.
+
+## Lot 5 · file, lancement automatique et écran Pipeline
+
+L'instance de test de l'utilisateur est verrouillée par `scripts/hold-launches.mjs` (plafond de machine à 0, lancement « après ma validation ») : tant que le verrou tient, aucune tâche ne part seule et les essais 1 à 5 ne lancent rien. Les essais 6 à 8 lancent de vraies sessions et consomment du quota. Rien de ce qui suit n'a été essayé par une personne : les captures ont été faites dans Chrome sans interface, avec des événements simulés.
+
+Constaté avec un vrai agent, sur une instance et un dépôt jetables, pas sur l'instance de test de l'utilisateur : une tâche d'une sous-tâche (ajouter une ligne à un README), modèle `haiku`, effort `low`, plafond de machine à 1, part par la file, la session appelle `cerebro-backlog --step-done`, la copie est commitée puis intégrée dans `master`, la session se ferme et la copie est retirée (14,6 s de bout en bout). Les chronologies et ce qui n'a pas été essayé sont dans [SPEC-PL-18].
+
+### Glisser-déposer et clavier dans « En file »
+
+1. Ouvrir l'espace Tâches, vue « Pipeline », avec au moins trois cartes dans « En file ». Saisir une carte à la souris et la déposer au-dessus d'une autre. Attendu : la carte garde sa place après un rechargement de la page, et les numéros de rang des cartes se suivent dans le nouvel ordre.
+2. Au clavier, Tab jusqu'à une carte puis « Passer devant la carte précédente » et « Passer derrière la carte suivante ». Attendu : même résultat que la souris ; la carte « Réponse à taper dans la session » reste en tête et ne bouge pas.
+3. Déposer une carte dans la colonne « En file » sous la dernière carte. Attendu : elle passe en fin de file.
+
+### Réglages Planification et Planificateur
+
+1. Réglages › Projet › Planification : régler « Parallèle » sur 1, sortir du champ, recharger. Attendu : 1 est conservé ; « abc » est refusé avec un message et reste affiché.
+2. Cocher la fenêtre horaire et saisir 22:00–06:00. Attendu : conservée au rechargement.
+3. Réglages › Machine › Planificateur : « Lancement automatique » sur « suspendu ». Attendu : le bouton de l'écran Pipeline devient « Reprendre » et le panneau « Pipeline » de l'accueil écrit « rien ne part tout seul ». Remettre « actif ».
+4. Saisir un quota de 101. Attendu : refusé avec un message.
+
+### Accueil et jauges
+
+1. Accueil : le panneau « Pipeline » compte les cartes par colonne ; cliquer un compte ouvre la vue Pipeline de l'espace Tâches. « Prochains départs, sans toi » liste au plus 5 cartes de « En file » puis « et N autres en file ».
+2. Barre d'état : un trait marque le plafond de quota sur chaque jauge de compte. Régler le quota du planificateur à 1 %. Attendu : « hors lancements » apparaît à côté de tout compte déjà au-dessus de 1 %, aussi dans le panneau des quotas. Remettre 90 %.
+
+### Seconde machine
+
+Seule une réponse simulée du relais a été vue (déduit, non vérifié sur une vraie seconde machine).
+
+1. Sur une machine qui a le pipeline, ajouter une seconde machine à `remotes.json` dont le Cerebro a aussi le pipeline. Attendu : « Sur une autre machine » liste ses sous-tâches en cours puis en file, en lecture seule, et se met à jour sans geste en 30 s.
+2. Même essai avec une machine qui n'a pas le pipeline. Attendu : elle n'est pas listée, sans message d'erreur ; l'écran Pipeline de cette machine dit « Cette machine n'a pas encore le pipeline. ».
+
+### Rechargement de la page à chaque changement (instance de test)
+
+Constaté sur une instance jetable avec douze modules modifiés d'un coup. À essayer sur l'instance de l'utilisateur, onglet ouvert, après un dépôt de la refonte qui touche plusieurs fichiers de `web/` : l'onglet se recharge une fois et l'écran « Store manquant » ne revient pas.
+
+### Premier lancement automatique, sur l'instance de test
+
+Lever le verrou : `node --disable-warning=ExperimentalWarning scripts/refonte-test-base.mjs --add-caps` (plafond de machine 1, `parallel` 1 par projet). Les projets d'exemple restent en « après ma validation » : rien ne part avant un geste.
+
+1. Choisir une tâche d'un projet d'exemple dont l'analyse est faite, régler dans l'inspecteur (Exécution) le modèle le moins cher et l'effort le plus bas, puis « Valider ». Attendu : la carte passe de « En file » à « En cours », une session « Session au travail » s'ouvre, une copie de travail de la tâche apparaît dans Git › Copies de travail.
+2. À la fin de la sous-tâche. Attendu : la sous-tâche passe à terminée avec son résumé, la session se ferme sans apparaître dans « En sommeil », la copie est commitée puis intégrée dans le dépôt jetable (`git log` du dépôt sous `~/.cerebro-refonte/repos/`), la carte passe dans « Terminées 48 h ». La branche `cerebro/session-…` reste dans le dépôt.
+3. Contrôler le quota des comptes avant et après : l'essai jetable n'a pas fait bouger le pourcent affiché, mais une tâche réelle consomme davantage. Le commit automatique appelle aussi un agent (réglage « Commit » du projet, Sonnet par défaut).
+
+### Échec, relance, annulation et relecture
+
+À faire avec des sous-tâches dont l'issue est connue d'avance :
+1. Une tâche dont la consigne demande d'appeler `cerebro-backlog --step-fail "raison"`. Attendu : la carte passe dans « Attend ta réponse » avec la raison, une alerte de session à traiter est émise ; « Relancer » ouvre une nouvelle session pour la même sous-tâche dans la même copie, « Annuler » ferme les sessions, garde la copie et sort la tâche de l'automatisation.
+2. Une tâche lancée par « Lancer, relecture à la fin ». Attendu : à la fin, la carte est « À valider », la session reste ouverte ; « Valider » refait le commit, intègre et ferme la session.
+3. Arrêter le serveur pendant un lancement (pendant l'état « Lancement en cours »). Attendu : au redémarrage l'exécution est « échouée » avec « Lancement interrompu par un redémarrage ».
+
+### Question en cours de travail
+
+Une tâche dont la consigne demande de poser une question par `cerebro-notify --ask "…"` avant de continuer. Attendu : la carte est dans « Attend ta réponse », la réponse tapée dans la carte arrive dans la session à la première place libre, même si le quota est au plafond.
+
+### Epic confié à une session
+
+Sur un epic de projet d'exemple, « Confier à une session… » avec une session vivante du même projet. Attendu : la session reçoit une sous-tâche après l'autre, avec `--step-done` ; arrêter l'exécution ne tue pas la session.
 

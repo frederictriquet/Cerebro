@@ -74,7 +74,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 ## Lot 6 · agenda
 
 - Blocs : [SPEC-AG-1] à [SPEC-AG-9] ; dépend du planificateur du lot 5.
-- Travail : fenêtre ICS, `windowEnd` et lieu, rappels par message direct, éléments planifiés, heure posée d'une tâche et d'un epic (départ à l'heure, tête de file sans place libre, [SPEC-PL-6], [SPEC-PL-8]), récurrence, session imposée, garde-fous, rattrapage, écran Agenda, panneau « Aujourd'hui ». Aperçu « Message de lancement » dans l'inspecteur de la carte, reporté du lot 3 ([SPEC-DP-4]).
+- Travail : fenêtre ICS, `windowEnd` et lieu, rappels par message direct, éléments planifiés, heure posée d'une tâche et d'un epic (départ à l'heure, tête de file sans place libre, [SPEC-PL-6], [SPEC-PL-8]), récurrence, session imposée, garde-fous, rattrapage, écran Agenda, panneau « Aujourd'hui ». L'aperçu « Message de lancement » de l'inspecteur de la carte ([SPEC-DP-4]) est fait au lot 5 (`GET /api/tasks/:id/launch-message`).
 - SPEC.md : « Calendrier Outlook » réécrit.
 - Tests de migration (`scheduled_items`, `scheduled_runs`, `calendar_reminders`, colonnes de `todos`) ; tests de récurrence (jours ouvrés, cron, changement d'heure) et de rattrapage avec une horloge simulée ; répétition.
 - Vérifications : grille de la semaine avec le flux ICS de la machine ; un modèle récurrent part à l'heure dans une nouvelle session ; session imposée occupée, en sommeil, supprimée ; occurrence déplacée ; rappel envoyé une seule fois.
@@ -89,7 +89,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 
 ## Passages de SPEC.md contredits
 
-Lignes de SPEC.md de `master` au 20/12/2026. Dans SPEC.md du worktree, chacun de ces passages est suivi d'une ligne « Refonte : … » qui renvoie à son bloc (les numéros y sont décalés de ces ajouts).
+Lignes de SPEC.md de `master` au 20/12/2026. Dans SPEC.md du worktree, chacun de ces passages est suivi d'une ligne « Refonte : … » qui renvoie à son bloc (les numéros y sont décalés de ces ajouts). Au lot 5, les passages « Inventaire indépendant des worktrees » (395) et « Choix du dossier de travail » (420-428) sont réécrits pour la copie par tâche, et la section « Planificateur et pipeline » est ajoutée.
 
 | Lignes | Section | Bloc | Lot |
 |---|---|---|---|
@@ -175,4 +175,22 @@ Ajoutés au lot 4 (21/12/2026), détaillés dans [SPEC-PL-17] :
 - Redémarrage : une analyse `queued` repart ; projet en pause, analyse gardée ([SPEC-PL-14]).
 - Découpage : alias `sonnet`, effort `high` par défaut ; résolution de l'alias déduite, non vérifiée ([SPEC-PL-2]).
 - Liste à l'étroit : la colonne Exécution, puis le bouton de la ligne, quittent le tableau pour garder 28 caractères au titre ([SPEC-DP-3]).
+
+Ajoutés au lot 5 (21/12/2026), détaillés dans [SPEC-PL-18] :
+
+- Plafond de machine dans `scheduler.json`, 0 valide, fichier illisible = planificateur suspendu avec le message du serveur ; réglages de projet dans `projects.planning_settings` ([SPEC-PL-5], [SPEC-PL-11]).
+- Copie de la tâche par l'option `isolateForTask`, rattachée à sa première session ; une copie dont la tâche a une exécution ouverte n'est jamais retirée automatiquement ([SPEC-WS-2]).
+- « Lancer » valide puis démarre, hors plafonds, quota, fenêtre et pause ; « Lancer quand même » ignore les dépendances ouvertes, rien d'autre ([SPEC-PL-4]). Le serveur lit `force`.
+- `--step-done` et `--step-fail` par `POST /api/backlog/:sessionId/step` ; `--done` refusé (409) dans une session de sous-tâche ([SPEC-PL-7]).
+- Commit puis réintégration en fin de tâche, sans push ; un blocage laisse l'exécution « À valider » avec la raison, sans rien forcer ; une tâche sans changement se termine sans merge ([SPEC-PL-7]).
+- Sessions de sous-tâche fermées : hors des listes, supprimées avec leur tâche ou 30 jours après la fin de l'exécution ([SPEC-PL-7]).
+- Ordre de la file : enchaînement de la même tâche, rang manuel, sous-tâches débloquées, ancienneté, rang dans la tâche ; `POST /api/tasks/:id/queue { before }`, `null` en fin de file ([SPEC-PL-6]).
+- Découpage modifié à la main gardé (`subtasks_edited_at`) ; « Ré-analyser » le remplace seulement avec `replaceEdited: true` ([SPEC-PL-10]).
+- Epic confié à une session : refus d'une session déjà prise, aucune copie ni commit, la session reste à son propriétaire ([SPEC-PL-8]).
+- Question en cours de travail : une question `session` pour `--ask`, rien pour un dialogue d'autorisation ; la réponse est tapée sous le plafond de machine, sans regarder quota ni fenêtre ([SPEC-PL-9]).
+- Écran Pipeline : la Liste reste la vue par défaut ; « Nouvelle tâche » ramène à la Liste ; pas d'écran mobile ([SPEC-PL-10]).
+- Accueil : panneau « Pipeline » et indicateur « en file » ; trait de plafond de quota et « hors lancements » sur les jauges ; « Sur une autre machine » relu toutes les 30 s, 404 omis ([SPEC-PL-10], [SPEC-PL-5], [SPEC-PL-15]).
+- Rechargement de la page entière à tout changement sous `web/` sur une instance qui définit `CEREBRO_VITE_PORT` ([SPEC-DEV-5]).
+- Base de test : plafonds bas à la reconstruction et par `--add-caps` ; l'instance de l'utilisateur reste verrouillée à 0 jusqu'à la clôture du lot ([SPEC-DEV-5]).
+- Un commit automatique appelle un second agent avec le réglage « Commit » du projet, pas le modèle de la tâche : constaté dans l'essai réel.
 

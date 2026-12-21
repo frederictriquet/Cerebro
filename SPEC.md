@@ -408,6 +408,7 @@ Le holder :
 - Seuls les messages tapés par l'utilisateur dans le fil de notification d'une session sont des réponses ([SPEC-SL-1]) : ceux qu'une app poste en son nom (`app_id`, ou bloc `context` comme le « Envoyé avec @Claude » du connecteur claude.ai, `SlackMessage.viaApp`) sont ignorés. Le message privé du bot n'est plus lu : un message tapé hors d'un fil de session reste sans réponse.
 - En mode `isolated`, la première étape LLM d'un epic crée une copie ; les étapes suivantes travaillent dans cette même copie et sur sa branche (une seule entrée dans « Copies de travail », une seule intégration). Le travail non commité des étapes précédentes compte comme changements initiaux de l'étape qui rejoint la copie. Retirer la copie la retire pour toutes ses étapes.
 - `/api/operations` et `POST /api/operations/:id/seen` suivent les résultats factuels et annulent les alertes consultées. Notifications, durées, préférences et déduplication sont gérées en code.
+- Partage avec le pipeline du lot 5 : `EpicRunner` exécute aussi l'epic confié à une session imposée (`bySubtask`, `imposed`, `POST /api/epics/:id/entrust`) avec le message de lancement du planificateur ; chaque changement d'une exécution d'epic émet `epic-run` puis `pipeline`. Une session qui traite une sous-tâche de la file ne peut pas être confiée à un epic. Voir « Planificateur et pipeline ».
 
 ## Inventaire indépendant des worktrees
 
@@ -420,7 +421,7 @@ Le holder :
 - `/api/worktrees/:id/git/{prepare-commit,commit,push}` : préparation/exécution de plans explicites et suivi du push pour les worktrees dont la conversation n'existe plus. Aucun agent requis.
 - Inventaire visible dans l'espace Git de la machine sélectionnée, tableau « Copies de travail » : celles du projet de l'onglet courant, ou de tous les projets avec « Tous » ([SPEC-UI-8]). Protections revérifiées côté serveur, indépendamment de l'état affiché par le navigateur.
 - `POST /api/worktrees/:id/vscode` : ouvre le dossier d'une copie dans VS Code, comme `POST /api/projects/:id/vscode` pour un projet (bouton « VS Code » de l'inspecteur d'une copie). L'identifiant désigne la copie de l'inventaire, jamais un chemin de la requête. 200 `{ready:true,path}`, ou 202 `{ready:false}` tant que l'éditeur démarre ; 404 copie inconnue, 410 copie retirée, 409 dossier disparu, 502 ouverture impossible.
-- Refonte : les copies des tâches lancées par la file s'ajoutent à cet inventaire au lot 5 ([SPEC-WS-2]).
+- Copies de tâches ([SPEC-WS-2]) : la copie d'une tâche lancée par la file est inscrite à l'inventaire avec son `taskId` (champ de l'enregistrement de la copie et de l'inventaire, `taskCopy` côté vue) ; elle se montre dans « Copies de travail » comme les autres. Une copie dont la tâche a une exécution ouverte (`launching`, `active`, `failed`, `to-validate`) n'est jamais retirée automatiquement, même propre et intégrée ; après la fin de l'exécution, la suppression d'une copie intégrée, propre et inutilisée suit les règles ci-dessus.
 
 ## Commit / push en un clic
 
@@ -447,7 +448,7 @@ Le holder :
 
 ## Choix du dossier de travail
 
-Refonte : une tâche lancée par la file travaille dans sa propre copie au lot 5 ([SPEC-WS-2], `docs/refonte/spec-socle.md`).
+Une tâche lancée par la file travaille dans sa propre copie, quel que soit le mode du projet ([SPEC-WS-2], `docs/refonte/spec-socle.md`) : `createWorkspace` et `SessionManager.create` acceptent l'option `isolateForTask` (le mode `shared` du projet ne donne pas de copie, le planificateur passe donc par cette option au lieu de changer le mode). `TaskWorkspaces` (`server/task-workspaces.ts`) crée la copie au premier lancement de la tâche, la rattache à sa première session et la fait rejoindre par les suivantes par le contexte `workspace` ; le commit et la réintégration de fin de tâche passent par le contexte `worktrees` de cette copie. Un projet sans historique Git refuse la copie avec un message. Voir « Planificateur et pipeline ».
 
 - `Project.workspaceMode` vaut `shared` ou `isolated`. Un projet créé sans mode part en `shared` ([SPEC-WS-1]) : `CerebroDatabase.createProject` et `POST /api/projects` quand le champ `workspaceMode` est absent ; `isolated` reste accepté à la création et une valeur inconnue reçoit un 400. Le défaut SQL de la colonne reste `isolated` (base ouverte sans la colonne), comme celui de `parseProject` pour un projet reçu sans mode d'une machine plus ancienne : aucun projet existant ne change de mode. Le mode se change par `PATCH /api/projects/:id` et, dans l'interface, depuis Réglages › Projet › Sessions par défaut (« Travail des conversations ») et la fenêtre « Nouvelle session » (`WorkspaceModeControl`).
 - En mode `shared`, une nouvelle conversation indépendante travaille dans le chemin du projet enregistré et sur sa branche courante. Pas de création, checkout ou suppression de branche, de worktree ni de copie des fichiers. Les epics déjà commencés utilisent leur contexte persisté, prioritaire sur cette préférence.
@@ -755,7 +756,7 @@ Interface web (protégées par `CEREBRO_BIND_TOKEN` comme les autres) : `GET /ap
 
 # Analyse des tâches
 
-Chaque tâche du backlog d'un projet est analysée : l'agent lit le dépôt, la découpe en sous-tâches, nomme leurs prérequis et pose toutes ses questions d'avance (`docs/refonte/spec-pipeline.md`, [SPEC-PL-1] à [SPEC-PL-4]). Rien ne part encore tout seul : le départ automatique des sous-tâches est le lot 5 de la refonte.
+Chaque tâche du backlog d'un projet est analysée : l'agent lit le dépôt, la découpe en sous-tâches, nomme leurs prérequis et pose toutes ses questions d'avance (`docs/refonte/spec-pipeline.md`, [SPEC-PL-1] à [SPEC-PL-4]). Le départ automatique des sous-tâches validées est décrit dans « Planificateur et pipeline ».
 
 ## [SPEC-PL-13] Modèle de données
 
@@ -831,6 +832,81 @@ Chaque changement diffuse `{type:'task'}` (avec son triage) et `{type:'pipeline'
 - `PATCH /api/projects/:id` accepte `automationSettings` : un objet partiel fusionné dans les réglages du projet, ou `null` qui rend les défauts. Refus en 400, sans rien changer : clé inconnue, déclencheur qui n'est pas un booléen, `threshold` hors de 0 à 1 ou qui n'est pas un nombre, `launch` autre que `auto` et `validated`, agent inconnu, modèle ou effort que le catalogue refuse pour cet agent. Changer d'agent efface le modèle et l'effort du découpage avant le contrôle, comme pour les commits.
 - Réglages › Projet › Automatisation (entre « Copies de travail » et « Council ») : trois cases d'analyse, « Découpage » (groupes de boutons agent, modèle, effort), « Seuil » (champ de texte enregistré à la sortie, virgule ou point, refusé dans la carte s'il n'est pas un nombre de 0 à 1), « Lancement » (« automatique », « après ma validation ») et les textes fixes « Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche » et « Les questions sont toutes posées dès l'analyse ».
 - Le bouton « Analyser les N tâches ouvertes jamais analysées » n'apparaît que s'il en existe (`neverAnalyzedOpenTasks`, même règle que `POST /api/projects/:id/analyze-open`) ; l'échec de la requête s'affiche sous le bouton.
+
+# Planificateur et pipeline
+
+Une tâche validée part toute seule, sous-tâche par sous-tâche, dans sa propre copie de travail, sous les plafonds de la machine et du projet (`docs/refonte/spec-pipeline.md`, [SPEC-PL-5] à [SPEC-PL-16], [SPEC-WS-2]). L'analyse qui produit les sous-tâches est décrite dans « Analyse des tâches » ; l'heure posée d'une tâche, les éléments planifiés et le rattrapage viennent avec l'agenda (lot 6).
+
+## Modèle de données du lot 5
+
+Table `task_runs` (`CerebroDatabase.migratePipeline`, `CREATE TABLE IF NOT EXISTS`), liée à `tasks` par une clé étrangère en cascade ([SPEC-PL-13]) :
+- `status` : `launching`, `active`, `failed`, `to-validate`, `done`, `cancelled`. Les quatre premiers sont « ouverts » (`OPEN_RUN_STATUSES`, `shared/scheduler.ts`).
+- `worktree_id` et `workspace_path` : la copie de la tâche ; `review` : relecture demandée ; `reason` : la raison d'un échec ou d'une validation à faire ; `kept_session_id` : la session gardée ouverte jusqu'à « Valider » ; `started_at`, `updated_at`, `finished_at`.
+- Index unique partiel `task_runs_open` : une tâche n'a qu'une exécution ouverte à la fois.
+
+Colonnes ajoutées (`addColumnIfMissing`) : `tasks.queue_rank` (rang manuel dans la file, null sans rang), `tasks.subtasks_edited_at` (le découpage a été modifié à la main), `sessions.subtask_id` (la sous-tâche que la session traite, `SET NULL`), `projects.planning_settings` (JSON, `PlanningSettings`, null = défauts). `task_subtasks.review_dismissed_at` vient du lot 4.
+
+Réglages de la machine : `<DATA_DIR>/scheduler.json`, relu à chaque tour du planificateur, jamais en base. Clés `maxSessions` (défaut 4, 0 valide, plafond 64), `quotaPercent` (90), `catchUpHours` (2), `oneEntrustedRunAtATime` (vrai), `suspended` (faux). Un fichier illisible ou une clé invalide suspend le planificateur ; `GET /api/scheduler` le dit dans `error`. `PATCH /api/scheduler` refuse un corps invalide (400) et ne réécrit jamais un fichier illisible.
+
+Migration : les tables et colonnes se créent à l'ouverture de la base, sans toucher aux données existantes ; rouvrir la base ne change rien. Tests : `tests/pipeline-schema.test.mjs` (gabarits `fresh`, lot 4 et `real`), `tests/scheduler-settings.test.mjs`.
+
+## Planificateur ([SPEC-PL-5], [SPEC-PL-6])
+
+`Scheduler` (`server/scheduler.ts`) regarde la file chaque seconde (`start()`, jamais appelé par les tests qui construisent le serveur) et à chaque `poke()` (tâche validée, session finie, réglage changé). Chaque tour fait d'abord la supervision des exécutions ouvertes (même suspendu), puis lance les sous-tâches prêtes tant qu'il reste de la place.
+- Une tâche entre dans la file quand elle est analysée sans analyse en cours, de type LLM, automatique (`automation = 'auto'`), hors d'un epic en cours, que ses dépendances sont terminées et que son projet n'est pas en pause. Elle doit être validée : par son propriétaire, ou d'elle-même quand le lancement du projet est `auto` et que la confiance de chaque sous-tâche restante atteint le seuil. Une exécution `failed` ou `to-validate` la retient jusqu'à la décision de son propriétaire. Elle n'avance que par sa sous-tâche prête (`todo`, sans question ni prérequis ouverts) de plus petit rang.
+- Ordre : la tâche qui enchaîne sa sous-tâche suivante, le rang manuel, le nombre de sous-tâches qu'elle débloque, l'ancienneté de la tâche, le rang dans la tâche (`compareQueueEntries`, `shared/scheduler.ts`).
+- Plafond de la machine : les sessions au travail (`starting`, `running`), à la main ou par la file ; une session `waiting` ne prend pas de place. Plafond du projet : ses exécutions `launching` ou `active` ; la sous-tâche d'une tâche qui continue ne prend pas de place de projet. Un projet en pause ne lance rien tout seul.
+- Quota : le compte retenu par `chooseClaudeAccount` (ou imposé par `runSettings.account`), sa charge lue dans `usageTracker.claudeLoads()` ; autres agents : la plus haute fenêtre de `usageTracker.get()`, charge inconnue 0. Au plafond `quotaPercent`, la sous-tâche attend et le Pipeline écrit pourquoi.
+- Fenêtre horaire du projet (`PlanningSettings.window`) : hors fenêtre, rien ne part tout seul. « Lancer » (`POST /api/tasks/:id/launch`) ne regarde ni plafonds, ni quota, ni fenêtre, ni pause.
+- Un lancement refusé par « Le projet a changé pendant son isolation » est repris 3 fois, 1 s entre deux ; tout autre échec passe l'exécution en `failed` avec sa raison, sans relance automatique.
+
+## Exécution d'une tâche ([SPEC-PL-7], [SPEC-PL-14])
+
+- Départ : `TaskRunStore.start` (`server/task-runs.ts`) crée l'exécution (`launching`), le planificateur choisit le compte, compose le message de lancement (`shared/launch-message.ts`, le même texte que l'aperçu de `GET /api/tasks/:id/launch-message`), crée la session par `SessionManager.create` avec `isolateForTask` et `subtaskId`, puis passe l'exécution en `active` et la sous-tâche en `in_progress`. Un événement `launched` entre dans l'historique de la tâche.
+- Copie ([SPEC-WS-2]) : voir « Choix du dossier de travail ». Les sous-tâches suivantes de la tâche travaillent dans la même copie.
+- Fin d'une sous-tâche : `cerebro-backlog --step-done "résumé"` et `--step-fail "raison"` appellent `POST /api/backlog/:sessionId/step`. La route vise la sous-tâche de la session (`sessions.subtask_id`) ; elle refuse une session sans sous-tâche, un texte vide ou de plus de 4 000 caractères, une sous-tâche qui n'est plus en cours (409). `cerebro-backlog --done` répond 409 dans une session de sous-tâche et renvoie à `--step-done`.
+- Supervision (`TaskExecution.supervise`, `server/task-execution.ts`, appelée à chaque tour du planificateur) : une session de sous-tâche `done` et `idle` est fermée par `sessions.kill` ; la sous-tâche suivante part quand la session est fermée. La session de la dernière sous-tâche d'une tâche à relire reste ouverte jusqu'à « Valider ». Une session sortie ou disparue sans `--step-done` fait passer l'exécution à `failed` avec le code de sortie ; un tour terminé sans `--step-done` laisse la sous-tâche en cours.
+- Fin de tâche : commit automatique de la copie (contexte `worktrees`, sans push), puis intégration par le `merge` de l'inventaire, sauf relecture demandée. Un commit refusé, un fichier écarté ou une intégration bloquée laisse l'exécution `to-validate` avec la raison, sans rien forcer. Une tâche dont les sous-tâches n'ont rien changé se termine sans merge. La réussite passe la tâche en `done`, libère celles qui l'attendaient et déclenche le nettoyage de la copie. Deux passages ne réintègrent jamais la même tâche en parallèle.
+- Décisions du propriétaire : « Relancer » (`retry` : même exécution, nouvelle session pour la même sous-tâche, même copie, ancienne session fermée), « Annuler » (`cancel` : sous-tâches restantes annulées, sessions fermées, copie gardée, tâche passée en `automation = 'manual'`), « Valider » (`validate` : refait le commit puis l'intégration, ferme la session gardée), « Marquer terminée » (`POST /api/subtasks/:id/done`). Une réponse 409 dit pourquoi l'action n'est pas permise.
+- Échec : alerte de session à traiter (`SessionManager.alertAttention` pour une session sans tour, fin de tour pour une session vivante) ; le Pipeline le montre dans « Attend ta réponse ». Une session de sous-tâche sortie n'apparaît ni dans les listes ni dans le nettoyage en bloc ; elle est supprimée avec sa tâche ou 30 jours après la fin de l'exécution.
+- Redémarrage : une exécution `launching` devient `failed` (« Lancement interrompu par un redémarrage ») ; une exécution `active` est reprise par la supervision, qui la fait échouer si sa session a disparu.
+
+## Question en cours de travail ([SPEC-PL-9])
+
+`cerebro-notify --ask` depuis une session de sous-tâche enregistre une question de sorte `session`. Un dialogue d'autorisation ou une question de l'agent ne crée aucune ligne `task_questions` : la session passe `waiting` et le Pipeline la range dans « Attend ta réponse ». La réponse du propriétaire est tapée dans la session à la première place libre, sous le plafond de la machine et la suspension mais sans tenir compte du quota ni de la fenêtre horaire. Une réponse qui ne se tape pas (session disparue) fait échouer l'exécution en gardant la réponse ; une réponse tapée à la main avant la livraison annule la frappe.
+
+## Epic confié à une session ([SPEC-PL-8])
+
+`POST /api/epics/:id/entrust { sessionId }` (202) crée une exécution d'epic `bySubtask` et `imposed` : `EpicRunner` envoie à la session, quand elle est libre, la sous-tâche prête qui suit, avec le message de lancement. `--step-done` clôt la sous-tâche par l'exécution ; la tâche se termine à sa dernière sous-tâche sans commit ni réintégration (la copie, si l'epic en a une, reste celle de l'epic). La route refuse une session d'un autre projet, une session qui traite déjà une sous-tâche de la file ou un epic, une tâche que la file traite déjà, et une session `exited` qu'on ne peut pas reprendre. Sans sous-tâche prête, l'exécution est bloquée (`blockReason: 'question'`) et repart à la réponse ; un tour terminé sans `--step-done` la met « en attente de validation » ; `--step-fail` ou une session sortie la fait échouer. La session reste à son propriétaire : arrêter l'exécution ne la tue pas. Chaque changement d'une exécution d'epic annoncé par `epic-run` émet aussi `{type:'pipeline'}`.
+
+## Routes ([SPEC-PL-12])
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET, PATCH | `/api/scheduler` | Réglages de la machine ; la vue porte `error` |
+| GET | `/api/pipeline` | Cartes par colonne, places, état du lancement ; calculé à chaque lecture, rien n'est stocké |
+| POST | `/api/tasks/:id/launch` | Valide puis lance ; corps `{review?, force?}` ; réponse `{task, started, reason, sessionId}` |
+| GET | `/api/tasks/:id/launch-message` | Aperçu du message de lancement |
+| POST | `/api/tasks/:id/queue` | Place la carte avant `before` (`null` : en fin de file) |
+| PUT | `/api/tasks/:id/subtasks` | Réécrit le découpage à la main ; 409 si une sous-tâche est déjà partie |
+| POST | `/api/subtasks/:id/dismiss-review`, `/api/subtasks/:id/done` | « Classer » une relecture facultative ; « Marquer terminée » |
+| POST | `/api/task-runs/:id/retry`, `/cancel`, `/validate` | Décisions du propriétaire sur une exécution |
+| POST | `/api/epics/:id/entrust` | Confie un epic à une session |
+| POST | `/api/backlog/:sessionId/step` | `--step-done` et `--step-fail` |
+
+`PATCH /api/projects/:id` accepte `planningSettings` (null remet les défauts). Événements WebSocket : `{type:'pipeline'}` à chaque changement qui touche l'écran Pipeline (tâche, exécution, sous-tâche, session de sous-tâche, réglage) ; l'écran relit alors `GET /api/pipeline`. Une machine plus ancienne répond 404 à `GET /api/pipeline` et à `GET /api/scheduler` ([SPEC-PL-15]).
+
+## Interface ([SPEC-PL-10], [SPEC-PL-11], [SPEC-PL-15])
+
+- Espace Tâches, vue « Pipeline » (`web/src/pipeline/`) : colonnes Analyse, Attend ta réponse, Attend une tâche, En file, En cours, À valider, Terminées 48 h ; cartes déplaçables dans « En file » (glisser-déposer, « Monter » et « Descendre » au clavier) ; en-tête avec « Suspendre » et « Reprendre » ; actions des cartes « Relancer », « Annuler », « Valider », « Marquer terminée », « Classer » ; « Lancer », « Lancer quand même » et « Ré-analyser » dans l'inspecteur de décision, « Confier à une session… » sur un epic ; « Sur une autre machine » en bas, en lecture seule, relu toutes les 30 s par le relais `/m/<machine>`.
+- Accueil : panneau « Pipeline » (un compte par colonne, « Prochains départs, sans toi ») et indicateur « en file » du bandeau ; les deux lisent `GET /api/pipeline` une seule fois.
+- Barre d'état et panneau des quotas : un trait au plafond `quotaPercent` sur chaque jauge et la mention « hors lancements » à côté d'un compte dont la plus haute fenêtre l'atteint.
+- Réglages : cartes « Planification » (projet : fenêtre horaire, parallèle, notification d'échec, nouvelle session au quota) et « Planificateur » (machine : lancement actif ou suspendu, plafonds, quota, rattrapage, session imposée).
+- Pas d'écran Pipeline sur mobile.
+
+## Fichiers du lot 5
+
+Serveur : `scheduler.ts`, `scheduler-settings.ts`, `scheduler-routes.ts`, `task-runs.ts`, `pipeline.ts`, `pipeline-routes.ts`, `pipeline-actions.ts`, `epic-entrust.ts`, `task-workspaces.ts`, `execution-routes.ts` ; partagé : `shared/scheduler.ts`, `shared/pipeline.ts`, `shared/launch-message.ts` ; interface : `web/src/pipeline/`, `web/src/home/PipelinePanel.tsx`, `web/src/settings/{PlanningCard,SchedulerCard}.tsx`, `web/src/frame/quota-ceiling.ts` ; outillage : `scripts/hold-launches.mjs`, `scripts/refonte-test-base.mjs`, `web/vite-full-reload.ts`.
 
 # Calendrier Outlook
 
