@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   DEFAULT_REMINDER_SETTINGS,
@@ -39,31 +39,24 @@ function readFile(raw: unknown): ReminderSettings {
  */
 export class ReminderSettingsStore {
   private readonly file: string;
-  private cached: { stamp: string; state: ReminderState } | null = null;
 
   constructor(directory: string = DATA_DIR) {
     this.file = join(directory, REMINDERS_FILE);
   }
 
   read(): ReminderState {
-    let stamp: string;
+    let text: string;
     try {
-      const stat = statSync(this.file);
-      stamp = `${stat.mtimeMs}:${stat.size}`;
+      text = readFileSync(this.file, 'utf8');
     } catch (cause) {
-      if (!isEnoent(cause)) return this.failed(cause);
-      this.cached = null;
-      return { settings: { ...DEFAULT_REMINDER_SETTINGS }, error: null };
+      if (isEnoent(cause)) return { settings: { ...DEFAULT_REMINDER_SETTINGS }, error: null };
+      return this.failed(cause);
     }
-    if (this.cached?.stamp === stamp) return this.cached.state;
-    let state: ReminderState;
     try {
-      state = { settings: readFile(JSON.parse(readFileSync(this.file, 'utf8'))), error: null };
+      return { settings: readFile(JSON.parse(text)), error: null };
     } catch (cause) {
       return this.failed(cause);
     }
-    this.cached = { stamp, state };
-    return state;
   }
 
   /** Merges a patch into what the file says and writes it whole (a temporary file, then a rename). */
@@ -77,12 +70,10 @@ export class ReminderSettingsStore {
     const temporary = `${this.file}.${process.pid}.tmp`;
     writeFileSync(temporary, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
     renameSync(temporary, this.file);
-    this.cached = null;
     return this.read();
   }
 
   private failed(cause: unknown): ReminderState {
-    this.cached = null;
     return { settings: { ...DEFAULT_REMINDER_SETTINGS }, error: `${REMINDERS_FILE} : ${errorMessage(cause)}` };
   }
 }
@@ -92,7 +83,7 @@ const clock = (at: number): string => new Date(at).toLocaleTimeString('fr-FR', {
 
 /** [SPEC-AG-4] What the message says: when, the hours, the title and the place. */
 export function reminderMessage(event: CalendarEvent, now: number): string {
-  const minutes = Math.max(1, Math.ceil((event.start - now) / 60_000));
+  const minutes = Math.ceil((event.start - now) / 60_000);
   const parts = [
     `Rendez-vous dans ${minutes} min`,
     `${clock(event.start)}–${clock(event.end)}`,

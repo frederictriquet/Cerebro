@@ -213,7 +213,6 @@ export class SlackNotifier {
    * It rejects when Slack is not set up or refuses: whoever sends keeps the refusal where the owner can read it.
    */
   agendaMessage(text: string): Promise<void> {
-    if (!SLACK_ENABLED) return Promise.reject(new Error("Slack n'est pas configuré"));
     if (this.client.stopped) return Promise.reject(new Error('Le serveur s’arrête'));
     return this.client.serial('agenda', () => this.client.postToDm(text));
   }

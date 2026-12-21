@@ -59,7 +59,14 @@ const meeting = (start, title = 'Revue hebdomadaire', extra = {}) => ({
 
 let counter = 0;
 /** A service over its own database and settings folder, with Slack and the calendar written down by the test. */
-function fixture({ configured = true, others = 0, events = [], now = at(10, 0), settings } = {}) {
+function fixture({
+  configured = true,
+  others = 0,
+  events = [],
+  now = at(10, 0),
+  settings,
+  machineName = 'Atelier-2',
+} = {}) {
   const directory = join(root, `case-${counter++}`);
   mkdirSync(directory, { recursive: true });
   const db = new CerebroDatabase(join(directory, 'db.sqlite'));
@@ -81,7 +88,7 @@ function fixture({ configured = true, others = 0, events = [], now = at(10, 0), 
         },
         slackConfigured: () => state.configured,
         otherMachines: () => state.others,
-        machineName: 'Atelier-2',
+        machineName,
         now: () => state.now,
         log: (cause, message) => logged.push([message, cause instanceof Error ? cause.message : String(cause)]),
         intervalMs: 5,
@@ -335,10 +342,11 @@ test('a message Slack refuses stays in the view, is tried again each minute unti
   assert.deepEqual(f.logged, [['Agenda : rappel de réunion non envoyé.', 'ratelimited']]);
   assert.equal(f.db.connection.prepare('SELECT COUNT(*) AS n FROM calendar_reminders').get().n, 0, 'not told');
 
-  f.state.now = start - 5 * MINUTE + RETRY_MS - 1;
+  assert.equal(RETRY_MS, MINUTE);
+  f.state.now = start - 5 * MINUTE + MINUTE - 1;
   await f.reminders.tick();
   assert.equal(f.sent.length, 1, 'not before a minute');
-  f.state.now = start - 5 * MINUTE + RETRY_MS;
+  f.state.now = start - 5 * MINUTE + MINUTE;
   await f.reminders.tick();
   assert.equal(f.sent.length, 2, 'a minute later');
   assert.equal(f.logged.length, 2);
@@ -404,7 +412,10 @@ test('the service tells by itself every few milliseconds once started, and stops
       intervalMs: 5,
     },
   );
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+  const before = timers();
   reminders.start();
+  assert.equal(timers(), before, 'the timer of the service does not hold the process up');
   reminders.start();
   // The timer of the service does not hold the process up: this one does, for as long as a message may take.
   const guard = setTimeout(() => told(), 3000);
@@ -416,6 +427,10 @@ test('the service tells by itself every few milliseconds once started, and stops
   f.state.events = [meeting(start, 'Autre')];
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(f.sent.length, 1, 'stopped: nothing more');
+  reminders.start();
+  await until(() => f.sent.length === 2);
+  reminders.stop();
+  assert.match(f.sent[1], /Autre/, 'started again after a stop');
 
   const broken = [];
   const failing = new AgendaReminders(
@@ -449,6 +464,9 @@ test('a notice of the agenda goes at once, whatever the reminders are set to, an
   const shared = fixture({ others: 2 });
   shared.reminders.notice('« Revue du matin » n’a pas été lancée : Planificateur suspendu');
   assert.deepEqual(shared.sent, ['[Atelier-2] « Revue du matin » n’a pas été lancée : Planificateur suspendu']);
+  const unnamed = fixture({ others: 2, machineName: '' });
+  unnamed.reminders.notice('sans nom');
+  assert.deepEqual(unnamed.sent, ['sans nom'], 'a machine that has no name is not announced by an empty one');
   const unset = fixture({ configured: false });
   unset.reminders.notice('rien');
   assert.deepEqual(unset.sent, [], 'without Slack the run says it in the agenda');
@@ -506,6 +524,7 @@ test('the view tells the settings, the state of Slack and why a file was not rea
     { ...view, slackOn: undefined },
     { ...view, otherMachines: 1.5 },
     { ...view, slackError: { message: 4, at: 1 } },
+    { ...view, slackError: { message: 'x', at: '1' } },
     { ...view, slackError: 'x' },
     { ...view, fileError: 4 },
   ])
@@ -534,36 +553,6 @@ async function serve(...parameters) {
   return (method, url, payload) => app.inject({ method, url, payload });
 }
 
-const stamp = (ms) =>
-  new Date(ms)
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d{3}/, '');
-/** A feed of the meetings of `list`, `[uid, title, start, end, place?]`, which can change between two readings. */
-const feedOf = (list) =>
-  new CalendarFeed('https://calendar.example/feed.ics', {
-    now: () => clock.at,
-    fetch: async () =>
-      new Response(
-        [
-          'BEGIN:VCALENDAR',
-          'VERSION:2.0',
-          ...list.flatMap(([uid, summary, start, end, place]) => [
-            'BEGIN:VEVENT',
-            `UID:${uid}`,
-            `SUMMARY:${summary}`,
-            `DTSTART:${stamp(start)}`,
-            `DTEND:${stamp(end)}`,
-            ...(place === undefined ? [] : [`LOCATION:${place}`]),
-            'DTSTAMP:20270101T000000Z',
-            'END:VEVENT',
-          ]),
-          'END:VCALENDAR',
-          '',
-        ].join('\r\n'),
-        { status: 200 },
-      ),
-  });
 const until = async (condition) => {
   const deadline = Date.now() + 5000;
   while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -666,23 +655,29 @@ test('the notice of a run that failed reaches Slack through the server', async (
 });
 
 test('the server tells the meetings of its calendar by itself, and stops when it closes', async (t) => {
-  const list = [['m1', 'Revue hebdomadaire', at(10, 13), at(10, 14), 'salle Ada']];
-  const calendar = feedOf(list);
+  const events = [meeting(at(10, 13), 'Revue hebdomadaire', { location: 'salle Ada' })];
+  const calendar = { start() {}, stop() {}, status: () => ({ enabled: true, events, fetchedAt: null, error: null }) };
   const sent = [];
+  const logged = [];
   const app = await serveApp(
     t,
-    { intervalMs: 20, slackConfigured: () => true, otherMachines: () => 0, send: async (text) => void sent.push(text) },
+    {
+      intervalMs: 20,
+      slackConfigured: () => true,
+      otherMachines: () => 0,
+      send: async (text) => void sent.push(text),
+      log: (cause, message) => logged.push(message),
+    },
     undefined,
     calendar,
   );
-  await calendar.refresh();
   await until(() => sent.length > 0);
-  assert.deepEqual(sent, ['Rendez-vous dans 3 min · 10:13–10:14 · Revue hebdomadaire · salle Ada']);
+  assert.deepEqual(sent, ['Rendez-vous dans 3 min · 10:13–10:43 · Revue hebdomadaire · salle Ada']);
   await app.close();
-  list.push(['m2', 'Autre', at(10, 12), at(10, 13)]);
-  await calendar.refresh();
+  events.push(meeting(at(10, 12), 'Autre'));
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(sent.length, 1, 'a closed server tells nothing more');
+  assert.deepEqual(logged, [], 'and does not go on trying over a closed database');
 });
 
 test('a machine without Slack has no direct message to send to', async () => {
@@ -696,4 +691,22 @@ test('a machine without Slack has no direct message to send to', async () => {
   assert.equal(notifier.status().enabled, false);
   await assert.rejects(notifier.agendaMessage('rien'), { message: "Slack n'est pas configuré" });
   notifier.stop();
+});
+
+test('the machines declared in remotes.json decide the default of the direct message', async (t) => {
+  const call = await serve(t, { slackConfigured: () => true });
+  const first = (await call('GET', '/api/agenda/reminders')).json();
+  assert.deepEqual([first.otherMachines, first.slackOn], [0, true]);
+  writeFileSync(join(dataDir, 'remotes.json'), JSON.stringify([{ id: 'bureau', url: 'http://bureau.example:4317' }]));
+  t.after(() => rmSync(join(dataDir, 'remotes.json'), { force: true }));
+  const second = (await call('GET', '/api/agenda/reminders')).json();
+  assert.equal(second.otherMachines, 1);
+  assert.equal(second.slackOn, false, 'two machines that read the same agenda would each send the reminder');
+});
+
+test('startServer builds the server with its timers: the analyzer, the scheduler and the reminders', () => {
+  const source = readFileSync(new URL('../server/index.ts', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export async function startServer'));
+  assert.match(body, /scheduler: \{\}/);
+  assert.match(body, /reminders: \{\}/);
 });

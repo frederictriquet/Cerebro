@@ -16,6 +16,14 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { SessionManager } = await import('../server/sessions.ts');
 const { createServices } = await import('../server/services.ts');
 const { SlackNotifier } = await import('../server/slack.ts');
+const { UpdateManager } = await import('../server/updates.ts');
+const { PeerSync } = await import('../server/peers.ts');
+const { buildServer } = await import('../server/index.ts');
+mock.method(UpdateManager.prototype, 'start', () => {});
+mock.method(PeerSync.prototype, 'sync', async function () {
+  this.markReady();
+  this.markSynced();
+});
 after(() => {
   mock.restoreAll();
   rmSync(root, { recursive: true, force: true });
@@ -104,4 +112,24 @@ test('a notifier that is stopping posts nothing more', async () => {
   calls.length = 0;
   await assert.rejects(stopping.agendaMessage('trop tard'), { message: 'Le serveur s’arrête' });
   assert.deepEqual(calls, []);
+});
+
+test('the server sends its reminders through the direct message of the owner', async (t) => {
+  calls.length = 0;
+  const now = new Date(2027, 2, 10, 10, 10).getTime();
+  const events = [{ title: 'Revue hebdomadaire', start: now + 3 * 60_000, end: now + 33 * 60_000 }];
+  const calendar = { start() {}, stop() {}, status: () => ({ enabled: true, events, fetchedAt: null, error: null }) };
+  const app = await buildServer({ calendar, now: () => now, reminders: { intervalMs: 20 } });
+  t.after(() => app.close());
+  const deadline = Date.now() + 5000;
+  while (posted().length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(posted(), [
+    {
+      channel: 'DM-OWNER',
+      text: 'Rendez-vous dans 3 min · 10:13–10:43 · Revue hebdomadaire',
+      unfurl_links: 'false',
+    },
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(posted().length, 1, 'once');
 });
