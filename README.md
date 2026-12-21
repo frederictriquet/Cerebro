@@ -564,9 +564,7 @@ mettre ses findings dans le backlog, puis les traiter séparément.
 
   Ailleurs que dans son projet, une session ne fait qu'ajouter et consulter :
   elle n'y modifie ni ne clôture rien, et ne supprime que ce qu'elle y a créé.
-- **À la main** : en haut du backlog, l'onglet « Avec agent » crée une tâche
-  confiée à un agent. L'onglet « Commande » crée une tâche qui lance une
-  commande enregistrée pour le projet.
+- **À la main** : la saisie en haut de l'espace Tâches tient sur une ligne : le mode (« Avec agent » confie la tâche à un agent, « Commande » lance une commande enregistrée pour le projet), le texte, l'échéance, l'epic, « Nouvel epic » et « Ajouter » (⌘+Entrée ou Ctrl+Entrée dans le texte ; Entrée seule passe à la ligne). Les images collées et la note de brouillon passent sous la ligne.
 
 L'espace **Tâches** d'un projet liste les epics comme des groupes, puis les tâches « Sans epic » ; chaque tâche est une ligne avec son statut, sa session, son échéance et ce qu'elle attend. Cliquer une ligne l'ouvre dans l'inspecteur, à droite de la liste (sous elle quand la fenêtre est étroite) : texte et « Éditer », dépendances, échéance, epic, « Traiter » ou « Relancer », « Traiter dans un autre projet… », « Rattacher à une session… », « Marquer terminée » ou « Rouvrir », « Supprimer ».
 
@@ -1068,7 +1066,7 @@ ne lance ni agent ni nouveau tour de raisonnement.
 
 ## Tâches de commande sans agent
 
-L'onglet **Commande** du backlog crée une tâche sans agent. Configurez
+Le mode **Commande** de la saisie crée une tâche sans agent. Configurez
 explicitement un JSON `{name, executable, args:[], cwd:".", timeoutSeconds:300}`,
 puis sélectionnez cette commande pour créer une tâche. Sans commande
 enregistrée, le formulaire JSON est ouvert. `cwd` est relatif et doit

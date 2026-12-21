@@ -10,7 +10,8 @@ import { useBacklog } from './context.ts';
 import { EpicForm } from './EpicForm.tsx';
 import { EpicChoice } from './EpicChoice.tsx';
 
-// Ajout d'une tâche, confiée à un agent ou à une commande du projet, et création d'un epic.
+// [SPEC-UI-6] Ajout d'une tâche en une ligne : le mode (avec agent, commande), le texte, l'échéance, l'epic, « Nouvel
+// epic » et « Ajouter » ; les images jointes, la note de brouillon et les erreurs passent dessous.
 // Le texte non ajouté et ses images sont conservés dans le navigateur, comme les brouillons de session.
 export function TaskComposer() {
   const { createTask, createEpic } = useStore();
@@ -77,7 +78,7 @@ export function TaskComposer() {
 
   return (
     <>
-      <div className="task-composer">
+      <div className="backlog-entry">
         <div className="task-composer-tabs" role="tablist" aria-label="Création de tâche">
           <button
             ref={llmTab}
@@ -111,7 +112,7 @@ export function TaskComposer() {
           role="tabpanel"
           aria-labelledby={`task-tab-llm-${projectId}`}
           hidden={composer !== 'llm'}
-          className="task-add"
+          className="backlog-entry-form"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
             void add();
@@ -119,7 +120,8 @@ export function TaskComposer() {
         >
           <textarea
             id={`task-draft-${projectId}`}
-            rows={2}
+            className="backlog-entry-text"
+            rows={1}
             value={draft}
             disabled={busy}
             placeholder={`Nouvelle tâche (${SUBMIT_HINT} pour ajouter) · Ctrl+V pour joindre une image`}
@@ -131,34 +133,27 @@ export function TaskComposer() {
               }
             }}
           />
+          <input
+            type="date"
+            value={draftDue}
+            aria-label="Échéance de la tâche"
+            title="Échéance (facultative) : les tâches se présentent par échéance croissante"
+            onChange={(e) => setDraftDue(e.target.value)}
+          />
+          <EpicChoice epics={epics} value={selectedEpic} onChange={setDraftEpic} />
+          <button type="button" className="btn" onClick={() => setCreatingEpic((v) => !v)} aria-expanded={creatingEpic}>
+            Nouvel epic
+          </button>
+          <button type="submit" className="btn primary" disabled={busy || images.pending || draft.trim() === ''}>
+            Ajouter
+          </button>
+          {draft.trim() !== '' && draftError === null ? (
+            <span className="hint" title="La tâche est conservée dans ce navigateur jusqu'à son ajout">
+              Brouillon enregistré
+            </span>
+          ) : null}
           <AttachmentStrip {...stripProps} />
-          {draftError ? <p className="form-error">Brouillon non sauvegardé : {draftError}</p> : null}
-          <div className="task-add-actions">
-            <EpicChoice epics={epics} value={selectedEpic} onChange={setDraftEpic} />
-            <input
-              type="date"
-              value={draftDue}
-              aria-label="Échéance de la tâche"
-              title="Échéance (facultative) : les tâches se présentent par échéance croissante"
-              onChange={(e) => setDraftDue(e.target.value)}
-            />
-            <button type="submit" className="btn primary" disabled={busy || images.pending || draft.trim() === ''}>
-              Ajouter
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setCreatingEpic((v) => !v)}
-              aria-expanded={creatingEpic}
-            >
-              Nouvel epic
-            </button>
-            {draft.trim() !== '' && draftError === null ? (
-              <span className="hint" title="La tâche est conservée dans ce navigateur jusqu'à son ajout">
-                Brouillon enregistré
-              </span>
-            ) : null}
-          </div>
+          {draftError ? <p className="form-error backlog-entry-note">Brouillon non sauvegardé : {draftError}</p> : null}
         </form>
         <CommandTasks
           key={projectId}

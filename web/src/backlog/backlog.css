@@ -171,3 +171,55 @@
 .space-inspector .due-control {
   margin-bottom: 8px;
 }
+
+/* The entry of a task: mode, text, due date, epic and « Ajouter » on one line; what does not fit goes under it. */
+.backlog-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.backlog-entry > .task-composer-tabs {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.backlog-entry-form {
+  display: flex;
+  flex: 1 1 520px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.backlog-entry-form[hidden] {
+  display: none;
+}
+
+.backlog-entry-text {
+  flex: 1 1 260px;
+  width: auto;
+  min-width: 0;
+  min-height: 30px;
+  max-height: 180px;
+  resize: none;
+  field-sizing: content;
+}
+
+.backlog-entry-form input[type='date'] {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+/* Under the line, over its whole width. */
+.backlog-entry-note,
+.backlog-entry-form > .attachments {
+  flex: 1 0 100%;
+  margin: 0;
+}

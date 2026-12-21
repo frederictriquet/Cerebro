@@ -114,13 +114,13 @@ export function CommandTasks({
       role="tabpanel"
       aria-labelledby={labelledBy}
       hidden={hidden}
-      className="task-add"
+      className="backlog-entry-form"
       onSubmit={(e: FormEvent) => {
         e.preventDefault();
         add();
       }}
     >
-      {!loaded ? <p className="hint">Chargement des commandes…</p> : null}
+      {!loaded ? <p className="hint backlog-entry-note">Chargement des commandes…</p> : null}
       {commands.length > 0 ? (
         <PickerField
           label="Commande"
@@ -131,34 +131,35 @@ export function CommandTasks({
         />
       ) : null}
       <input
+        className="backlog-entry-text"
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Description de la tâche"
         aria-label="Description de la tâche"
       />
-      <label className="task-command-check">
+      <EpicChoice epics={epics} value={epicId} onChange={onEpicChange} />
+      <button type="button" className="btn" onClick={onCreateEpic} aria-expanded={creatingEpic}>
+        Nouvel epic
+      </button>
+      <button type="submit" className="btn primary" disabled={!selected || text.trim() === ''}>
+        Ajouter
+      </button>
+      <label className="task-command-check backlog-entry-note">
         <input type="checkbox" checked={autoComplete} onChange={(e) => setAutoComplete(e.target.checked)} />
         Dans un epic, clore automatiquement si le code de sortie vaut zéro
       </label>
-      <div className="task-add-actions">
-        <EpicChoice epics={epics} value={epicId} onChange={onEpicChange} />
-        <button type="submit" className="btn primary" disabled={!selected || text.trim() === ''}>
-          Ajouter
-        </button>
-        <button type="button" className="btn" onClick={onCreateEpic} aria-expanded={creatingEpic}>
-          Nouvel epic
-        </button>
-      </div>
-      {loaded && commands.length === 0 ? <div className="task-command-config">{commandConfig}</div> : null}
+      {loaded && commands.length === 0 ? (
+        <div className="task-command-config backlog-entry-note">{commandConfig}</div>
+      ) : null}
       {loaded && commands.length > 0 ? (
         // La clé remonte le volet à chaque commande ajoutée : il se replie une fois la nouvelle commande enregistrée
         // et sélectionnée, sans état d'ouverture à piloter.
-        <details className="task-command-config" key={commands.length}>
+        <details className="task-command-config backlog-entry-note" key={commands.length}>
           <summary>Configurer une commande (JSON)</summary>
           {commandConfig}
         </details>
       ) : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p className="form-error backlog-entry-note">{error}</p> : null}
     </form>
   );
 }

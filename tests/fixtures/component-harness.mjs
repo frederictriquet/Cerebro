@@ -75,18 +75,24 @@ export function provide(context, value) {
 }
 
 /**
- * `react` whose `useState` hands out `states` in call order (then the initial value) and records each update as
- * `{ index, value }`: a component then runs as a plain function and its handlers can be called. Memo, callback, ref
- * and effect hooks work without a render, and `useContext` returns what `provide` set (else the default value).
+ * `react` whose `useState` hands out `states` in call order (the initial value for a missing or undefined entry) and
+ * records each update as `{ index, value }`: a component then runs as a plain function and its handlers can be
+ * called. Memo, callback, ref and effect hooks work without a render, and `useContext` returns what `provide` set
+ * (else the default value).
+ * With `effects`, an effect runs as soon as it is declared (once, whatever its dependencies, cleanup ignored).
  */
-export function fakeReact(states = []) {
+export function fakeReact(states = [], { effects = false } = {}) {
+  const runEffect = (callback) => {
+    if (effects) callback();
+  };
   const updates = [];
   let used = 0;
   const fake = {
     ...react,
     useState(initial) {
       const index = used++;
-      const value = index < states.length ? states[index] : typeof initial === 'function' ? initial() : initial;
+      const given = index < states.length ? states[index] : undefined;
+      const value = given !== undefined ? given : typeof initial === 'function' ? initial() : initial;
       return [
         value,
         (next) => {
@@ -98,8 +104,9 @@ export function fakeReact(states = []) {
     useMemo: (compute) => compute(),
     useCallback: (callback) => callback,
     useRef: (initial) => ({ current: initial }),
-    useEffect: () => {},
-    useLayoutEffect: () => {},
+    useEffect: runEffect,
+    useLayoutEffect: runEffect,
+    useInsertionEffect: runEffect,
     useContext: (context) => (provided.has(context) ? provided.get(context) : context._currentValue),
   };
   return { react: fake, updates };
