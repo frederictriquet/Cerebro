@@ -267,6 +267,10 @@ li.task-line.selected {
   width: var(--col-state, 1%);
 }
 
+.task-table .col-triage {
+  width: var(--col-triage, 1%);
+}
+
 .task-table .col-due {
   width: var(--col-due, 1%);
 }
@@ -286,6 +290,7 @@ li.task-line.selected {
 }
 
 .task-table .task-state,
+.task-table .task-triage,
 .task-table .task-due,
 .task-table .task-execution {
   white-space: nowrap;
@@ -592,6 +597,7 @@ li.task-line.selected {
 }
 
 .task-state .pill,
+.task-triage .pill,
 .task-due .pill {
   white-space: nowrap;
 }
@@ -787,4 +793,43 @@ li.task-line.selected {
 .backlog-entry-form > .attachments {
   flex: 1 0 100%;
   margin: 0;
+}
+
+/* [SPEC-DP-3] [SPEC-PL-1] The Triage cell: the verdict of the analysis. */
+.task-triage .pill {
+  max-width: 100%;
+}
+
+.pill.task-status.triage-none {
+  color: var(--faint);
+}
+
+.pill.task-status.triage-autonomous {
+  color: var(--running);
+  border-color: var(--running-border);
+}
+
+.pill.task-status.triage-human {
+  color: var(--waiting);
+  border-color: var(--waiting-border);
+}
+
+.pill.task-status.triage-prerequisite {
+  color: var(--faint);
+  border-style: dashed;
+}
+
+.pill.task-status.triage-running {
+  color: var(--accent);
+  border-color: var(--accent-ring);
+}
+
+.pill.task-status.triage-failed {
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.pill.task-status.triage-command {
+  color: var(--idle);
+  border-color: var(--idle-border);
 }

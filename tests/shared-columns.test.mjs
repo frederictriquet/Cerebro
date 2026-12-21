@@ -9,7 +9,7 @@ import { createTree } from './fixtures/component-harness.mjs';
 // cells it reads and which tables it leaves out, and the stylesheet the shared widths go through.
 
 const { SHARED_COLUMNS, measureSharedColumns, sharedWidth } = await createTree({}).load('backlog/shared-columns.ts');
-const [STATE, DUE, EXECUTION] = SHARED_COLUMNS;
+const [STATE, TRIAGE, DUE, EXECUTION] = SHARED_COLUMNS;
 
 // A table that answers the two queries the measure makes: its header cells and the cells of a column, by selector.
 const table = ({ head = [], cells = {}, shown = true } = {}) => ({
@@ -19,7 +19,7 @@ const table = ({ head = [], cells = {}, shown = true } = {}) => ({
 const cell = (width) => ({ width });
 const rootOf = (...tables) => ({ querySelectorAll: (selector) => (selector === '.task-table' ? tables : []) });
 const widthOf = (element) => element.width;
-// A table with a header and some cells in each of the three columns.
+// A table with a header and some cells in each of the four columns.
 const sample = (widths, { shown = true } = {}) =>
   table({
     shown,
@@ -36,22 +36,24 @@ test('the shared width is the widest cell, up to the 64th of a pixel, and none w
   assert.ok(narrow >= 91.6 && narrow < 91.6 + 1 / 64, `${narrow}: the content fits, with less than a 64th to spare`);
 });
 
-test('the three columns share the widest width found in any table, the heading of the column counting too', () => {
+test('the four columns share the widest width found in any table, the heading of the column counting too', () => {
   const root = rootOf(
     sample([
       [60, 91.6, 70],
+      [50, 120],
       [80, 151.2],
       [75, 115.5, 100],
     ]),
     sample([
       [60, 85],
+      [50, 110],
       [80, 85],
       [75, 105.8],
     ]),
-    sample([[60, 78.4], [90.2, 85], [75]]),
+    sample([[60, 78.4], [55.5, 100], [90.2, 85], [75]]),
   );
-  assert.deepEqual(measureSharedColumns(root, widthOf), [91.609375, 151.203125, 115.5]);
-  assert.deepEqual(measureSharedColumns(rootOf(sample([[60], [90.25], [75]])), widthOf), [60, 90.25, 75]);
+  assert.deepEqual(measureSharedColumns(root, widthOf), [91.609375, 120, 151.203125, 115.5]);
+  assert.deepEqual(measureSharedColumns(rootOf(sample([[60], [40], [90.25], [75]])), widthOf), [60, 40, 90.25, 75]);
 });
 
 test('a table that is not shown, or no table at all, gives no width', () => {
@@ -60,44 +62,50 @@ test('a table that is not shown, or no table at all, gives no width', () => {
       [300, 300],
       [300, 300],
       [300, 300],
+      [300, 300],
     ],
     { shown: false },
   );
   const visible = sample([
     [60, 70],
+    [45, 55],
     [80, 90],
     [75, 100],
   ]);
-  assert.deepEqual(measureSharedColumns(rootOf(hidden, visible), widthOf), [70, 90, 100], 'a hidden one measures zero');
-  assert.deepEqual(measureSharedColumns(rootOf(hidden), widthOf), [null, null, null]);
-  assert.deepEqual(measureSharedColumns(rootOf(), widthOf), [null, null, null]);
+  assert.deepEqual(
+    measureSharedColumns(rootOf(hidden, visible), widthOf),
+    [70, 55, 90, 100],
+    'a hidden one measures zero',
+  );
+  assert.deepEqual(measureSharedColumns(rootOf(hidden), widthOf), [null, null, null, null]);
+  assert.deepEqual(measureSharedColumns(rootOf(), widthOf), [null, null, null, null]);
 });
 
 test('each column reads the header and the cells of its own position', () => {
   assert.deepEqual(
     SHARED_COLUMNS.map(({ head }) => head),
-    [3, 4, 5],
-    'State, Due date and Execution follow the gutter, the code and « Tâche »',
+    [3, 4, 5, 6],
+    'State, Triage, Due date and Execution follow the gutter, the code and « Tâche »',
   );
   assert.deepEqual(
     SHARED_COLUMNS.map(({ cells }) => cells),
-    ['td.task-state', 'td.task-due', 'td.task-execution'],
+    ['td.task-state', 'td.task-triage', 'td.task-due', 'td.task-execution'],
   );
   assert.deepEqual(
     SHARED_COLUMNS.map(({ property }) => property),
-    ['--col-state', '--col-due', '--col-execution'],
+    ['--col-state', '--col-triage', '--col-due', '--col-execution'],
   );
   const columns = (widths) => measureSharedColumns(rootOf(widths), widthOf);
   const only = (index, width) =>
     table({
-      head: [cell(0), cell(0), cell(0), ...[0, 1, 2].map((i) => cell(i === index ? width : 0))],
+      head: [cell(0), cell(0), cell(0), ...[0, 1, 2, 3].map((i) => cell(i === index ? width : 0))],
       cells: { [SHARED_COLUMNS[index].cells]: [cell(width)] },
     });
-  for (const index of [0, 1, 2]) {
-    const expected = [0, 1, 2].map((i) => (i === index ? 50 : 0));
+  for (const index of [0, 1, 2, 3]) {
+    const expected = [0, 1, 2, 3].map((i) => (i === index ? 50 : 0));
     assert.deepEqual(columns(only(index, 50)), expected, `${SHARED_COLUMNS[index].property} reads its own column`);
   }
-  assert.ok(STATE && DUE && EXECUTION);
+  assert.ok(STATE && TRIAGE && DUE && EXECUTION);
 });
 
 test('the columns read the shared width, which a project alone has not: its content decides', () => {

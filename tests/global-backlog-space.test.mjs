@@ -1028,6 +1028,7 @@ const mtask = (id, projectId, over = {}) => ({
   status: 'todo',
   epicId: null,
   dependsOn: [],
+  triage: null,
   dueDate: null,
   ...over,
 });

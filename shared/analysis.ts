@@ -65,8 +65,10 @@ export type TaskVerdict = (typeof TASK_VERDICTS)[number];
 export const MAX_SUBTASKS = 12;
 export const MAX_QUESTIONS = 6;
 
-export type QuestionKind = 'question' | 'action' | 'confirm' | 'session';
-export type QuestionStatus = 'open' | 'answered' | 'dropped';
+export const QUESTION_KINDS = ['question', 'action', 'confirm', 'session'] as const;
+export type QuestionKind = (typeof QUESTION_KINDS)[number];
+export const QUESTION_STATUSES = ['open', 'answered', 'dropped'] as const;
+export type QuestionStatus = (typeof QUESTION_STATUSES)[number];
 
 export interface QuestionOption {
   label: string;

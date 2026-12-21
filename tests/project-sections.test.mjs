@@ -64,6 +64,7 @@ const task = (id, projectId, over = {}) => ({
   status: 'todo',
   epicId: null,
   dependsOn: [],
+  triage: null,
   execution: { type: 'llm' },
   dueDate: null,
   originTaskId: null,

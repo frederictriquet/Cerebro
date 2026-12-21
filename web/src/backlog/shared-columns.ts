@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 
-// [SPEC-DP-3] In the scope « Tous » every project is a table of its own, and the columns State, Due date and Execution
+// [SPEC-DP-3] In the scope « Tous » every project is a table of its own, and the columns State, Triage, Due date and Execution
 // of a table are as wide as its content: the headers of one project would sit elsewhere than those of the next. The
 // project sections share one width per column instead, the widest content found in any of the sections on screen. A
 // project alone has one table, and keeps the width of its content.
@@ -8,8 +8,9 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 /** The columns that share a width: the property that carries it, the position of the header and the cells to measure. */
 export const SHARED_COLUMNS = [
   { property: '--col-state', head: 3, cells: 'td.task-state' },
-  { property: '--col-due', head: 4, cells: 'td.task-due' },
-  { property: '--col-execution', head: 5, cells: 'td.task-execution' },
+  { property: '--col-triage', head: 4, cells: 'td.task-triage' },
+  { property: '--col-due', head: 5, cells: 'td.task-due' },
+  { property: '--col-execution', head: 6, cells: 'td.task-execution' },
 ] as const;
 
 /**

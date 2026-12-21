@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLatest } from './use-latest.ts';
 import {
+  ApiError,
   api,
   apiParsed,
   apiPath,
@@ -23,6 +24,8 @@ import {
   writeMuted,
 } from './notify.ts';
 import { errorMessage } from './format.ts';
+import type { PendingQuestion } from '../../shared/analysis.ts';
+import { parsePendingQuestions } from '../../shared/task-decision.ts';
 import { lastKnownData, rememberData, sortSessions, upsertById, upsertSession } from './machine-data.ts';
 import { usePolling } from './polling.tsx';
 import { openReconnectingSocket } from './reconnectingSocket.ts';
@@ -81,6 +84,12 @@ export interface Store {
   slackWatchesVersion: number;
   // Incrémenté à chaque changement des surveillances de pipelines (ajout, retrait, lecture, fin).
   pipelineWatchesVersion: number;
+  // [SPEC-PL-12] Incrémenté à chaque changement d'une analyse, d'une question ou d'une décision de tâche.
+  pipelineVersion: number;
+  // [SPEC-PL-3] Les questions ouvertes de la machine (« à trancher »), les plus bloquantes d'abord.
+  questions: PendingQuestion[];
+  // Pourquoi la liste des questions n'a pas pu être lue ; null quand elle l'a été.
+  questionsError: string | null;
   // Incrémenté quand un remote ou un pull/push fait bouger l'état Git distant d'un projet.
   gitSyncVersion: number;
   // Commits distants absents localement (`behind`) par identifiant de projet.
@@ -229,6 +238,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [peersVersion, setPeersVersion] = useState(0);
   const [slackWatchesVersion, setSlackWatchesVersion] = useState(0);
   const [pipelineWatchesVersion, setPipelineWatchesVersion] = useState(0);
+  const [pipelineVersion, setPipelineVersion] = useState(0);
+  const [questions, setQuestions] = useState<PendingQuestion[]>([]);
+  const [questionsError, setQuestionsError] = useState<string | null>(null);
   const [gitSyncVersion, setGitSyncVersion] = useState(0);
   const [projectBehind, setProjectBehind] = useState<Record<string, number>>({});
   const reportProjectBehind = useCallback((projectId: string, behind: number) => {
@@ -365,6 +377,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           case 'pipeline-watches':
             setPipelineWatchesVersion((n) => n + 1);
             break;
+          case 'pipeline':
+            setPipelineVersion((n) => n + 1);
+            break;
           case 'git-sync':
             setGitSyncVersion((n) => n + 1);
             break;
@@ -397,6 +412,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       socket.close();
     };
   }, [markSeen, mutedRef]);
+
+  // [SPEC-PL-3] The questions to decide are read again at each connection and at each change of an analysis. A machine
+  // older than the analysis answers 404: it has nothing to decide, which is not an error.
+  useEffect(() => {
+    if (!connected) return;
+    let live = true;
+    void apiParsed('/api/task-questions?status=open', parsePendingQuestions).then(
+      (list) => {
+        if (!live) return;
+        setQuestions(list);
+        setQuestionsError(null);
+      },
+      (cause: unknown) => {
+        if (!live) return;
+        if (cause instanceof ApiError && cause.status === 404) {
+          setQuestions([]);
+          setQuestionsError(null);
+        } else setQuestionsError(errorMessage(cause, 'Lecture des décisions à prendre impossible'));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [connected, pipelineVersion]);
 
   const createProject = useCallback(async (name: string, path: string): Promise<Project> => {
     const project = await apiParsed('/api/projects', parseProject, {
@@ -818,6 +857,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       peersVersion,
       slackWatchesVersion,
       pipelineWatchesVersion,
+      pipelineVersion,
+      questions,
+      questionsError,
       gitSyncVersion,
       projectBehind,
       reportProjectBehind,
@@ -882,6 +924,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       peersVersion,
       slackWatchesVersion,
       pipelineWatchesVersion,
+      pipelineVersion,
+      questions,
+      questionsError,
       gitSyncVersion,
       projectBehind,
       reportProjectBehind,

@@ -8,6 +8,7 @@ import { GutterCell } from './DepGutter.tsx';
 import { DuePill } from './DueControl.tsx';
 import type { Gutter } from './gutter.ts';
 import { executionLabel, taskState } from './task-state.ts';
+import { projectThreshold, triageCell } from './triage-cell.ts';
 import { taskCode, taskTitle } from './tasks.ts';
 import { Blockers } from './TaskRelations.tsx';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
@@ -40,7 +41,7 @@ export function TaskLine({
   selected: boolean;
   onSelect: () => void;
 }) {
-  const { sessions, tasks } = useStore();
+  const { sessions, tasks, projects } = useStore();
   const { launching, commandActive, setCommandActive, startTask } = useBacklog();
   const state = taskState(task, {
     sessions,
@@ -49,6 +50,7 @@ export function TaskLine({
     commandActive: commandActive.has(task.id),
   });
   const blocked = state.blockers.length > 0 && task.status !== 'done';
+  const triage = triageCell(task, projectThreshold(projects, task.projectId), state.blockers);
   return (
     <tr className={`task-line ${task.status}${selected ? ' selected' : ''}`} data-id={task.id}>
       <GutterCell gutter={gutter} row={task.id} />
@@ -79,6 +81,13 @@ export function TaskLine({
       </td>
       <td className="task-state">
         <span className={`pill task-status ${state.pill.className}`}>{state.pill.label}</span>
+      </td>
+      <td className="task-triage">
+        {triage ? (
+          <span className={`pill task-status triage-${triage.tone}`} title={triage.title}>
+            {triage.text}
+          </span>
+        ) : null}
       </td>
       <td className="task-due">
         <DuePill dueDate={task.dueDate} done={task.status === 'done'} compact />

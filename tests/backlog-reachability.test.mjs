@@ -171,6 +171,7 @@ const task = (id, over = {}) => ({
   sessionId: null,
   sourceSessionId: null,
   dependsOn: [],
+  triage: null,
   execution: { type: 'llm' },
   epicId: null,
   originTaskId: null,
@@ -1161,12 +1162,13 @@ test('a task is a row: its code, title, status, due date without the word, how i
   const row = cells(html);
   assert.deepEqual(
     row.map(([name]) => name),
-    ['dep-gutter', 'task-code', 'task-cell', 'task-state', 'task-due', 'task-execution', 'task-actions'],
+    ['dep-gutter', 'task-code', 'task-cell', 'task-state', 'task-triage', 'task-due', 'task-execution', 'task-actions'],
   );
   const text = Object.fromEntries(row.map(([name, body]) => [name, plainText(body)]));
   assert.equal(text['task-code'], 'a1b2');
   assert.match(text['task-cell'], /^Task a1b2c3d4/);
   assert.equal(text['task-state'], 'À faire');
+  assert.equal(text['task-triage'], '—', 'never analyzed');
   assert.match(text['task-due'], /en retard/);
   assert.ok(!text['task-due'].includes('Échéance'), 'the column carries the word');
   assert.equal(text['task-execution'], 'nouvelle session');
@@ -1175,6 +1177,38 @@ test('a task is a row: its code, title, status, due date without the word, how i
   setWorld({ tasks: [done] });
   assert.equal(plainText(cells(line(done)).find(([name]) => name === 'task-execution')[1]), 'terminée');
   assert.equal(plainText(cells(line(done)).find(([name]) => name === 'task-due')[1]), '', 'no due date: an empty cell');
+});
+
+test('[SPEC-PL-1] the Triage cell of a row reads the analysis of its task, the threshold of its project and what it waits for', () => {
+  const triage = (over = {}) => ({
+    verdict: 'autonomous',
+    confidence: 0.86,
+    corrected: false,
+    analysis: { status: 'done', trigger: 'created', error: null },
+    openQuestions: 0,
+    blockedSubtasks: 0,
+    subtasksDone: 0,
+    subtasksTotal: 2,
+    ...over,
+  });
+  const cell = (row) => plainText(cells(line(row)).find(([name]) => name === 'task-triage')[1]);
+  const auto = task('a1', { triage: triage() });
+  setWorld({ tasks: [auto] });
+  state.projects = [{ id: 'p', name: 'Atelier', workspaceMode: 'isolated', automationSettings: { threshold: 0.9 } }];
+  assert.equal(cell(auto), 'Autonome · 0,86 · sous le seuil');
+  state.projects = [{ id: 'p', name: 'Atelier', workspaceMode: 'isolated', automationSettings: { threshold: 0.8 } }];
+  assert.equal(cell(auto), 'Autonome · 0,86');
+  const human = task('h1', { triage: triage({ verdict: 'human', confidence: null, openQuestions: 2 }) });
+  assert.equal(cell(human), 'Humain · 2 questions');
+  const first = task('d41f0000');
+  const waiting = task('w1', {
+    dependsOn: ['d41f0000'],
+    triage: triage({ verdict: 'prerequisite', confidence: null }),
+  });
+  setWorld({ tasks: [first, waiting] });
+  assert.equal(cell(waiting), 'Attend d41f');
+  const done = task('z1', { status: 'done', triage: triage() });
+  assert.equal(cell(done), '', 'a finished task has nothing to decide');
 });
 
 test('a row says how its task runs from the run of its epic: step and state', () => {
@@ -1198,7 +1232,7 @@ test('a row says how its task runs from the run of its epic: step and state', ()
   assert.match(header(e), /étape 2 · session de l&#x27;epic/);
 });
 
-test('the space lists a project as one table: seven columns, a tbody per epic, the loose tasks under their title', () => {
+test('the space lists a project as one table: eight columns, a tbody per epic, the loose tasks under their title', () => {
   const e = epic('e');
   setWorld({ tasks: [task('a', { epicId: 'e' }), task('loose')], epics: [e] });
   const html = spaceMarkup();
@@ -1206,14 +1240,14 @@ test('the space lists a project as one table: seven columns, a tbody per epic, t
   const heads = [...html.match(/<thead>.*?<\/thead>/)[0].matchAll(/<th scope="col"[^>]*>(.*?)<\/th>/g)].map(
     ([, text]) => plainText(text),
   );
-  assert.deepEqual(heads, ['Dép.', '#', 'Tâche', 'État', 'Échéance', 'Exécution', 'Actions']);
-  assert.equal(html.match(/<col /g).length, 7);
+  assert.deepEqual(heads, ['Dép.', '#', 'Tâche', 'État', 'Triage', 'Échéance', 'Exécution', 'Actions']);
+  assert.equal(html.match(/<col /g).length, 8);
   const bodies = [...html.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name);
   assert.deepEqual(bodies, ['epic-group', 'loose-group']);
   assert.match(
     html,
-    /<tr class="epic-line selected" data-id="e"><td class="dep-gutter" aria-hidden="true"><\/td><td colSpan="6">/,
-    'the gutter is the first cell of every row; the header spans the other six',
+    /<tr class="epic-line selected" data-id="e"><td class="dep-gutter" aria-hidden="true"><\/td><td colSpan="7">/,
+    'the gutter is the first cell of every row; the header spans the other seven',
   );
   assert.equal(html.match(/<tr class="task-line/g).length, 2);
   assert.ok(!html.includes('<li class="task-line'), 'no list left');
@@ -1387,7 +1421,7 @@ test('the caret of an epic header in the list folds it for this browser, and unf
   );
 });
 
-test('every row of the table spans its seven columns: the gutter cell, then the cells or one that spans the rest', () => {
+test('every row of the table spans its eight columns: the gutter cell, then the cells or one that spans the rest', () => {
   const [e, f] = [epic('e'), epic('f')];
   setWorld({ tasks: [task('a', { epicId: 'e', dependsOn: ['x'] }), task('x')], epics: [e, f] });
   const rows = (html) => [...html.matchAll(/<tr [^>]*>.*?<\/tr>/g)].map(([row]) => row);
@@ -1399,7 +1433,7 @@ test('every row of the table spans its seven columns: the gutter cell, then the 
   for (const view of [OPEN_VIEW, { ...OPEN_VIEW, grouping: 'status' }, { ...OPEN_VIEW, grouping: 'none' }]) {
     const found = rows(body(view));
     assert.ok(found.length >= 2);
-    for (const row of found) assert.equal(span(row), 7, row.slice(0, 80));
+    for (const row of found) assert.equal(span(row), 8, row.slice(0, 80));
   }
   const kinds = rows(body(OPEN_VIEW)).map((row) => /^<tr class="([a-z-]+)/.exec(row)[1]);
   assert.deepEqual(new Set(kinds), new Set(['epic-line', 'epic-note', 'task-line', 'group-head']));
