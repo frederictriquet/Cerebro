@@ -195,6 +195,14 @@ test('the base is built with fresh tables, test projects on throwaway repositori
     db.close();
   }
 
+  // [SPEC-DEV-5] [SPEC-PL-5] The low caps: one session at a time on the machine and in each project.
+  assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'scheduler.json'), 'utf8')), { maxSessions: 1 });
+  assert.equal(statSync(join(dataDir, 'scheduler.json')).mode & 0o777, 0o600);
+  assert.deepEqual(
+    readPlanning(dataDir),
+    SCENARIO.projects.map(() => 1),
+  );
+
   const envFile = join(dataDir, 'env');
   assert.equal(readFileSync(envFile, 'utf8'), `CEREBRO_CALENDAR_ICS_URL="${ICS}"\n`);
   assert.equal(statSync(envFile).mode & 0o777, 0o600);
@@ -289,6 +297,7 @@ test('deletable states and flags', () => {
     yes: true,
     addSessions: false,
     addAnalyses: false,
+    addCaps: false,
   });
   assert.deepEqual(parseArguments([], home), {
     dataDir,
@@ -296,7 +305,9 @@ test('deletable states and flags', () => {
     yes: false,
     addSessions: false,
     addAnalyses: false,
+    addCaps: false,
   });
+  assert.equal(parseArguments(['--add-caps'], home).addCaps, true);
   assert.equal(parseArguments(['--add-sessions'], home).addSessions, true);
   assert.equal(parseArguments(['--add-analyses'], home).addAnalyses, true);
   assert.throws(() => parseArguments(['--force'], home), /argument inconnu/);
@@ -315,6 +326,19 @@ function rebuiltBase() {
   const home = scratchHome();
   assert.equal(withDefaults(home).status, 0);
   return { home, dataDir: join(home, '.cerebro-refonte') };
+}
+
+/** The `parallel` of every project's planning settings, in the order of the projects. */
+function readPlanning(dataDir) {
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  try {
+    return db
+      .prepare('SELECT planning_settings FROM projects ORDER BY created_at, name')
+      .all()
+      .map((row) => JSON.parse(row.planning_settings).parallel);
+  } finally {
+    db.close();
+  }
 }
 
 function readSessionState(dataDir) {
@@ -786,6 +810,83 @@ test('--add-analyses refuses a missing base, a foreign directory and the main da
   assert.match(missing.stderr, /refus : .*pas une base de test/);
   assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
   const main = run(home, '--add-analyses', '--data-dir', join(home, '.cerebro'));
+  assert.equal(main.status, 1);
+  assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
+  assert.deepEqual(mainState(home), before);
+});
+
+test('[SPEC-DEV-5] --add-caps sets one session at a time, keeping the other settings of the file and of the projects', () => {
+  const { home, dataDir } = rebuiltBase();
+  const file = join(dataDir, 'scheduler.json');
+  writeFileSync(file, '{"maxSessions":0,"quotaPercent":80,"suspended":true}\n');
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+  try {
+    db.prepare('UPDATE projects SET planning_settings = ?').run(
+      '{"window":{"start":"22:00","end":"06:00"},"parallel":3,"notifyOnFailure":false}',
+    );
+  } finally {
+    db.close();
+  }
+  const before = mainState(home);
+  const result = run(home, '--add-caps');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(mainState(home), before, 'the main data directory is untouched');
+  assert.match(result.stdout, /1 session à la fois pour la machine/);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { maxSessions: 1, quotaPercent: 80, suspended: true });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.ok(!readdirSync(dataDir).some((name) => name.endsWith('.tmp')), 'no temporary file is left');
+  assert.deepEqual(
+    readPlanning(dataDir),
+    SCENARIO.projects.map(() => 1),
+  );
+  const read = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  try {
+    const settings = JSON.parse(read.prepare('SELECT planning_settings FROM projects LIMIT 1').get().planning_settings);
+    assert.deepEqual(settings.window, { start: '22:00', end: '06:00' });
+    assert.equal(settings.notifyOnFailure, false);
+  } finally {
+    read.close();
+  }
+  assert.equal(run(home, '--add-caps').status, 0, 'a second call changes nothing');
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { maxSessions: 1, quotaPercent: 80, suspended: true });
+});
+
+test('[SPEC-DEV-5] --add-caps writes a file when there is none, and refuses an unreadable one without writing anything', () => {
+  const { home, dataDir } = rebuiltBase();
+  const file = join(dataDir, 'scheduler.json');
+  rmSync(file);
+  assert.equal(run(home, '--add-caps').status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { maxSessions: 1 });
+
+  for (const broken of ['{not json', '[1]', 'null']) {
+    writeFileSync(file, broken);
+    const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+    try {
+      db.prepare('UPDATE projects SET planning_settings = ?').run('{"parallel":3}');
+    } finally {
+      db.close();
+    }
+    const refused = run(home, '--add-caps');
+    assert.equal(refused.status, 1, broken);
+    assert.match(refused.stderr, /refus : scheduler\.json est illisible/);
+    assert.equal(readFileSync(file, 'utf8'), broken, 'the file is left as it was');
+    assert.deepEqual(
+      readPlanning(dataDir),
+      SCENARIO.projects.map(() => 3),
+      'no project was changed',
+    );
+  }
+});
+
+test('--add-caps refuses a missing base, a foreign directory and the main data directory', () => {
+  const home = scratchHome();
+  const before = mainState(home);
+  const missing = run(home, '--add-caps');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /refus : .*pas une base de test/);
+  assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
+  const main = run(home, '--add-caps', '--data-dir', join(home, '.cerebro'));
   assert.equal(main.status, 1);
   assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
   assert.deepEqual(mainState(home), before);

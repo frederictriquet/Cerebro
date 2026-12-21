@@ -3,6 +3,7 @@
 //   node scripts/refonte-test-base.mjs [--yes] [--data-dir <directory>] [--port <n>]
 //   node scripts/refonte-test-base.mjs --add-sessions [--data-dir <directory>]
 //   node scripts/refonte-test-base.mjs --add-analyses [--data-dir <directory>]
+//   node scripts/refonte-test-base.mjs --add-caps [--data-dir <directory>]
 // It deletes ~/.cerebro-refonte (after a confirmation, or with --yes), creates a fresh database with the code of this
 // worktree, then fills it with test projects that point at throwaway Git repositories under <data>/repos/, and with
 // the epics, tasks and dependencies of SCENARIO below, which follow the structure of the mockups under invented names.
@@ -18,8 +19,10 @@
 // ANALYSIS_SCENARIO), replacing what an earlier call added and the decisions taken on those tasks since. It writes only
 // finished analyses: none is ever queued or running, so the instance calls no agent for them (checked before the write
 // is committed). Run it right after the first start of an instance that has the analyzer, before creating a task.
-// Not done yet: the low caps (one simultaneous session). They are columns and settings of [SPEC-PL-5], which the
-// schema does not have before lot 5; the lot that adds them adds the call here.
+// The low caps (one simultaneous session) are written by the rebuild and by --add-caps, which sets them on an existing
+// base: maxSessions 1 in scheduler.json (the other keys of the file are kept, an unreadable file is refused) and
+// `parallel` 1 in the planning settings of every project (the other settings are kept). scripts/hold-launches.mjs takes
+// the machine cap back to 0 when the instance must start nothing.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -52,7 +55,8 @@ export const MARKER = '.refonte-test-base';
 const USAGE =
   'Usage : node scripts/refonte-test-base.mjs [--yes] [--data-dir <dossier>] [--port <n>]\n' +
   '        node scripts/refonte-test-base.mjs --add-sessions [--data-dir <dossier>]\n' +
-  '        node scripts/refonte-test-base.mjs --add-analyses [--data-dir <dossier>]';
+  '        node scripts/refonte-test-base.mjs --add-analyses [--data-dir <dossier>]\n' +
+  '        node scripts/refonte-test-base.mjs --add-caps [--data-dir <dossier>]';
 
 // Invented names only: no real project, person or channel. `after` lists the tasks to finish first (same project);
 // `afterOther` lists tasks of another project of the machine, as { project, key } ([SPEC-DP-2]).
@@ -500,6 +504,7 @@ export function parseArguments(argv, home = homedir()) {
     yes: false,
     addSessions: false,
     addAnalyses: false,
+    addCaps: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -513,6 +518,10 @@ export function parseArguments(argv, home = homedir()) {
     }
     if (flag === '--add-analyses') {
       options.addAnalyses = true;
+      continue;
+    }
+    if (flag === '--add-caps') {
+      options.addCaps = true;
       continue;
     }
     if (flag !== '--data-dir' && flag !== '--port') throw new Refusal(`argument inconnu : ${flag}\n${USAGE}`);
@@ -679,6 +688,53 @@ async function openDatabase(dataDir) {
   return new CerebroDatabase(join(dataDir, 'cerebro.db'));
 }
 
+/** [SPEC-PL-5] [SPEC-PL-11] [SPEC-DEV-5] One session at a time on the machine and in each project. */
+export const LOW_CAPS = { maxSessions: 1, parallel: 1 };
+
+/**
+ * Writes LOW_CAPS: `maxSessions` into <data>/scheduler.json, merged into what the file says and written whole (a
+ * temporary file, then a rename), and `parallel` into the planning settings of every project. Nothing is written when
+ * the file cannot be read: a Refusal says why, so that a cap the owner set is never replaced by a guess.
+ */
+function applyLowCaps(db, target) {
+  const file = join(target, 'scheduler.json');
+  let settings = {};
+  if (existsSync(file)) {
+    try {
+      settings = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+      throw new Refusal(`scheduler.json est illisible (${error.message}) : corrigez-le ou supprimez-le`);
+    }
+    if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
+      throw new Refusal('scheduler.json est illisible (un objet est attendu) : corrigez-le ou supprimez-le');
+    }
+  }
+  const projects = db.listProjects();
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ ...settings, maxSessions: LOW_CAPS.maxSessions }, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  renameSync(temporary, file);
+  for (const project of projects) {
+    db.setProjectPlanningSettings(project.id, { ...project.planningSettings, parallel: LOW_CAPS.parallel });
+  }
+  return { projects: projects.length };
+}
+
+/** Sets the low caps on an existing test base. The instance may be running: it reads scheduler.json at each turn. */
+export async function addCaps({ dataDir }, home = homedir()) {
+  const target = assertRefonteDataDirectory(dataDir, home);
+  if (!existsSync(join(target, MARKER)) || !existsSync(join(target, 'cerebro.db'))) {
+    throw new Refusal(`${target} n'est pas une base de test (pas de ${MARKER}) : reconstruisez-la d'abord`);
+  }
+  const db = await openDatabase(target);
+  try {
+    return { dataDir: target, ...applyLowCaps(db, target) };
+  } finally {
+    db.close();
+  }
+}
+
 /** Deletes then rebuilds the data directory. Throws a Refusal, before deleting anything, when it must not. */
 export async function rebuild({ dataDir, port, yes }, home = homedir(), ask = askConfirmation) {
   const target = assertRefonteDataDirectory(dataDir, home);
@@ -698,6 +754,7 @@ export async function rebuild({ dataDir, port, yes }, home = homedir(), ask = as
   let counts;
   try {
     counts = seed(db, join(target, 'repos'));
+    applyLowCaps(db, target);
   } finally {
     db.close();
   }
@@ -1351,6 +1408,14 @@ async function main() {
   try {
     const options = parseArguments(process.argv.slice(2));
     const say = (line) => console.log(`[refonte] ${line}`);
+    if (options.addCaps) {
+      const set = await addCaps(options);
+      say(`plafonds bas posés dans ${set.dataDir}`);
+      say(
+        `  ${LOW_CAPS.maxSessions} session à la fois pour la machine (scheduler.json), ${LOW_CAPS.parallel} par projet (${set.projects} projets)`,
+      );
+      return;
+    }
     if (options.addAnalyses) {
       const added = await addAnalyses(options);
       say(`analyses inventées ajoutées dans ${added.dataDir}`);
@@ -1382,6 +1447,7 @@ async function main() {
       `  ${result.projects} projets, ${result.epics} epics, ${result.tasks} tâches, ${result.dependencies} dépendances, ${result.todos} todos`,
     );
     say('  dépôts jetables dans repos/ ; aucun projet ne pointe vers un dossier réel');
+    say(`  plafonds bas : ${LOW_CAPS.maxSessions} session à la fois pour la machine, ${LOW_CAPS.parallel} par projet`);
     say(
       result.calendar
         ? '  env : URL de l’agenda reprise de ~/.cerebro/env, aucun jeton Slack'
