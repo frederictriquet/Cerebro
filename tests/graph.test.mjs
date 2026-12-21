@@ -397,16 +397,19 @@ test('« Alertes du graphe » also lists an epic step waiting for validation tha
   );
 });
 
-test('the selection stays on a card or a lane of the map, else goes to the first card of the critical path', () => {
+test('the pick stays on a card or a lane of the map, else goes to the first card of the critical path that the map shows', () => {
   const graph = taskGraph(data(), { projectId: 'a', ...OPEN });
-  const pick = (selection) => pickOnMap(graph, selection);
-  assert.deepEqual(pick({ kind: 'task', id: 'u2' }), { kind: 'task', id: 'u2' });
-  assert.deepEqual(pick({ kind: 'epic', id: 'e2' }), { kind: 'epic', id: 'e2' });
-  assert.deepEqual(pick(null), { kind: 'task', id: 't2' });
-  assert.deepEqual(pick({ kind: 'task', id: 't1' }), { kind: 'task', id: 't2' }, 't1 is finished and hidden');
-  assert.deepEqual(pick({ kind: 'epic', id: 'e3' }), { kind: 'task', id: 't2' }, 'an epic of another project');
+  const onTask = (id, projectId = 'a') => ({ projectId, selection: { kind: 'task', id } });
+  const onEpic = (id, projectId = 'a') => ({ projectId, selection: { kind: 'epic', id } });
+  const pick = (value) => pickOnMap(graph, value);
+  assert.deepEqual(pick(onTask('u2')), onTask('u2'));
+  assert.deepEqual(pick(onEpic('e2')), onEpic('e2'));
+  assert.deepEqual(pick(onTask('x1', 'l')), onTask('x1', 'l'), 'a card of another project, in « Autres projets »');
+  assert.deepEqual(pick(null), onTask('t2'));
+  assert.deepEqual(pick(onTask('t1')), onTask('t2'), 't1 is finished and hidden');
+  assert.deepEqual(pick(onEpic('e3', 'l')), onTask('t2'), 'an epic of another project has no lane here');
   const flat = taskGraph(data([task('a1', 'a', { epicId: 'e1' })]), { projectId: 'a', ...OPEN });
-  assert.deepEqual(pickOnMap(flat, null), { kind: 'task', id: 'a1' }, 'no path: the first card of the first lane');
+  assert.deepEqual(pickOnMap(flat, null), onTask('a1'), 'no path: the first card of the first lane');
   const later = [
     task('a1', 'a', { epicId: 'e1' }),
     task('b1', 'a', { epicId: 'e2' }),
@@ -414,9 +417,67 @@ test('the selection stays on a card or a lane of the map, else goes to the first
   ];
   assert.deepEqual(
     pickOnMap(taskGraph(data(later), { projectId: 'a', ...OPEN }), null),
-    { kind: 'task', id: 'b1' },
+    onTask('b1'),
     'the path wins over the first lane',
   );
   const strip = taskGraph(data([task('a1', 'a')]), { projectId: 'a', ...OPEN });
-  assert.deepEqual(pickOnMap(strip, null), { kind: 'task', id: 'a1' }, 'only the strip: its first card');
+  assert.deepEqual(pickOnMap(strip, null), onTask('a1'), 'only the strip: its first card');
+});
+
+test('the card picked by default is on the map, even when the critical path starts with a card that « Autres projets » hides', () => {
+  // The longest chain starts with x3 of the other project, the prerequisite of a1 (x1 and x2 are not tied to this map);
+  // the chain of this project alone, b1 then b2, is shorter.
+  const tasks = [
+    task('x1', 'l'),
+    task('x2', 'l', { dependsOn: ['x1'] }),
+    task('x3', 'l', { dependsOn: ['x2'] }),
+    task('a1', 'a', { epicId: 'e1', dependsOn: ['x3'] }),
+    task('a2', 'a', { epicId: 'e1', dependsOn: ['a1'] }),
+    task('b1', 'a', { epicId: 'e2' }),
+    task('b2', 'a', { epicId: 'e2', dependsOn: ['b1'] }),
+  ];
+  const pickWith = (showOthers) => {
+    const graph = taskGraph(data(tasks), { projectId: 'a', hideDone: true, showOthers });
+    return [graph.criticalPath, pickOnMap(graph, null)];
+  };
+  const [path, withOthers] = pickWith(true);
+  assert.deepEqual(path, ['x3', 'a1', 'a2']);
+  assert.deepEqual(
+    withOthers,
+    { projectId: 'l', selection: { kind: 'task', id: 'x3' } },
+    'its own project travels with it',
+  );
+  const [sameWithout, without] = pickWith(false);
+  assert.deepEqual(sameWithout, path, 'the path does not depend on the buttons of the map');
+  assert.deepEqual(
+    without,
+    { projectId: 'a', selection: { kind: 'task', id: 'a1' } },
+    'the first card of the path that is shown',
+  );
+});
+
+test('a lane tells its project, a card whether it waits for an open dependency, « Autres projets » none', () => {
+  const graph = taskGraph(data(), { projectId: 'a', ...OPEN });
+  assert.deepEqual(
+    graph.lanes.map((lane) => [lane.key, lane.projectId]),
+    [
+      ['e1', 'a'],
+      ['e2', 'a'],
+      ['loose:a', 'a'],
+      ['others', null],
+    ],
+  );
+  const blocked = Object.fromEntries([...graph.nodes].map(([id, node]) => [id, node.blocked]));
+  assert.deepEqual(blocked, {
+    t2: false, // t1 is finished
+    t3: true,
+    t4: true,
+    t5: true,
+    u1: false,
+    u2: true,
+    l1: true,
+    x1: false,
+    y1: false,
+    n1: false,
+  });
 });

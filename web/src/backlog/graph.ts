@@ -76,6 +76,14 @@ function components(ids: readonly string[], next: (id: string) => readonly strin
   return found;
 }
 
+// The dependencies of `task` that are still open among `byId`: a finished one holds nothing back, a missing one is ignored.
+function openDependencies(task: Task, byId: ReadonlyMap<string, Task>): string[] {
+  return [...new Set(task.dependsOn)].filter((id) => {
+    const dependency = byId.get(id);
+    return dependency !== undefined && holdsDependents(dependency);
+  });
+}
+
 /** [SPEC-DP-4] The levels, cycles and bottlenecks of the tasks of the machine. Always ends, cycles or not. */
 export function analyse(tasks: readonly Task[]): Analysis {
   const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -83,10 +91,7 @@ export function analyse(tasks: readonly Task[]): Analysis {
   const waitsFor = new Map<string, string[]>();
   const waiting = new Map<string, string[]>();
   for (const task of tasks) {
-    const open = [...new Set(task.dependsOn)].filter((id) => {
-      const dependency = byId.get(id);
-      return dependency !== undefined && holdsDependents(dependency);
-    });
+    const open = openDependencies(task, byId);
     waitsFor.set(task.id, open);
     if (!holdsDependents(task)) continue;
     for (const id of open) {
@@ -177,6 +182,8 @@ export interface GraphData {
 export interface GraphNode {
   task: Task;
   level: number;
+  /** Still waiting for an open dependency. */
+  blocked: boolean;
   /** A task of another project than the map's: it sits in the lane « Autres projets ». */
   external: boolean;
   cyclic: boolean;
@@ -194,6 +201,8 @@ export interface GraphLane {
   /** Stable key: the epic's id, or `loose:<project>`, or `others`. */
   key: string;
   kind: LaneKind;
+  /** The project the lane belongs to; null for « Autres projets », whose tasks belong to several. */
+  projectId: string | null;
   /** The epic's title, « Sans epic » or « Autres projets ». */
   title: string;
   /** The name of the project the lane belongs to, in the scope « Tous » only (the lanes carry it as a prefix). */
@@ -326,6 +335,7 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
   const nodeOf = (task: Task, external: boolean): GraphNode => ({
     task,
     level: analysis.level.get(task.id) ?? 0,
+    blocked: openDependencies(task, byId).length > 0,
     external,
     cyclic: analysis.cyclic.has(task.id),
     afterCycle: analysis.afterCycle.has(task.id),
@@ -355,6 +365,7 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
       lanes.push({
         key: epic.id,
         kind: 'epic',
+        projectId,
         title: epic.title,
         projectName: projectName(projectId),
         epicId: epic.id,
@@ -369,6 +380,7 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
       lanes.push({
         key: `loose:${projectId}`,
         kind: 'loose',
+        projectId,
         title: 'Sans epic',
         projectName: projectName(projectId),
         epicId: null,
@@ -389,6 +401,7 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
     lanes.push({
       key: 'others',
       kind: 'others',
+      projectId: null,
       title: 'Autres projets',
       projectName: null,
       epicId: null,
@@ -457,12 +470,28 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
   };
 }
 
-/** [SPEC-DP-4] The selection while it is a card or a lane of the map, else the first card of the critical path. */
-export function pickOnMap(graph: TaskGraph, selection: Selection | null): Selection | null {
-  if (selection?.kind === 'task' && graph.nodes.has(selection.id)) return selection;
-  if (selection?.kind === 'epic' && graph.lanes.some((lane) => lane.epicId === selection.id)) return selection;
-  const first = graph.criticalPath[0] ?? graph.lanes[0]?.nodes[0]?.task.id ?? graph.unlinked[0]?.task.id;
-  return first === undefined ? null : { kind: 'task', id: first };
+/** What is picked on the map: a card or a lane head, with the project it belongs to (a card may be of another one). */
+export interface MapPick {
+  projectId: string;
+  selection: Selection;
+}
+
+/**
+ * [SPEC-DP-4] The pick while it is a card or a lane the map shows, else the first card of the critical path that the
+ * map shows (the path may start with a prerequisite of a project that « Autres projets » hides), else the first card.
+ */
+export function pickOnMap(graph: TaskGraph, pick: MapPick | null): MapPick | null {
+  if (pick !== null) {
+    const { selection } = pick;
+    if (selection.kind === 'task' && graph.nodes.has(selection.id)) return pick;
+    if (selection.kind === 'epic' && graph.lanes.some((lane) => lane.epicId === selection.id)) return pick;
+  }
+  const first =
+    graph.criticalPath.find((id) => graph.nodes.has(id)) ??
+    graph.lanes[0]?.nodes[0]?.task.id ??
+    graph.unlinked[0]?.task.id;
+  const node = first === undefined ? undefined : graph.nodes.get(first);
+  return node === undefined ? null : { projectId: node.task.projectId, selection: { kind: 'task', id: node.task.id } };
 }
 
 /** An epic step that waits for the user and holds back other tasks, or a cycle: what « Alertes du graphe » lists. */
