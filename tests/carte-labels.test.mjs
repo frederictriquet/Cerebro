@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  cardTriage,
   criticalPathLabel,
+  holdsLabel,
   levelLabel,
   progressLabel,
   stripLabel,
@@ -48,4 +50,25 @@ test('the critical path is told by the codes of its tasks, and not at all when n
   assert.equal(criticalPathLabel(graph(['c2d8aaaa-1', '5e0abbbb-2'])), 'Chemin critique : c2d8 → 5e0a · 2 tâches');
   assert.equal(criticalPathLabel(graph(['c2d8aaaa-1'])), null, 'a task alone is no path');
   assert.equal(criticalPathLabel(graph([])), null);
+});
+
+test('a card says the verdict of the analysis for a task nobody works on, « En analyse » while one is under way', () => {
+  const task = (over = {}, status = 'todo') => ({ status, triage: null, ...over });
+  const triage = (verdict, analysis = 'done') => ({ triage: { verdict, analysis: { status: analysis } } });
+  assert.deepEqual(cardTriage(task(triage('autonomous'))), { label: 'Autonome', tone: 'autonomous' });
+  assert.deepEqual(cardTriage(task(triage('human'))), { label: 'Humain', tone: 'human' });
+  assert.deepEqual(cardTriage(task(triage('prerequisite'))), { label: 'Prérequis', tone: 'prerequisite' });
+  assert.deepEqual(cardTriage(task(triage('autonomous', 'queued'))), { label: 'En analyse', tone: 'running' });
+  assert.deepEqual(cardTriage(task(triage(null, 'running'))), { label: 'En analyse', tone: 'running' });
+  assert.equal(cardTriage(task(triage(null, 'failed'))), null, 'a failed analysis has no verdict to show');
+  assert.equal(cardTriage(task()), null, 'never analysed');
+  assert.equal(cardTriage(task({ triage: undefined })), null, 'a task of an older server');
+  assert.equal(cardTriage(task(triage('human'), 'started')), null);
+  assert.equal(cardTriage(task(triage('human'), 'done')), null);
+});
+
+test('a decision says how many sub-tasks it holds back, or the whole task', () => {
+  assert.equal(holdsLabel(0), 'retient la tâche');
+  assert.equal(holdsLabel(1), 'retient 1 sous-tâche');
+  assert.equal(holdsLabel(4), 'retient 4 sous-tâches');
 });

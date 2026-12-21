@@ -575,3 +575,53 @@ button.carte-lane-head:hover {
 .graph-facts-list dd {
   margin: 0;
 }
+
+/* [SPEC-PL-1] A task that waits for nobody shows the verdict of its analysis, in the colours of the Triage column. */
+.carte-card.triage-autonomous {
+  border-left-color: var(--running);
+}
+
+.carte-card.triage-human {
+  border-left-color: var(--waiting);
+}
+
+.carte-card.triage-prerequisite {
+  border-left-style: dashed;
+  border-left-color: var(--faint);
+}
+
+.carte-card.triage-running {
+  border-left-color: var(--accent);
+}
+
+.carte-card.triage-autonomous .carte-card-state {
+  color: var(--running);
+}
+
+.carte-card.triage-human .carte-card-state {
+  color: var(--waiting);
+}
+
+.carte-card.triage-running .carte-card-state {
+  color: var(--accent);
+}
+
+.carte-dot.triage-autonomous {
+  background: var(--running);
+}
+
+.carte-dot.triage-human {
+  background: var(--waiting);
+}
+
+.carte-dot.triage-prerequisite {
+  background: var(--faint);
+}
+
+.carte-dot.triage-running {
+  background: var(--accent);
+}
+
+.carte-panel-row.analysis {
+  color: var(--accent);
+}

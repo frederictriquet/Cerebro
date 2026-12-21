@@ -3,7 +3,15 @@ import type { Session, Task } from '../../../shared/types.ts';
 import { useStoredFlag } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import { ToggleGroup } from '../ToggleGroup.tsx';
-import { criticalPathLabel, levelLabel, progressLabel, stripLabel, unlockLabel, unlockNote } from './carte-labels.ts';
+import {
+  cardTriage,
+  criticalPathLabel,
+  levelLabel,
+  progressLabel,
+  stripLabel,
+  unlockLabel,
+  unlockNote,
+} from './carte-labels.ts';
 import { zoomLabel, zoomStep, ZOOM_LEVELS, type MapOptions } from './carte-state.ts';
 import { CartePanels, revealCard } from './CartePanels.tsx';
 import type { GraphLane, GraphLink, GraphNode, MapPick, TaskGraph } from './graph.ts';
@@ -433,7 +441,10 @@ function Card({
   onPick: (pick: MapPick) => void;
 }) {
   const { task } = node;
-  const pill = taskPill(task, session, node.blocked);
+  const basePill = taskPill(task, session, node.blocked);
+  // [SPEC-PL-1] A task that waits for nobody shows what the analysis made of it.
+  const triage = basePill.className === 'todo' ? cardTriage(task) : null;
+  const pill = triage === null ? basePill : { label: triage.label, className: `triage-${triage.tone}` };
   const title = taskTitle(task.text);
   const unlocks = node.open && node.unlocks > 0 ? unlockLabel(node.unlocks) : null;
   const classes = ['carte-card', pill.className, critical ? 'critical' : '', node.cyclic ? 'cyclic' : '']
@@ -481,6 +492,22 @@ function Legend({ summary }: { summary: string | null }) {
         <li>
           <i className="carte-dot started" />
           en cours
+        </li>
+        <li>
+          <i className="carte-dot triage-autonomous" />
+          autonome
+        </li>
+        <li>
+          <i className="carte-dot triage-human" />
+          humain
+        </li>
+        <li>
+          <i className="carte-dot triage-prerequisite" />
+          prérequis
+        </li>
+        <li>
+          <i className="carte-dot triage-running" />
+          en analyse
         </li>
         <li>
           <i className="carte-dot waiting" />

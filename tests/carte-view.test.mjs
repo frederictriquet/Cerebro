@@ -18,9 +18,20 @@ const world = {
   runsError: null,
   runsLoaded: true,
   runsAsked: [],
+  questions: [],
+  questionsError: null,
 };
 const stubs = {
-  'store.tsx': { useStore: () => ({ sessions: world.sessions, projects: world.projects, tasks: [], epics: [] }) },
+  'store.tsx': {
+    useStore: () => ({
+      sessions: world.sessions,
+      projects: world.projects,
+      tasks: [],
+      epics: [],
+      questions: world.questions,
+      questionsError: world.questionsError,
+    }),
+  },
   'storage.ts': {
     useStoredFlag: (key, fallback, values) => {
       world.flags.push([key, fallback, values]);
@@ -91,6 +102,8 @@ function setup({ scenario = SCENARIO(), projectId = 'p', options = DEFAULT_MAP_O
     runsError: null,
     runsLoaded: true,
     runsAsked: [],
+    questions: [],
+    questionsError: null,
   });
   const graph = taskGraph(
     { ...scenario, projects: PROJECTS, analysis: analyse(scenario.tasks) },
@@ -833,4 +846,118 @@ test('a cycle leads to the first of its tasks that the map shows, whatever the o
     row.props.onClick();
     assert.deepEqual(given.picks, [{ projectId: 'p', selection: { kind: 'task', id: 'own' } }], order.join(' '));
   }
+});
+
+// [SPEC-PL-1] [SPEC-PL-3] [SPEC-DP-4] What the analyses add to the Carte: the verdict on the cards, the decisions that block
+// agents, and the alert of a task whose analysis is under way.
+const triage = (verdict, analysis = 'done', over = {}) => ({
+  verdict,
+  confidence: 0.9,
+  corrected: false,
+  analysis: { status: analysis, trigger: 'created', error: null },
+  openQuestions: 0,
+  blockedSubtasks: 0,
+  subtasksDone: 0,
+  subtasksTotal: 0,
+  ...over,
+});
+const ANALYSED = () => ({
+  tasks: [
+    task('h1', { triage: triage('human', 'done', { openQuestions: 2 }) }),
+    task('h2', { dependsOn: ['h1'] }),
+    task('au', { triage: triage('autonomous') }),
+    task('pr', { triage: triage('prerequisite') }),
+    task('an', { triage: triage(null, 'running') }),
+    task('an2', { dependsOn: ['an'] }),
+    task('an3', { dependsOn: ['an'] }),
+    // Under analysis but linked to nothing: it holds no task back, so it is no alert.
+    task('qu', { triage: triage('autonomous', 'queued') }),
+    task('st', { status: 'started', sessionId: 's1', triage: triage('autonomous') }),
+    task('end', { dependsOn: ['au', 'pr', 'st'] }),
+    task('fin', { status: 'done', triage: triage('human') }),
+  ],
+  epics: [],
+});
+const pendingQuestion = (id, taskId, blockedSubtasks, over = {}) => ({
+  question: { id, taskId, kind: 'question', status: 'open', text: `Question ${id} ?`, options: [] },
+  projectId: 'p',
+  taskTitle: `Task ${taskId}`,
+  blockedSubtasks,
+  subtaskLabels: [],
+  ...over,
+});
+
+test('a task that waits for nobody says what its analysis made of it on its card, and a task at work keeps its state', () => {
+  const html = markup(props(setup({ scenario: ANALYSED() })));
+  const card = (id) => html.match(new RegExp(`<button[^>]*data-card="${id}"[^>]*>.*?</button>`))[0];
+  assert.match(card('h1'), /class="carte-card triage-human[ "]/);
+  assert.match(card('h1'), /<span class="carte-card-state">Humain<\/span>/);
+  assert.match(card('au'), /class="carte-card triage-autonomous[ "][^>]*aria-label="[^"]*Autonome/);
+  assert.match(card('pr'), /<span class="carte-card-state">Prérequis<\/span>/);
+  assert.match(card('an'), /<span class="carte-card-state">En analyse<\/span>/);
+  assert.match(card('st'), /<span class="carte-card-state">En cours<\/span>/);
+  assert.match(
+    card('h2'),
+    /<span class="carte-card-state">Bloquée<\/span>/,
+    'waiting for a task, it is blocked whatever the verdict',
+  );
+  assert.doesNotMatch(
+    markup(props(setup({ scenario: { tasks: [task('x1')], epics: [] } }))),
+    /class="carte-card triage-/,
+  );
+});
+
+test('the legend names the verdicts of the cards', () => {
+  const legend = markup(props(setup({ scenario: ANALYSED() }))).match(/<footer class="carte-legend">.*<\/footer>/s)[0];
+  for (const word of ['autonome', 'humain', 'prérequis', 'en analyse']) assert.ok(legend.includes(word), word);
+});
+
+test('« Décisions qui bloquent des agents » lists the questions of the map, the one that holds most first, each leading to its card', async () => {
+  const shown = setup({ scenario: ANALYSED() });
+  world.questions = [
+    pendingQuestion('q1', 'au', 1),
+    pendingQuestion('q2', 'h1', 3),
+    pendingQuestion('q3', 'gone', 5),
+    pendingQuestion('q4', 'pr', 0),
+  ];
+  const given = props(shown);
+  const html = markup(given);
+  const decisions = panel(html, 'Décisions qui bloquent des agents');
+  assert.match(decisions, /<h3 class="carte-panel-title">Décisions qui bloquent des agents<\/h3>/);
+  assert.deepEqual(rowsOf(decisions).map(plainText), [
+    'h1Question q2 ?retient 3 sous-tâches',
+    'auQuestion q1 ?retient 1 sous-tâche',
+    'prQuestion q4 ?retient la tâche',
+  ]);
+  assert.ok(!decisions.includes('Aucune décision'));
+  const rendered = await plain(given);
+  const rows = findAll(rendered, byClass('carte-panel-row')).filter((node) => /^(h1|au|pr)Question/.test(textOf(node)));
+  rows[0].props.onClick();
+  assert.deepEqual(given.picks, [{ projectId: 'p', selection: { kind: 'task', id: 'h1' } }]);
+});
+
+test('without decision the panel says so, and a failed reading of the questions is written in it', () => {
+  const shown = setup({ scenario: ANALYSED() });
+  const calm = panel(markup(props(shown)), 'Décisions qui bloquent des agents');
+  assert.match(calm, /Aucune décision n’attend\./);
+  assert.ok(!calm.includes('form-error'), 'no error while the questions are read');
+  world.questionsError = 'Lecture des questions impossible';
+  const failed = panel(markup(props(shown)), 'Décisions qui bloquent des agents');
+  assert.match(
+    failed,
+    /<p class="form-error" role="alert">Les questions n’ont pas pu être lues : Lecture des questions impossible<\/p>/,
+  );
+  assert.ok(!failed.includes('Aucune décision'));
+});
+
+test('a task whose analysis is under way raises an alert only when it holds other tasks back', async () => {
+  const shown = setup({ scenario: ANALYSED() });
+  const given = props(shown);
+  const html = markup(given);
+  const alertes = panel(html, 'Alertes du graphe');
+  assert.deepEqual(rowsOf(alertes).map(plainText), ['Analyse en cours : Task an · retient 2 tâches']);
+  assert.match(html, /class="carte-panel-row analysis"/);
+  const rendered = await plain(given);
+  findAll(rendered, byClass('analysis'))[0].props.onClick();
+  assert.deepEqual(given.picks, [{ projectId: 'p', selection: { kind: 'task', id: 'an' } }]);
 });

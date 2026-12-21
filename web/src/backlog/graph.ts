@@ -499,13 +499,19 @@ export function pickOnMap(graph: TaskGraph, pick: MapPick | null): MapPick | nul
   return node === undefined ? null : { projectId: node.task.projectId, selection: { kind: 'task', id: node.task.id } };
 }
 
-/** An epic step that waits for the user and holds back other tasks, or a cycle: what « Alertes du graphe » lists. */
+/**
+ * An epic step that waits for the user and holds back other tasks, a cycle, or a task being analysed that holds back
+ * other tasks: what « Alertes du graphe » lists.
+ */
 export type GraphAlert =
-  { kind: 'cycle'; taskIds: string[] } | { kind: 'validation'; taskId: string; epicId: string; holds: number };
+  | { kind: 'cycle'; taskIds: string[] }
+  | { kind: 'validation'; taskId: string; epicId: string; holds: number }
+  | { kind: 'analysis'; taskId: string; holds: number };
 
 /**
  * [SPEC-DP-4] « Alertes du graphe »: each cycle, then each epic step waiting for validation whose task holds back other
- * tasks of the map. `runs`: the last run of each epic.
+ * tasks of the map, then each open task whose analysis is queued or running and that holds back other tasks: until it
+ * ends, nobody knows whether they can start. `runs`: the last run of each epic.
  */
 export function graphAlerts(graph: TaskGraph, runs: ReadonlyMap<string, EpicRun | null>): GraphAlert[] {
   const alerts: GraphAlert[] = graph.cycles.map((taskIds) => ({ kind: 'cycle', taskIds }));
@@ -514,6 +520,11 @@ export function graphAlerts(graph: TaskGraph, runs: ReadonlyMap<string, EpicRun 
     const node = graph.nodes.get(run.currentTaskId);
     if (node === undefined || node.unlocks === 0) continue;
     alerts.push({ kind: 'validation', taskId: node.task.id, epicId, holds: node.unlocks });
+  }
+  for (const node of graph.nodes.values()) {
+    const analysis = node.task.triage?.analysis;
+    if (!node.open || node.unlocks === 0 || (analysis?.status !== 'queued' && analysis?.status !== 'running')) continue;
+    alerts.push({ kind: 'analysis', taskId: node.task.id, holds: node.unlocks });
   }
   return alerts;
 }

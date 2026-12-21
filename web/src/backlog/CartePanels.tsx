@@ -1,13 +1,17 @@
 import { useEpicRuns } from '../epic-runs.ts';
+import { useStore } from '../store.tsx';
 import { plural } from '../format.ts';
+import type { PendingQuestion } from '../../../shared/analysis.ts';
 import type { Task } from '../../../shared/types.ts';
-import { unlockLabel } from './carte-labels.ts';
+import { holdsLabel, unlockLabel } from './carte-labels.ts';
+import { decisionsToTake } from './decision-signal.ts';
 import { graphAlerts, type GraphAlert, type TaskGraph } from './graph.ts';
 import { taskCode, taskTitle } from './tasks.ts';
 
 // [SPEC-DP-4] The panels under the Carte: « Goulots » (the tasks that hold back the most) and « Alertes du graphe » (a
 // cycle, an epic step that waits for the user and holds tasks back). A row is a button: it picks its card and brings it
-// into view. « Décisions qui bloquent des agents » and « en analyse » come with the lot 4.
+// into view. « Décisions qui bloquent des agents » lists the questions of the analyses of the tasks on the map, the most
+// blocking first ([SPEC-PL-3]); a task whose analysis is under way and that holds others back is an alert.
 
 /** How many bottlenecks the panel lists. */
 export const SHOWN_BOTTLENECKS = 5;
@@ -35,6 +39,8 @@ export function CartePanels({
   const { runs, error, loaded } = useEpicRuns(epicIds);
   const alerts = graphAlerts(graph, runs);
   const shown = graph.bottlenecks.slice(0, SHOWN_BOTTLENECKS);
+  const { questions, questionsError } = useStore();
+  const decisions = blockingDecisions(graph, decisionsToTake(questions, null));
   return (
     <div className="carte-panels">
       <section className="carte-panel" aria-label="Goulots">
@@ -70,6 +76,36 @@ export function CartePanels({
           </ul>
         )}
       </section>
+      <section className="carte-panel" aria-label="Décisions qui bloquent des agents">
+        <h3 className="carte-panel-title">Décisions qui bloquent des agents</h3>
+        {questionsError === null ? null : (
+          <p className="form-error" role="alert">
+            Les questions n’ont pas pu être lues : {questionsError}
+          </p>
+        )}
+        {decisions.length === 0 ? (
+          questionsError === null ? (
+            <p className="carte-panel-empty">Aucune décision n’attend.</p>
+          ) : null
+        ) : (
+          <ul>
+            {decisions.map((item) => (
+              <li key={item.question.id}>
+                <button
+                  type="button"
+                  className="carte-panel-row"
+                  aria-current={pickedTask === item.question.taskId ? 'true' : undefined}
+                  onClick={() => onSelect(item.task)}
+                >
+                  <span className="carte-card-code">{taskCode(item.task)}</span>
+                  <span className="carte-panel-text">{item.question.text}</span>
+                  <span className="carte-panel-count">{holdsLabel(item.blockedSubtasks)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <section className="carte-panel" aria-label="Alertes du graphe">
         <h3 className="carte-panel-title">Alertes du graphe</h3>
         {error === null ? null : (
@@ -93,8 +129,26 @@ export function CartePanels({
   );
 }
 
+/**
+ * The decisions that hold back the tasks on the map, the one that holds most sub-tasks first (the server's order
+ * between equals). A question of a task that the map does not show is left out.
+ */
+export function blockingDecisions(
+  graph: TaskGraph,
+  decisions: readonly PendingQuestion[],
+): (PendingQuestion & { task: Task })[] {
+  return decisions
+    .flatMap((item) => {
+      const node = graph.nodes.get(item.question.taskId);
+      return node === undefined ? [] : [{ ...item, task: node.task }];
+    })
+    .sort((a, b) => b.blockedSubtasks - a.blockedSubtasks);
+}
+
 function alertKey(alert: GraphAlert): string {
-  return alert.kind === 'cycle' ? `cycle:${alert.taskIds.join(',')}` : `validation:${alert.epicId}:${alert.taskId}`;
+  if (alert.kind === 'cycle') return `cycle:${alert.taskIds.join(',')}`;
+  if (alert.kind === 'analysis') return `analysis:${alert.taskId}`;
+  return `validation:${alert.epicId}:${alert.taskId}`;
 }
 
 function AlertRow({
@@ -114,7 +168,9 @@ function AlertRow({
   const text =
     alert.kind === 'cycle'
       ? `Cycle de dépendances : ${alert.taskIds.map((id) => taskCode({ id })).join(', ')}`
-      : `Étape à valider : ${task === undefined ? taskCode({ id: alert.taskId }) : taskTitle(task.text)} · retient ${plural(alert.holds, 'tâche', 'tâches')}`;
+      : `${alert.kind === 'analysis' ? 'Analyse en cours' : 'Étape à valider'} : ${
+          task === undefined ? taskCode({ id: alert.taskId }) : taskTitle(task.text)
+        } · retient ${plural(alert.holds, 'tâche', 'tâches')}`;
   return (
     <li>
       {task === undefined ? (
