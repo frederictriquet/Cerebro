@@ -22,6 +22,7 @@ import { error } from './routes-util.ts';
 import { parseExtensionIds } from './extension-routes.ts';
 import { orError, parseSessionDefaults, type RouteContext } from './route-context.ts';
 import { normalizeRegenerablePath } from '../shared/worktrees.ts';
+import { patchPlanningSettings, type PlanningSettings } from '../shared/scheduler.ts';
 import { WorktreeError } from './worktrees.ts';
 
 function expandProjectPath(value: string): string {
@@ -328,6 +329,12 @@ export function registerProjectRoutes(ctx: RouteContext): void {
       if (patched !== null && 'error' in patched) return error(reply, 400, patched.error);
       automation = patched;
     }
+    let planning: PlanningSettings | null | undefined;
+    if ('planningSettings' in body) {
+      const patched = patchPlanningSettings(project.planningSettings, body.planningSettings);
+      if (patched !== null && 'error' in patched) return error(reply, 400, patched.error);
+      planning = patched;
+    }
     if ('resolutionSettings' in body) {
       const settings = patchLlmSettings(
         catalog,
@@ -343,6 +350,7 @@ export function registerProjectRoutes(ctx: RouteContext): void {
     let updated = db.updateProject(project.id, changes);
     if (updated === null) return error(reply, 404, 'Projet introuvable');
     if (automation !== undefined) updated = db.setProjectAutomationSettings(project.id, automation) ?? updated;
+    if (planning !== undefined) updated = db.setProjectPlanningSettings(project.id, planning) ?? updated;
     if (updated.path !== project.path) sessions.forgetInputContexts();
     // Copies kept only because of a newly declared path can now go.
     if (JSON.stringify(updated.regenerablePaths) !== JSON.stringify(project.regenerablePaths))

@@ -41,6 +41,8 @@ import { createRouteContext, sendSocket } from './route-context.ts';
 import { registerProjectRoutes } from './project-routes.ts';
 import { registerSessionRoutes } from './session-routes.ts';
 import { registerAnalysisRoutes } from './analysis-routes.ts';
+import { registerSchedulerRoutes } from './scheduler-routes.ts';
+import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
 import { registerTaskRoutes } from './task-routes.ts';
 import { registerEpicRoutes } from './epic-routes.ts';
@@ -449,6 +451,7 @@ export async function buildServer(
   registerDelegationRoutes(context);
   registerClaimRoutes(context);
   registerAnalysisRoutes(context, () => analyzer?.poke());
+  registerSchedulerRoutes(context, new SchedulerSettingsStore(), () => undefined);
   registerHookRoutes(context);
 
   app.get('/ws/events', { websocket: true }, (socket) => {

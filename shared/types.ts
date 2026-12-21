@@ -3,6 +3,7 @@
 import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parseItems } from './parse.ts';
 import type { CommandRun, EpicRun } from './backlog.ts';
 import { parseTaskTriage, type TaskTriage } from './analysis.ts';
+import { parsePlanningSettings, type PlanningSettings } from './scheduler.ts';
 
 export type Agent = 'claude' | 'codex' | 'grok' | 'gemini';
 // « default » (agent configuration) remains a stored mode: sessions launched before its removal keep it.
@@ -411,6 +412,8 @@ export interface Project {
   paused: boolean;
   /** [SPEC-PL-11] Analysis, splitting, threshold and launch of the tasks of the project. */
   automationSettings: AutomationSettings;
+  /** [SPEC-PL-11] Window, parallelism and failure handling of the tasks the scheduler starts. */
+  planningSettings: PlanningSettings;
   createdAt: number;
 }
 
@@ -557,6 +560,8 @@ export interface Session {
   claudeOptions: ClaudeOptions | null;
   // [SPEC Comptes Claude › Session] Compte Claude de la session (reprises comprises) ; null : compte principal.
   claudeAccount: string | null;
+  /** [SPEC-PL-7] The sub-task of a task this session works on, set when the scheduler started it; null otherwise. */
+  subtaskId: string | null;
 }
 
 export interface SessionSubtasks {
@@ -601,6 +606,10 @@ export interface Task {
   automation: TaskAutomation;
   /** [SPEC-PL-4] When the owner accepted the task; kept through a later analysis. */
   validatedAt: number | null;
+  /** [SPEC-PL-6] Place the owner gave the task in the queue by dragging a card; null: the order of the queue. */
+  queueRank: number | null;
+  /** [SPEC-PL-10] When the owner changed the splitting by hand; the analyses that follow leave it alone. */
+  subtasksEditedAt: number | null;
   /** [SPEC-PL-11] Execution settings of the task, or null for the project's. */
   runSettings: TaskRunSettings | null;
   /** [SPEC-PL-1] Verdict, confidence and counts of the analysis; null until a task has an analysis. */
@@ -1007,6 +1016,8 @@ export function parseProject(v: unknown): Project | null {
     paused: v.paused === true,
     // Absent des serveurs antérieurs à l'analyse des tâches : les défauts.
     automationSettings: parseAutomationSettings(v.automationSettings),
+    // Absent des serveurs antérieurs au planificateur : les défauts.
+    planningSettings: parsePlanningSettings(v.planningSettings),
     createdAt,
   };
 }
@@ -1199,6 +1210,8 @@ export function parseSession(v: unknown): Session | null {
     claudeOptions: parseClaudeOptions(v.claudeOptions),
     // Absent des serveurs antérieurs aux comptes Claude : compte principal.
     claudeAccount: typeof v.claudeAccount === 'string' ? v.claudeAccount : null,
+    // Absent des serveurs antérieurs au planificateur : une session qui n'en est pas une de sous-tâche.
+    subtaskId: typeof v.subtaskId === 'string' ? v.subtaskId : null,
   };
 }
 
@@ -1277,6 +1290,9 @@ export function parseTask(v: unknown): Task | null {
     // Serveur antérieur à l'analyse des tâches ([SPEC-PL-15]) : `auto`, jamais validée, aucun réglage propre.
     automation: v.automation === 'manual' ? 'manual' : 'auto',
     validatedAt: typeof v.validatedAt === 'number' ? v.validatedAt : null,
+    // Serveur antérieur au planificateur ([SPEC-PL-15]) : ni rang manuel, ni découpage modifié à la main.
+    queueRank: typeof v.queueRank === 'number' ? v.queueRank : null,
+    subtasksEditedAt: typeof v.subtasksEditedAt === 'number' ? v.subtasksEditedAt : null,
     runSettings: parseTaskRunSettings(v.runSettings),
     triage: parseTaskTriage(v.triage),
     createdAt,

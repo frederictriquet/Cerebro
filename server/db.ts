@@ -50,6 +50,7 @@ import { taskExcerpt, type TaskEvent, type TaskEventKind } from '../shared/analy
 import { loadTriage } from './task-triage.ts';
 import type { GlobalBacklog, GlobalEpic, GlobalTask } from '../shared/backlog.ts';
 import type { TodoItem } from '../shared/todos.ts';
+import { parsePlanningSettings, type PlanningSettings } from '../shared/scheduler.ts';
 import { inspectSkillDirectory, toPublicDiscoveredSkills, type StoredSkillExtension } from './skills.ts';
 import { isRecord } from './util.ts';
 
@@ -108,6 +109,7 @@ interface ProjectRow {
   pinned: number;
   paused: number;
   automation_settings: string | null;
+  planning_settings: string | null;
   created_at: number;
 }
 
@@ -137,6 +139,7 @@ interface SessionRow {
   pending_findings: number;
   open_subtasks: number;
   done_subtasks: number;
+  subtask_id: string | null;
   extension_ids: string | null;
   claude_options: string | null;
   claude_account: string | null;
@@ -156,6 +159,8 @@ interface TaskRow {
   automation: TaskAutomation;
   run_settings: string | null;
   validated_at: number | null;
+  queue_rank: number | null;
+  subtasks_edited_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -241,6 +246,8 @@ function taskFromRow(row: TaskRow, dependsOn: string[]): Task {
     dueDate: row.due_date ?? null,
     automation: row.automation === 'manual' ? 'manual' : 'auto',
     validatedAt: row.validated_at ?? null,
+    queueRank: row.queue_rank ?? null,
+    subtasksEditedAt: row.subtasks_edited_at ?? null,
     runSettings:
       row.run_settings === null || row.run_settings === undefined
         ? null
@@ -430,6 +437,7 @@ function projectFromRow(row: ProjectRow): Project {
     automationSettings: parseAutomationSettings(
       row.automation_settings === null ? null : JSON.parse(row.automation_settings),
     ),
+    planningSettings: parsePlanningSettings(row.planning_settings === null ? null : JSON.parse(row.planning_settings)),
   };
 }
 
@@ -502,6 +510,7 @@ function sessionFromRow(row: SessionRow): Session {
     extensionIds: parseStringIds(row.extension_ids),
     claudeOptions: readClaudeOptions(row.claude_options),
     claudeAccount: row.claude_account,
+    subtaskId: row.subtask_id ?? null,
   };
 }
 
@@ -730,6 +739,7 @@ export class CerebroDatabase {
     this.connection.exec('CREATE UNIQUE INDEX IF NOT EXISTS projects_pinned ON projects(pinned) WHERE pinned = 1');
     this.addColumnIfMissing('projects', 'paused', 'INTEGER NOT NULL DEFAULT 0');
     this.migrateTaskAnalysis();
+    this.migratePipeline();
     this.connection.exec('CREATE TABLE IF NOT EXISTS automatic_commits (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     this.connection.exec(
       'CREATE TABLE IF NOT EXISTS automatic_commit_requests (id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, scope TEXT NOT NULL, push INTEGER NOT NULL)',
@@ -844,6 +854,37 @@ export class CerebroDatabase {
     if (this.addColumnIfMissing('projects', 'automation_settings', 'TEXT')) {
       this.connection.exec(`UPDATE projects SET automation_settings = '{"launch":"validated"}'`);
     }
+  }
+
+  /**
+   * [SPEC-PL-13] The runs of the tasks the scheduler starts, and what the queue and the scheduler keep on the tasks,
+   * the sessions and the projects. Every statement is idempotent. An open run is unique per task: a second launch of the
+   * same task is refused by the database itself.
+   */
+  private migratePipeline(): void {
+    this.connection.exec(`
+      CREATE TABLE IF NOT EXISTS task_runs (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('launching', 'active', 'failed', 'to-validate', 'done', 'cancelled')),
+        worktree_id TEXT,
+        workspace_path TEXT,
+        review INTEGER NOT NULL DEFAULT 0,
+        reason TEXT,
+        kept_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        started_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        finished_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS task_runs_task_id ON task_runs(task_id, started_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS task_runs_open ON task_runs(task_id)
+        WHERE status IN ('launching', 'active', 'failed', 'to-validate');
+    `);
+    this.addColumnIfMissing('tasks', 'queue_rank', 'INTEGER');
+    this.addColumnIfMissing('tasks', 'subtasks_edited_at', 'INTEGER');
+    this.addColumnIfMissing('sessions', 'subtask_id', 'TEXT REFERENCES task_subtasks(id) ON DELETE SET NULL');
+    this.connection.exec('CREATE INDEX IF NOT EXISTS sessions_subtask_id ON sessions(subtask_id)');
+    this.addColumnIfMissing('projects', 'planning_settings', 'TEXT');
   }
 
   private hasColumn(table: string, column: string): boolean {
@@ -1093,6 +1134,7 @@ export class CerebroDatabase {
       pinned: false,
       paused: false,
       automationSettings: parseAutomationSettings(null),
+      planningSettings: parsePlanningSettings(null),
       createdAt: Date.now(),
     };
     this.connection
@@ -1481,6 +1523,14 @@ export class CerebroDatabase {
     return this.getProject(id);
   }
 
+  /** [SPEC-PL-11] `null`: the project follows the defaults again. */
+  setProjectPlanningSettings(id: string, settings: PlanningSettings | null): Project | null {
+    this.connection
+      .prepare('UPDATE projects SET planning_settings = ? WHERE id = ?')
+      .run(settings === null ? null : JSON.stringify(settings), id);
+    return this.getProject(id);
+  }
+
   deleteProject(id: string): boolean {
     if (this.listProjectSessions(id).some((session) => session.protected)) {
       throw new SessionProtectionError(
@@ -1524,7 +1574,12 @@ export class CerebroDatabase {
     input: Pick<
       Session,
       'id' | 'projectId' | 'agent' | 'mode' | 'model' | 'effort' | 'prompt' | 'title' | 'status' | 'agentSessionId'
-    > & { extensionIds?: string[]; claudeOptions?: ClaudeOptions | null; claudeAccount?: string | null },
+    > & {
+      extensionIds?: string[];
+      claudeOptions?: ClaudeOptions | null;
+      claudeAccount?: string | null;
+      subtaskId?: string | null;
+    },
     hookToken: string,
     epicId: string | null = null,
   ): Session {
@@ -1551,14 +1606,15 @@ export class CerebroDatabase {
       extensionIds,
       claudeOptions: input.claudeOptions ?? null,
       claudeAccount: input.claudeAccount ?? null,
+      subtaskId: input.subtaskId ?? null,
     };
     this.connection
       .prepare(
         `
       INSERT INTO sessions (
         id, project_id, agent, mode, prompt, title, status, attention,
-        attention_reason, agent_session_id, exit_code, hook_token, created_at, updated_at, model, effort, epic_id, epic_title, extension_ids, claude_options, claude_account
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        attention_reason, agent_session_id, exit_code, hook_token, created_at, updated_at, model, effort, epic_id, epic_title, extension_ids, claude_options, claude_account, subtask_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       )
       .run(
@@ -1583,6 +1639,7 @@ export class CerebroDatabase {
         JSON.stringify(session.extensionIds),
         session.claudeOptions === null ? null : JSON.stringify(session.claudeOptions),
         session.claudeAccount,
+        session.subtaskId,
       );
     return session;
   }
@@ -1761,6 +1818,8 @@ export class CerebroDatabase {
       dueDate,
       automation: 'auto',
       validatedAt: null,
+      queueRank: null,
+      subtasksEditedAt: null,
       runSettings: null,
       triage: null,
       createdAt: now,
@@ -1812,6 +1871,8 @@ export class CerebroDatabase {
         | 'dueDate'
         | 'automation'
         | 'validatedAt'
+        | 'queueRank'
+        | 'subtasksEditedAt'
         | 'runSettings'
       >
     >,
@@ -1823,7 +1884,7 @@ export class CerebroDatabase {
     return this.transaction(() => {
       this.connection
         .prepare(
-          'UPDATE tasks SET text = ?, status = ?, session_id = ?, epic_id = ?, updated_at = ?, execution = ?, due_date = ?, automation = ?, validated_at = ?, run_settings = ? WHERE id = ?',
+          'UPDATE tasks SET text = ?, status = ?, session_id = ?, epic_id = ?, updated_at = ?, execution = ?, due_date = ?, automation = ?, validated_at = ?, queue_rank = ?, subtasks_edited_at = ?, run_settings = ? WHERE id = ?',
         )
         .run(
           next.text,
@@ -1835,6 +1896,8 @@ export class CerebroDatabase {
           next.dueDate,
           next.automation,
           next.validatedAt,
+          next.queueRank,
+          next.subtasksEditedAt,
           next.runSettings === null ? null : JSON.stringify(next.runSettings),
           id,
         );

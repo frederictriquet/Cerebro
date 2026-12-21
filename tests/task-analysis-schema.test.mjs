@@ -126,7 +126,13 @@ for (const kind of ['real', 'fresh']) {
     again.close();
     assert.deepEqual(schemaOf(file), schema);
     assert.deepEqual(rowsOf(file, 'SELECT id, automation_settings FROM projects ORDER BY id'), projects);
-    assert.deepEqual(columnsOf(file, 'tasks').slice(-3), ['automation', 'run_settings', 'validated_at']);
+    // The columns of the analysis keep their order; the scheduler's (tests/pipeline-schema.test.mjs) come after them.
+    const columns = columnsOf(file, 'tasks');
+    assert.deepEqual(columns.slice(columns.indexOf('automation')).slice(0, 3), [
+      'automation',
+      'run_settings',
+      'validated_at',
+    ]);
   });
 }
 
