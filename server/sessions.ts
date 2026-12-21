@@ -1098,6 +1098,23 @@ export class SessionManager {
     return this.questions.get(id) ?? null;
   }
 
+  /**
+   * Flags a session for its owner with a reason and raises the usual alert: the browser notification, and Slack when the
+   * session is waiting or idle. A session that has exited keeps its status; only the browser is told.
+   */
+  alertAttention(id: string, reason: string): void {
+    const session = this.db.getSession(id);
+    if (session === null) return;
+    if (session.status !== 'exited') {
+      this.setReliableState(id, 'waiting', reason.slice(0, 160));
+      return;
+    }
+    const updated = this.db.updateSession(id, { attention: true, attentionReason: reason.slice(0, 160) });
+    if (updated === null) return;
+    this.emit({ type: 'session', session: updated });
+    this.emit({ type: 'alert', session: updated });
+  }
+
   /** Called on `cerebro-notify --ask`: the end of the turn will then show as a question. */
   markAsked(id: string, question: string): void {
     this.askedQuestions.set(id, question.replace(/\s+/g, ' ').trim());
@@ -1384,6 +1401,8 @@ export class SessionManager {
 
   /** Bulk deletions skip what a single deletion would refuse: protected sessions and unfinished subtasks. */
   private deletable(session: Session): boolean {
+    // The closed session of a sub-task goes with its task or 30 days after its end ([SPEC-PL-7]), not with a purge.
+    if (session.subtaskId !== null && session.status === 'exited') return false;
     return !session.protected && this.db.openSubtaskCount(session.id) === 0;
   }
 

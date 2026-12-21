@@ -43,6 +43,7 @@ import { registerSessionRoutes } from './session-routes.ts';
 import { registerAnalysisRoutes } from './analysis-routes.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
+import { registerExecutionRoutes } from './execution-routes.ts';
 import { Scheduler, type SchedulerOptions } from './scheduler.ts';
 import { TaskWorkspaces } from './task-workspaces.ts';
 import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
@@ -386,6 +387,9 @@ export async function buildServer(
     new TaskWorkspaces(worktrees, automaticCommits, automaticCommitContexts(db, worktrees, services)),
     {
       createSession: (project, overrides, createOptions) => sessions.create(project, overrides, createOptions),
+      kill: (sessionId) => sessions.kill(sessionId),
+      alert: (sessionId, reason) => sessions.alertAttention(sessionId, reason),
+      deleteSession: (sessionId) => sessions.delete(sessionId),
       onChange: (taskId) => {
         const task = db.getTask(taskId);
         if (task !== null) broadcast({ type: 'task', task: db.withTriage([task])[0]! });
@@ -395,6 +399,7 @@ export async function buildServer(
       ...options.scheduler,
     },
   );
+  scheduler.recover();
   if (options.scheduler !== undefined) scheduler.start();
   sessions.onSessionReleased = (id, root) => {
     void worktrees.releaseSession(id, root);
@@ -450,6 +455,7 @@ export async function buildServer(
     peers,
     vscode,
     epicRunner,
+    scheduler,
     worktrees,
     catalog,
     git,
@@ -479,6 +485,7 @@ export async function buildServer(
   registerClaimRoutes(context);
   registerAnalysisRoutes(context, () => analyzer?.poke(), scheduler);
   registerSchedulerRoutes(context, schedulerSettings, () => scheduler.poke());
+  registerExecutionRoutes(context);
   registerHookRoutes(context);
 
   app.get('/ws/events', { websocket: true }, (socket) => {

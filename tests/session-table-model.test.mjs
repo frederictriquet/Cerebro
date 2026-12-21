@@ -5,6 +5,7 @@ import {
   epicCounters,
   epicGroupOpenByDefault,
   filterSessions,
+  isClosedSubtaskSession,
   purgeable,
   sessionBucket,
   sessionSections,
@@ -43,6 +44,7 @@ function session(id, overrides = {}) {
     epic: null,
     pendingFindings: 0,
     openSubtasks: 0,
+    subtaskId: null,
     extensionIds: [],
     claudeOptions: null,
     claudeAccount: null,
@@ -248,5 +250,27 @@ test('the Activité column writes short durations', () => {
     shortRelativeTime(now + minutes(5), now),
     'à l’instant',
     'a clock ahead of the server never gives a negative time',
+  );
+});
+
+test('[SPEC-PL-7] the closed session of a sub-task is in no list and no purge; a live one is a session like another', () => {
+  const closed = session('closed', { subtaskId: 's1', status: 'exited', updatedAt: now - minutes(900) });
+  const working = session('working', { subtaskId: 's2', status: 'running' });
+  const finished = session('finished', { status: 'exited', updatedAt: now - minutes(900) });
+  assert.equal(isClosedSubtaskSession(closed), true);
+  assert.equal(isClosedSubtaskSession(working), false);
+  assert.equal(isClosedSubtaskSession(finished), false);
+  const all = [closed, working, finished];
+  const shown = (sections) =>
+    Object.values({ ...sections, epics: [] })
+      .flat()
+      .map((entry) => entry.id)
+      .sort();
+  assert.deepEqual(shown(sessionSections(all, [], now)), ['finished', 'working']);
+  for (const filter of ['all', 'active', 'dormant'])
+    assert.ok(!filterSessions(all, filter, now).some((entry) => entry.id === 'closed'), filter);
+  assert.deepEqual(
+    purgeable(all, now).map((entry) => entry.id),
+    ['finished'],
   );
 });

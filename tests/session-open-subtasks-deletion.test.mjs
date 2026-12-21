@@ -107,3 +107,48 @@ test('purge and epic deletion keep sessions with open subtasks', async (t) => {
   assert.notEqual(db.getSession(epicBlocked.id), null);
   assert.equal(db.getSession(epicFree.id), null);
 });
+
+test('[SPEC-PL-7] purge and epic deletion keep the closed session of a sub-task', async (t) => {
+  const { db, project, manager } = setup(t);
+  const task = db.createTask(project.id, 'Faire le travail', null);
+  const subtaskId = randomUUID();
+  db.connection
+    .prepare(
+      `INSERT INTO task_subtasks (id, task_id, position, title, detail, done_criterion, status, created_at, updated_at)
+       VALUES (?, ?, 1, 'Étape', '', 'Fait', 'done', 1, 1)`,
+    )
+    .run(subtaskId, task.id);
+  const epic = db.createEpic(project.id, 'Epic', '', null);
+  const closed = createSession(db, project, { dormant: true, epicId: epic.id });
+  db.connection.prepare('UPDATE sessions SET subtask_id = ? WHERE id = ?').run(subtaskId, closed.id);
+  const free = createSession(db, project, { dormant: true });
+  assert.equal(await manager.purgeProject(project.id), 1);
+  assert.notEqual(db.getSession(closed.id), null);
+  assert.equal(db.getSession(free.id), null);
+  assert.deepEqual(await manager.deleteEpicSessions(epic.id), { deleted: 0, kept: 1 });
+  assert.notEqual(db.getSession(closed.id), null);
+  assert.equal(db.getSession(closed.id).subtaskId, subtaskId);
+});
+
+test('[SPEC-PL-7] alertAttention flags a live session as waiting and an exited one without changing its status', (t) => {
+  const { db, project, manager } = setup(t);
+  const events = [];
+  manager.onEvent((event) => events.push(event));
+  const live = createSession(db, project, { status: 'running' });
+  manager.alertAttention(live.id, 'Sous-tâche en échec : le test échoue');
+  const waiting = db.getSession(live.id);
+  assert.equal(waiting.status, 'waiting');
+  assert.equal(waiting.attention, true);
+  assert.match(waiting.attentionReason, /le test échoue/);
+  assert.ok(events.some((event) => event.type === 'alert' && event.session.id === live.id));
+
+  events.length = 0;
+  const closed = createSession(db, project, { status: 'exited' });
+  manager.alertAttention(closed.id, 'x'.repeat(400));
+  const flagged = db.getSession(closed.id);
+  assert.equal(flagged.status, 'exited');
+  assert.equal(flagged.attention, true);
+  assert.equal(flagged.attentionReason.length, 160);
+  assert.ok(events.some((event) => event.type === 'alert' && event.session.id === closed.id));
+  assert.doesNotThrow(() => manager.alertAttention('inconnue', 'raison'));
+});

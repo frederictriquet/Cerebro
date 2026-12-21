@@ -6,6 +6,7 @@ import type { Catalog } from './catalog.ts';
 import { CouncilError } from './council-runner.ts';
 import { resolveSessionDefaults, SessionProtectionError, type CerebroDatabase } from './db.ts';
 import type { EpicRunner } from './epic-runner.ts';
+import type { Scheduler } from './scheduler.ts';
 import type { EpicWorkspaces } from './epic-workspace.ts';
 import { saveReport } from './findings.ts';
 import type { PeerSync } from './peers.ts';
@@ -60,6 +61,7 @@ export interface RouteServices {
   peers: PeerSync;
   vscode: VscodeServer;
   epicRunner: EpicRunner;
+  scheduler: Scheduler;
   worktrees: WorktreeManager;
   catalog: Catalog;
   git: GitPlanner;

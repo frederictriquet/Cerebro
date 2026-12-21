@@ -14,6 +14,7 @@ import { sessionBusy } from './repository-activity.ts';
 import type { SchedulerSettingsStore } from './scheduler-settings.ts';
 import type { CreateSessionOptions } from './sessions.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
+import { TaskExecution } from './task-execution.ts';
 import { TaskRunStore } from './task-runs.ts';
 import { loadTriageInputs } from './task-triage.ts';
 import { retryWhileProjectChanges, type TaskWorkspaces } from './task-workspaces.ts';
@@ -27,6 +28,12 @@ export interface SchedulerOptions {
     overrides: Partial<SessionDefaults>,
     options: CreateSessionOptions,
   ) => Promise<Session>;
+  /** Closes a session (`SessionManager.kill`). */
+  kill: (sessionId: string) => boolean;
+  /** Raises the alert of a session to deal with (`SessionManager.alertAttention`). */
+  alert: (sessionId: string, reason: string) => void;
+  /** Deletes a session and its files (`SessionManager.delete`). */
+  deleteSession: (sessionId: string) => Promise<unknown>;
   now?: () => number;
   /** The account a session of `agent` would run on and its load in percent (unknown: 0). `wanted`: the task's own. */
   pickAccount?: (agent: Agent, wanted: string | null | undefined) => Promise<{ account: string | null; load: number }>;
@@ -100,6 +107,8 @@ export class Scheduler {
   private readonly options: SchedulerOptions;
   private readonly analyses: TaskAnalysisStore;
   readonly runs: TaskRunStore;
+  /** What becomes of a run once its sessions work: closing, failing, committing, merging, the owner's decisions. */
+  readonly execution: TaskExecution;
   private timer: NodeJS.Timeout | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private poked = false;
@@ -117,6 +126,24 @@ export class Scheduler {
     this.options = options;
     this.analyses = new TaskAnalysisStore(db);
     this.runs = new TaskRunStore(db);
+    this.execution = new TaskExecution({
+      db,
+      runs: this.runs,
+      analyses: this.analyses,
+      workspaces,
+      kill: options.kill,
+      deleteSession: options.deleteSession,
+      relaunch: (taskId) => this.launch(taskId, true),
+      alert: options.alert,
+      onChange: (taskId) => options.onChange?.(taskId),
+      log: options.log ?? (() => {}),
+      now: options.now ?? Date.now,
+    });
+  }
+
+  /** Once at start-up, whether or not the timer runs: a launch that was under way when the server stopped has failed. */
+  recover(): void {
+    this.execution.recover();
   }
 
   /** Looks at the queue every second. Never called by the tests that build the server. */
@@ -145,12 +172,15 @@ export class Scheduler {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     await this.chain.catch(() => {});
+    await this.execution.stop();
   }
 
   /** One pass: starts what the caps and the quota allow. Passes and launches never overlap. */
   tick(): Promise<void> {
     return this.exclusive(async () => {
       if (this.closed) return;
+      // The sessions at work are looked after whatever the caps say, a suspension included.
+      await this.execution.supervise();
       const plan = await this.plan();
       for (const candidate of plan.startable) {
         if (this.closed) return;

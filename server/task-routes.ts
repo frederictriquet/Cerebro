@@ -110,6 +110,7 @@ export function registerTaskRoutes(ctx: RouteContext): void {
     commands,
     epicRunner,
     epicWorkspaces,
+    scheduler,
     broadcast,
     broadcastTasks,
     found,
@@ -148,6 +149,12 @@ export function registerTaskRoutes(ctx: RouteContext): void {
     ) {
       return error(reply, 409, 'Arrêtez les commandes avant de supprimer leurs tâches.');
     }
+    await scheduler.execution.forgetSessions(
+      db
+        .listTasks()
+        .filter((task) => task.projectId === projectId && task.status === 'done')
+        .map((task) => task.id),
+    );
     const { taskIds, epicIds, dependentIds } = db.deleteCompletedBacklog(projectId);
     for (const id of taskIds) broadcast({ type: 'task-deleted', id });
     for (const id of epicIds) broadcast({ type: 'epic-deleted', id });
@@ -248,6 +255,8 @@ export function registerTaskRoutes(ctx: RouteContext): void {
     if (commands.active(request.params.id))
       return error(reply, 409, 'Arrêtez la commande avant de supprimer cette tâche.');
     const dependents = db.listDependents(request.params.id);
+    if (db.getTask(request.params.id) === null) return error(reply, 404, 'Tâche introuvable');
+    await scheduler.execution.forgetSessions([request.params.id]);
     if (!db.deleteTask(request.params.id)) return error(reply, 404, 'Tâche introuvable');
     broadcast({ type: 'task-deleted', id: request.params.id });
     broadcastTasks(dependents);

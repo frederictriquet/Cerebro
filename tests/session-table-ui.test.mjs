@@ -135,6 +135,7 @@ function session(id, overrides = {}) {
     epic: null,
     pendingFindings: 0,
     openSubtasks: 0,
+    subtaskId: null,
     extensionIds: [],
     ...overrides,
   };

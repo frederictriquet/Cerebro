@@ -1,3 +1,4 @@
+import { ExecutionError } from './task-execution.ts';
 import type { FastifyReply } from 'fastify';
 import type { Epic, Project, Session, Task } from '../shared/types.ts';
 import { asRecord } from './util.ts';
@@ -24,7 +25,18 @@ type BacklogRequest = { params: { id: string }; query: unknown };
 // projet de la session. Le paramètre `project` (nom ou identifiant) vise le backlog d'un autre projet,
 // pour la consultation et l'ajout seulement ; une session ne supprime ailleurs que ce qu'elle y a créé.
 export function registerBacklogRoutes(ctx: RouteContext): void {
-  const { app, db, epicRunner, broadcast, broadcastTasks, tokenSession, projectTasks, publishFindings, commands } = ctx;
+  const {
+    app,
+    db,
+    epicRunner,
+    scheduler,
+    broadcast,
+    broadcastTasks,
+    tokenSession,
+    projectTasks,
+    publishFindings,
+    commands,
+  } = ctx;
 
   // Projet visé : celui de la session sauf `?project=` (identifiant, ou nom sans tenir compte de la casse).
   const targetProject = (session: Session, request: BacklogRequest, reply: FastifyReply): Outcome<string> => {
@@ -179,6 +191,13 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
       const checked = tokenSession(request, reply);
       if (!checked.ok) return checked.reply;
       const session = checked.value;
+      // [SPEC-PL-7] Cerebro ends the task of a sub-task session itself, once its copy is merged.
+      if (session.subtaskId !== null)
+        return error(
+          reply,
+          409,
+          'Dans une session de sous-tâche, clos la sous-tâche avec cerebro-backlog --step-done "résumé" : Cerebro termine la tâche après la réintégration.',
+        );
       const current = db.getTask(request.params.taskId);
       if (current === null || current.projectId !== session.projectId)
         return error(reply, 404, 'Tâche introuvable dans ce projet');
@@ -189,6 +208,27 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
       return reply.send({ id: task.id, status: task.status });
     },
   );
+
+  // [SPEC-PL-12] Clôture ou échec de la sous-tâche de cette session : `{ action: 'done' | 'fail', text }`.
+  app.post<{ Params: { id: string } }>('/api/backlog/:id/step', async (request, reply) => {
+    const checked = tokenSession(request, reply);
+    if (!checked.ok) return checked.reply;
+    const body = asRecord(request.body);
+    if (body?.action !== 'done' && body?.action !== 'fail')
+      return error(reply, 400, 'action doit valoir « done » ou « fail »');
+    try {
+      if (body.action === 'done') {
+        const { remaining } = scheduler.execution.stepDone(checked.value.id, body.text);
+        scheduler.poke();
+        return { ok: true, remaining };
+      }
+      scheduler.execution.stepFail(checked.value.id, body.text);
+      return { ok: true };
+    } catch (cause) {
+      if (cause instanceof ExecutionError) return error(reply, cause.status, cause.message);
+      throw cause;
+    }
+  });
 
   // Ajoute des tâches. Chacune est un texte ou { text, dependsOn } ; une dépendance est l'identifiant
   // d'une tâche de la machine, de n'importe quel projet ([SPEC-DP-2]), ou le numéro (à partir de 1) d'une tâche

@@ -107,6 +107,26 @@ export class TaskRunStore {
     return this.get(id)!;
   }
 
+  /** The task, rank and state of a sub-task, or null. */
+  subtask(
+    id: string,
+  ): { taskId: string; position: number; title: string; status: SessionTaskStatus; sessionId: string | null } | null {
+    const row = this.db.connection
+      .prepare('SELECT task_id, position, title, status, session_id FROM task_subtasks WHERE id = ?')
+      .get(id) as
+      | { task_id: string; position: number; title: string; status: SessionTaskStatus; session_id: string | null }
+      | undefined;
+    return row === undefined
+      ? null
+      : {
+          taskId: row.task_id,
+          position: row.position,
+          title: row.title,
+          status: row.status,
+          sessionId: row.session_id,
+        };
+  }
+
   /** Where a sub-task stands, and the session that works on it or the summary it left. */
   setSubtask(
     subtaskId: string,

@@ -15,6 +15,14 @@ import { sessionEpic } from '../session-groups.ts';
  */
 export type SessionBucket = 'attention' | 'running' | 'inactive' | 'dormant';
 
+/**
+ * [SPEC-PL-7] The session of a sub-task, closed by Cerebro when it ended: the task keeps it to be opened, the lists do not
+ * show it and a purge does not take it.
+ */
+export function isClosedSubtaskSession(session: Session): boolean {
+  return session.subtaskId !== null && session.status === 'exited';
+}
+
 export function sessionBucket(session: Session, now: number): SessionBucket {
   if (needsAttention(session)) return 'attention';
   if (isDormant(session, now)) return 'dormant';
@@ -87,7 +95,10 @@ export function splitEpicGroups(
 
 /** [SPEC-UI-5] À traiter, En cours, groupes d'epic, Inactives, En sommeil. */
 export function sessionSections(sessions: readonly Session[], epics: readonly Epic[], now: number): SessionSections {
-  const { groups, loose } = splitEpicGroups(sessions, epics);
+  const { groups, loose } = splitEpicGroups(
+    sessions.filter((session) => !isClosedSubtaskSession(session)),
+    epics,
+  );
   const part = (bucket: SessionBucket): Session[] => loose.filter((session) => sessionBucket(session, now) === bucket);
   return {
     attention: part('attention'),
@@ -108,15 +119,19 @@ export function epicGroupOpenByDefault(sessions: readonly Session[]): boolean {
 
 /** What « Purger » deletes in the sessions given: dormant ones the server would delete (not protected, no open subtask). */
 export function purgeable(sessions: readonly Session[], now: number): Session[] {
-  return sessions.filter((session) => !session.protected && session.openSubtasks === 0 && isDormant(session, now));
+  return sessions.filter(
+    (session) =>
+      !session.protected && session.openSubtasks === 0 && isDormant(session, now) && !isClosedSubtaskSession(session),
+  );
 }
 
 /** Sessions the « Sessions » panel of the home shows for a tab: the active ones, the dormant ones, all of them. */
 export type SessionsFilter = 'active' | 'dormant' | 'all';
 
 export function filterSessions(sessions: readonly Session[], filter: SessionsFilter, now: number): Session[] {
-  if (filter === 'all') return [...sessions];
-  return sessions.filter((session) => (sessionBucket(session, now) === 'dormant') === (filter === 'dormant'));
+  const shown = sessions.filter((session) => !isClosedSubtaskSession(session));
+  if (filter === 'all') return shown;
+  return shown.filter((session) => (sessionBucket(session, now) === 'dormant') === (filter === 'dormant'));
 }
 
 /**

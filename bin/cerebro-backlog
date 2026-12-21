@@ -64,6 +64,9 @@ Autres commandes :
   --await-validation <id> "raison"  attend une validation explicite
   --done <id>                  clôt une tâche confiée à cette session (traitement
                                d'un epic : à exécuter après chaque tâche terminée)
+  --step-done "résumé"         clôt la sous-tâche de cette session (session lancée par la file
+                               des tâches) ; Cerebro ferme la session à la fin du tour
+  --step-fail "raison"         signale que cette sous-tâche ne peut pas être terminée
   --delete <id>                supprime une tâche créée par cette session, non démarrée
   --help, -h                   cette aide
 `;
@@ -318,6 +321,14 @@ async function main(args) {
       const status = command === '--fail' ? 'failed' : command === '--block' ? 'blocked' : 'waiting-validation';
       await call('POST', `/tasks/${encodeURIComponent(rest[0])}/result`, { status, message: rest[1] });
       process.stdout.write(`${rest[0]} : ${status}.\n`);
+      return;
+    }
+    case '--step-done':
+    case '--step-fail': {
+      const done = command === '--step-done';
+      if (rest.length !== 1 || rest[0].trim() === '') throw new Error(`${command} "${done ? 'résumé' : 'raison'}"`);
+      await call('POST', '/step', { action: done ? 'done' : 'fail', text: rest[0] });
+      process.stdout.write(done ? 'Sous-tâche terminée.\n' : 'Échec de la sous-tâche signalé.\n');
       return;
     }
     case '--done': {
