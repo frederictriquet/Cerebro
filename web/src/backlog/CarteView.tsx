@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { Session, Task } from '../../../shared/types.ts';
 import { useStoredFlag } from '../storage.ts';
 import { useStore } from '../store.tsx';
@@ -43,11 +43,22 @@ export function CarteView({
   const [stripOpen, setStripOpen] = useStoredFlag(STRIP_KEY, false, ['open', 'closed']);
   const pickedTask = pick?.selection.kind === 'task' ? pick.selection.id : null;
   const pickedEpic = pick?.selection.kind === 'epic' ? pick.selection.id : null;
-  // A row of a panel picks its card and brings it into view in the frame of the map.
+  // What the last click on a card, a lane head or a row of a panel picked. The card it names comes into view in the
+  // frame once the view is drawn again, not at the click: the pick can show the inspector, which narrows the frame (it
+  // takes the whole width until then), and a card at the right of the frame would be hidden by it.
   const root = useRef<HTMLElement | null>(null);
+  const clicked = useRef<string | null>(null);
+  const choose = (next: MapPick): void => {
+    clicked.current = next.selection.id;
+    onPick(next);
+  };
+  useEffect(() => {
+    if (pickedTask !== null && clicked.current === pickedTask) revealCard(root.current, pickedTask);
+    clicked.current = null;
+  }, [pickedTask]);
+  // A row of a panel picks its card, which comes into view like any card picked on the map.
   const pickFromPanel = (task: Task): void => {
-    onPick({ projectId: task.projectId, selection: { kind: 'task', id: task.id } });
-    revealCard(root.current, task.id);
+    choose({ projectId: task.projectId, selection: { kind: 'task', id: task.id } });
   };
 
   const pressed = new Set<MapToggle>();
@@ -142,7 +153,7 @@ export function CarteView({
                   selectedTask={pickedTask}
                   sessionById={sessionById}
                   projectName={projectName}
-                  onPick={onPick}
+                  onPick={choose}
                 />
               ))}
             </div>

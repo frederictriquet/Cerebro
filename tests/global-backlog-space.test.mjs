@@ -1164,6 +1164,29 @@ test('a pick that the map does not show is not marked on it, and the inspector k
   assert.equal(findAll(visible.tree, byComponent('CarteView'))[0].props.pick, shown);
 });
 
+test('the list and the map of the projects take the whole width while nothing is picked, and share it with the inspector once something is', async () => {
+  const nothing = { epics: [], tasks: [] };
+  const machineTasks = [mtask('1', 'a'), mtask('2', 'a', { dependsOn: ['1'] })];
+  const split = (rendered) => findAll(rendered.tree, byClass('space-split'))[0];
+  const asides = (rendered) => findAll(rendered.tree, (node) => node.type === 'aside').length;
+  for (const view of ['list', 'map']) {
+    // No idea to dispatch and no line or card of a project picked: no inspector, so no column left empty for it.
+    reset({ data: nothing, machineTasks, tasksView: view });
+    const idle = await space({ data: nothing });
+    assert.equal(split(idle).props.className, 'space-split no-inspector', view);
+    assert.equal(asides(idle), 0, view);
+    // A line or a card of a project picked: its inspector, at the right of the view.
+    const pick = { projectId: 'a', selection: { kind: 'task', id: '1' } };
+    const picked = await space({ data: nothing, projectPick: pick });
+    assert.equal(split(picked).props.className, 'space-split', view);
+    assert.equal(asides(picked), 1, view);
+    // The first idea of the global list is picked by itself: its inspector is there too.
+    const ideas = await space({ data: backlog() });
+    assert.equal(split(ideas).props.className, 'space-split', view);
+    assert.equal(asides(ideas), 1, view);
+  }
+});
+
 test('no task in any project: no zone for the projects, and the global list keeps its hint', async () => {
   reset({ data: { epics: [], tasks: [] }, machineTasks: [] });
   const empty = await space({ data: { epics: [], tasks: [] } });

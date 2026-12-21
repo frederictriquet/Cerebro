@@ -131,6 +131,35 @@ async function plain(given, { root = null } = {}) {
   const loaded = await createTree(stubs, react).load('backlog/CarteView.tsx');
   return expand(loaded.CarteView(given));
 }
+// The component as the page runs it, one render after the other: its refs live on from one render to the next, and its
+// effects wait for the test to run them once a render is drawn (the page runs them after drawing, for the values that
+// changed; the test calls `drawn` after a render that changes what the effect reads).
+function page({ root = null } = {}) {
+  const refs = [];
+  let effects = [];
+  return {
+    async render(given) {
+      let used = 0;
+      effects = [];
+      const fake = fakeReact();
+      const react = {
+        ...fake.react,
+        // The first ref of the component is the root of the map.
+        useRef: (initial) => {
+          const index = used++;
+          refs[index] ??= { current: index === 0 ? root : initial };
+          return refs[index];
+        },
+        useEffect: (callback) => effects.push(callback),
+      };
+      const loaded = await createTree(stubs, react).load('backlog/CarteView.tsx');
+      return expand(loaded.CarteView(given));
+    },
+    drawn() {
+      for (const effect of effects) effect();
+    },
+  };
+}
 const byClass = (name) => (node) =>
   String(node.props?.className ?? '')
     .split(' ')
@@ -608,13 +637,8 @@ test('« Goulots » stops at five rows and says how many there are, and says so 
   assert.equal(rowsOf(none).length, 0);
 });
 
-test('a row of « Goulots » picks the card of its task with its project and brings the card into view', async () => {
-  const given = props(setup(), { pick: { projectId: 'p', selection: { kind: 'task', id: 'x' } } });
-  const html = markup(given);
-  assert.match(
-    panel(html, 'Goulots'),
-    /<button type="button" class="carte-panel-row" aria-current="true"><span class="carte-card-code">x<\/span>/,
-  );
+// A page whose root answers every card with the scroll it was asked for.
+function scrollingRoot() {
   const asked = [];
   const scrolled = [];
   const root = {
@@ -623,23 +647,76 @@ test('a row of « Goulots » picks the card of its task with its project and bri
       return { scrollIntoView: (options) => scrolled.push(options) };
     },
   };
-  const rendered = await plain(given, { root });
-  const rows = findAll(rendered, byClass('carte-panel-row'));
-  rows[1].props.onClick();
+  return { root, asked, scrolled };
+}
+const taskPick = (id, projectId = 'p') => ({ projectId, selection: { kind: 'task', id } });
+
+test('a row of « Goulots » picks the card of its task with its project, and the card comes into view once the view is drawn again', async () => {
+  const given = props(setup(), { pick: taskPick('x') });
+  const html = markup(given);
+  assert.match(
+    panel(html, 'Goulots'),
+    /<button type="button" class="carte-panel-row" aria-current="true"><span class="carte-card-code">x<\/span>/,
+  );
+  const { root, asked, scrolled } = scrollingRoot();
+  const view = page({ root });
+  const rows = findAll(await view.render(given), byClass('carte-panel-row'));
+  view.drawn();
+  assert.deepEqual(asked, [], 'showing the map brings nothing into view, whatever is picked');
   rows[0].props.onClick();
-  assert.deepEqual(given.picks, [
-    { projectId: 'q', selection: { kind: 'task', id: 'x' } },
-    { projectId: 'p', selection: { kind: 'task', id: 'a' } },
-  ]);
-  assert.deepEqual(asked, ['[data-card="x"]', '[data-card="a"]']);
+  assert.deepEqual(asked, [], 'not at the click: the frame can still narrow when the inspector shows');
+  assert.deepEqual(given.picks, [taskPick('a')]);
+  const second = findAll(await view.render({ ...given, pick: taskPick('a') }), byClass('carte-panel-row'));
+  view.drawn();
+  assert.deepEqual(asked, ['[data-card="a"]']);
+  second[1].props.onClick();
+  await view.render({ ...given, pick: taskPick('x', 'q') });
+  view.drawn();
+  assert.deepEqual(given.picks, [taskPick('a'), taskPick('x', 'q')]);
+  assert.deepEqual(asked, ['[data-card="a"]', '[data-card="x"]']);
   assert.deepEqual(scrolled, [
     { block: 'nearest', inline: 'nearest' },
     { block: 'nearest', inline: 'nearest' },
   ]);
+  // A click whose card is not the one picked when the view is drawn does not bring another one, and does not wait for it.
+  second[0].props.onClick();
+  await view.render({ ...given, pick: taskPick('b') });
+  view.drawn();
+  await view.render({ ...given, pick: taskPick('a') });
+  view.drawn();
+  assert.equal(asked.length, 2, 'what is no longer picked is not brought into view, and the request is gone');
   assert.ok(
     rows.every((row) => row.type === 'button' && row.props.type === 'button'),
     'keyboard: real buttons',
   );
+});
+
+test('a card of the map comes into view once the view is drawn again, a lane head and a card of the strip do not ask for it', async () => {
+  const given = props(setup({ strip: true }));
+  const { root, asked } = scrollingRoot();
+  const view = page({ root });
+  const rendered = await view.render(given);
+  view.drawn();
+  assert.deepEqual(asked, [], 'a map that opens with a card picked does not move');
+  findAll(rendered, byCard('c'))[0].props.onClick();
+  assert.deepEqual(asked, [], 'not at the click');
+  await view.render({ ...given, pick: taskPick('c') });
+  view.drawn();
+  assert.deepEqual(asked, ['[data-card="c"]'], 'a click on a card is brought into view like a row of a panel');
+  const [strip] = findAll(rendered, byClass('carte-strip-card'));
+  strip.props.onClick();
+  await view.render({ ...given, pick: taskPick('u1') });
+  view.drawn();
+  const head = findAll(rendered, (node) => node.type === 'button' && byClass('carte-lane-head')(node))[0];
+  head.props.onClick();
+  await view.render({ ...given, pick: { projectId: 'p', selection: { kind: 'epic', id: 'e' } } });
+  view.drawn();
+  assert.deepEqual(
+    given.picks,
+    [taskPick('c'), taskPick('u1'), { projectId: 'p', selection: { kind: 'epic', id: 'e' } }],
+    'each click picks what it names',
+  );
+  assert.deepEqual(asked, ['[data-card="c"]'], 'the strip is outside the frame and an epic has no card to show');
 });
 
 test('a card is brought into view by its attribute, an id with a quote is escaped, and a root or a card that is missing is no error', async () => {

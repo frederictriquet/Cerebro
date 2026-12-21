@@ -1600,6 +1600,30 @@ test('on the map the inspector opens the card picked, by default the first of th
   assert.match(spaceMarkup(), /data-pick="q:task:x"/, 'a pick that the map does not show gives way to the default');
 });
 
+test('on the map the space gives its whole width to the map while no card is shown, and shares it with the inspector once one is', () => {
+  // Every task is finished and the map hides them: it has no card to pick, so there is no inspector.
+  setWorld({ tasks: [task('a', { status: 'done' })], epics: [] });
+  state.tasksView = 'map';
+  const idle = spaceMarkup();
+  assert.match(idle, /<div class="space-split no-inspector"><div data-fn="carte" data-pick=""/);
+  assert.ok(!idle.includes('space-inspector'), 'no inspector, so no column left empty for it');
+  setWorld({ tasks: [task('a'), task('b', { dependsOn: ['a'] })], epics: [] });
+  state.tasksView = 'map';
+  const linked = spaceMarkup();
+  assert.match(linked, /<div class="space-split"><div data-fn="carte" data-pick="p:task:a"/);
+  assert.match(linked, /<aside class="space-inspector" aria-label="Tâche">/);
+  // A card that is not linked is picked too, by default, so a map with cards always has its inspector.
+  setWorld({ tasks: [task('a'), task('b')], epics: [] });
+  state.tasksView = 'map';
+  assert.match(spaceMarkup(), /<div class="space-split"><div data-fn="carte" data-pick="p:task:a"/);
+  // The list picks its first line: its inspector is always there.
+  state.tasksView = 'list';
+  assert.match(
+    spaceMarkup(),
+    /<div class="space-split"><div class="task-table-wrap">.*<aside class="space-inspector"/s,
+  );
+});
+
 test('on the map the inspector of a task is followed by « Dans le graphe », which an epic and the list do not have', async () => {
   setWorld({ tasks: [task('a', { epicId: 'e' }), task('b', { epicId: 'e', dependsOn: ['a'] })], epics: [epic('e')] });
   state.tasksView = 'map';

@@ -35,6 +35,11 @@
   }
 }
 
+/* With no inspector to show, the list or the map takes the whole width instead of leaving its column empty. */
+.space-split.no-inspector {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* The Council and Stats spaces read the other way round: a narrow list of what there is, a wide detail. */
 .space-split.detail-wide {
   grid-template-columns: 320px minmax(0, 1fr);

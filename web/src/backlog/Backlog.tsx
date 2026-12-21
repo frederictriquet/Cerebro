@@ -114,7 +114,7 @@ export function Backlog({ projectId }: { projectId: string }) {
             backlog.
           </p>
         ) : !asList && carte.graph !== null && carte.layout !== null ? (
-          <div className="space-split">
+          <div className={mapPick === null ? 'space-split no-inspector' : 'space-split'}>
             <CarteView
               graph={carte.graph}
               layout={carte.layout}

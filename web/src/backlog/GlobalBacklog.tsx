@@ -105,6 +105,9 @@ export function GlobalBacklog() {
     setPicked(target);
   }, [focus, tasks]);
 
+  // What an inspector would show: a line or an epic of the global list, or a line or a card of a project. With none the
+  // list or the map takes the whole width.
+  const inspected = Boolean(selectedGroup || selectedTask || projectPick);
   return (
     <GlobalBacklogContext.Provider value={scope}>
       <section className="backlog-space" aria-label="Backlog global">
@@ -137,7 +140,7 @@ export function GlobalBacklog() {
             {launch.error}
           </p>
         ) : null}
-        <div className="space-split">
+        <div className={inspected ? 'space-split' : 'space-split no-inspector'}>
           <div className="all-lists">
             {data !== null && list.groups.length === 0 && list.loose.length === 0 ? (
               <p className="empty-hint">
@@ -200,7 +203,7 @@ export function GlobalBacklog() {
               </>
             ) : null}
           </div>
-          {selectedGroup || selectedTask || projectPick ? (
+          {inspected ? (
             <aside
               className="space-inspector"
               aria-label={(selectedGroup ?? projectPick?.selection.kind === 'epic') ? 'Epic' : 'Tâche'}
