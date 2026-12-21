@@ -11,6 +11,8 @@ import {
 } from 'react';
 import { useLatest } from './use-latest.ts';
 import { NewSessionForm } from './NewSessionForm.tsx';
+import { projectPickerItems } from './picker.ts';
+import { PickerField } from './PickerField.tsx';
 import { useStore } from './store.tsx';
 import type { Agent, SessionLaunchSpec } from '../../shared/types.ts';
 import { isSubmitShortcut, SUBMIT_HINT } from './keys.ts';
@@ -244,16 +246,19 @@ export function AddTaskDialog({
         />
         <AttachmentStrip {...stripProps} />
         {projects.length > 1 ? (
-          <label className="task-form-project">
-            Backlog du projet
-            <select value={targetId} disabled={busy || images.pending} onChange={(e) => changeTarget(e.target.value)}>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          // [SPEC-UI-15] A search field, not a drop-down list, and a div, not a label: a click on a match must not
+          // reach the button that opens the field.
+          <div className="task-form-project">
+            <PickerField
+              label="Backlog du projet"
+              value={projects.find((project) => project.id === targetId)?.name ?? ''}
+              items={projectPickerItems(projects)}
+              disabled={busy || images.pending}
+              placeholder="Chercher un projet…"
+              emptyText="Aucun projet ne correspond."
+              onPick={(item) => changeTarget(item.id)}
+            />
+          </div>
         ) : null}
         {error ? <p className="form-error">{error}</p> : null}
         <div className="row-actions">

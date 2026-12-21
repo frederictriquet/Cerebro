@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { publishFindingsReport } from './api.ts';
+import { ChoiceGroup } from './ChoiceGroup.tsx';
 import { href } from './route.ts';
 import { useStore } from './store.tsx';
-import type { Session } from '../../shared/types.ts';
+import type { Epic, Session } from '../../shared/types.ts';
 import { errorMessage, plural } from './format.ts';
 import './findings.css';
 import type { Finding, SavedReport } from '../../shared/backlog.ts';
@@ -13,6 +14,42 @@ const SEVERITY: Record<Finding['severity'], string> = {
   medium: 'Moyenne',
   low: 'Faible',
 };
+
+/**
+ * Where the tasks of a report go: after the steps of the epic the session came from, or into a new epic. [SPEC-UI-15]
+ * Two buttons, not a drop-down list; without a source epic there is nothing to choose and the line only says so.
+ * `destination` is the id of the epic, null for a new one.
+ */
+export function DestinationChoice({
+  sourceEpic,
+  destination,
+  disabled,
+  onChange,
+}: {
+  sourceEpic: Pick<Epic, 'id' | 'title'> | undefined;
+  destination: string | null;
+  disabled: boolean;
+  onChange: (destination: string | null) => void;
+}) {
+  if (sourceEpic === undefined) return <p>Destination des tâches : nouvel epic</p>;
+  return (
+    <div className="finding-destination">
+      <span className="field-label">Destination des tâches</span>
+      <ChoiceGroup
+        label="Destination des tâches"
+        value={destination ?? ''}
+        disabled={disabled}
+        options={[
+          { value: sourceEpic.id, label: `À la suite de l’epic «\u00a0${sourceEpic.title}\u00a0»` },
+          { value: '', label: 'Nouvel epic' },
+        ]}
+        onChange={(next) => {
+          if (next !== (destination ?? '')) onChange(next === '' ? null : next);
+        }}
+      />
+    </div>
+  );
+}
 
 export function FindingsPanel({
   sessionId,
@@ -185,22 +222,12 @@ export function FindingsPanel({
                       )}
                     </p>
                   ) : (
-                    <label>
-                      Destination des tâches
-                      <select
-                        value={destination ?? ''}
-                        disabled={busy}
-                        onChange={(event) => {
-                          const value = event.target.value || null;
-                          setDestinations((previous) => ({ ...previous, [report.id]: value }));
-                        }}
-                      >
-                        {sourceEpic ? (
-                          <option value={sourceEpic.id}>À la suite de l’epic « {sourceEpic.title} »</option>
-                        ) : null}
-                        <option value="">Nouvel epic</option>
-                      </select>
-                    </label>
+                    <DestinationChoice
+                      sourceEpic={sourceEpic}
+                      destination={destination}
+                      disabled={busy}
+                      onChange={(next) => setDestinations((previous) => ({ ...previous, [report.id]: next }))}
+                    />
                   )}
                 </div>
                 {available.length ? (

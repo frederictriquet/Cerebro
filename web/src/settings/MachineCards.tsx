@@ -1,14 +1,10 @@
-import { setAdvisor } from '../api.ts';
-import { useAsyncAction } from '../async-action.ts';
-import { ChoiceGroup } from '../ChoiceGroup.tsx';
+import { AdvisorPanel } from '../AdvisorSettings.tsx';
 import { useMachineSettings } from '../frame/MachineSettings.tsx';
 import { SlackPanel } from '../frame/SlackPanel.tsx';
 import { compatibilityText, useMachineInfo, versionLabel } from '../MachineSwitcher.tsx';
 import { useStore } from '../store.tsx';
 import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
 import { UsageDetail } from '../UsageGauges.tsx';
-import { SaveError } from './controls.tsx';
-import { useDraft } from './use-autosave.ts';
 
 // [SPEC-UI-9] The cards of the machine column. They show and change the settings the status bar reads (the frame holds
 // them once, `useMachineSettings`), so a change made here shows in the status bar at once.
@@ -57,61 +53,11 @@ export function NotificationsCard() {
   );
 }
 
-/**
- * The advisor model of `claude --advisor`, saved at the click on a model, or when the free field is left for a model
- * outside the catalog. A refused save puts the server's value back and says why.
- */
+/** The advisor model, shared with the window of the status bar (`AdvisorPanel`). */
 function AdvisorSetting() {
-  const { agents } = useStore();
   const { advisor } = useMachineSettings();
-  const { run, busy, error } = useAsyncAction(
-    async (value: string) => {
-      const model = value.trim();
-      advisor.setModel((await setAdvisor(model === '' ? null : model)).model);
-    },
-    { fallback: 'Enregistrement impossible' },
-  );
-  const stored = advisor.model ?? '';
-  const { draft, setDraft, leave } = useDraft(stored);
   if (advisor.model === undefined) return <p className="empty-hint">Chargement…</p>;
-  const models = agents.find((item) => item.agent === 'claude')?.models ?? [];
-  return (
-    <div className="setting">
-      <span className="field-label">
-        Modèle de l’advisor (<code>claude --advisor</code>)
-      </span>
-      <ChoiceGroup
-        compact
-        label="Modèle de l’advisor"
-        value={stored}
-        disabled={busy}
-        options={[
-          { value: '', label: 'Désactivé' },
-          ...models.map((model) => ({ value: model.value, label: model.label, title: model.description || undefined })),
-        ]}
-        onChange={(next) => {
-          if (next !== stored) void run(next);
-        }}
-      />
-      <input
-        type="text"
-        aria-label="Autre modèle de l’advisor"
-        value={draft}
-        disabled={busy}
-        placeholder="Autre modèle, ou vide pour désactiver"
-        spellCheck={false}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => leave(run)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-      />
-      <p className="hint">
-        Vaut pour toutes les sessions Claude lancées ou reprises ensuite ; celles déjà en cours ne changent pas.
-      </p>
-      <SaveError message={error} />
-    </div>
-  );
+  return <AdvisorPanel model={advisor.model} onChange={advisor.setModel} />;
 }
 
 export function AdvisorTrustCard() {

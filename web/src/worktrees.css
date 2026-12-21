@@ -23,20 +23,12 @@
 .git-inspector .path {
   overflow-wrap: anywhere;
 }
-.worktree-target,
-.worktree-target label {
+.worktree-target {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
-}
-.worktree-target select {
-  max-width: 100%;
-  min-width: 0;
-}
-.worktree-target label {
-  flex-direction: row;
 }
 .git-inspector details {
   margin-top: 8px;

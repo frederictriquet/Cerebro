@@ -176,3 +176,57 @@ test('while the council loads the space says so, and a failed load says why', as
   assert.equal(textOf(alert), 'Chargement impossible : Délai dépassé');
   assert.equal(findAll(failed, byComponent('ActivityStatus')).length, 0);
 });
+
+// [SPEC-UI-15] The project that receives the follow-ups of a council held outside any project: a search field, not a
+// drop-down list. The picker runs as a plain function; the search field stays unexpanded.
+async function projectPicker(run, value, onChange = () => {}) {
+  const { ProjectPicker } = await createTree(stubs, fakeReact().react).load('CouncilRunView.tsx');
+  return ProjectPicker({ run, value, onChange });
+}
+const pickerField = (tree) => findAll(tree, byComponent('PickerField'))[0];
+
+test('the project of a council held outside any project is a search field naming the chosen one', async () => {
+  world.projects = [
+    { id: 'a', name: 'Atelier', path: '/ateliers/a', color: null, paused: false },
+    { id: 'b', name: 'Labo', path: '/ateliers/b', color: '#aa5500', paused: true },
+  ];
+  const picked = [];
+  const tree = await projectPicker(run({ projectId: null }), 'b', (id) => picked.push(id));
+  assert.equal(
+    tree.type,
+    'div',
+    'a div, not a label: a click on a match must not reach the button that opens the field',
+  );
+  assert.equal(tree.props.className, 'council-field');
+  const { props } = pickerField(tree);
+  assert.equal(props.label, 'Projet');
+  assert.equal(props.value, 'Labo');
+  assert.deepEqual(
+    props.items.map((item) => [item.id, item.label, item.detail]),
+    [
+      ['a', 'Atelier', '/ateliers/a'],
+      ['b', 'Labo (en pause)', '/ateliers/b'],
+    ],
+  );
+  assert.deepEqual(
+    findAll(tree, (node) => node.type === 'select' || node.type === 'label'),
+    [],
+  );
+  props.onPick({ id: 'a' });
+  assert.deepEqual(picked, ['a']);
+  world.projects = [];
+});
+
+test('a council that has its project names it, with nothing to choose; without any project it says so', async () => {
+  world.projects = [{ id: 'a', name: 'Atelier', path: '/ateliers/a', color: null, paused: false }];
+  const own = await projectPicker(run({ projectId: 'a' }), 'a');
+  assert.equal(own.type, 'p');
+  assert.equal(textOf(own), 'Projet : Atelier');
+  assert.equal(pickerField(own), undefined);
+  // The project of the council was deleted: the follow-ups go to a project to pick.
+  assert.equal(pickerField(await projectPicker(run({ projectId: 'gone' }), 'a')).props.value, 'Atelier');
+  world.projects = [];
+  const none = await projectPicker(run({ projectId: null }), '');
+  assert.equal(none.type, 'p');
+  assert.equal(textOf(none), 'Aucun projet : créez-en un depuis l’accueil.');
+});

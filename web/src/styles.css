@@ -479,17 +479,6 @@ textarea {
   color: var(--muted);
 }
 
-.advisor-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.advisor-actions {
-  display: flex;
-  gap: 6px;
-}
-
 .count {
   background: var(--bg-2);
   color: var(--waiting);
@@ -2404,16 +2393,17 @@ a.btn:hover {
   font-size: 12px;
 }
 
-.slack-watch-add input,
-.slack-watch-add select {
+.slack-watch-add-link,
+.slack-watch-add-label {
   width: auto;
   padding: 2px 6px;
   font-size: 12px;
 }
 
-.slack-watch-add select {
-  flex: 0 1 auto;
-  max-width: 220px;
+.slack-watch-add .picker-field-button {
+  max-width: 280px;
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .slack-watch-add-link {

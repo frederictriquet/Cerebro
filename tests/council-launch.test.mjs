@@ -205,6 +205,7 @@ async function fixture(t, projectId, setup = () => {}) {
     }.render();
   }
   function LlmSelector() {}
+  function ChoiceGroup() {}
   function PersonasDialog() {}
   f.PersonasDialog = PersonasDialog;
   function Modal() {}
@@ -218,6 +219,7 @@ async function fixture(t, projectId, setup = () => {}) {
     './AgentLabel.tsx': { AgentLogo() {} },
     './format.ts': format,
     './DelayedActionButton.tsx': { DelayedActionButton() {} },
+    './ChoiceGroup.tsx': { ChoiceGroup },
     './LlmSelector.tsx': { LlmSelector },
     './PersonasDialog.tsx': { PersonasDialog },
     './Dialog.tsx': { Modal },
@@ -611,14 +613,13 @@ const withCompositions = (f) => {
       { name: 'Produit', personaIds: ['two', 'four'] },
     ];
 };
-// Sélecteur de composition du lancement : valeur, libellés des choix et choix d'une valeur.
-const compositionSelect = (view) => find(view, (node) => node.type === 'select');
-const compositionChoices = (view) =>
-  nodes(compositionSelect(view).props.children)
-    .filter((node) => node.type === 'option')
-    .map((option) => option.props.children);
+// [SPEC-UI-15] Choix de la composition du lancement, un groupe de boutons : valeur, libellés des choix et choix d'une
+// valeur.
+const compositionSelect = (view) =>
+  find(view, (node) => node.type?.name === 'ChoiceGroup' && node.props.label === 'Composition');
+const compositionChoices = (view) => compositionSelect(view).props.options.map((option) => option.label);
 const chooseComposition = (f, value) => {
-  compositionSelect(f.launch).props.onChange({ target: { value } });
+  compositionSelect(f.launch).props.onChange(value);
   f.launch.render();
 };
 const callsHint = (view) =>
@@ -647,6 +648,11 @@ for (const projectId of [undefined, 'project']) {
       'Technique',
       'Produit',
     ]);
+    // La sélection personnalisée se montre cochée sans pouvoir être choisie : seules les compositions s'appliquent.
+    assert.deepEqual(
+      compositionSelect(f.launch).props.options.map((option) => option.disabled === true),
+      [true, false, false, false],
+    );
     f.toggle('two').props.onClick();
     f.launch.render();
     assert.equal(compositionSelect(f.launch).props.value, '0');
@@ -692,12 +698,31 @@ test('une persona supprimée du catalogue quitte les compositions sans erreur', 
   );
 });
 
-test('sans composition, le lancement n’affiche pas de sélecteur', async (t) => {
+test('sans composition, le lancement n’affiche pas de choix de composition', async (t) => {
   const f = await fixture(t);
   assert.equal(
-    nodes(f.launch.tree).some((node) => node.type === 'select'),
+    nodes(f.launch.tree).some((node) => node.type?.name === 'ChoiceGroup' && node.props.label === 'Composition'),
     false,
   );
+});
+
+test('[SPEC-UI-15] les compositions sont des boutons hors d’un label, sans liste déroulante, figés pendant la convocation', async (t) => {
+  const f = await fixture(t, undefined, withCompositions);
+  assert.equal(
+    nodes(f.launch.tree).some((node) => node.type === 'select' || node.type === 'datalist'),
+    false,
+  );
+  // Un label donnerait le clic sur la légende au premier bouton : « Participants par défaut » s'appliquerait.
+  const wrapper = find(f.launch, (node) => node.props.className === 'council-composition');
+  assert.equal(wrapper.type, 'div');
+  assert.equal(compositionSelect(f.launch).props.disabled, false);
+  let duringLaunch;
+  f.afterStart = () => {
+    f.launch.render();
+    duringLaunch = compositionSelect(f.launch).props.disabled;
+  };
+  await f.convoke();
+  assert.equal(duringLaunch, true);
 });
 
 test('les réglages créent, renomment, modifient et suppriment des compositions', async (t) => {

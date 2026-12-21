@@ -3,6 +3,7 @@ import { addSlackWatch, getSlackWatches, removeSlackWatch, setSlackWatchDelivery
 import { useAsyncAction } from './async-action.ts';
 import { DelayedActionButton } from './DelayedActionButton.tsx';
 import { errorMessage, formatDateTime, formatDuration, sessionTitle } from './format.ts';
+import { PickerField } from './PickerField.tsx';
 import { useNow } from './polling.tsx';
 import { href } from './route.ts';
 import { DELIVERY_LABELS, toggled } from './SlackWatchSettings.tsx';
@@ -76,7 +77,7 @@ function WatchLabel({
 }
 
 /** Ajout d'un fil par son lien Slack, pour une des sessions en cours (choisie dans la vue projet). */
-function AddSlackWatchForm({
+export function AddSlackWatchForm({
   sessions,
   onAdded,
   onClose,
@@ -105,17 +106,20 @@ function AddSlackWatchForm({
   return (
     <form className="slack-watch-add" onSubmit={onSubmit}>
       {sessions.length > 1 ? (
-        <select
-          aria-label="Session qui reçoit les messages"
-          value={chosen}
-          onChange={(e) => setSessionId(e.target.value)}
-        >
-          {sessions.map((session) => (
-            <option key={session.id} value={session.id}>
-              {sessionTitle(session.title)}
-            </option>
-          ))}
-        </select>
+        // [SPEC-UI-15] A search field, not a drop-down list.
+        <PickerField
+          label="Session"
+          title="Session qui reçoit les messages du fil"
+          value={sessionTitle(sessions.find((session) => session.id === chosen)?.title ?? '')}
+          items={sessions.map((session) => ({
+            id: session.id,
+            label: sessionTitle(session.title),
+            detail: formatDateTime(session.createdAt),
+          }))}
+          placeholder="Chercher une session…"
+          emptyText="Aucune session ne correspond."
+          onPick={(item) => setSessionId(item.id)}
+        />
       ) : null}
       <input
         className="slack-watch-add-link"

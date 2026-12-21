@@ -10,6 +10,7 @@ import {
   type CouncilStartInput,
 } from './api.ts';
 import { AttachmentStrip, restoredAttachment, useAttachedFields } from './attachments.tsx';
+import { ChoiceGroup } from './ChoiceGroup.tsx';
 import { CouncilAdvisorList } from './CouncilAdvisorList.tsx';
 import { assignmentOf, CouncilSettingsDialog } from './CouncilSettingsDialog.tsx';
 import type { DraftImage } from './drafts.ts';
@@ -383,27 +384,29 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, o
           ) : null}
           {!ready && loadError === null ? <ActivityStatus>Chargement…</ActivityStatus> : null}
           {ready && compositions.length > 0 ? (
-            <label className="council-composition">
-              <span>Composition</span>
-              <select
+            // [SPEC-UI-15] A group of buttons, not a drop-down list; a div, not a label, so that a click on the caption
+            // never reaches the first button.
+            <div className="council-composition">
+              <span
+                className="field-label"
+                title="Coche les personas d’une composition des réglages ; la sélection reste modifiable"
+              >
+                Composition
+              </span>
+              <ChoiceGroup
+                label="Composition"
                 value={compositionChoice}
                 disabled={busy}
-                title="Coche les personas d’une composition des réglages ; la sélection reste modifiable"
-                onChange={(event) => applyComposition(event.target.value)}
-              >
-                {compositionChoice === CUSTOM_PARTICIPANTS ? (
-                  <option value={CUSTOM_PARTICIPANTS} disabled>
-                    Sélection personnalisée
-                  </option>
-                ) : null}
-                <option value={DEFAULT_PARTICIPANTS}>Participants par défaut</option>
-                {compositions.map((composition, index) => (
-                  <option key={composition.name} value={String(index)}>
-                    {composition.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={[
+                  ...(compositionChoice === CUSTOM_PARTICIPANTS
+                    ? [{ value: CUSTOM_PARTICIPANTS, label: 'Sélection personnalisée', disabled: true }]
+                    : []),
+                  { value: DEFAULT_PARTICIPANTS, label: 'Participants par défaut' },
+                  ...compositions.map((composition, index) => ({ value: String(index), label: composition.name })),
+                ]}
+                onChange={applyComposition}
+              />
+            </div>
           ) : null}
           {ready ? (
             <CouncilAdvisorList

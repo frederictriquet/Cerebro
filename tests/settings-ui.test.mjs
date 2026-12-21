@@ -832,14 +832,26 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
   autosave.reset();
 });
 
+// The advisor control is the one of the status bar too (`AdvisorPanel`): the card only reads the state of the machine.
+const advisorSettings = await (
+  await compile('AdvisorSettings')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  './api.ts': { getAdvisor: async () => ({ model: null }), setAdvisor: async (model) => ({ model }) },
+  './async-action.ts': asyncAction,
+  './ChoiceGroup.tsx': { ChoiceGroup },
+  './settings/controls.tsx': controls,
+  './settings/use-autosave.ts': autosave,
+  './store.tsx': { useStore },
+});
+
 const machineCards = await (
   await compile('settings/MachineCards')
 )({
   react,
   'react/jsx-runtime': jsx,
-  '../api.ts': { setAdvisor: async (model) => ({ model }) },
-  '../async-action.ts': asyncAction,
-  '../ChoiceGroup.tsx': { ChoiceGroup },
+  '../AdvisorSettings.tsx': advisorSettings,
   '../frame/MachineSettings.tsx': { useMachineSettings: () => machineSettings },
   '../frame/SlackPanel.tsx': {
     SlackPanel: ({ status }) => h('div', { 'data-stub': 'slack-panel', 'data-enabled': String(status.enabled) }),
@@ -854,8 +866,6 @@ const machineCards = await (
     TrustFoldersPanel: ({ enabled }) => h('div', { 'data-stub': 'trust', 'data-enabled': String(enabled) }),
   },
   '../UsageGauges.tsx': { UsageDetail: () => h('div', { 'data-stub': 'usage' }) },
-  './controls.tsx': controls,
-  './use-autosave.ts': autosave,
 });
 
 test('les cartes de la machine lisent les réglages que la barre d’état lit', () => {
@@ -898,6 +908,9 @@ test('« Advisor et Trust » : le modèle se choisit au clic ou se tape, sans li
   assert.match(known, /aria-label="Autre modèle de l’advisor"[^>]*value="opus"/);
   assert.match(known, /data-stub="trust" data-enabled="true"/);
   assert.equal(selects(known), 0);
+  // The models stay on one line (a narrow window scrolls them), each with its description as a tooltip.
+  assert.match(known, /class="choice-group compact"/);
+  assert.equal(radio(expand(machineCards.AdvisorTrustCard()), 'Opus 5.5').props.title, 'Le plus capable');
 
   // A model outside the catalog shows in the free field, with nothing checked among the models.
   machine({ advisor: { model: 'modèle-maison', setModel() {} } });
@@ -914,6 +927,17 @@ test('« Advisor et Trust » : le modèle se choisit au clic ou se tape, sans li
   asyncAction.error = 'Enregistrement impossible';
   assert.deepEqual(alerts(render()), ['Enregistrement impossible']);
   asyncAction.error = null;
+
+  // While a save runs, the models and the free field are frozen.
+  asyncAction.busy = true;
+  const busy = expand(machineCards.AdvisorTrustCard());
+  assert.equal(radio(busy, 'Opus 5.5').props.disabled, true);
+  assert.equal(radio(busy, 'Désactivé').props.disabled, true);
+  assert.equal(find(busy, (node) => node.type === 'input' && node.props.type === 'text')[0].props.disabled, true);
+  asyncAction.busy = false;
+  const idle = expand(machineCards.AdvisorTrustCard());
+  assert.ok(!radio(idle, 'Opus 5.5').props.disabled);
+  assert.equal(find(idle, (node) => node.type === 'input' && node.props.type === 'text')[0].props.disabled, false);
 
   // The current model is not saved again; « Désactivé » saves the empty value; the free field saves a trimmed text.
   const tree = expand(machineCards.AdvisorTrustCard());
@@ -935,6 +959,25 @@ test('« Advisor et Trust » : le modèle se choisit au clic ou se tape, sans li
     field.props.onKeyDown({ key, currentTarget: { blur: () => blurredBy.push(key) } });
   assert.deepEqual(blurredBy, ['Enter']);
   autosave.reset();
+});
+
+test('le modèle de l’advisor a un seul contrôle : la fenêtre de la barre d’état et la carte le partagent', async () => {
+  const read = (name) => readFile(new URL(`../web/src/${name}`, import.meta.url), 'utf8');
+  const [bar, card, shared] = await Promise.all(
+    ['frame/StatusBar.tsx', 'settings/MachineCards.tsx', 'AdvisorSettings.tsx'].map(read),
+  );
+  assert.match(bar, /import \{ AdvisorPanel \} from '\.\.\/AdvisorSettings\.tsx'/);
+  assert.match(bar, /<AdvisorPanel model=\{advisor\.model\} onChange=\{advisor\.setModel\} \/>/);
+  assert.match(card, /import \{ AdvisorPanel \} from '\.\.\/AdvisorSettings\.tsx'/);
+  assert.match(card, /<AdvisorPanel model=\{advisor\.model\} onChange=\{advisor\.setModel\} \/>/);
+  // Neither draws a choice of its own, and the suggestions are no longer a list attached to a text field.
+  for (const [name, text] of [
+    ['la barre', bar],
+    ['la carte', card],
+  ])
+    assert.doesNotMatch(text, /ChoiceGroup|type="text"/, name);
+  assert.doesNotMatch(shared, /<datalist|\blist=/);
+  assert.match(shared, /<ChoiceGroup/);
 });
 
 test('« Machines » liste la machine et ses pairs avec leur version et leur compatibilité', () => {

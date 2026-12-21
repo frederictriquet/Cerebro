@@ -269,16 +269,12 @@
   outline: none;
   box-shadow: 0 0 0 2px var(--accent-ring);
 }
-/* Sélecteur de composition du lancement : libellé et liste sur une ligne. */
+/* Choix de la composition du lancement : libellé, puis un bouton par composition, sur une ligne qui se replie. */
 .council-composition {
-  flex-direction: row;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-}
-.council-composition select {
-  width: auto;
-  max-width: 100%;
-  color: var(--text);
+  gap: 6px 10px;
 }
 .council-compositions {
   display: grid;

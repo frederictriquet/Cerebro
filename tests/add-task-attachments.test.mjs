@@ -45,7 +45,16 @@ function find(view, predicate) {
   return node;
 }
 
-async function fixture() {
+// [SPEC-UI-15] The target project is a search field (PickerField), not a drop-down list: a stub stands in for it, found by
+// its type, with the real list of projects it is given.
+function PickerField() {}
+
+async function fixture({
+  projects = [
+    { id: 'a', name: 'A' },
+    { id: 'b', name: 'B' },
+  ],
+} = {}) {
   const f = { uploads: [], tasks: [], closed: 0 };
   let current;
   const hooks = {
@@ -81,10 +90,7 @@ async function fixture() {
     },
   };
   const store = {
-    projects: [
-      { id: 'a', name: 'A' },
-      { id: 'b', name: 'B' },
-    ],
+    projects,
     async createTask(projectId, text, { sourceSessionId } = {}) {
       f.tasks.push({ projectId, text, source: sourceSessionId });
     },
@@ -95,6 +101,8 @@ async function fixture() {
     'react/jsx-runtime': jsx,
     './ActivityStatus.tsx': { ActivityStatus() {} },
     './NewSessionForm.tsx': { NewSessionForm() {} },
+    './picker.ts': await import('../web/src/picker.ts'),
+    './PickerField.tsx': { PickerField },
     './store.tsx': { useStore: () => store },
     './keys.ts': { isSubmitShortcut: () => false, SUBMIT_HINT: '' },
     './format.ts': await import('../web/src/format.ts'),
@@ -150,11 +158,14 @@ async function fixture() {
     });
     f.view.render();
   };
-  f.select = (value) => {
-    find(f.view, (node) => node.type === 'select').props.onChange({ target: { value } });
+  f.picker = () => find(f.view, (node) => node.type === PickerField).props;
+  f.select = (id) => {
+    const item = f.picker().items.find((candidate) => candidate.id === id);
+    assert.ok(item, `projet ${id} absent de la recherche`);
+    f.picker().onPick(item);
     f.view.render();
   };
-  f.selectDisabled = () => find(f.view, (node) => node.type === 'select').props.disabled;
+  f.selectDisabled = () => f.picker().disabled;
   f.text = () => textarea().props.value;
   f.submit = async () => {
     find(f.view, (node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
@@ -198,6 +209,39 @@ test('changer de backlog renvoie les images vers le projet choisi', async () => 
     { projectId: 'b', text: 'Constat /data/attachments/project-b/2.png ', source: undefined },
   ]);
   assert.equal(f.closed, 1);
+});
+
+test('[SPEC-UI-15] le projet cible se cherche dans un champ, sans liste déroulante ni label autour', async () => {
+  const f = await fixture();
+  assert.equal(
+    nodes(f.view.tree).some((node) => node.type === 'select'),
+    false,
+  );
+  const wrapper = find(f.view, (node) => node.props.className === 'task-form-project');
+  assert.equal(wrapper.type, 'div', 'un label renverrait le clic sur une réponse au bouton qui ouvre la recherche');
+  assert.equal(f.picker().label, 'Backlog du projet');
+  assert.equal(f.picker().value, 'A', 'le projet de la session est choisi au départ');
+  assert.deepEqual(
+    f.picker().items.map((item) => item.label),
+    ['A', 'B'],
+  );
+  f.select('b');
+  assert.equal(f.picker().value, 'B');
+  // Reprendre le projet déjà choisi ne renvoie rien et ne change rien.
+  f.select('b');
+  assert.equal(f.picker().value, 'B');
+});
+
+test('avec un seul projet, il n’y a rien à choisir : pas de champ de recherche', async () => {
+  const f = await fixture({ projects: [{ id: 'a', name: 'A' }] });
+  assert.equal(
+    nodes(f.view.tree).some((node) => node.type === PickerField),
+    false,
+  );
+  assert.equal(
+    nodes(f.view.tree).some((node) => node.props?.className === 'task-form-project'),
+    false,
+  );
 });
 
 test('revenir au projet initial renvoie aussi les images, et une réponse remplacée est ignorée', async () => {

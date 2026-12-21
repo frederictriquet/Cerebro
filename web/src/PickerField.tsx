@@ -7,11 +7,14 @@ import { SearchPicker } from './SearchPicker.tsx';
 // [SPEC-UI-15] The two ways a drop-down list becomes a search field on the desktop. The matches are listed in the
 // layout, right under the control, never in a floating menu.
 
+// Escape closes the field and nothing around it: stopPropagation keeps it from the handlers of the page, and
+// preventDefault from the native request to close a modal window (`<dialog>`) that holds the field.
 const closeOnEscape =
   (open: boolean, close: () => void) =>
   (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || !open) return;
     event.stopPropagation();
+    event.preventDefault();
     close();
   };
 

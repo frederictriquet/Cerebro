@@ -1,6 +1,14 @@
 import type { WorktreeView } from '../../../shared/worktrees.ts';
+import { PickerField } from '../PickerField.tsx';
 import { branchName, copyTitle, type Journey, type WorktreeActions } from './model.ts';
 import { Step } from './Step.tsx';
+
+/** What the target field says: the branch, « dossier non ouvert » when no open folder holds it, or nothing chosen. */
+export function targetLabel(view: Pick<WorktreeView, 'targetBranch' | 'targets'>): string {
+  if (view.targetBranch === null) return 'Choisir une branche';
+  const open = view.targets.some((target) => target.branch === view.targetBranch);
+  return open ? branchName(view.targetBranch) : `${branchName(view.targetBranch)} (dossier non ouvert)`;
+}
 
 /** Step 3: merge the copy's commits into the chosen target branch. */
 export function IntegrateStep({
@@ -21,26 +29,23 @@ export function IntegrateStep({
   return (
     <Step number={3} title={`Intégrer dans ${target}`} state={plan.integrate}>
       <div className="worktree-target">
-        <label>
-          Branche cible{' '}
-          <select
-            aria-label={`Cible de ${copyTitle(view)}`}
-            value={view.targetBranch ?? ''}
-            disabled={disabled}
-            onChange={(event) => void actions.chooseTarget(view, event.target.value)}
-          >
-            {!view.targets.some((target) => target.branch === view.targetBranch) ? (
-              <option value={view.targetBranch ?? ''}>
-                {view.targetBranch ? `${branchName(view.targetBranch)} (dossier non ouvert)` : 'Choisir une branche'}
-              </option>
-            ) : null}
-            {view.targets.map((target) => (
-              <option key={target.branch} value={target.branch}>
-                {branchName(target.branch)} — {target.path}
-              </option>
-            ))}
-          </select>
-        </label>
+        {/* [SPEC-UI-15] A search field, not a drop-down list; a div, not a label. */}
+        <PickerField
+          label="Branche cible"
+          value={targetLabel(view)}
+          items={view.targets.map((target) => ({
+            id: target.branch,
+            label: branchName(target.branch),
+            detail: target.path,
+          }))}
+          disabled={disabled}
+          title={`Branche cible de ${copyTitle(view)}`}
+          placeholder="Chercher une branche…"
+          emptyText="Aucune branche ne correspond."
+          onPick={(item) => {
+            if (item.id !== view.targetBranch) void actions.chooseTarget(view, item.id);
+          }}
+        />
       </div>
       {view.integration === 'integrated' && !view.ahead ? (
         <p>Tout le travail commité de la copie est dans {target}.</p>

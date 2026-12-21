@@ -126,17 +126,22 @@ test('PickerField: Escape closes the open matches and stays inside the field; cl
   const open = await load('PickerField.tsx', pickerFieldModules, [true]);
   const tree = open.PickerField({ label: 'Epic', items: [], onPick() {} });
   let stopped = 0;
-  tree.props.onKeyDown({ key: 'Escape', stopPropagation: () => stopped++ });
+  let prevented = 0;
+  const press = (key) => ({ key, stopPropagation: () => stopped++, preventDefault: () => prevented++ });
+  tree.props.onKeyDown(press('Escape'));
   assert.deepEqual(open.updates, [{ index: 0, value: false }]);
   assert.equal(stopped, 1);
-  tree.props.onKeyDown({ key: 'a', stopPropagation: () => stopped++ });
+  // A modal window around the field would take its native close request from this key if the default were left.
+  assert.equal(prevented, 1, 'the key does not close the dialog that holds the field');
+  tree.props.onKeyDown(press('a'));
   assert.equal(open.updates.length, 1, 'another key changes nothing');
 
   const closed = await load('PickerField.tsx', pickerFieldModules, [false]);
   const closedTree = closed.PickerField({ label: 'Epic', items: [], onPick() {} });
-  closedTree.props.onKeyDown({ key: 'Escape', stopPropagation: () => stopped++ });
+  closedTree.props.onKeyDown(press('Escape'));
   assert.equal(closed.updates.length, 0);
   assert.equal(stopped, 1, 'Escape on a closed field is left to the page');
+  assert.equal(prevented, 1, 'and so is its default action');
 });
 
 const confirmProps = (overrides = {}) => ({
@@ -262,7 +267,7 @@ test('PickAndConfirm: a click while busy or before a pick does nothing; Annuler 
     { index: 0, value: false },
     { index: 1, value: null },
   ]);
-  searchingTree.props.onKeyDown({ key: 'Escape', stopPropagation() {} });
+  searchingTree.props.onKeyDown({ key: 'Escape', stopPropagation() {}, preventDefault() {} });
   assert.equal(searching.updates.length, 4, 'Escape closes like « Annuler »');
 });
 

@@ -15,6 +15,8 @@ import { useAsyncAction } from './async-action.ts';
 import { DelayedActionButton } from './DelayedActionButton.tsx';
 import { Markdown } from './Markdown.tsx';
 import { NewSessionForm } from './NewSessionForm.tsx';
+import { projectPickerItems } from './picker.ts';
+import { PickerField } from './PickerField.tsx';
 import { usePolling } from './polling.tsx';
 import { href } from './route.ts';
 import { useStore } from './store.tsx';
@@ -134,23 +136,32 @@ function backlogText(run: CouncilRun, synthesis: CouncilSynthesis): string {
   ].join('\n');
 }
 
-// Projet cible des suites : celui du council, sinon un projet à choisir.
-function ProjectPicker({ run, value, onChange }: { run: CouncilRun; value: string; onChange: (id: string) => void }) {
+// Projet cible des suites : celui du council, sinon un projet à choisir. [SPEC-UI-15] Un champ de recherche, pas une
+// liste déroulante : les projets sont nombreux.
+export function ProjectPicker({
+  run,
+  value,
+  onChange,
+}: {
+  run: CouncilRun;
+  value: string;
+  onChange: (id: string) => void;
+}) {
   const { projects } = useStore();
   const own = run.projectId === null ? undefined : projects.find((project) => project.id === run.projectId);
   if (own !== undefined) return <p className="meta">Projet : {own.name}</p>;
   if (projects.length === 0) return <p className="form-error">Aucun projet : créez-en un depuis l’accueil.</p>;
   return (
-    <label className="council-field">
-      Projet
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
-        {projects.map((project) => (
-          <option key={project.id} value={project.id}>
-            {project.name}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="council-field">
+      <PickerField
+        label="Projet"
+        value={projects.find((project) => project.id === value)?.name ?? ''}
+        items={projectPickerItems(projects)}
+        placeholder="Chercher un projet…"
+        emptyText="Aucun projet ne correspond."
+        onPick={(item) => onChange(item.id)}
+      />
+    </div>
   );
 }
 

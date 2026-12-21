@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { api, apiParsed, apiPath } from './api.ts';
+import { ChoiceGroup } from './ChoiceGroup.tsx';
 import { DelayedActionButton } from './DelayedActionButton.tsx';
 import { errorMessage, plural, pluralize, SESSION_TASK_STATUS_LABEL } from './format.ts';
 import { usePolling } from './polling.tsx';
@@ -23,6 +24,70 @@ function readHidden(): ReadonlySet<SessionTaskStatus> {
   const stored = readJson(HIDDEN_KEY);
   if (!Array.isArray(stored)) return new Set();
   return new Set(SESSION_TASK_STATUSES.filter((status) => stored.includes(status)));
+}
+
+const STATUS_CHOICES = SESSION_TASK_STATUSES.map((value) => ({ value, label: SESSION_TASK_STATUS_LABEL[value] }));
+
+/**
+ * Status of a subtask [SPEC-UI-15]: a button that says it, colored like the row, and, once clicked, the five statuses as
+ * a group of buttons under the title, in the layout of the row (no drop-down list). Picking the status the subtask
+ * already has only closes the group; so does Escape, from the button as well as from the group. Closing hands the
+ * focus back to the button, the group it was in being gone.
+ */
+export function TaskStatus({
+  title,
+  status,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  status: SessionTaskStatus;
+  disabled: boolean;
+  onChange: (status: SessionTaskStatus) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const close = (): void => {
+    setOpen(false);
+    wrap.current?.querySelector<HTMLElement>('.session-task-status')?.focus();
+  };
+  return (
+    <div
+      ref={wrap}
+      className="session-task-status-wrap"
+      onKeyDown={(event) => {
+        if (!open || event.key !== 'Escape') return;
+        event.stopPropagation();
+        close();
+      }}
+    >
+      <button
+        type="button"
+        className="session-task-status"
+        aria-label={`Statut : ${title} (${SESSION_TASK_STATUS_LABEL[status]})`}
+        aria-expanded={open}
+        disabled={disabled}
+        title="Changer le statut"
+        onClick={() => setOpen(!open)}
+      >
+        {SESSION_TASK_STATUS_LABEL[status]}
+      </button>
+      {open ? (
+        <div className="session-task-status-field">
+          <ChoiceGroup
+            label={`Statut : ${title}`}
+            value={status}
+            options={STATUS_CHOICES}
+            disabled={disabled}
+            onChange={(next) => {
+              close();
+              if (next !== status) onChange(next);
+            }}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function sessionTasksState(tasks: readonly SessionTask[]): SessionTaskStatus | 'empty' {
@@ -422,20 +487,12 @@ export function SessionTasksPanel({
                   </g>
                 </svg>
               </span>
-              <select
-                aria-label={`Statut : ${task.title}`}
-                value={task.status}
+              <TaskStatus
+                title={task.title}
+                status={task.status}
                 disabled={busy}
-                onChange={(event) =>
-                  void mutate(() => save(task.id, { status: event.target.value as SessionTaskStatus }))
-                }
-              >
-                {Object.entries(SESSION_TASK_STATUS_LABEL).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                onChange={(status) => void mutate(() => save(task.id, { status }))}
+              />
               {task.note ? (
                 <button
                   type="button"
