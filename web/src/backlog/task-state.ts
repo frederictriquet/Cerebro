@@ -82,6 +82,29 @@ export function taskState(task: Task, world: TaskWorld): TaskState {
   };
 }
 
+// What the step of a live epic run says of the task that is its current one.
+const RUN_STEP_STATE: Partial<Record<EpicRun['status'], string>> = {
+  running: 'en cours',
+  'waiting-validation': 'à valider',
+  blocked: 'bloquée',
+  failed: 'échec',
+};
+
+/**
+ * [SPEC-DP-3] The « Exécution » column: how the task runs, or ran, from what is known today. `run`: the last
+ * execution of the epic the task belongs to. « copie isolée » and « planifiée … » come with the lots that know them.
+ */
+export function executionLabel(task: Task, run: EpicRun | null): string {
+  const step = run === null ? 0 : run.order.indexOf(task.id) + 1;
+  if (task.status === 'done') return step > 0 ? `étape ${step} · terminée` : 'terminée';
+  if (run !== null && step > 0 && (ACTIVE_RUN_STATUSES.includes(run.status) || run.status === 'failed')) {
+    if (run.currentTaskId === task.id) return `étape ${step} · ${RUN_STEP_STATE[run.status] ?? run.status}`;
+    return run.singleSession === true ? `étape ${step} · session de l'epic` : `étape ${step}`;
+  }
+  if (task.execution?.type === 'command') return 'commande';
+  return task.status === 'started' ? 'session lancée' : 'nouvelle session';
+}
+
 export interface EpicWorld {
   sessions: readonly Session[];
   /** The tasks of every project. */

@@ -102,7 +102,8 @@ const { EpicGroup } = await tree.load('backlog/EpicGroup.tsx');
 const { TaskInspector } = await tree.load('backlog/TaskInspector.tsx');
 const { EpicInspector } = await tree.load('backlog/EpicInspector.tsx');
 const { Backlog } = await tree.load('backlog/Backlog.tsx');
-const { backlogList } = await tree.load('backlog/list-model.ts');
+const { backlogList, OPEN_VIEW } = await tree.load('backlog/list-model.ts');
+const WITH_DONE = { ...OPEN_VIEW, statuses: new Set(['todo', 'started', 'done']) };
 
 const task = (id, over = {}) => ({
   id,
@@ -357,7 +358,7 @@ const group = (e, over = {}) => {
   const list = backlogList(
     state.tasks.filter((t) => t.projectId === 'p'),
     state.epics,
-    over.showDone ?? false,
+    over.showDone ? WITH_DONE : OPEN_VIEW,
   );
   return list.groups.find((candidate) => candidate.epic.id === e.id);
 };
@@ -461,7 +462,7 @@ test('an epic header folds its tasks, remembers it per epic, and says when it is
   setWorld({ tasks: [task('a', { epicId: 'e', status: 'done' }), task('b', { epicId: 'e' })], epics: [e] });
   const finished = render(
     h(EpicGroup, {
-      group: backlogList(state.tasks, state.epics, false).groups[0],
+      group: backlogList(state.tasks, state.epics, OPEN_VIEW).groups[0],
       selection: null,
       onSelect: noop,
     }),

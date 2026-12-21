@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backlogList, firstSelection, globalBacklogList, pickSelection } from '../web/src/backlog/list-model.ts';
+import {
+  backlogList,
+  firstSelection,
+  globalBacklogList,
+  OPEN_VIEW,
+  pickSelection,
+} from '../web/src/backlog/list-model.ts';
 import { epicState, taskState } from '../web/src/backlog/task-state.ts';
 
 // [SPEC-UI-6] What the list of the Tâches space shows, and what each line and the inspector say about a task or an epic.
@@ -35,6 +41,7 @@ const epic = (id, over = {}) => ({
 });
 const session = (id, status) => ({ id, status, title: id });
 const ids = (list) => list.map((item) => item.id);
+const WITH_DONE = { ...OPEN_VIEW, statuses: new Set(['todo', 'started', 'done']) };
 
 test('epics come by due date, tasks of no epic or of an unknown epic are loose, finished work hides behind the filter', () => {
   const tasks = [
@@ -47,17 +54,17 @@ test('epics come by due date, tasks of no epic or of an unknown epic are loose, 
     task('g', { dueDate: '2026-03-01' }),
   ];
   const epics = [epic('late'), epic('soon', { dueDate: '2026-01-01' }), epic('finished'), epic('empty')];
-  const open = backlogList(tasks, epics, false);
+  const open = backlogList(tasks, epics, OPEN_VIEW);
   assert.deepEqual(ids(open.groups.map((group) => group.epic)), ['soon', 'late', 'empty']);
   assert.deepEqual(ids(open.loose), ['g', 'c', 'd'], 'by due date, the ones without last');
   assert.deepEqual([open.open, open.done], [5, 2]);
-  const all = backlogList(tasks, epics, true);
+  const all = backlogList(tasks, epics, WITH_DONE);
   assert.deepEqual(ids(all.groups.map((group) => group.epic)), ['soon', 'late', 'finished', 'empty']);
   assert.deepEqual(ids(all.loose), ['g', 'c', 'd', 'e']);
   assert.deepEqual([all.open, all.done], [5, 2], 'the counts do not depend on the filter');
 });
 
-test('an epic lists its tasks by due date, ranks the open ones by dependencies and counts the finished ones', () => {
+test('an epic lists its tasks in the order the server runs them and counts the finished ones', () => {
   const tasks = [
     task('a', { epicId: 'e', dependsOn: ['c'], dueDate: '2026-02-01' }),
     task('b', { epicId: 'e', status: 'done' }),
@@ -65,23 +72,31 @@ test('an epic lists its tasks by due date, ranks the open ones by dependencies a
     task('x', { epicId: 'e', dependsOn: ['outside'] }),
     task('y', { epicId: 'e', dueDate: '2026-01-15' }),
   ];
-  const [group] = backlogList(tasks, [epic('e')], false).groups;
+  const [group] = backlogList(tasks, [epic('e')], OPEN_VIEW).groups;
   assert.deepEqual(ids(group.members), ['a', 'b', 'c', 'x', 'y']);
   assert.deepEqual(ids(group.open), ['c', 'a', 'x', 'y'], 'processing order: c before a, which depends on it');
-  assert.deepEqual(ids(group.shown), ['y', 'a', 'c', 'x'], 'by due date, no due date last, finished hidden');
+  assert.deepEqual(
+    ids(group.shown),
+    ['c', 'a', 'x', 'y'],
+    'processing order, due dates do not reorder, finished hidden',
+  );
   assert.equal(group.done, 1);
-  assert.deepEqual(ids(backlogList(tasks, [epic('e')], true).groups[0].shown), ['y', 'a', 'b', 'c', 'x']);
+  assert.deepEqual(
+    ids(backlogList(tasks, [epic('e')], WITH_DONE).groups[0].shown),
+    ['b', 'c', 'a', 'x', 'y'],
+    'a finished task keeps its place in the order',
+  );
 });
 
 test('the first line is the first epic, else the first loose task, else nothing', () => {
-  assert.deepEqual(firstSelection(backlogList([task('a')], [epic('e')], false)), { kind: 'epic', id: 'e' });
-  assert.deepEqual(firstSelection(backlogList([task('a'), task('b')], [], false)), { kind: 'task', id: 'a' });
-  assert.equal(firstSelection(backlogList([], [], false)), null);
+  assert.deepEqual(firstSelection(backlogList([task('a')], [epic('e')], OPEN_VIEW)), { kind: 'epic', id: 'e' });
+  assert.deepEqual(firstSelection(backlogList([task('a'), task('b')], [], OPEN_VIEW)), { kind: 'task', id: 'a' });
+  assert.equal(firstSelection(backlogList([], [], OPEN_VIEW)), null);
 });
 
 test('the selection stays while its line is listed, else it falls back to the first line', () => {
   const tasks = [task('a', { epicId: 'e' }), task('b'), task('c', { status: 'done' })];
-  const list = backlogList(tasks, [epic('e')], false);
+  const list = backlogList(tasks, [epic('e')], OPEN_VIEW);
   assert.deepEqual(pickSelection(list, { kind: 'task', id: 'a' }), { kind: 'task', id: 'a' }, 'task of an epic');
   assert.deepEqual(pickSelection(list, { kind: 'task', id: 'b' }), { kind: 'task', id: 'b' }, 'loose task');
   assert.deepEqual(pickSelection(list, { kind: 'epic', id: 'e' }), { kind: 'epic', id: 'e' });
@@ -89,11 +104,11 @@ test('the selection stays while its line is listed, else it falls back to the fi
   assert.deepEqual(pickSelection(list, { kind: 'task', id: 'gone' }), { kind: 'epic', id: 'e' }, 'deleted');
   assert.deepEqual(pickSelection(list, { kind: 'epic', id: 'gone' }), { kind: 'epic', id: 'e' });
   assert.deepEqual(pickSelection(list, null), { kind: 'epic', id: 'e' });
-  assert.deepEqual(pickSelection(backlogList(tasks, [epic('e')], true), { kind: 'task', id: 'c' }), {
+  assert.deepEqual(pickSelection(backlogList(tasks, [epic('e')], WITH_DONE), { kind: 'task', id: 'c' }), {
     kind: 'task',
     id: 'c',
   });
-  assert.equal(pickSelection(backlogList([], [], false), { kind: 'task', id: 'a' }), null);
+  assert.equal(pickSelection(backlogList([], [], OPEN_VIEW), { kind: 'task', id: 'a' }), null);
 });
 
 // `tasks`: the tasks of the machine, every project together.

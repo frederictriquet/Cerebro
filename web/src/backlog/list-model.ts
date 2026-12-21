@@ -4,84 +4,154 @@ import { byDueDate } from './due.ts';
 import { dependencyOrder } from './tasks.ts';
 
 // [SPEC-UI-6] What the list of the Tâches space shows: the epics as groups, then the tasks without epic, and which
-// of them the inspector is on.
+// of them the inspector is on. [SPEC-DP-3] The filters on status and epic and the grouping act here, on pure data.
 
 export type Selection = { kind: 'task'; id: string } | { kind: 'epic'; id: string };
+
+export type TaskStatus = Task['status'];
+
+/** « Epic » filter: every epic and the tasks of none. */
+export const ALL_EPICS = '*';
+/** « Epic » filter: the tasks that belong to no epic. Any other value is the id of the one epic listed. */
+export const NO_EPIC = '-';
+
+/** « Grouper » : under the header of their epic, under their status, or in one flat list. */
+export type Grouping = 'epic' | 'status' | 'none';
+
+/** The statuses of a task, in the order the list shows them. */
+export const TASK_STATUSES: readonly TaskStatus[] = ['todo', 'started', 'done'];
+
+/** What the filters and the grouping of the list ask for. */
+export interface ListView {
+  /** The statuses listed. */
+  statuses: ReadonlySet<TaskStatus>;
+  /** `ALL_EPICS`, `NO_EPIC` or the id of an epic; an id that is not an epic of the project lists every task. */
+  epic: string;
+  grouping: Grouping;
+}
+
+/** The list a project opens on: the work to do and under way, by epic. Finished tasks are one button away. */
+export const OPEN_VIEW: ListView = {
+  statuses: new Set<TaskStatus>(['todo', 'started']),
+  epic: ALL_EPICS,
+  grouping: 'epic',
+};
+
+/** `view` with `status` listed or not. */
+export function toggleStatus(view: ListView, status: TaskStatus): ListView {
+  const statuses = new Set(view.statuses);
+  if (!statuses.delete(status)) statuses.add(status);
+  return { ...view, statuses };
+}
 
 /** What the selection needs of a list, whether it is the one of a project or the global one. */
 interface Listed {
   groups: readonly { epic: { id: string }; shown: readonly { id: string }[] }[];
   loose: readonly { id: string }[];
+  sections?: readonly { tasks: readonly { id: string }[] }[];
 }
 
 export interface EpicGroup {
   epic: Epic;
   /** Every task of the epic, finished ones included. */
   members: Task[];
-  /** The tasks still to do, in the order the server runs them: the rank of a task is its place here, from 1. */
+  /** The tasks still to do, in the order the server runs them. */
   open: Task[];
-  /** The tasks listed under the header with the current filter, by due date. */
+  /** The tasks listed under the header with the current filters, in the order the server runs them. */
   shown: Task[];
   /** How many members are finished. */
   done: number;
 }
 
+/** « Grouper » by status: the tasks of one status, by due date. */
+export interface StatusSection {
+  status: TaskStatus;
+  tasks: Task[];
+}
+
 export interface BacklogList {
+  /** Grouped by epic: the epics with their tasks. Empty under any other grouping. */
   groups: EpicGroup[];
-  /** The tasks that belong to no epic of the project, by due date. */
+  /** Grouped by epic: the tasks that belong to no epic of the project. Flat list: every task. Both by due date. */
   loose: Task[];
-  /** Open and finished tasks of the whole project, whatever the filter. */
+  /** Grouped by status: one section per status that has tasks. Empty under any other grouping. */
+  sections: StatusSection[];
+  /** Open and finished tasks of the whole project, whatever the filters. */
   open: number;
   done: number;
 }
 
 /**
- * The list for a filter: `showDone` false hides finished tasks and an epic whose tasks are all finished, which goes
- * with the finished ones. An epic without a task stays, so that tasks can be put into it.
+ * The list for a view. An epic whose tasks are all hidden by the status filter goes with them, which hides an epic that
+ * is finished while the finished tasks are hidden; an epic without a task stays, so that tasks can be put into it.
  */
-export function backlogList(tasks: readonly Task[], epics: readonly Epic[], showDone: boolean): BacklogList {
+export function backlogList(tasks: readonly Task[], epics: readonly Epic[], view: ListView = OPEN_VIEW): BacklogList {
   const epicIds = new Set(epics.map((epic) => epic.id));
-  const visible = (task: Task): boolean => showDone || task.status !== 'done';
+  const known = (task: Task): boolean => task.epicId !== null && epicIds.has(task.epicId);
+  const epicFilter = view.epic === NO_EPIC || epicIds.has(view.epic) ? view.epic : ALL_EPICS;
+  const wanted = (task: Task): boolean =>
+    view.statuses.has(task.status) &&
+    (epicFilter === ALL_EPICS || (epicFilter === NO_EPIC ? !known(task) : task.epicId === epicFilter));
+  const done = tasks.filter((task) => task.status === 'done').length;
+  const counts = { open: tasks.length - done, done };
+  if (view.grouping === 'status') {
+    const sections = TASK_STATUSES.map((status) => ({
+      status,
+      tasks: tasks.filter((task) => task.status === status && wanted(task)).sort(byDueDate),
+    })).filter((section) => section.tasks.length > 0);
+    return { groups: [], loose: [], sections, ...counts };
+  }
+  if (view.grouping === 'none') {
+    return { groups: [], loose: tasks.filter(wanted).sort(byDueDate), sections: [], ...counts };
+  }
   const groups = epics
+    .filter((epic) => epicFilter === ALL_EPICS || epicFilter === epic.id)
     .map((epic): EpicGroup => {
       const members = tasks.filter((task) => task.epicId === epic.id);
-      const open = dependencyOrder(members).filter((task) => task.status !== 'done');
+      const ordered = dependencyOrder(members);
+      const open = ordered.filter((task) => task.status !== 'done');
       return {
         epic,
         members,
         open,
-        shown: members.filter(visible).sort(byDueDate),
+        shown: ordered.filter((task) => view.statuses.has(task.status)),
         done: members.length - open.length,
       };
     })
-    .filter((group) => showDone || group.members.length === 0 || group.open.length > 0)
+    .filter((group) => group.shown.length > 0 || group.members.length === 0)
     .sort((a, b) => byDueDate(a.epic, b.epic));
-  const loose = tasks
-    .filter((task) => (task.epicId === null || !epicIds.has(task.epicId)) && visible(task))
-    .sort(byDueDate);
-  const done = tasks.filter((task) => task.status === 'done').length;
-  return { groups, loose, open: tasks.length - done, done };
+  const loose = tasks.filter((task) => !known(task) && wanted(task)).sort(byDueDate);
+  return { groups, loose, sections: [], ...counts };
 }
 
-/** The first row of the list: the first epic, else the first task without epic. */
+/**
+ * [SPEC-UI-11] The view in which `task` is listed: its status is added to the statuses shown, and the « Epic » filter
+ * goes back to every epic when it left the task out. The other choices of the user stay.
+ */
+export function revealTask(view: ListView, task: Task, epics: readonly Epic[]): ListView {
+  const known = task.epicId !== null && epics.some((epic) => epic.id === task.epicId);
+  const hidden = view.epic !== ALL_EPICS && (view.epic === NO_EPIC ? known : task.epicId !== view.epic);
+  const statuses = view.statuses.has(task.status) ? view.statuses : new Set([...view.statuses, task.status]);
+  if (statuses === view.statuses && !hidden) return view;
+  return { ...view, statuses, epic: hidden ? ALL_EPICS : view.epic };
+}
+
+/** The first row of the list: the first epic, else the first task. */
 export function firstSelection(list: Listed): Selection | null {
   const group = list.groups[0];
   if (group !== undefined) return { kind: 'epic', id: group.epic.id };
-  const task = list.loose[0];
+  const task = list.loose[0] ?? list.sections?.[0]?.tasks[0];
   return task === undefined ? null : { kind: 'task', id: task.id };
 }
 
 /**
  * [SPEC-UI-11] What « open » on a task of the palette does in the project that holds it: the selection on that task,
- * and the filter on « Toutes » when the task is finished and the default list would hide it. Null: another project's.
+ * and the task itself, for the filters that would hide it (`revealTask`). Null: another project's.
  */
-export function focusTask(
-  tasks: readonly Pick<Task, 'id' | 'status'>[],
-  taskId: string,
-): { selection: Selection; showDone: boolean } | null {
+export function focusTask(tasks: readonly Task[], taskId: string): { selection: Selection; task: Task } | null {
   const task = tasks.find((candidate) => candidate.id === taskId);
   if (task === undefined) return null;
-  return { selection: { kind: 'task', id: task.id }, showDone: task.status === 'done' };
+  return { selection: { kind: 'task', id: task.id }, task };
 }
 
 /** [SPEC-UI-11] « Open » on a task of the global backlog in the palette: the selection on that task, null when it is not listed. */
@@ -93,7 +163,8 @@ function isListed(list: Listed, selection: Selection): boolean {
   if (selection.kind === 'epic') return list.groups.some((group) => group.epic.id === selection.id);
   return (
     list.loose.some((task) => task.id === selection.id) ||
-    list.groups.some((group) => group.shown.some((task) => task.id === selection.id))
+    list.groups.some((group) => group.shown.some((task) => task.id === selection.id)) ||
+    (list.sections ?? []).some((section) => section.tasks.some((task) => task.id === selection.id))
   );
 }
 

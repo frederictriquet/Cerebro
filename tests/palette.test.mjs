@@ -241,15 +241,15 @@ test('une écriture refusée remonte à l’appelant, qui la montre : la palette
 
 // ---- Pure helpers of the spaces
 
-test('ouvrir une tâche : le projet qui la tient la choisit, et montre les terminées si c’en est une', () => {
+test('ouvrir une tâche : le projet qui la tient la choisit et rend la tâche à la liste qui doit la montrer', () => {
   const tasks = [
     { id: 'a', status: 'todo' },
     { id: 'b', status: 'started' },
     { id: 'c', status: 'done' },
   ];
-  assert.deepEqual(focusTask(tasks, 'a'), { selection: { kind: 'task', id: 'a' }, showDone: false });
-  assert.deepEqual(focusTask(tasks, 'b'), { selection: { kind: 'task', id: 'b' }, showDone: false });
-  assert.deepEqual(focusTask(tasks, 'c'), { selection: { kind: 'task', id: 'c' }, showDone: true });
+  for (const task of tasks) {
+    assert.deepEqual(focusTask(tasks, task.id), { selection: { kind: 'task', id: task.id }, task });
+  }
   assert.equal(focusTask(tasks, 'ailleurs'), null, 'un autre projet laisse la demande à celui qui la tient');
 });
 

@@ -9,7 +9,7 @@ import { useStore } from '../store.tsx';
 import { BacklogContext, type BacklogScope } from './context.ts';
 import { EpicGroup } from './EpicGroup.tsx';
 import { EpicInspector } from './EpicInspector.tsx';
-import { backlogList, focusTask, pickSelection, type Selection } from './list-model.ts';
+import { backlogList, focusTask, OPEN_VIEW, pickSelection, TASK_STATUSES, type Selection } from './list-model.ts';
 import { epicPrompt, taskLabel } from './tasks.ts';
 import { TaskComposer } from './TaskComposer.tsx';
 import { TaskInspector } from './TaskInspector.tsx';
@@ -31,7 +31,15 @@ export function Backlog({ projectId }: { projectId: string }) {
   const [startingEpic, setStartingEpic] = useState<{ epic: Epic; prompt: string } | null>(null);
   const [launching, setLaunching] = useState<Set<string>>(() => new Set());
   const [commandActive, setCommandActiveSet] = useState<ReadonlySet<string>>(() => new Set());
-  const list = useMemo(() => backlogList(projectTasks, ownEpics, filter === 'all'), [projectTasks, ownEpics, filter]);
+  const list = useMemo(
+    () =>
+      backlogList(
+        projectTasks,
+        ownEpics,
+        filter === 'all' ? { ...OPEN_VIEW, statuses: new Set(TASK_STATUSES) } : OPEN_VIEW,
+      ),
+    [projectTasks, ownEpics, filter],
+  );
   const selection = pickSelection(list, picked);
   const selectedEpic = selection?.kind === 'epic' ? ownEpics.find((e) => e.id === selection.id) : undefined;
   const selectedTask = selection?.kind === 'task' ? projectTasks.find((t) => t.id === selection.id) : undefined;
@@ -43,7 +51,7 @@ export function Backlog({ projectId }: { projectId: string }) {
     const target = focus === null ? null : focusTask(projectTasks, focus.key);
     if (focus === null || target === null) return;
     consumeFocus(focus.seq);
-    if (target.showDone) setFilter('all');
+    if (target.task.status === 'done') setFilter('all');
     setPicked(target.selection);
   }, [focus, projectTasks]);
 
