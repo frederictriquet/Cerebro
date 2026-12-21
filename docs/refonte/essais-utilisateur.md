@@ -33,7 +33,7 @@ Préparation : une autre instance de Cerebro, joignable depuis ce Mac (autre Mac
 2. Cliquer la pastille de la machine distante. Attendu : l'adresse devient `#/m/<id>/…` (le projet épinglé de la machine s'ouvre s'il y en a un, sinon son accueil) et l'écran affiche les projets, sessions et tâches de cette machine.
 3. Sur cette machine, ouvrir l'espace Tâches puis l'espace Git du rail. Attendu : chaque adresse garde le préfixe `#/m/<id>/` (déduit de `go()` dans `web/src/route.ts`, non vérifié dans Chrome).
 4. Sur cette machine, refaire les étapes 1, 7 et 8 de la procédure au clavier : ⌘K cherche dans les sessions, tâches et actions de la machine affichée, ⌘1 ouvre le premier projet de cette machine, G puis T ouvre l'espace Tâches de cette machine (déduit, non vérifié).
-5. Taper à la main `#/m/inconnue/` dans l'adresse. Attendu : une erreur lisible dans l'interface, pas un écran vide (déduit, non vérifié ; à noter si l'écran reste vide).
+5. Taper à la main `#/m/inconnue/` dans l'adresse. Attendu, constaté dans Chrome sur une instance jetable : le cadre reste affiché, l'accueil et l'espace Tâches écrivent « Machine inconnue » en rouge, la barre d'état indique « reconnexion… ». Le navigateur redemande alors les données à des intervalles qui s'allongent jusqu'à 8 secondes.
 6. Cliquer la pastille de la machine locale. Attendu : retour à `#/` et aux données de l'instance de test.
 7. Arrêter l'instance distante. Attendu : sa pastille passe à « hors ligne » après quelques secondes ; une page de cette machine répond par une erreur 502 affichée dans l'interface (README : « Un jeton refusé ou une machine injoignable renvoie une erreur 502 explicite »).
 
