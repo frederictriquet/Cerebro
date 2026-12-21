@@ -5,6 +5,7 @@ import * as react from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
+import * as decisionSignal from '../web/src/backlog/decision-signal.ts';
 import * as format from '../web/src/format.ts';
 import * as gitCopies from '../web/src/git/copies.ts';
 import * as scope from '../web/src/frame/scope.ts';
@@ -134,7 +135,8 @@ const { Rail } = await (
   'react/jsx-runtime': jsx,
   '../format.ts': format,
   '../route.ts': { href: (path) => path },
-  '../store.tsx': { useStore: () => ({ sessions }) },
+  '../backlog/decision-signal.ts': decisionSignal,
+  '../store.tsx': { useStore: () => ({ sessions, questions: [] }) },
   '../worktrees/CopiesToIntegrate.tsx': {
     useCopiesToIntegrate: (projectId) => {
       railScopes.push(projectId);
