@@ -746,9 +746,9 @@ Interface web (protégées par `CEREBRO_BIND_TOKEN` comme les autres) : `GET /ap
 
 # Calendrier Outlook
 
-Avertit l'utilisateur de ses rendez-vous Outlook dans la puce « prochaine réunion » de la barre du haut, 5 minutes avant leur début.
+Avertit l'utilisateur de ses rendez-vous Outlook dans la puce « prochaine réunion » de la barre du haut, 5 minutes avant leur début, et les liste dans l'espace Agenda du rail.
 
-Refonte : fenêtre de lecture, lieu, rappels par message direct Slack et écran Agenda au lot 6 ([SPEC-AG-1], [SPEC-AG-4], [SPEC-AG-6], `docs/refonte/spec-agenda.md`).
+Refonte : l'espace Agenda existe depuis le lot 2, en liste et inspecteur sur la fenêtre de lecture actuelle. Fenêtre de lecture élargie, lieu, rappels par message direct Slack et le reste de l'écran Agenda arrivent au lot 6 ([SPEC-AG-1], [SPEC-AG-4], [SPEC-AG-6], `docs/refonte/spec-agenda.md`).
 
 ## Source
 
@@ -782,6 +782,13 @@ Refonte : fenêtre de lecture, lieu, rappels par message direct Slack et écran 
 - La lecture de `GET /api/calendar` continue onglet caché, pour que les signaux partent à l'heure ; le navigateur peut alors retarder l'horloge de la puce jusqu'à une minute.
 - Erreur de lecture du flux : ligne rouge avec le message et l'heure de la dernière lecture réussie, les rendez-vous connus restant affichés. Échec de la requête elle-même : « Agenda indisponible : <message> ».
 - La vue mobile n'a pas la puce.
+
+## Espace Agenda (`web/src/agenda/`)
+
+- L'espace Agenda du rail liste les rendez-vous de `GET /api/calendar` jour par jour, « Aujourd'hui » toujours en premier même sans rendez-vous. L'agenda est celui de la machine : la liste est la même dans toutes les portées.
+- Un clic sur un rendez-vous l'ouvre dans l'inspecteur (jour, horaire, durée, rappel prévu 5 minutes avant, absent une fois le rendez-vous commencé). Le lieu et les notes ne sont pas affichés avant leurs lots ([SPEC-AG-6]).
+- Le panneau « Aujourd'hui » de l'accueil et l'espace Agenda lisent par le même crochet, `useCalendarReading` (`web/src/agenda/useCalendar.ts`, toutes les 60 s) : un changement de la forme de `CalendarStatus` ou de la fenêtre les touche tous les deux.
+- Erreur de lecture : une ligne rouge au-dessus des rendez-vous, qui restent ceux de la dernière lecture réussie avec la mention de cet état ; sans lecture réussie, seule l'erreur est affichée. Variable absente : « Aucun agenda n'est configuré sur cette machine (CEREBRO_CALENDAR_ICS_URL). »
 
 # Comptes Claude
 

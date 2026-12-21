@@ -6,3 +6,8 @@
   letter-spacing: 0;
   text-transform: none;
 }
+
+/* The space spaces its sections itself: the margin of a card (24 px outside the home pane) would add to its gap. */
+.topics-space .slack-watches {
+  margin: 0;
+}
