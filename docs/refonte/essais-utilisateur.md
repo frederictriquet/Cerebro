@@ -76,3 +76,54 @@ La base de test compte 3 projets, 4 epics et 22 tâches : la densité des écran
 3. l'accueil et les espaces ne produisent aucune barre de défilement horizontale à 1440 px et à 1920 px de large.
 
 Ne pas copier la base réelle dans le dépôt, ni la placer dans `~/.cerebro-refonte`.
+
+## Lot 3 · dépendances et carte
+
+Sur l'instance de test permanente, l'espace Tâches sert le code du worktree en direct : l'affichage de la carte n'y a pas été constaté (déduit, non vérifié). Ce qui suit a été constaté dans Chrome sur une instance jetable de la même base, sauf mention contraire.
+
+### Clavier physique : G puis C, Tab et Entrée sur la carte
+
+Les essais automatiques envoient les touches par le protocole de débogage de Chrome. Seule la frappe sur un vrai clavier prouve que G puis C, Tab, Entrée et Espace arrivent à la carte.
+
+Préparation : fenêtre de Chrome d'au moins 1440 px de large, un clic sur une zone vide de la page pour qu'aucun champ n'ait le focus.
+
+1. Ouvrir l'Agenda du projet « Fournil », puis G suivi de C. Attendu : l'espace Tâches du projet s'ouvre sur la carte et le bouton « Carte » est coché. G puis T ouvre la liste.
+2. Sur la carte, Tab. Attendu : le focus passe par les têtes de couloir d'epic, les cartes, les boutons « Afficher », le zoom, les lignes de « Goulots » et d'« Alertes du graphe », puis la bande « Hors graphe », avec un contour visible.
+3. Entrée, puis Espace, sur une carte. Attendu : chacune choisit la carte, et l'inspecteur affiche la tâche suivie du bloc « Dans le graphe ».
+
+### Dépendance vers un autre projet, depuis l'inspecteur
+
+Préparation : deux projets avec des tâches ouvertes, par exemple « Fournil » et « Potager ». Cet essai écrit dans la base : le dernier point remet les choses en l'état.
+
+1. Dans « Potager », choisir une tâche ouverte, puis « Ajouter une dépendance… » dans son inspecteur, et chercher le début du titre d'une tâche de « Fournil ». Attendu : la recherche propose les tâches de tous les projets, avec « ↗ projet » à côté de celles des autres (déduit, non vérifié dans Chrome).
+2. Choisir la tâche de « Fournil ». Attendu, constaté après la même opération faite par l'API : la tâche passe à « Bloquée », la liste écrit « Attend : <titre> ↗ Fournil », l'inspecteur la range sous « Amont » avec une croix de retrait, et la carte du projet montre la tâche de « Fournil » dans le couloir « Autres projets », reliée à la tâche qui l'attend.
+3. Dans « Fournil », ajouter à cette tâche une dépendance vers la tâche de « Potager » qui l'attend. Attendu : refus. Le serveur répond « Cette dépendance créerait un cycle » suivi du titre et du projet de la tâche qui dépend déjà de celle-ci (constaté par l'API). Son affichage dans l'inspecteur est déduit, non vérifié dans Chrome.
+4. Retirer la dépendance de l'étape 2 avec la croix de sa ligne « Amont ».
+
+### Densité avec des données réelles : la carte et la liste de « Tous »
+
+La base de test ne compte que 22 tâches. Les mesures de l'étape E viennent d'une base jetable de 604 tâches sur 20 projets (160 terminées, 61 % sans aucun lien, 204 liens dont 16 entre projets, chaîne la plus longue de 20 tâches), dans un Chrome sans fenêtre sur le Mac de développement, à 1440 × 900. La première image peinte se compte depuis le début de la navigation.
+
+| Première image | Mac de développement | Processeur ralenti 4 fois |
+| --- | --- | --- |
+| Page de 2 tâches, pour référence | 0,30 s | 0,6 s |
+| Liste de « Tous » (444 lignes) | 0,81 s | 2,2 s |
+| Carte de « Tous » (208 cartes, 173 liens) | 0,43 s | 1,26 s |
+| Liste d'un projet de 95 tâches | 0,38 s | 1,18 s |
+| Carte du même projet | 0,36 s | 0,98 s |
+
+Hors première image, sur le Mac de développement : liste vers carte 0,10 s et carte vers liste 0,28 s en « Tous », zoom 15 à 74 ms, choix d'une carte 43 à 82 ms. Défilement par étapes programmées : aucune image au-dessus de 19 ms, ni dans la liste ni dans la carte. Le seuil retenu est une première image sous la seconde et un défilement sans à-coup : il tient sur ce Mac, et ne tient plus avec le processeur ralenti 4 fois (émulation, pas une autre machine).
+
+Avec une base proche de l'instance principale (une dizaine de projets, des centaines de tâches) :
+
+1. Ouvrir « Tous » en liste, puis en carte, et recharger la page après chaque changement de vue (la vue se mémorise). Attendu : les lignes, puis les cartes, s'affichent en moins d'une seconde.
+2. Défiler la liste de « Tous » et la carte à la molette et au pavé tactile. Attendu : aucun à-coup. Le geste réel n'a pas été essayé.
+3. Basculer entre Liste et Carte, zoomer, choisir une carte. Attendu : réponse immédiate.
+4. Repérer la colonne la plus haute de la carte et compter ses cartes.
+5. Aucune barre de défilement horizontale de la page à 1440 px et à 1920 px (constaté à 604 tâches : aucune).
+
+Remèdes, à demander seulement si l'essai révèle une lenteur ou une pile trop haute. Aucun n'est appliqué ; les gains sont des estimations, non mesurées.
+
+- Liste de « Tous » lente à s'ouvrir : ne monter les lignes d'une section qu'au premier affichage de celle-ci à l'écran, ou replier d'office les sections au-delà de la cinquième quand « Tous » dépasse 300 lignes ouvertes. Point de départ : 0,81 s pour 444 lignes, 2,2 s avec le processeur ralenti 4 fois.
+- Carte lente à répondre à un clic ou au zoom : mémoriser les cartes et les liens pour qu'un choix ne redessine pas les 208 cartes et les 173 liens de « Tous ». Point de départ : 43 à 82 ms par choix, 15 à 74 ms par palier de zoom, 0,2 s par choix avec le processeur ralenti 4 fois.
+- Pile de cartes trop haute : au-delà de 8 cartes au même niveau d'un couloir, répartir la colonne sur plusieurs sous-colonnes. Point de départ : la colonne la plus haute compte 19 cartes, au niveau 1 du couloir « Sans epic » d'un projet (une tâche attendue par 24 autres), soit 1 266 px de haut pour un cadre de carte qui en montre 577 à 1440 × 900.
