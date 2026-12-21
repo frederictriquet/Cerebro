@@ -41,6 +41,9 @@ import { createRouteContext, sendSocket } from './route-context.ts';
 import { registerProjectRoutes } from './project-routes.ts';
 import { registerSessionRoutes } from './session-routes.ts';
 import { registerAnalysisRoutes } from './analysis-routes.ts';
+import { registerAgendaRoutes } from './agenda-routes.ts';
+import { CalendarFeed } from './calendar.ts';
+import { CALENDAR_ICS_URL } from './config.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { registerExecutionRoutes } from './execution-routes.ts';
@@ -103,6 +106,8 @@ function requestQueryToken(query: unknown): string | undefined {
  * `analyzer`: analyze the tasks as they are created or changed ([SPEC-PL-2]), with these dependencies (`{}`: the real
  * ones). Absent, nothing listens to the tasks and no analysis starts: the tests build the server that way.
  * `scheduler`: start the tasks that are ready, every second ([SPEC-PL-6]). Absent, only « Lancer » starts a task.
+ * `calendar`: the feed of meetings; absent, the one of CEREBRO_CALENDAR_ICS_URL.
+ * `now`: the clock of the agenda routes ([SPEC-AG-7]); absent, the system clock.
  */
 export async function buildServer(
   options: {
@@ -111,6 +116,8 @@ export async function buildServer(
     autoFetch?: boolean;
     analyzer?: AnalyzerOptions;
     scheduler?: Partial<SchedulerOptions>;
+    calendar?: CalendarFeed;
+    now?: () => number;
   } = {},
 ): Promise<FastifyInstance> {
   ensureDataDirs();
@@ -469,6 +476,7 @@ export async function buildServer(
     reviews,
     sessionGit,
     epicWorkspaces,
+    calendar: options.calendar ?? new CalendarFeed(CALENDAR_ICS_URL, { onError: (message) => app.log.warn(message) }),
     broadcast,
   });
   registerSessionTaskRoutes(app, db, context.sessionTokenValid, (sessionId) => {
@@ -491,6 +499,7 @@ export async function buildServer(
   registerSchedulerRoutes(context, schedulerSettings, () => scheduler.poke());
   registerExecutionRoutes(context);
   registerPipelineRoutes(context);
+  registerAgendaRoutes(context, options.now);
   registerHookRoutes(context);
 
   app.get('/ws/events', { websocket: true }, (socket) => {

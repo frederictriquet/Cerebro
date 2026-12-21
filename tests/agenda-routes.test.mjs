@@ -1,0 +1,742 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, mock, test } from 'node:test';
+
+// [SPEC-AG-7] The routes of the agenda: what a period holds, and what writing an item, a run or the place of a to-do
+// item changes. The clock of the routes is fixed (Wednesday 10 March 2027, 10:00 in Paris), so that the times the
+// recurrences give are known.
+process.env.TZ = 'Europe/Paris';
+const root = mkdtempSync(join(tmpdir(), 'cerebro-agenda-routes-'));
+process.env.HOME = root;
+const dataDir = join(root, 'data');
+process.env.CEREBRO_DATA_DIR = dataDir;
+mkdirSync(dataDir, { recursive: true });
+process.env.CODEX_HOME = join(root, 'codex');
+delete process.env.CEREBRO_BIND_TOKEN;
+delete process.env.CEREBRO_SLACK_TOKEN;
+delete process.env.CEREBRO_SLACK_USER;
+
+const { CerebroDatabase } = await import('../server/db.ts');
+const { CalendarFeed } = await import('../server/calendar.ts');
+const { ScheduledStore } = await import('../server/scheduled-store.ts');
+const { UpdateManager } = await import('../server/updates.ts');
+const { PeerSync } = await import('../server/peers.ts');
+const { buildServer } = await import('../server/index.ts');
+const { AGENDA_MAX_SPAN_MS, parseAgenda, virtualOccurrenceId } = await import('../shared/agenda.ts');
+const { parseLabelledItem, parseScheduledRun } = await import('../shared/scheduled.ts');
+mock.method(UpdateManager.prototype, 'start', () => {});
+mock.method(PeerSync.prototype, 'sync', async function () {
+  this.markReady();
+  this.markSynced();
+});
+after(() => {
+  mock.restoreAll();
+  syncBuiltinESMExports();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const local = (day, hour = 0, minute = 0) => new Date(2027, 2, day, hour, minute).getTime();
+const clock = { at: local(10, 10) };
+const HOUR = 3_600_000;
+
+const stamp = (ms) =>
+  new Date(ms)
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}/, '');
+const calendarOf = (...events) =>
+  new CalendarFeed('https://calendar.example/feed.ics', {
+    now: () => clock.at,
+    fetch: async () =>
+      new Response(
+        [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          ...events.flatMap(([uid, summary, start, end, place]) => [
+            'BEGIN:VEVENT',
+            `UID:${uid}`,
+            `SUMMARY:${summary}`,
+            `DTSTART:${stamp(start)}`,
+            `DTEND:${stamp(end)}`,
+            ...(place === undefined ? [] : [`LOCATION:${place}`]),
+            'DTSTAMP:20270101T000000Z',
+            'END:VEVENT',
+          ]),
+          'END:VCALENDAR',
+          '',
+        ].join('\r\n'),
+        { status: 200 },
+      ),
+  });
+
+/** A server with its own calendar feed, over a database emptied of items and to-do items. */
+async function serve(t, calendar = new CalendarFeed(undefined)) {
+  clock.at = local(10, 10);
+  const app = await buildServer({ calendar, now: () => clock.at });
+  t.after(() => app.close());
+  const db = new CerebroDatabase();
+  t.after(() => db.close());
+  db.connection.exec('DELETE FROM scheduled_items; DELETE FROM todos;');
+  await calendar.refresh();
+  const project = db.createProject('Atelier', root);
+  const call = (method, url, payload) => app.inject({ method, url, payload });
+  return { app, db, project, store: new ScheduledStore(db), call };
+}
+
+function session(db, projectId, id = `s-${Math.random().toString(16).slice(2, 8)}`) {
+  return db.createSession(
+    {
+      id,
+      projectId,
+      agent: 'claude',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: id,
+      status: 'idle',
+      agentSessionId: null,
+    },
+    `token-${id}`,
+  );
+}
+
+const DAILY = { kind: 'daily', time: '08:30' };
+const template = (over = {}) => ({
+  kind: 'template',
+  title: 'Revue du matin',
+  instructions: 'Lire les messages',
+  recurrence: DAILY,
+  execution: { type: 'new-session' },
+  ...over,
+});
+const once = (at) => ({ kind: 'once', at });
+
+test('the agenda answers a period of at most 62 days, given in milliseconds', async (t) => {
+  const { call } = await serve(t);
+  const refusals = [
+    ['', 'from et to'],
+    ['?from=1', 'from et to'],
+    ['?from=1&to=abc', 'from et to'],
+    ['?from=-5&to=10', 'from et to'],
+    ['?from=1.5&to=10', 'from et to'],
+    ['?from=10&to=10', 'doit précéder'],
+    ['?from=20&to=10', 'doit précéder'],
+    [`?from=0&to=${AGENDA_MAX_SPAN_MS + 1}`, 'limitée à 62 jours'],
+  ];
+  for (const [query, fragment] of refusals) {
+    const response = await call('GET', `/api/agenda${query}`);
+    assert.equal(response.statusCode, 400, query);
+    assert.ok(response.json().error.includes(fragment), `${query} : ${response.json().error}`);
+  }
+  const longest = await call('GET', `/api/agenda?from=0&to=${AGENDA_MAX_SPAN_MS}`);
+  assert.equal(longest.statusCode, 200);
+  assert.deepEqual(longest.json().occurrences, []);
+  assert.equal(AGENDA_MAX_SPAN_MS >= 62 * 24 * HOUR + 2 * HOUR, true, '62 local days fit across a clock change');
+});
+
+test('a period holds the meetings that overlap it, the items with their names, their occurrences and the placed to-do items', async (t) => {
+  const calendar = calendarOf(
+    ['eve', 'Veille tardive', local(9, 23, 30), local(10, 0, 30)],
+    ['closed', 'Fini à minuit', local(9, 22), local(10, 0)],
+    ['early', 'Point du matin', local(10, 7), local(10, 8)],
+    ['going', 'Réunion en cours', local(10, 9, 30), local(10, 10, 30), 'Salle Ada'],
+    ['later', 'Plus tard', local(10, 15), local(10, 16)],
+    ['sunday', 'Dimanche', local(14, 14), local(14, 15)],
+  );
+  const { db, project, call } = await serve(t, calendar);
+  const task = db.createTask(project.id, 'Régler la pendule du salon\nPuis noter l’écart', null);
+  const epic = db.createEpic(project.id, 'Refaire le cadran', '', null);
+  const imposed = session(db, project.id);
+  const make = async (payload) => (await call('POST', '/api/scheduled-items', payload)).json();
+  const morning = await make(template());
+  const timed = await make({ kind: 'task', taskId: task.id, recurrence: once(local(11, 14)) });
+  const entrusted = await make({
+    kind: 'epic',
+    epicId: epic.id,
+    recurrence: once(local(12, 9)),
+    execution: { type: 'imposed-session', sessionId: imposed.id },
+  });
+  const paused = await make(template({ title: 'En pause', enabled: false }));
+  const place = (text, at, minutes) => {
+    const item = db.createTodo(text);
+    if (at !== null) db.updateTodo(item.id, { plannedAt: at, plannedMinutes: minutes });
+    return item;
+  };
+  const evening = place('Appeler le garage', local(11, 17), 60);
+  const lateNight = place('Finir le courrier', local(9, 23, 30), 60);
+  place('Hors période', local(15, 9), 30);
+  place('Sans heure', null);
+
+  const response = await call('GET', `/api/agenda?from=${local(10)}&to=${local(13)}`);
+  assert.equal(response.statusCode, 200);
+  const agenda = response.json();
+  assert.deepEqual(parseAgenda(agenda), agenda, 'what the server sends is what the interface reads');
+
+  assert.deepEqual(agenda.calendar, {
+    enabled: true,
+    error: null,
+    fetchedAt: clock.at,
+    windowFrom: local(1),
+    windowTo: new Date(2027, 3, 1).getTime(),
+  });
+  assert.deepEqual(
+    agenda.meetings.map((meeting) => meeting.title),
+    ['Veille tardive', 'Point du matin', 'Réunion en cours', 'Plus tard'],
+    'the ended ones too; one that ends when the period starts is out, one that crosses its start is in',
+  );
+  assert.equal(agenda.meetings[2].location, 'Salle Ada');
+
+  assert.deepEqual(
+    agenda.items.map((item) => [item.id, item.label, item.kind, item.enabled]),
+    [
+      [morning.id, 'Revue du matin', 'template', true],
+      [timed.id, 'Régler la pendule du salon', 'task', true],
+      [entrusted.id, 'Refaire le cadran', 'epic', true],
+      [paused.id, 'En pause', 'template', false],
+    ],
+  );
+  assert.deepEqual(
+    agenda.occurrences.map((occurrence) => [occurrence.itemId, occurrence.dueAt]),
+    [
+      [morning.id, local(11, 8, 30)],
+      [timed.id, local(11, 14)],
+      [morning.id, local(12, 8, 30)],
+      [entrusted.id, local(12, 9)],
+    ],
+    'by time; nothing before the item was made, nothing for the item that is turned off',
+  );
+  for (const occurrence of agenda.occurrences) {
+    assert.equal(occurrence.stored, false);
+    assert.equal(occurrence.status, 'pending');
+    assert.equal(occurrence.originalDueAt, occurrence.dueAt);
+    assert.equal(occurrence.id, virtualOccurrenceId(occurrence.itemId, occurrence.dueAt));
+  }
+  assert.deepEqual(agenda.truncated, []);
+  assert.deepEqual(
+    agenda.todos.map((todo) => todo.id),
+    [lateNight.id, evening.id],
+    'placed in the period, by start; one that starts the night before and runs into it is in',
+  );
+
+  const other = await call('GET', `/api/agenda?from=${local(10)}&to=${local(11)}`);
+  assert.deepEqual(
+    other.json().occurrences.map((occurrence) => occurrence.itemId),
+    [],
+    'nothing is due on the 10th after the hour of the clock',
+  );
+  assert.equal((await call('GET', '/api/calendar')).json().enabled, true, 'the status route reads the same feed');
+});
+
+test('a period holds a time as many times as the recurrence gives it, up to a cut that is said', async (t) => {
+  const { call } = await serve(t);
+  const every = await call(
+    'POST',
+    '/api/scheduled-items',
+    template({ recurrence: { kind: 'cron', expression: '* * * * *' } }),
+  );
+  assert.equal(every.statusCode, 201);
+  const day = (await call('GET', `/api/agenda?from=${local(11)}&to=${local(12)}`)).json();
+  assert.equal(day.occurrences.length, 500);
+  assert.deepEqual(day.truncated, [every.json().id]);
+  assert.equal(day.occurrences[0].dueAt, local(11), 'the first 500 are the first of the period');
+});
+
+test('an item is created with what its kind needs, and the refusals say what is wrong', async (t) => {
+  const { db, project, call, store } = await serve(t);
+  const other = db.createProject('Autre atelier', root);
+  const task = db.createTask(project.id, 'Graisser les rails', null);
+  const epic = db.createEpic(project.id, 'Poser les étagères', '', null);
+  const own = session(db, project.id);
+  const foreign = session(db, other.id);
+  const post = (payload) => call('POST', '/api/scheduled-items', payload);
+
+  const refusals = [
+    [[], 400, 'un objet est attendu'],
+    [template({ title: '' }), 400, 'Titre : un texte est attendu'],
+    [template({ projectId: 'nope' }), 404, 'Projet introuvable'],
+    [template({ execution: { type: 'imposed-session', sessionId: 'nope' } }), 404, 'Session introuvable'],
+    [{ kind: 'task', taskId: 'nope', recurrence: once(local(11, 9)) }, 404, 'Tâche introuvable'],
+    [
+      {
+        kind: 'epic',
+        epicId: 'nope',
+        recurrence: once(local(11, 9)),
+        execution: { type: 'imposed-session', sessionId: own.id },
+      },
+      404,
+      'Epic introuvable',
+    ],
+    [
+      {
+        kind: 'epic',
+        epicId: epic.id,
+        recurrence: once(local(11, 9)),
+        execution: { type: 'imposed-session', sessionId: foreign.id },
+      },
+      409,
+      'autre projet que l’epic',
+    ],
+    [{ kind: 'task', taskId: task.id, recurrence: once(clock.at) }, 400, 'déjà passée'],
+    [{ kind: 'task', taskId: task.id, recurrence: once(clock.at - 1) }, 400, 'déjà passée'],
+    [{ kind: 'task', taskId: task.id, recurrence: DAILY }, 400, 'part une fois'],
+  ];
+  for (const [payload, status, fragment] of refusals) {
+    const response = await post(payload);
+    assert.equal(response.statusCode, status, JSON.stringify(payload).slice(0, 80));
+    assert.ok(response.json().error.includes(fragment), `${response.json().error} sans « ${fragment} »`);
+  }
+  assert.deepEqual(store.listItems(), [], 'a refused item leaves nothing');
+
+  const created = await post({ kind: 'task', taskId: task.id, recurrence: once(clock.at + 1) });
+  assert.equal(created.statusCode, 201);
+  assert.equal(parseLabelledItem(created.json()) !== null, true);
+  assert.deepEqual(
+    [created.json().label, created.json().createdAt, created.json().updatedAt, created.json().problem],
+    ['Graisser les rails', clock.at, clock.at, null],
+  );
+  const again = await post({ kind: 'task', taskId: task.id, recurrence: once(local(12, 9)) });
+  assert.equal(again.statusCode, 409);
+  assert.equal(again.json().error, 'Cette tâche est déjà planifiée');
+
+  const entrusted = await post({
+    kind: 'epic',
+    epicId: epic.id,
+    recurrence: once(local(12, 9)),
+    execution: { type: 'imposed-session', sessionId: own.id },
+  });
+  assert.equal(entrusted.statusCode, 201);
+  assert.equal(
+    (
+      await post({
+        kind: 'epic',
+        epicId: epic.id,
+        recurrence: once(local(13, 9)),
+        execution: { type: 'imposed-session', sessionId: own.id },
+      })
+    ).json().error,
+    'Cet epic est déjà planifié',
+  );
+  assert.equal((await post(template({ projectId: project.id }))).statusCode, 201);
+
+  const listed = (await call('GET', '/api/scheduled-items')).json();
+  assert.deepEqual(
+    listed.map((item) => [item.kind, item.label]),
+    [
+      ['task', 'Graisser les rails'],
+      ['epic', 'Poser les étagères'],
+      ['template', 'Revue du matin'],
+    ],
+  );
+  for (const item of listed) assert.notEqual(parseLabelledItem(item), null, item.kind);
+});
+
+test('an item is changed key by key, and what was moved for its old hours stops waiting', async (t) => {
+  const { db, project, call, store } = await serve(t);
+  const task = db.createTask(project.id, 'Huiler les gonds', null);
+  const created = (
+    await call('POST', '/api/scheduled-items', template({ projectId: project.id, guards: { confirmBefore: true } }))
+  ).json();
+  const patch = (id, payload) => call('PATCH', `/api/scheduled-items/${id}`, payload);
+  const moved = async () => {
+    const virtual = virtualOccurrenceId(created.id, local(11, 8, 30));
+    const response = await call('PATCH', `/api/scheduled-runs/${virtual}`, { dueAt: local(11, 12) });
+    assert.equal(response.statusCode, 200);
+    return response.json().id;
+  };
+
+  clock.at = local(10, 11);
+  const renamed = await patch(created.id, {
+    title: 'Revue de midi',
+    maxMinutes: null,
+    guards: { confirmBefore: false },
+  });
+  assert.equal(renamed.statusCode, 200);
+  assert.deepEqual(
+    [
+      renamed.json().label,
+      renamed.json().title,
+      renamed.json().maxMinutes,
+      renamed.json().guards,
+      renamed.json().updatedAt,
+    ],
+    ['Revue de midi', 'Revue de midi', null, { confirmBefore: false }, clock.at],
+  );
+  assert.equal(renamed.json().createdAt, local(10, 10));
+
+  const first = await moved();
+  const changed = await patch(created.id, { recurrence: { kind: 'weekdays', time: '09:00' } });
+  assert.equal(changed.statusCode, 200);
+  assert.deepEqual(changed.json().recurrence, { kind: 'weekdays', time: '09:00', end: null });
+  const stale = store.getRun(first);
+  assert.deepEqual([stale.status, stale.reason, stale.finishedAt], ['cancelled', 'Récurrence modifiée', clock.at]);
+
+  const second = (
+    await call('PATCH', `/api/scheduled-runs/${virtualOccurrenceId(created.id, local(11, 9))}`, {
+      dueAt: local(11, 13),
+    })
+  ).json().id;
+  assert.equal((await patch(created.id, { title: 'Encore' })).statusCode, 200);
+  assert.equal(store.getRun(second).status, 'pending', 'a change of title leaves the waiting runs');
+  assert.equal((await patch(created.id, { enabled: true })).statusCode, 200);
+  assert.equal(store.getRun(second).status, 'pending', 'turning on an item that is on leaves the waiting runs');
+  const off = await patch(created.id, { enabled: false });
+  assert.equal(off.json().enabled, false);
+  assert.deepEqual([store.getRun(second).status, store.getRun(second).reason], ['cancelled', 'Élément désactivé']);
+  assert.equal((await patch(created.id, { enabled: true })).json().enabled, true);
+
+  const refusals = [
+    ['nope', { title: 'x' }, 404, 'Élément planifié introuvable'],
+    [created.id, {}, 400, 'rien à modifier'],
+    [created.id, { kind: 'task' }, 400, '« kind » ne change pas'],
+    [created.id, { title: '' }, 400, 'Titre : un texte est attendu'],
+    [created.id, { projectId: 'nope' }, 404, 'Projet introuvable'],
+    [created.id, { execution: { type: 'imposed-session', sessionId: 'nope' } }, 404, 'Session introuvable'],
+    [created.id, { recurrence: once(clock.at - 1) }, 400, 'déjà passée'],
+    [created.id, { execution: { type: 'backlog' } }, 400, 'un modèle se lance'],
+  ];
+  for (const [id, payload, status, fragment] of refusals) {
+    const response = await patch(id, payload);
+    assert.equal(response.statusCode, status, JSON.stringify(payload));
+    assert.ok(response.json().error.includes(fragment), `${response.json().error} sans « ${fragment} »`);
+  }
+
+  const planned = (
+    await call('POST', '/api/scheduled-items', { kind: 'task', taskId: task.id, recurrence: once(local(12, 9)) })
+  ).json();
+  const retitled = await patch(planned.id, { title: 'Autre' });
+  assert.equal(retitled.statusCode, 400);
+  assert.ok(retitled.json().error.includes('ne se change pas sur une tâche ou un epic planifié'));
+  const later = await patch(planned.id, { recurrence: once(local(13, 9)) });
+  assert.equal(later.statusCode, 200);
+  assert.equal(later.json().label, 'Huiler les gonds');
+});
+
+test('deleting an item takes its runs with it and leaves the sessions they started', async (t) => {
+  const { db, project, call, store } = await serve(t);
+  const created = (await call('POST', '/api/scheduled-items', template())).json();
+  const kept = (await call('POST', '/api/scheduled-items', template({ title: 'Autre' }))).json();
+  const started = session(db, project.id);
+  const run = store.insertRun({
+    itemId: created.id,
+    dueAt: local(11, 8, 30),
+    originalDueAt: local(11, 8, 30),
+    status: 'running',
+  });
+  store.updateRun(run.id, { sessionId: started.id });
+  const survivor = store.insertRun({
+    itemId: kept.id,
+    dueAt: local(11, 8, 30),
+    originalDueAt: local(11, 8, 30),
+    status: 'pending',
+  });
+
+  assert.equal((await call('DELETE', `/api/scheduled-items/${created.id}`)).statusCode, 204);
+  assert.equal(store.getItem(created.id), null);
+  assert.equal(store.getRun(run.id), null);
+  assert.notEqual(db.getSession(started.id), null, 'the session stays');
+  assert.notEqual(store.getRun(survivor.id), null, 'the runs of another item stay');
+  const again = await call('DELETE', `/api/scheduled-items/${created.id}`);
+  assert.equal(again.statusCode, 404);
+  assert.equal(again.json().error, 'Élément planifié introuvable');
+});
+
+test('« Lancer maintenant » writes a run due now that has no hour of the recurrence', async (t) => {
+  const { db, call, store } = await serve(t);
+  const created = (await call('POST', '/api/scheduled-items', template({ enabled: false }))).json();
+  const response = await call('POST', `/api/scheduled-items/${created.id}/run-now`);
+  assert.equal(response.statusCode, 202);
+  const run = response.json();
+  assert.deepEqual(
+    { ...run, id: 'x' },
+    {
+      id: 'x',
+      itemId: created.id,
+      dueAt: clock.at,
+      originalDueAt: null,
+      status: 'pending',
+      reason: null,
+      sessionId: null,
+      taskRunId: null,
+      startedAt: null,
+      finishedAt: null,
+      summary: null,
+      stored: true,
+    },
+    'an item that is turned off can still be started by hand',
+  );
+  assert.notEqual(parseScheduledRun(run), null);
+  assert.deepEqual(store.getRun(run.id)?.status, 'pending');
+  assert.equal(
+    (await call('POST', `/api/scheduled-items/${created.id}/run-now`)).statusCode,
+    202,
+    'each click is a run',
+  );
+
+  const day = (await call('GET', `/api/agenda?from=${local(10)}&to=${local(11)}`)).json();
+  assert.deepEqual(
+    day.occurrences.map((occurrence) => [occurrence.stored, occurrence.originalDueAt]),
+    [
+      [true, null],
+      [true, null],
+    ],
+  );
+
+  db.connection
+    .prepare(
+      "INSERT INTO scheduled_items (id, kind, recurrence, execution, guards, enabled, created_at, updated_at) VALUES ('broken', 'template', 'not json', '{}', '{}', 1, 1, 1)",
+    )
+    .run();
+  const unreadable = await call('POST', '/api/scheduled-items/broken/run-now');
+  assert.equal(unreadable.statusCode, 409);
+  assert.equal(unreadable.json().error, 'Cet élément est illisible : Récurrence : JSON illisible');
+  const listed = (await call('GET', '/api/scheduled-items')).json().find((item) => item.id === 'broken');
+  assert.deepEqual([listed.problem, listed.recurrence, listed.label], ['Récurrence : JSON illisible', null, '']);
+  assert.equal((await call('POST', '/api/scheduled-items/nope/run-now')).statusCode, 404);
+});
+
+test('an occurrence is moved or skipped, and the first change writes its row', async (t) => {
+  const { call, store } = await serve(t);
+  const created = (await call('POST', '/api/scheduled-items', template())).json();
+  const at = local(11, 8, 30);
+  const virtual = virtualOccurrenceId(created.id, at);
+  const patch = (id, payload) => call('PATCH', `/api/scheduled-runs/${id}`, payload);
+  const agendaOf = async () => (await call('GET', `/api/agenda?from=${local(11)}&to=${local(12)}`)).json();
+
+  assert.equal(store.runOfOccurrence(created.id, at), null, 'nothing is written by reading');
+  const moved = await patch(virtual, { dueAt: local(11, 16) });
+  assert.equal(moved.statusCode, 200);
+  assert.deepEqual(
+    [moved.json().itemId, moved.json().dueAt, moved.json().originalDueAt, moved.json().status, moved.json().stored],
+    [created.id, local(11, 16), at, 'pending', true],
+  );
+  assert.notEqual(parseScheduledRun(moved.json()), null);
+  const day = await agendaOf();
+  assert.deepEqual(
+    day.occurrences.map((occurrence) => [occurrence.id === moved.json().id, occurrence.dueAt, occurrence.stored]),
+    [[true, local(11, 16), true]],
+    'the occurrence is where it was moved to, and not also at its hour',
+  );
+  const evening = await patch(moved.json().id, { dueAt: local(11, 18) });
+  assert.equal(evening.json().dueAt, local(11, 18));
+  assert.equal(evening.json().originalDueAt, at, 'the hour the recurrence gave is kept');
+  const writtenAgain = await patch(virtual, { dueAt: local(11, 19) });
+  assert.equal(writtenAgain.statusCode, 200);
+  assert.equal(writtenAgain.json().id, moved.json().id, 'the id of the occurrence leads to its row once written');
+
+  const away = await patch(virtualOccurrenceId(created.id, local(13, 8, 30)), { dueAt: local(14, 10) });
+  assert.equal(away.statusCode, 200);
+  const thirteenth = (await call('GET', `/api/agenda?from=${local(13)}&to=${local(14)}`)).json();
+  assert.deepEqual(
+    thirteenth.occurrences,
+    [],
+    'moved to the next day: nothing is left at its hour, not even a computed one',
+  );
+  const fourteenth = (await call('GET', `/api/agenda?from=${local(14)}&to=${local(15)}`)).json();
+  assert.deepEqual(
+    fourteenth.occurrences.map((occurrence) => [
+      occurrence.id === away.json().id,
+      occurrence.dueAt,
+      occurrence.originalDueAt,
+    ]),
+    [
+      [true, local(14, 10), local(13, 8, 30)],
+      [false, local(14, 8, 30), local(14, 8, 30)],
+    ].sort((a, b) => a[1] - b[1]),
+    'and it is on the 14th, next to the computed one of that day',
+  );
+
+  const skipped = await patch(virtualOccurrenceId(created.id, local(12, 8, 30)), { status: 'skipped' });
+  assert.equal(skipped.statusCode, 200);
+  assert.deepEqual(
+    [skipped.json().status, skipped.json().finishedAt, skipped.json().dueAt],
+    ['skipped', clock.at, local(12, 8, 30)],
+  );
+  const next = (await call('GET', `/api/agenda?from=${local(12)}&to=${local(13)}`)).json();
+  assert.deepEqual(
+    next.occurrences.map((occurrence) => [occurrence.status, occurrence.stored]),
+    [['skipped', true]],
+    'a skipped occurrence stays in the grid as skipped, and is not listed twice',
+  );
+  const refused = await patch(skipped.json().id, { dueAt: local(12, 12) });
+  assert.equal(refused.statusCode, 409);
+  assert.equal(refused.json().error, 'Cette exécution est sautée : elle ne peut plus être déplacée');
+
+  for (const status of ['launching', 'running', 'succeeded', 'failed', 'missed', 'cancelled']) {
+    const row = store.insertRun({ itemId: created.id, dueAt: local(13, 8), originalDueAt: null, status });
+    for (const payload of [{ dueAt: local(13, 9) }, { status: 'skipped' }]) {
+      const response = await patch(row.id, payload);
+      assert.equal(response.statusCode, 409, `${status} ${JSON.stringify(payload)}`);
+      assert.match(response.json().error, /^Cette exécution est .* : elle ne peut plus être (déplacée|sautée)$/);
+    }
+    assert.equal(store.getRun(row.id).status, status, 'the run is left as it was');
+  }
+  for (const status of ['waiting-confirm', 'waiting-place']) {
+    const row = store.insertRun({
+      itemId: created.id,
+      dueAt: local(14, 8),
+      originalDueAt: null,
+      status,
+      reason: 'attend',
+    });
+    const response = await patch(row.id, { dueAt: local(14, 10) });
+    assert.equal(response.statusCode, 200, status);
+    assert.deepEqual(
+      [response.json().status, response.json().reason],
+      ['pending', null],
+      'moved: it waits for its new hour',
+    );
+    store.updateRun(row.id, { status, reason: 'attend' });
+    const skip = await patch(row.id, { status: 'skipped' });
+    assert.deepEqual([skip.statusCode, skip.json().status], [200, 'skipped']);
+  }
+});
+
+test('a change of an occurrence that cannot be made writes nothing', async (t) => {
+  const { call, store } = await serve(t);
+  const created = (await call('POST', '/api/scheduled-items', template())).json();
+  const off = (await call('POST', '/api/scheduled-items', template({ title: 'Éteint', enabled: false }))).json();
+  const patch = (id, payload) => call('PATCH', `/api/scheduled-runs/${id}`, payload);
+  const at = local(11, 8, 30);
+  const virtual = virtualOccurrenceId(created.id, at);
+
+  const refusals = [
+    [virtual, undefined, 400, 'Un seul champ attendu'],
+    [virtual, [], 400, 'Un seul champ attendu'],
+    [virtual, {}, 400, 'Un seul champ attendu'],
+    [virtual, { dueAt: local(11, 9), status: 'skipped' }, 400, 'Un seul champ attendu'],
+    [virtual, { reason: 'x' }, 400, 'Un seul champ attendu'],
+    [virtual, { dueAt: '2027-03-11' }, 400, 'dueAt : un instant en millisecondes attendu'],
+    [virtual, { dueAt: 1.5 }, 400, 'dueAt : un instant en millisecondes attendu'],
+    [virtual, { dueAt: clock.at }, 400, 'déjà passée'],
+    [virtual, { dueAt: clock.at - HOUR }, 400, 'déjà passée'],
+    [virtual, { status: 'running' }, 400, 'seule la valeur « skipped »'],
+    [virtual, { status: 'cancelled' }, 400, 'seule la valeur « skipped »'],
+    ['nope', { status: 'skipped' }, 404, 'Exécution introuvable'],
+    [`nope@${at}`, { status: 'skipped' }, 404, 'Élément planifié introuvable'],
+    [virtualOccurrenceId(created.id, at + 60_000), { status: 'skipped' }, 404, 'Cette occurrence n’existe plus'],
+    [virtualOccurrenceId(created.id, local(10, 8, 30)), { status: 'skipped' }, 404, 'Cette occurrence n’existe plus'],
+    [virtualOccurrenceId(off.id, at), { status: 'skipped' }, 404, 'Cette occurrence n’existe plus'],
+    [`${created.id}@abc`, { status: 'skipped' }, 404, 'Exécution introuvable'],
+  ];
+  for (const [id, payload, status, fragment] of refusals) {
+    const response = await patch(id, payload);
+    assert.equal(response.statusCode, status, `${id} ${JSON.stringify(payload)}`);
+    assert.ok(response.json().error.includes(fragment), `${response.json().error} sans « ${fragment} »`);
+  }
+  assert.deepEqual(
+    store.runsDueBetween(0, local(31)).map((run) => run.id),
+    [],
+    'no row was written by a refusal',
+  );
+});
+
+test('a to-do item is placed in the grid and taken off it, and the agenda is told', async (t) => {
+  const { db, call } = await serve(t);
+  const item = db.createTodo('Passer au garage');
+  const patch = (payload) => call('PATCH', `/api/todos/${item.id}`, payload);
+
+  const placed = await patch({ plannedAt: local(11, 17) });
+  assert.equal(placed.statusCode, 200);
+  assert.deepEqual(
+    [placed.json().plannedAt, placed.json().plannedMinutes],
+    [local(11, 17), 30],
+    'a start alone gets thirty minutes',
+  );
+  const longer = await patch({ plannedMinutes: 90 });
+  assert.deepEqual([longer.json().plannedAt, longer.json().plannedMinutes], [local(11, 17), 90]);
+  const both = await patch({ plannedAt: local(12, 9), plannedMinutes: 15, done: true, text: 'Passer au garage Ada' });
+  assert.deepEqual(
+    [both.json().plannedAt, both.json().plannedMinutes, both.json().done, both.json().text],
+    [local(12, 9), 15, true, 'Passer au garage Ada'],
+  );
+  const listed = (await call('GET', '/api/todos')).json().find((todo) => todo.id === item.id);
+  assert.deepEqual([listed.plannedAt, listed.plannedMinutes], [local(12, 9), 15]);
+  const off = await patch({ plannedAt: null });
+  assert.deepEqual([off.json().plannedAt, off.json().plannedMinutes], [null, null], 'off the grid, with its length');
+
+  const refusals = [
+    [{}, 'Texte, état ou place dans l’agenda attendu'],
+    [{ plannedAt: 'demain' }, 'plannedAt : un instant'],
+    [{ plannedAt: -1 }, 'plannedAt : un instant'],
+    [{ plannedMinutes: 0 }, 'plannedMinutes : un nombre entier'],
+    [{ plannedMinutes: 1441 }, 'plannedMinutes : un nombre entier'],
+    [{ plannedAt: null, plannedMinutes: 30 }, 'une durée ne va pas sans heure de début'],
+  ];
+  for (const [payload, fragment] of refusals) {
+    const response = await patch(payload);
+    assert.equal(response.statusCode, 400, JSON.stringify(payload));
+    assert.ok(response.json().error.includes(fragment), `${response.json().error} sans « ${fragment} »`);
+  }
+  assert.equal((await call('PATCH', '/api/todos/nope', { plannedAt: 1 })).statusCode, 404);
+  const created = await call('POST', '/api/todos', { text: 'Nouvelle' });
+  assert.deepEqual([created.json().plannedAt, created.json().plannedMinutes], [null, null]);
+});
+
+test(
+  'the agenda is announced on the events socket when an item, a run or the place of a to-do item changes, and not otherwise',
+  { timeout: 30_000 },
+  async (t) => {
+    const { app, db, call } = await serve(t);
+    await app.ready();
+    const types = [];
+    const socket = await app.injectWS(
+      '/ws/events',
+      {},
+      { onInit: (ws) => ws.on('message', (data) => types.push(JSON.parse(data.toString()).type)) },
+    );
+    try {
+      const count = () => types.filter((type) => type === 'agenda').length;
+      const reached = (expected) =>
+        new Promise((resolve) => {
+          const check = () => {
+            if (count() < expected) return;
+            socket.off('message', check);
+            resolve();
+          };
+          socket.on('message', check);
+          check();
+        });
+      let expected = 0;
+      const announced = async (label, response, status) => {
+        assert.equal(response.statusCode, status, `${label} : ${response.body}`);
+        expected += 1;
+        await reached(expected);
+      };
+
+      assert.equal((await call('POST', '/api/scheduled-items', { kind: 'template' })).statusCode, 400);
+      const created = await call('POST', '/api/scheduled-items', template());
+      await announced('create', created, 201);
+      const id = created.json().id;
+      await announced('change', await call('PATCH', `/api/scheduled-items/${id}`, { title: 'Autre' }), 200);
+      assert.equal((await call('PATCH', `/api/scheduled-items/${id}`, { title: '' })).statusCode, 400);
+      assert.equal((await call('PATCH', `/api/scheduled-items/nope`, { title: 'x' })).statusCode, 404);
+      await announced('run now', await call('POST', `/api/scheduled-items/${id}/run-now`), 202);
+      assert.equal((await call('POST', '/api/scheduled-items/nope/run-now')).statusCode, 404);
+      const virtual = virtualOccurrenceId(id, local(11, 8, 30));
+      await announced('move', await call('PATCH', `/api/scheduled-runs/${virtual}`, { dueAt: local(11, 12) }), 200);
+      assert.equal((await call('PATCH', `/api/scheduled-runs/${virtual}`, { dueAt: 1 })).statusCode, 400);
+      await announced('delete', await call('DELETE', `/api/scheduled-items/${id}`), 204);
+      assert.equal((await call('DELETE', `/api/scheduled-items/${id}`)).statusCode, 404);
+
+      const todo = db.createTodo('Appeler');
+      await announced('place', await call('PATCH', `/api/todos/${todo.id}`, { plannedAt: local(11, 17) }), 200);
+      assert.equal((await call('PATCH', `/api/todos/${todo.id}`, { text: 'Appeler Ada' })).statusCode, 200);
+      assert.equal((await call('PATCH', `/api/todos/${todo.id}`, { plannedAt: 'demain' })).statusCode, 400);
+      await announced('take off', await call('PATCH', `/api/todos/${todo.id}`, { plannedAt: null }), 200);
+      const plain = db.createTodo('Sans heure');
+      assert.equal((await call('DELETE', `/api/todos/${plain.id}`)).statusCode, 204, 'not placed: nothing to announce');
+      const doomed = db.createTodo('À supprimer');
+      await announced('place again', await call('PATCH', `/api/todos/${doomed.id}`, { plannedAt: local(11, 18) }), 200);
+      await announced('delete a placed to-do item', await call('DELETE', `/api/todos/${doomed.id}`), 204);
+      const planned = db.createTodo('Pour finir');
+      await announced('sentinel', await call('PATCH', `/api/todos/${planned.id}`, { plannedAt: local(12, 9) }), 200);
+      assert.equal(count(), expected, 'one event for each change, none for a refusal or a change of text');
+    } finally {
+      socket.terminate();
+    }
+  },
+);

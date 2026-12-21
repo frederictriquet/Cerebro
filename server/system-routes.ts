@@ -15,8 +15,6 @@ import { deliveryModes, WATCH_LABEL_MAX, watchRequestFrom } from './slack-state.
 import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
 import { normalizeAdvisorModel, WATCH_DELIVERIES, type AgentUsage } from '../shared/machine.ts';
 import { registerTodoRoutes } from './todo-routes.ts';
-import { CalendarFeed } from './calendar.ts';
-import { CALENDAR_ICS_URL } from './config.ts';
 
 const { orError: watchOrError } = routeErrors(statusCodeOf(WatchError, 500));
 
@@ -32,7 +30,7 @@ const GEMINI_NOT_INSTALLED: AgentUsage = {
 // Routes propres à la machine : opérations, synchronisation entre machines, agents, quotas, mises à jour, Slack.
 export function registerSystemRoutes(ctx: RouteContext): void {
   const { app, db, peers, notifier, pipelines, catalog } = ctx;
-  registerTodoRoutes(app, db);
+  registerTodoRoutes(app, db, ctx.broadcast);
 
   app.get<{ Querystring: { projectId?: string } }>('/api/operations', async (request) =>
     notifier.operations.list(request.query.projectId),
@@ -91,7 +89,7 @@ export function registerSystemRoutes(ctx: RouteContext): void {
   app.get('/api/usage/tokens', async () => tokenUsage.get(db.listSessions()));
 
   // [SPEC: Calendrier Outlook > Route]
-  const calendar = new CalendarFeed(CALENDAR_ICS_URL, { onError: (message) => app.log.warn(message) });
+  const { calendar } = ctx;
   calendar.start();
   app.addHook('onClose', async () => calendar.stop());
   app.get('/api/calendar', async () => calendar.status());

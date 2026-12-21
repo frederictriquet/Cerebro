@@ -386,6 +386,80 @@ test('[SPEC-AG-1] a read keeps the week and the next one, and the month: an even
   assert.equal(feed([]).calendar.status().windowEnd, null, 'nothing read yet');
 });
 
+test('[SPEC-AG-7] a period of the feed holds the meetings that overlap it, the ended ones too, and says what the read covered', async () => {
+  const now = new Date(2026, 11, 23, 10, 0).getTime();
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    ...[
+      ['eve', 'Veille tardive', '20261222T223000Z', '20261223T003000Z'],
+      ['before', 'Fini à minuit', '20261222T213000Z', '20261222T230000Z'],
+      ['ended', 'Terminé', '20261223T070000Z', '20261223T080000Z'],
+      ['going', 'En cours', '20261223T083000Z', '20261223T103000Z'],
+      ['later', 'À venir', '20261223T150000Z', '20261223T160000Z'],
+      ['next', 'Demain à minuit', '20261223T230000Z', '20261224T000000Z'],
+    ].flatMap(([uid, summary, start, end]) =>
+      vevent([`UID:${uid}`, `SUMMARY:${summary}`, `DTSTART:${start}`, `DTEND:${end}`]),
+    ),
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+  const { calendar, errors } = feed(
+    [
+      { status: 200, body: ics },
+      { status: 500, body: 'down' },
+    ],
+    now,
+  );
+  const from = new Date(2026, 11, 23).getTime();
+  const to = new Date(2026, 11, 24).getTime();
+
+  assert.deepEqual(calendar.between(from, to), {
+    enabled: true,
+    events: [],
+    fetchedAt: null,
+    windowFrom: null,
+    windowTo: null,
+    error: null,
+  });
+
+  await calendar.refresh();
+  const day = calendar.between(from, to);
+  assert.deepEqual(
+    day.events.map((event) => event.title),
+    ['Veille tardive', 'Terminé', 'En cours', 'À venir'],
+    'one that ends at the start of the period and one that starts at its end are out; one that crosses the start is in',
+  );
+  assert.deepEqual(
+    calendar.status().events.map((event) => event.title),
+    ['En cours', 'À venir', 'Demain à minuit'],
+    'the status keeps serving only what has not ended',
+  );
+  assert.deepEqual(
+    [day.enabled, day.fetchedAt, day.windowFrom, day.windowTo, day.error],
+    [true, now, calendarWindow(now).from, calendarWindow(now).to, null],
+  );
+  assert.equal(day.windowFrom, new Date(2026, 11, 1).getTime(), 'the window starts with the month');
+  assert.equal(day.windowTo, new Date(2027, 0, 4).getTime());
+
+  await calendar.refresh();
+  const failed = calendar.between(from, to);
+  assert.deepEqual([failed.events, failed.windowFrom, failed.windowTo], [day.events, day.windowFrom, day.windowTo]);
+  assert.match(failed.error, /HTTP 500/, 'a failed read keeps what the last good one gave, and says so');
+  assert.equal(errors.length, 1);
+  assert.equal(failed.error.includes(URL_SECRET), false);
+
+  const off = new CalendarFeed(undefined);
+  assert.deepEqual(off.between(from, to), {
+    enabled: false,
+    events: [],
+    fetchedAt: null,
+    windowFrom: null,
+    windowTo: null,
+    error: null,
+  });
+});
+
 test('[SPEC-AG-1] the place of an event is its LOCATION, trimmed, and absent when there is none', () => {
   const ics = [
     'BEGIN:VCALENDAR',

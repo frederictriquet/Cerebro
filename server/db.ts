@@ -49,7 +49,7 @@ import {
 import { taskExcerpt, type TaskEvent, type TaskEventKind } from '../shared/analysis.ts';
 import { loadTriage } from './task-triage.ts';
 import type { GlobalBacklog, GlobalEpic, GlobalTask } from '../shared/backlog.ts';
-import type { TodoItem } from '../shared/todos.ts';
+import { DEFAULT_PLANNED_MINUTES, type TodoItem } from '../shared/todos.ts';
 import { parsePlanningSettings, type PlanningSettings } from '../shared/scheduler.ts';
 import { inspectSkillDirectory, toPublicDiscoveredSkills, type StoredSkillExtension } from './skills.ts';
 import { isRecord } from './util.ts';
@@ -73,7 +73,8 @@ export const OPEN_SUBTASKS_PROJECT_MESSAGE =
   'Ce projet contient des sessions avec des sous-tâches non terminées. Terminez-les ou annulez-les avant de le supprimer.';
 
 type TodoRow = Omit<TodoItem, 'done'> & { done: number };
-const TODO_COLUMNS = 'id, text, done, created_at AS createdAt, updated_at AS updatedAt';
+const TODO_COLUMNS =
+  'id, text, done, created_at AS createdAt, updated_at AS updatedAt, planned_at AS plannedAt, planned_minutes AS plannedMinutes';
 
 /** [SPEC-AG-8] A meeting reminder is kept this long after it was sent, then purged at startup. */
 const REMINDER_KEPT_MS = 7 * 86_400_000;
@@ -1305,21 +1306,53 @@ export class CerebroDatabase {
 
   createTodo(text: string): TodoItem {
     const now = Date.now();
-    const item: TodoItem = { id: randomUUID(), text, done: false, createdAt: now, updatedAt: now };
+    const item: TodoItem = {
+      id: randomUUID(),
+      text,
+      done: false,
+      createdAt: now,
+      updatedAt: now,
+      plannedAt: null,
+      plannedMinutes: null,
+    };
     this.connection
       .prepare('INSERT INTO todos (id, text, done, created_at, updated_at) VALUES (?, ?, 0, ?, ?)')
       .run(item.id, text, now, now);
     return item;
   }
 
-  updateTodo(id: string, patch: Partial<Pick<TodoItem, 'text' | 'done'>>): TodoItem | null {
+  getTodo(id: string): TodoItem | null {
+    const row = this.connection.prepare(`SELECT ${TODO_COLUMNS} FROM todos WHERE id = ?`).get(id) as
+      TodoRow | undefined;
+    return row === undefined ? null : todoFromRow(row);
+  }
+
+  /**
+   * [SPEC-AG-7] `plannedAt` places the item in the agenda grid (null takes it off, and its length with it); a placed item
+   * always has a length, the one it had or `DEFAULT_PLANNED_MINUTES`.
+   */
+  updateTodo(
+    id: string,
+    patch: Partial<Pick<TodoItem, 'text' | 'done'>> & { plannedAt?: number | null; plannedMinutes?: number | null },
+  ): TodoItem | null {
+    const current = this.getTodo(id);
+    if (current === null) return null;
+    const plannedAt = patch.plannedAt === undefined ? (current.plannedAt ?? null) : patch.plannedAt;
+    const plannedMinutes =
+      plannedAt === null ? null : (patch.plannedMinutes ?? current.plannedMinutes ?? DEFAULT_PLANNED_MINUTES);
     const row = this.connection
       .prepare(
-        `UPDATE todos SET text = COALESCE(?, text), done = COALESCE(?, done), updated_at = ?
-        WHERE id = ? RETURNING ${TODO_COLUMNS}`,
+        `UPDATE todos SET text = COALESCE(?, text), done = COALESCE(?, done), planned_at = ?, planned_minutes = ?,
+        updated_at = ? WHERE id = ? RETURNING ${TODO_COLUMNS}`,
       )
-      .get(patch.text ?? null, patch.done === undefined ? null : Number(patch.done), Date.now(), id) as
-      TodoRow | undefined;
+      .get(
+        patch.text ?? null,
+        patch.done === undefined ? null : Number(patch.done),
+        plannedAt,
+        plannedMinutes,
+        Date.now(),
+        id,
+      ) as TodoRow | undefined;
     return row === undefined ? null : todoFromRow(row);
   }
 

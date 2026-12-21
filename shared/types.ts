@@ -706,6 +706,8 @@ export type EventsMessage =
   | { type: 'pipeline-watches' }
   // [SPEC-PL-12] The analysis of a task, its questions or its decisions changed.
   | { type: 'pipeline' }
+  // [SPEC-AG-7] A scheduled item, one of its runs or the place of a to-do item in the grid changed.
+  | { type: 'agenda' }
   | { type: 'git-sync' }
   | { type: 'epic-run'; run: EpicRun }
   | { type: 'command-run'; run: Omit<CommandRun, 'output'> };
@@ -1552,6 +1554,8 @@ export function parseEventsMessage(v: unknown): EventsMessage | null {
       return { type: 'pipeline-watches' };
     case 'pipeline':
       return { type: 'pipeline' };
+    case 'agenda':
+      return { type: 'agenda' };
     case 'git-sync':
       return { type: 'git-sync' };
     // Runs d'epic et de commande : le serveur et cette interface partagent leur type.

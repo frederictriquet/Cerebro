@@ -471,10 +471,17 @@ export const parseAgentUsages = parser(
   ),
 );
 
+export const calendarEventSchema = object<CalendarEvent>({
+  title: string,
+  start: number,
+  end: number,
+  location: optional(string),
+});
+
 export const parseCalendarStatus = parser(
   object<CalendarStatus>({
     enabled: boolean,
-    events: array(object<CalendarEvent>({ title: string, start: number, end: number, location: optional(string) })),
+    events: array(calendarEventSchema),
     fetchedAt: nullable(number),
     windowEnd: optional(nullable(number)),
     error: nullableString,

@@ -2,6 +2,7 @@ import { listClaudeAccounts } from './claude-accounts.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type WebSocket from 'ws';
 import type { CommandExecutor } from './commands.ts';
+import type { CalendarFeed } from './calendar.ts';
 import type { Catalog } from './catalog.ts';
 import { CouncilError } from './council-runner.ts';
 import { resolveSessionDefaults, SessionProtectionError, type CerebroDatabase } from './db.ts';
@@ -71,6 +72,8 @@ export interface RouteServices {
   reviews: Reviews;
   sessionGit: SessionGit;
   epicWorkspaces: EpicWorkspaces;
+  /** The published calendar of this machine, read every five minutes ([SPEC-AG-1]). */
+  calendar: CalendarFeed;
   broadcast: (event: unknown) => void;
 }
 

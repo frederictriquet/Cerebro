@@ -62,6 +62,21 @@ test('every route the interface calls is relayed to a remote machine or declared
   );
 });
 
+test('[SPEC-AG-7] the routes of the agenda are relayed, the id of an occurrence with its @ and its encoded form', () => {
+  const paths = [
+    'agenda',
+    'scheduled-items',
+    'scheduled-items/6f1c',
+    'scheduled-items/6f1c/run-now',
+    'scheduled-runs/6f1c',
+    'scheduled-runs/6f1c@1804750200000',
+    'scheduled-runs/6f1c%401804750200000',
+  ];
+  for (const path of paths) assert.equal(relayableApiPath(path), true, path);
+  for (const path of ['scheduled', 'scheduled-run', 'agendas', 'scheduled-items%2Frun-now'])
+    assert.equal(relayableApiPath(path), false, path);
+});
+
 test('a route declared local is not relayed', () => {
   for (const route of LOCAL.keys()) assert.equal(relayableApiPath(route), false, route);
 });

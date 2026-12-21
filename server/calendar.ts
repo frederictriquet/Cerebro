@@ -100,10 +100,21 @@ export interface CalendarFeedOptions {
   onError?: (message: string) => void;
 }
 
+/** What `CalendarFeed.between` answers. */
+export interface CalendarPeriod {
+  enabled: boolean;
+  events: CalendarEvent[];
+  fetchedAt: number | null;
+  windowFrom: number | null;
+  windowTo: number | null;
+  error: string | null;
+}
+
 export class CalendarFeed {
   /** Every event of the window of the last read, the ended ones too: `status` serves the others. */
   private events: CalendarEvent[] = [];
   private fetchedAt: number | null = null;
+  private windowStart: number | null = null;
   private windowEnd: number | null = null;
   private error: string | null = null;
   private timer: NodeJS.Timeout | undefined;
@@ -153,6 +164,21 @@ export class CalendarFeed {
     };
   }
 
+  /**
+   * [SPEC-AG-7] The meetings that overlap [from, to), the ended ones too, and what the last read covered: a period
+   * outside `windowFrom`…`windowTo` has no meeting because the feed was not read that far, not because there is none.
+   */
+  between(from: number, to: number): CalendarPeriod {
+    return {
+      enabled: this.enabled,
+      events: this.events.filter((event) => overlaps(event.start, event.end, from, to)),
+      fetchedAt: this.fetchedAt,
+      windowFrom: this.windowStart,
+      windowTo: this.windowEnd,
+      error: this.error,
+    };
+  }
+
   private async read(url: string): Promise<void> {
     const now = (this.options.now ?? Date.now)();
     let text: string;
@@ -173,6 +199,7 @@ export class CalendarFeed {
       );
     }
     this.fetchedAt = now;
+    this.windowStart = window.from;
     this.windowEnd = window.to;
     this.error = null;
   }

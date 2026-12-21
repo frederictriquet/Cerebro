@@ -56,6 +56,7 @@ function vscodeHeaders(request: FastifyRequest, remote: RemoteMachine, base: Out
 // tests/relay-routes.test.mjs fails when web/src calls a route that is neither listed here nor declared local there.
 const RELAYED_API_ROUTES = new Set([
   'advisor',
+  'agenda',
   'agents',
   'calendar',
   'claude-accounts',
@@ -74,6 +75,8 @@ const RELAYED_API_ROUTES = new Set([
   'pipeline',
   'pipelines/watches',
   'projects',
+  'scheduled-items',
+  'scheduled-runs',
   'scheduler',
   'sessions',
   'slack',
