@@ -7,13 +7,30 @@ import { createTree, fakeReact, findAll, h, textOf } from './fixtures/component-
 // buttons of « Afficher » and of the zoom, and the keyboard: a card is a button. The real component runs, on the real
 // graph and layout; only the store and the storage are replaced.
 
-const world = { sessions: [], projects: [], strip: false, flags: [], calls: [] };
+// What the stubs hold: the session and project lists, the strip flag, and the last runs of the epics that « Alertes du graphe » reads.
+const world = {
+  sessions: [],
+  projects: [],
+  strip: false,
+  flags: [],
+  calls: [],
+  runs: new Map(),
+  runsError: null,
+  runsLoaded: true,
+  runsAsked: [],
+};
 const stubs = {
   'store.tsx': { useStore: () => ({ sessions: world.sessions, projects: world.projects, tasks: [], epics: [] }) },
   'storage.ts': {
     useStoredFlag: (key, fallback, values) => {
       world.flags.push([key, fallback, values]);
       return [world.strip, (next) => world.calls.push(['strip', next])];
+    },
+  },
+  'epic-runs.ts': {
+    useEpicRuns: (ids) => {
+      world.runsAsked.push(ids);
+      return { runs: world.runs, error: world.runsError, loaded: world.runsLoaded, refresh: async () => {} };
     },
   },
 };
@@ -64,7 +81,17 @@ const SCENARIO = () => ({
 const SESSIONS = [{ id: 's1', status: 'running', title: 'Session s1' }];
 
 function setup({ scenario = SCENARIO(), projectId = 'p', options = DEFAULT_MAP_OPTIONS, strip = false } = {}) {
-  Object.assign(world, { sessions: SESSIONS, projects: PROJECTS, strip, flags: [], calls: [] });
+  Object.assign(world, {
+    sessions: SESSIONS,
+    projects: PROJECTS,
+    strip,
+    flags: [],
+    calls: [],
+    runs: new Map(),
+    runsError: null,
+    runsLoaded: true,
+    runsAsked: [],
+  });
   const graph = taskGraph(
     { ...scenario, projects: PROJECTS, analysis: analyse(scenario.tasks) },
     { projectId, hideDone: options.hideDone, showOthers: projectId !== null && options.showOthers },
@@ -97,9 +124,11 @@ function expand(node) {
   if (typeof node.type === 'function') return expand(node.type(node.props));
   return { ...node, props: { ...node.props, children: expand(node.props.children) } };
 }
-async function plain(given) {
+async function plain(given, { root = null } = {}) {
   const fake = fakeReact();
-  const loaded = await createTree(stubs, fake.react).load('backlog/CarteView.tsx');
+  // The root of the map as the page would give it, to see what a panel brings into view.
+  const react = root === null ? fake.react : { ...fake.react, useRef: () => ({ current: root }) };
+  const loaded = await createTree(stubs, react).load('backlog/CarteView.tsx');
   return expand(loaded.CarteView(given));
 }
 const byClass = (name) => (node) =>
@@ -491,6 +520,31 @@ test('the hint of an empty map adds that the finished tasks are hidden, while th
     /<p class="empty-hint">Aucune tâche liée à afficher sur la carte\.<\/p>/,
     'nothing finished: nothing to add',
   );
+  // A finished task with no link and no epic is in the strip, whether the finished tasks are hidden or not: the map is
+  // empty either way, and says that they are hidden only while they are.
+  const apart = { tasks: [task('z', { status: 'done' })], epics: [] };
+  const apartShown = markup(props(setup({ scenario: apart, options: { ...DEFAULT_MAP_OPTIONS, hideDone: false } })));
+  assert.match(apartShown, /<p class="empty-hint">Aucune tâche liée à afficher sur la carte\.<\/p>/);
+  assert.match(
+    markup(props(setup({ scenario: apart }))),
+    /Aucune tâche liée à afficher sur la carte\. Les tâches terminées sont masquées\./,
+  );
+});
+
+test('the counts of « Afficher » are the finished tasks the map hides and the tasks of other projects it shows', () => {
+  const scenario = {
+    tasks: [
+      task('a', { epicId: 'e', dependsOn: ['x'] }),
+      task('d1', { epicId: 'e', status: 'done' }),
+      task('d2', { epicId: 'e', status: 'done' }),
+      task('d3', { epicId: 'e', status: 'done' }),
+      task('x', { projectId: 'q' }),
+    ],
+    epics: [epic('e')],
+  };
+  const html = markup(props(setup({ scenario })));
+  assert.match(html, />Terminées masquées \(3\)</);
+  assert.match(html, />Autres projets \(1\)</);
 });
 
 test('a session that waits or reviews gives its task the matching state, an unknown session the one to review', () => {
@@ -512,4 +566,194 @@ test('a session that waits or reviews gives its task the matching state, an unkn
   assert.match(card('a'), /class="carte-card waiting/);
   assert.match(card('b'), /class="carte-card review/);
   assert.match(card('c'), /class="carte-card review/);
+});
+
+const panel = (html, name) =>
+  html.match(new RegExp(`<section class="carte-panel" aria-label="${name}">.*?</section>`))[0];
+const rowsOf = (html) =>
+  [...html.matchAll(/<button[^>]*class="carte-panel-row[^"]*"[^>]*>(.*?)<\/button>/g)].map(([, row]) => row);
+const plainText = (html) => html.replace(/<[^>]*>/g, '');
+
+test('« Goulots » lists the tasks that hold back the most, each with its code, title and what it unlocks, as a button', () => {
+  const html = markup(props(setup()));
+  const goulots = panel(html, 'Goulots');
+  assert.match(goulots, /<h3 class="carte-panel-title">Goulots<\/h3>/, 'five of five: nothing to say about a cap');
+  assert.deepEqual(rowsOf(goulots).map(plainText), [
+    'aTask adébloque 2 tâches',
+    'xTask x ↗ Labodébloque 2 tâches',
+    'bTask bdébloque 1 tâche',
+    'yTask ydébloque 1 tâche',
+    'zTask zdébloque 1 tâche',
+  ]);
+  assert.equal([...goulots.matchAll(/<button type="button" class="carte-panel-row"/g)].length, 5);
+});
+
+test('« Goulots » stops at five rows and says how many there are, and says so when nothing holds anything back', () => {
+  const chain = Array.from({ length: 8 }, (_, at) =>
+    task(`t${at}`, { epicId: 'e', dependsOn: at === 0 ? [] : [`t${at - 1}`] }),
+  );
+  const html = markup(props(setup({ scenario: { tasks: chain, epics: [epic('e')] } })));
+  const goulots = panel(html, 'Goulots');
+  assert.match(goulots, /<h3 class="carte-panel-title">Goulots<span class="meta">5 sur 7<\/span><\/h3>/);
+  assert.deepEqual(
+    rowsOf(goulots)
+      .map(plainText)
+      .map((row) => row.slice(0, 2)),
+    ['t0', 't1', 't2', 't3', 't4'],
+  );
+  assert.match(rowsOf(goulots).map(plainText)[0], /débloque 7 tâches$/);
+  const idle = { tasks: [task('a', { epicId: 'e' }), task('b', { epicId: 'e' })], epics: [epic('e')] };
+  const none = panel(markup(props(setup({ scenario: idle }))), 'Goulots');
+  assert.match(none, /<p class="carte-panel-empty">Aucune tâche n’en retient d’autres\.<\/p>/);
+  assert.equal(rowsOf(none).length, 0);
+});
+
+test('a row of « Goulots » picks the card of its task with its project and brings the card into view', async () => {
+  const given = props(setup(), { pick: { projectId: 'p', selection: { kind: 'task', id: 'x' } } });
+  const html = markup(given);
+  assert.match(
+    panel(html, 'Goulots'),
+    /<button type="button" class="carte-panel-row" aria-current="true"><span class="carte-card-code">x<\/span>/,
+  );
+  const asked = [];
+  const scrolled = [];
+  const root = {
+    querySelector: (selector) => {
+      asked.push(selector);
+      return { scrollIntoView: (options) => scrolled.push(options) };
+    },
+  };
+  const rendered = await plain(given, { root });
+  const rows = findAll(rendered, byClass('carte-panel-row'));
+  rows[1].props.onClick();
+  rows[0].props.onClick();
+  assert.deepEqual(given.picks, [
+    { projectId: 'q', selection: { kind: 'task', id: 'x' } },
+    { projectId: 'p', selection: { kind: 'task', id: 'a' } },
+  ]);
+  assert.deepEqual(asked, ['[data-card="x"]', '[data-card="a"]']);
+  assert.deepEqual(scrolled, [
+    { block: 'nearest', inline: 'nearest' },
+    { block: 'nearest', inline: 'nearest' },
+  ]);
+  assert.ok(
+    rows.every((row) => row.type === 'button' && row.props.type === 'button'),
+    'keyboard: real buttons',
+  );
+});
+
+test('a card is brought into view by its attribute, an id with a quote is escaped, and a root or a card that is missing is no error', async () => {
+  const { revealCard } = await tree.load('backlog/CartePanels.tsx');
+  const asked = [];
+  const root = { querySelector: (selector) => (asked.push(selector), null) };
+  revealCard(root, 'a"b\\c');
+  assert.deepEqual(asked, ['[data-card="a\\"b\\\\c"]']);
+  revealCard(null, 'a');
+  const found = [];
+  revealCard({ querySelector: () => ({ scrollIntoView: (options) => found.push(options) }) }, 'a');
+  assert.deepEqual(found, [{ block: 'nearest', inline: 'nearest' }]);
+});
+
+test('« Alertes du graphe » lists the cycle and the step to validate that holds tasks back, each leading to its card', async () => {
+  const shown = setup();
+  world.runs = new Map([['e', { id: 'r', epicId: 'e', status: 'waiting-validation', currentTaskId: 'a' }]]);
+  const given = props(shown);
+  const html = markup(given);
+  const alertes = panel(html, 'Alertes du graphe');
+  assert.match(alertes, /<h3 class="carte-panel-title">Alertes du graphe<\/h3>/);
+  assert.deepEqual(rowsOf(alertes).map(plainText), [
+    'Cycle de dépendances : y, z',
+    'Étape à valider : Task a · retient 2 tâches',
+  ]);
+  assert.ok(!alertes.includes('Aucune alerte'));
+  assert.deepEqual(world.runsAsked.at(-1), ['e'], 'the runs of the epics that have a lane');
+  const rendered = await plain(given);
+  const rows = findAll(rendered, byClass('carte-panel-row'));
+  const [cycle, validation] = rows.slice(-2);
+  cycle.props.onClick();
+  validation.props.onClick();
+  assert.deepEqual(given.picks, [
+    { projectId: 'p', selection: { kind: 'task', id: 'y' } },
+    { projectId: 'p', selection: { kind: 'task', id: 'a' } },
+  ]);
+  assert.match(html, /class="carte-panel-row cycle"/);
+  assert.match(html, /class="carte-panel-row validation"/);
+});
+
+test('without alert the panel says so, while the runs are read it says that, and a failed reading is shown as an alert', () => {
+  const quiet = setup({
+    scenario: { tasks: [task('a', { epicId: 'e' }), task('b', { epicId: 'e', dependsOn: ['a'] })], epics: [epic('e')] },
+  });
+  assert.match(panel(markup(props(quiet)), 'Alertes du graphe'), /<p class="carte-panel-empty">Aucune alerte\.<\/p>/);
+  world.runsLoaded = false;
+  assert.match(
+    panel(markup(props(quiet)), 'Alertes du graphe'),
+    /<p class="carte-panel-empty">Lecture des étapes à valider…<\/p>/,
+  );
+  world.runsLoaded = true;
+  world.runsError = 'Lecture des exécutions impossible';
+  const failed = panel(markup(props(quiet)), 'Alertes du graphe');
+  assert.match(
+    failed,
+    /<p class="form-error" role="alert">Les étapes à valider n’ont pas pu être lues : Lecture des exécutions impossible<\/p>/,
+  );
+  assert.ok(!failed.includes('Aucune alerte'), 'a failed reading does not claim there is nothing to say');
+});
+
+test('a step that waits for the user raises an alert only when it holds a task back, and only when it waits for validation', () => {
+  const shown = setup({
+    scenario: {
+      tasks: [task('a', { epicId: 'e' }), task('b', { epicId: 'e', dependsOn: ['a'] }), task('lone', { epicId: 'e' })],
+      epics: [epic('e')],
+    },
+  });
+  const alerts = () => rowsOf(panel(markup(props(shown)), 'Alertes du graphe')).map(plainText);
+  const run = (status, currentTaskId) => new Map([['e', { id: 'r', epicId: 'e', status, currentTaskId }]]);
+  world.runs = run('waiting-validation', 'lone');
+  assert.deepEqual(alerts(), [], 'it holds nothing back');
+  world.runs = run('running', 'a');
+  assert.deepEqual(alerts(), [], 'it does not wait for the user');
+  world.runs = run('waiting-validation', 'a');
+  assert.deepEqual(alerts(), ['Étape à valider : Task a · retient 1 tâche']);
+});
+
+test('an empty map has no panel, and so reads no run', () => {
+  const lonely = setup({ scenario: { tasks: [task('u1'), task('u2')], epics: [] } });
+  const html = markup(props(lonely));
+  assert.ok(!html.includes('carte-panel'));
+  assert.deepEqual(world.runsAsked, []);
+});
+
+test('the panels come after the map and its strip, and before the legend', () => {
+  const html = markup(props(setup({ strip: true })));
+  const order = ['class="carte-scroll"', 'class="carte-strip"', 'class="carte-panels"', 'class="carte-legend"'].map(
+    (mark) => html.indexOf(mark),
+  );
+  assert.ok(order.every((at) => at > 0));
+  assert.deepEqual(
+    order,
+    [...order].sort((a, b) => a - b),
+  );
+});
+
+test('a cycle leads to the first of its tasks that the map shows, whatever the order its tasks come in', async () => {
+  // « other » is of another project: with « Autres projets » off it is not on the map, but the cycle is still told.
+  const members = (order) =>
+    order.map((id) =>
+      id === 'own' ? task('own', { dependsOn: ['other'] }) : task('other', { projectId: 'q', dependsOn: ['own'] }),
+    );
+  for (const order of [
+    ['own', 'other'],
+    ['other', 'own'],
+  ]) {
+    const options = { ...DEFAULT_MAP_OPTIONS, showOthers: false };
+    const shown = setup({ scenario: { tasks: members(order), epics: [] }, options });
+    const given = props(shown);
+    const rendered = await plain(given);
+    const row = findAll(rendered, byClass('carte-panel-row')).find((node) => textOf(node).startsWith('Cycle'));
+    assert.ok(row, `the cycle is told (${order})`);
+    assert.equal(row.type, 'button');
+    row.props.onClick();
+    assert.deepEqual(given.picks, [{ projectId: 'p', selection: { kind: 'task', id: 'own' } }], order.join(' '));
+  }
 });

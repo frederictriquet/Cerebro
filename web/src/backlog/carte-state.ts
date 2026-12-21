@@ -61,13 +61,15 @@ export function useCarteState(projectId: string | null, active: boolean): CarteS
     if (!active) setPicked(null);
   }, [active]);
   const analysis = useMemo(() => (active ? analyse(tasks) : null), [active, tasks]);
-  const showOthers = projectId !== null && options.showOthers;
   const graph = useMemo(
     () =>
       analysis === null
         ? null
-        : taskGraph({ tasks, epics, projects, analysis }, { projectId, hideDone: options.hideDone, showOthers }),
-    [analysis, tasks, epics, projects, projectId, options.hideDone, showOthers],
+        : taskGraph(
+            { tasks, epics, projects, analysis },
+            { projectId, hideDone: options.hideDone, showOthers: options.showOthers },
+          ),
+    [analysis, tasks, epics, projects, projectId, options.hideDone, options.showOthers],
   );
   const layout = useMemo(() => (graph === null ? null : layoutGraph(graph)), [graph]);
   return { options, setOptions, picked, setPicked, graph, layout };

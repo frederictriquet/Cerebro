@@ -460,3 +460,101 @@ button.carte-lane-head:hover {
 .carte-swatch {
   flex-shrink: 0;
 }
+
+/* The panels under the map: the bottlenecks and the alerts of the graph. A row is a button that picks its card. */
+.carte-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.carte-panel {
+  min-width: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.carte-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.carte-panel-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.carte-panel-title .meta {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.carte-panel-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.carte-panel-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.carte-panel-row:hover {
+  background: var(--bg-2);
+}
+
+.carte-panel-row[aria-current='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.carte-panel-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.carte-panel-row.plain {
+  display: block;
+  cursor: default;
+}
+
+.carte-panel-row.cycle {
+  color: var(--danger);
+}
+
+.carte-panel-row.validation {
+  color: var(--review);
+}
+
+.carte-panel-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.carte-panel-count {
+  flex-shrink: 0;
+  color: var(--faint);
+}

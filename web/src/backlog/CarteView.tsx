@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
-import type { Session } from '../../../shared/types.ts';
+import { useMemo, useRef } from 'react';
+import type { Session, Task } from '../../../shared/types.ts';
 import { useStoredFlag } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import { ToggleGroup } from '../ToggleGroup.tsx';
 import { criticalPathLabel, levelLabel, progressLabel, stripLabel, unlockLabel, unlockNote } from './carte-labels.ts';
 import { zoomLabel, zoomStep, ZOOM_LEVELS, type MapOptions } from './carte-state.ts';
+import { CartePanels, revealCard } from './CartePanels.tsx';
 import type { GraphLane, GraphLink, GraphNode, MapPick, TaskGraph } from './graph.ts';
 import { CARD, GRID, type MapLayout, type PlacedLane, type PlacedLink } from './graph-layout.ts';
 import { taskCode, taskPill, taskTitle } from './tasks.ts';
@@ -42,6 +43,12 @@ export function CarteView({
   const [stripOpen, setStripOpen] = useStoredFlag(STRIP_KEY, false, ['open', 'closed']);
   const pickedTask = pick?.selection.kind === 'task' ? pick.selection.id : null;
   const pickedEpic = pick?.selection.kind === 'epic' ? pick.selection.id : null;
+  // A row of a panel picks its card and brings it into view in the frame of the map.
+  const root = useRef<HTMLElement | null>(null);
+  const pickFromPanel = (task: Task): void => {
+    onPick({ projectId: task.projectId, selection: { kind: 'task', id: task.id } });
+    revealCard(root.current, task.id);
+  };
 
   const pressed = new Set<MapToggle>();
   if (options.critical) pressed.add('critical');
@@ -71,7 +78,7 @@ export function CarteView({
   const empty = layout.cards.size === 0;
   const summary = criticalPathLabel(graph);
   return (
-    <section className="carte" aria-label="Carte des dépendances">
+    <section className="carte" aria-label="Carte des dépendances" ref={root}>
       <div className="carte-bar">
         <div className="list-filter">
           <span className="meta">Afficher</span>
@@ -175,6 +182,9 @@ export function CarteView({
           ) : null}
         </section>
       ) : null}
+      {empty ? null : (
+        <CartePanels graph={graph} pickedTask={pickedTask} projectName={projectName} onSelect={pickFromPanel} />
+      )}
       <Legend summary={summary} />
     </section>
   );
