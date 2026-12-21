@@ -42,9 +42,10 @@
   color: var(--waiting);
 }
 
+/* The columns that hold cards share the width; a column with none is a narrow band (below), so the seven fit side by side
+   at 1440 px. Under the width of seven full columns the board scrolls sideways. */
 .pipeline-board {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(196px, 1fr));
+  display: flex;
   gap: 8px;
   overflow-x: auto;
   padding-bottom: 6px;
@@ -52,9 +53,10 @@
 
 .pipeline-column {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 8px;
-  min-width: 0;
+  min-width: 168px;
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -82,8 +84,17 @@
   text-transform: none;
 }
 
-.pipeline-empty {
-  margin: 0;
+/* An empty column keeps its name and its count, written upwards, in a band of a few characters. */
+.pipeline-column.empty {
+  flex: 0 0 36px;
+  min-width: 0;
+  align-items: center;
+  padding: 8px 4px;
+}
+
+.pipeline-column.empty h3 {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
 }
 
 .pipeline-cards {

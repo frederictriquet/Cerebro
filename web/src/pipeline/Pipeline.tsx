@@ -208,7 +208,7 @@ function Column({
 }) {
   return (
     <section
-      className="pipeline-column"
+      className={cards.length === 0 ? 'pipeline-column empty' : 'pipeline-column'}
       data-column={column}
       aria-label={PIPELINE_COLUMN_LABELS[column]}
       onDragOver={column === 'queue' ? (event) => event.preventDefault() : undefined}
@@ -224,9 +224,7 @@ function Column({
       <h3>
         {PIPELINE_COLUMN_LABELS[column]} <span className="pipeline-count">{cards.length}</span>
       </h3>
-      {cards.length === 0 ? (
-        <p className="meta pipeline-empty">Rien ici.</p>
-      ) : (
+      {cards.length === 0 ? null : (
         <ul className="pipeline-cards">
           {cards.map((card) => (
             <Card
