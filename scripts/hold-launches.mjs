@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// [SPEC-PL-5] [SPEC-PL-11] [SPEC-DEV-5] Holds every automatic launch of the test instance, without touching the code it runs:
-//   - scheduler.json: the machine cap of sessions (maxSessions) goes to 0; the other keys of the file are kept;
+// [SPEC-PL-5] [SPEC-PL-11] [SPEC-AG-3] [SPEC-DEV-5] Holds every automatic launch of the test instance, without touching the
+// code it runs:
+//   - scheduler.json: the machine cap of sessions (maxSessions) goes to 0 and the suspension (suspended) is on, « Suspendre »
+//     of the Pipeline screen: no automatic launch, the runs of the agenda included (a command task or a message typed into
+//     an imposed session takes no place, so the cap alone does not stop them); the other keys of the file are kept;
 //   - every project: automation_settings.launch goes to « validated » (after my validation); the other settings are kept.
-// With these two, the scheduler starts nothing by itself, at start-up or after a validation: only the « Lancer » gesture of
-// the user does. The command is idempotent. It reads and writes the files directly (node:sqlite and fs) and imports no
+// With these, the scheduler starts nothing by itself, at start-up or after a validation: only the « Lancer » gesture of the
+// user does. The command is idempotent. It reads and writes the files directly (node:sqlite and fs) and imports no
 // code of the server, so it does not migrate the database it holds: it can run before the scheduler is deposited.
 //   node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs [--data-dir <dossier>] [--check]
 // `--check` writes nothing, prints the state and exits 1 unless every launch is held. The data directory defaults to
@@ -81,8 +84,11 @@ export function holdLaunches({ dataDir, check }, home = homedir()) {
 
     const schedulerFile = join(target, 'scheduler.json');
     const scheduler = readJsonFile(schedulerFile, 'scheduler.json') ?? {};
-    const nextScheduler = { ...scheduler, maxSessions: 0 };
-    const held = planned.every((project) => project.before === 'validated') && scheduler.maxSessions === 0;
+    const nextScheduler = { ...scheduler, maxSessions: 0, suspended: true };
+    const held =
+      planned.every((project) => project.before === 'validated') &&
+      scheduler.maxSessions === 0 &&
+      scheduler.suspended === true;
 
     if (!check) {
       database.exec('BEGIN IMMEDIATE');

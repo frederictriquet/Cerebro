@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
-// [SPEC-PL-5] [SPEC-PL-11] The command that holds the launches of the test instance: machine cap at 0, every project
-// « after my validation », nothing else of the files touched, no code of the server loaded.
+// [SPEC-PL-5] [SPEC-PL-11] [SPEC-AG-3] The command that holds the launches of the test instance: machine cap at 0 and the
+// suspension on, every project « after my validation », nothing else of the files touched, no code of the server loaded.
 const root = mkdtempSync(join(tmpdir(), 'cerebro-hold-'));
 process.env.HOME = root;
 process.env.CEREBRO_DATA_DIR = join(root, 'unused');
@@ -39,7 +39,7 @@ function instance() {
   return { dataDir, read };
 }
 
-test('the command puts the cap at 0 and every project after validation, and keeps the rest', () => {
+test('the command puts the cap at 0, suspends the scheduler and puts every project after validation, and keeps the rest', () => {
   const { dataDir, read } = instance();
   writeFileSync(join(dataDir, 'scheduler.json'), JSON.stringify({ quotaPercent: 70, future: true }));
   const before = read();
@@ -55,14 +55,14 @@ test('the command puts the cap at 0 and every project after validation, and keep
   assert.equal(after.custom.automationSettings.launch, 'validated');
   assert.equal(after.custom.automationSettings.threshold, 0.8, 'the other settings of the project are kept');
   const file = JSON.parse(readFileSync(join(dataDir, 'scheduler.json'), 'utf8'));
-  assert.deepEqual(file, { quotaPercent: 70, future: true, maxSessions: 0 });
+  assert.deepEqual(file, { quotaPercent: 70, future: true, maxSessions: 0, suspended: true });
   assert.equal(statSync(join(dataDir, 'scheduler.json')).mode & 0o777, 0o600);
   // What the scheduler reads from its first start.
   const state = new SchedulerSettingsStore(dataDir).read();
   assert.equal(state.error, null);
   assert.equal(state.settings.maxSessions, 0);
   assert.equal(state.settings.quotaPercent, 70);
-  assert.equal(state.settings.suspended, false);
+  assert.equal(state.settings.suspended, true, '« Suspendre » is what the agenda runs also respect');
 });
 
 test('run twice it changes nothing, and --check reports without writing', () => {
@@ -79,6 +79,26 @@ test('run twice it changes nothing, and --check reports without writing', () => 
   );
   holdLaunches({ dataDir, check: false }, root);
   assert.equal(readFileSync(join(dataDir, 'scheduler.json'), 'utf8'), first);
+});
+
+test('a cap at 0 or a suspension alone is not held: --check wants both, the projects and the rest of the file stay', () => {
+  for (const file of [
+    { maxSessions: 0 },
+    { suspended: true },
+    { maxSessions: 0, suspended: false },
+    { maxSessions: 1, suspended: true },
+  ]) {
+    const { dataDir } = instance();
+    holdLaunches({ dataDir, check: false }, root);
+    writeFileSync(join(dataDir, 'scheduler.json'), JSON.stringify(file));
+    assert.equal(holdLaunches({ dataDir, check: true }, root).held, false, JSON.stringify(file));
+    holdLaunches({ dataDir, check: false }, root);
+    assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'scheduler.json'), 'utf8')), {
+      maxSessions: 0,
+      suspended: true,
+    });
+    assert.equal(holdLaunches({ dataDir, check: true }, root).held, true);
+  }
 });
 
 test('it refuses the main data directory, a missing database and an unreadable scheduler.json, writing nothing', () => {
@@ -105,7 +125,7 @@ test('run as a command it prints what it holds, and refuses the main data direct
     });
   const held = run('--data-dir', dataDir);
   assert.equal(held.status, 0, held.stderr);
-  assert.match(held.stdout, /"maxSessions":0/);
+  assert.match(held.stdout, /"maxSessions":0,"suspended":true/);
   assert.match(held.stdout, /Plain : lancement auto \(défaut\) → validated/);
   assert.equal(run('--data-dir', dataDir, '--check').status, 0);
   const refused = run('--data-dir', join(root, '.cerebro'));
