@@ -12,7 +12,7 @@ import { AutoFetch } from './git-fetch.ts';
 import { EpicRunner } from './epic-runner.ts';
 import { CommandExecutor } from './commands.ts';
 import { registerWorktreeRoutes } from './worktree-routes.ts';
-import { registerAutomaticCommitRoutes } from './automatic-commit-routes.ts';
+import { automaticCommitContexts, registerAutomaticCommitRoutes } from './automatic-commit-routes.ts';
 import { registerPersonaRoutes } from './persona-routes.ts';
 import { registerExtensionRoutes } from './extension-routes.ts';
 import { registerCouncilRoutes } from './council-routes.ts';
@@ -43,6 +43,8 @@ import { registerSessionRoutes } from './session-routes.ts';
 import { registerAnalysisRoutes } from './analysis-routes.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
+import { Scheduler, type SchedulerOptions } from './scheduler.ts';
+import { TaskWorkspaces } from './task-workspaces.ts';
 import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
 import { registerTaskRoutes } from './task-routes.ts';
 import { registerEpicRoutes } from './epic-routes.ts';
@@ -97,9 +99,16 @@ function requestQueryToken(query: unknown): string | undefined {
  * `refreshCatalog`: discover the installed CLIs' models now and hourly, until the server closes.
  * `analyzer`: analyze the tasks as they are created or changed ([SPEC-PL-2]), with these dependencies (`{}`: the real
  * ones). Absent, nothing listens to the tasks and no analysis starts: the tests build the server that way.
+ * `scheduler`: start the tasks that are ready, every second ([SPEC-PL-6]). Absent, only « Lancer » starts a task.
  */
 export async function buildServer(
-  options: { catalog?: Catalog; refreshCatalog?: boolean; autoFetch?: boolean; analyzer?: AnalyzerOptions } = {},
+  options: {
+    catalog?: Catalog;
+    refreshCatalog?: boolean;
+    autoFetch?: boolean;
+    analyzer?: AnalyzerOptions;
+    scheduler?: Partial<SchedulerOptions>;
+  } = {},
 ): Promise<FastifyInstance> {
   ensureDataDirs();
   const app = Fastify({ logger: LOGGER_OPTIONS, forceCloseConnections: true });
@@ -203,6 +212,7 @@ export async function buildServer(
   app.addHook('onClose', async () => {
     detachDevRestart();
     await analyzer?.stop();
+    await scheduler.stop();
     clearInterval(purgeTimer);
     eventHeartbeat.stop();
     peers.stop();
@@ -369,6 +379,23 @@ export async function buildServer(
           ...options.analyzer,
         });
   analyzer?.start();
+  const schedulerSettings = new SchedulerSettingsStore();
+  const scheduler = new Scheduler(
+    db,
+    schedulerSettings,
+    new TaskWorkspaces(worktrees, automaticCommits, automaticCommitContexts(db, worktrees, services)),
+    {
+      createSession: (project, overrides, createOptions) => sessions.create(project, overrides, createOptions),
+      onChange: (taskId) => {
+        const task = db.getTask(taskId);
+        if (task !== null) broadcast({ type: 'task', task: db.withTriage([task])[0]! });
+        broadcast({ type: 'pipeline' });
+      },
+      log: (cause, message) => app.log.error(cause, message),
+      ...options.scheduler,
+    },
+  );
+  if (options.scheduler !== undefined) scheduler.start();
   sessions.onSessionReleased = (id, root) => {
     void worktrees.releaseSession(id, root);
   };
@@ -450,8 +477,8 @@ export async function buildServer(
   registerGlobalBacklogRoutes(context);
   registerDelegationRoutes(context);
   registerClaimRoutes(context);
-  registerAnalysisRoutes(context, () => analyzer?.poke());
-  registerSchedulerRoutes(context, new SchedulerSettingsStore(), () => undefined);
+  registerAnalysisRoutes(context, () => analyzer?.poke(), scheduler);
+  registerSchedulerRoutes(context, schedulerSettings, () => scheduler.poke());
   registerHookRoutes(context);
 
   app.get('/ws/events', { websocket: true }, (socket) => {
@@ -487,7 +514,7 @@ export async function buildServer(
 
 export async function startServer(): Promise<FastifyInstance> {
   await assertLoopbackPortFree(HOST, PORT, 'Serveur Cerebro');
-  const app = await buildServer({ refreshCatalog: true, analyzer: {} });
+  const app = await buildServer({ refreshCatalog: true, analyzer: {}, scheduler: {} });
   await app.listen({ host: HOST, port: PORT });
   return app;
 }

@@ -358,21 +358,12 @@ export interface TriageInput {
 
 const isRemaining = (status: SessionTaskStatus): boolean => status !== 'done' && status !== 'cancelled';
 
-/**
- * [SPEC-PL-1] The verdict, confidence and counts of a task.
- * Verdict: « humain » when an open question, action or confirmation blocks a sub-task that remains, or blocks the
- * whole task (it names no sub-task); else « prérequis » when a task it depends on is open; else « autonome ». A
- * correction by the owner replaces it until the next analysis that succeeds. Null when no analysis ever ran.
- */
-export function computeTriage(input: TriageInput): TaskTriage | null {
-  if (input.analyses.length === 0) return null;
-  const own = input.analyses.filter((analysis) => analysis.trigger !== 'correction');
-  const lastOwn = own.at(-1) ?? null;
-  const lastDone = [...input.analyses].reverse().find((a) => a.status === 'done' && a.trigger !== 'correction');
-  const lastDoneAt = lastDone === undefined ? -1 : input.analyses.lastIndexOf(lastDone);
-  const lastCorrectionAt = input.analyses.findLastIndex((a) => a.trigger === 'correction');
-  const corrected = lastCorrectionAt > lastDoneAt;
-
+/** What the open questions and the unfinished sub-tasks hold back: the whole task, some sub-tasks, or nothing. */
+function blocking(input: TriageInput): {
+  wholeTask: boolean;
+  blocksRemaining: boolean;
+  waiting: (subtask: { id: string; status: SessionTaskStatus }) => boolean;
+} {
   const remaining = input.subtasks.filter((subtask) => isRemaining(subtask.status));
   const remainingIds = new Set(remaining.map((subtask) => subtask.id));
   const openIds = new Set(input.openQuestions.map((question) => question.id));
@@ -403,6 +394,35 @@ export function computeTriage(input: TriageInput): TaskTriage | null {
       (entry.questions.some((id) => openIds.has(id)) || entry.subtasks.some((id) => remainingIds.has(id)))
     );
   };
+  return { wholeTask, blocksRemaining, waiting };
+}
+
+/**
+ * [SPEC-PL-6] The sub-tasks still to do that wait: for an open question, for a sub-task that remains, or because an
+ * open question names no sub-task and so holds back the whole task. A sub-task `todo` that is not here is ready.
+ */
+export function waitingSubtaskIds(input: TriageInput): Set<string> {
+  const { waiting } = blocking(input);
+  return new Set(input.subtasks.filter(waiting).map((subtask) => subtask.id));
+}
+
+/**
+ * [SPEC-PL-1] The verdict, confidence and counts of a task.
+ * Verdict: « humain » when an open question, action or confirmation blocks a sub-task that remains, or blocks the
+ * whole task (it names no sub-task); else « prérequis » when a task it depends on is open; else « autonome ». A
+ * correction by the owner replaces it until the next analysis that succeeds. Null when no analysis ever ran.
+ */
+export function computeTriage(input: TriageInput): TaskTriage | null {
+  if (input.analyses.length === 0) return null;
+  const own = input.analyses.filter((analysis) => analysis.trigger !== 'correction');
+  const lastOwn = own.at(-1) ?? null;
+  const lastDone = [...input.analyses].reverse().find((a) => a.status === 'done' && a.trigger !== 'correction');
+  const lastDoneAt = lastDone === undefined ? -1 : input.analyses.lastIndexOf(lastDone);
+  const lastCorrectionAt = input.analyses.findLastIndex((a) => a.trigger === 'correction');
+  const corrected = lastCorrectionAt > lastDoneAt;
+
+  const remaining = input.subtasks.filter((subtask) => isRemaining(subtask.status));
+  const { wholeTask, blocksRemaining, waiting } = blocking(input);
   const confidences = remaining.flatMap((subtask) => (subtask.confidence === null ? [] : [subtask.confidence]));
   const effective =
     lastDone === undefined

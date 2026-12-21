@@ -157,3 +157,51 @@ export function inPlanningWindow(window: PlanningSettings['window'], minutes: nu
 export type TaskRunStatus = 'launching' | 'active' | 'failed' | 'to-validate' | 'done' | 'cancelled';
 export const OPEN_RUN_STATUSES: readonly TaskRunStatus[] = ['launching', 'active', 'failed', 'to-validate'];
 export const isOpenRun = (status: TaskRunStatus): boolean => OPEN_RUN_STATUSES.includes(status);
+
+/** [SPEC-PL-13] One row of `task_runs`. */
+export interface TaskRun {
+  id: string;
+  taskId: string;
+  status: TaskRunStatus;
+  worktreeId: string | null;
+  workspacePath: string | null;
+  /** The owner reads the task before it is merged ([SPEC-PL-7]). */
+  review: boolean;
+  /** Why the run failed or waits for its owner. */
+  reason: string | null;
+  /** The session left open for retouches until the task is validated. */
+  keptSessionId: string | null;
+  startedAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
+/** A ready sub-task, with what [SPEC-PL-6] orders the queue by. */
+export interface QueueEntry {
+  taskId: string;
+  subtaskId: string;
+  projectId: string;
+  /** Follows a finished sub-task of the same task, whose copy and context are still warm. */
+  continuing: boolean;
+  /** `tasks.queue_rank`: the place the owner gave the card by dragging it. */
+  manualRank: number | null;
+  /** Sub-tasks that wait for this one, directly or through a chain, in its task and in the tasks that wait for its task. */
+  unblocks: number;
+  taskCreatedAt: number;
+  /** Rank of the sub-task in its task. */
+  position: number;
+}
+
+/**
+ * [SPEC-PL-6] Order of the queue: the task that goes on with its next sub-task, then the manual ranks (lowest first),
+ * then the sub-tasks that unblock the most, then the oldest task, then the rank in the task.
+ */
+export function compareQueueEntries(a: QueueEntry, b: QueueEntry): number {
+  if (a.continuing !== b.continuing) return a.continuing ? -1 : 1;
+  if ((a.manualRank === null) !== (b.manualRank === null)) return a.manualRank === null ? 1 : -1;
+  if (a.manualRank !== null && b.manualRank !== null && a.manualRank !== b.manualRank)
+    return a.manualRank - b.manualRank;
+  if (a.unblocks !== b.unblocks) return b.unblocks - a.unblocks;
+  if (a.taskCreatedAt !== b.taskCreatedAt) return a.taskCreatedAt - b.taskCreatedAt;
+  return a.position - b.position;
+}

@@ -3,6 +3,7 @@ import { subtaskLabel, subtasksBlockedBy, taskExcerpt, type PendingQuestion } fr
 import type { Task } from '../shared/types.ts';
 import { error } from './routes-util.ts';
 import type { RouteContext } from './route-context.ts';
+import type { Scheduler } from './scheduler.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
 import { taskIneligibility } from './task-analysis.ts';
 import { DecisionError, TaskDecisions } from './task-decisions.ts';
@@ -13,7 +14,7 @@ import { loadTriageInputs } from './task-triage.ts';
  * « Lancer » (validation only until the scheduler of lot 5), « Je m'en charge », « Corriger le verdict ».
  * `wake` asks the analyzer to look at its queue; absent analyzer, the queue just waits.
  */
-export function registerAnalysisRoutes(context: RouteContext, wake: () => void): void {
+export function registerAnalysisRoutes(context: RouteContext, wake: () => void, scheduler: Scheduler): void {
   const { app, db, broadcast } = context;
   const store = new TaskAnalysisStore(db);
   const decisions = new TaskDecisions(db, store);
@@ -124,16 +125,23 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void):
     }),
   );
 
-  // [SPEC-PL-4] « Lancer »: until the scheduler of lot 5, it validates the task and starts nothing (`started: false`).
-  app.post<{ Params: { id: string } }>('/api/tasks/:id/launch', async (request, reply) =>
-    decide(reply, () => {
-      const body =
-        typeof request.body === 'object' && request.body !== null ? (request.body as Record<string, unknown>) : {};
-      const task = decisions.validate(request.params.id, body.review === true);
-      announce(task.id);
-      return { task: db.withTriage([task])[0], started: false };
-    }),
-  );
+  // [SPEC-PL-4] « Lancer » validates the task and starts its first ready sub-task at once, outside the caps.
+  // `anyway` is « Lancer quand même »: the tasks it depends on are left out. `started: false` says why in `reason`.
+  app.post<{ Params: { id: string } }>('/api/tasks/:id/launch', async (request, reply) => {
+    const body =
+      typeof request.body === 'object' && request.body !== null ? (request.body as Record<string, unknown>) : {};
+    const validated = decide(reply, () => decisions.validate(request.params.id, body.review === true));
+    if (!('id' in validated)) return validated;
+    announce(validated.id);
+    const launch = await scheduler.launch(validated.id, body.anyway === true);
+    const task = db.getTask(validated.id) ?? validated;
+    return {
+      task: db.withTriage([task])[0],
+      started: launch.started,
+      reason: launch.reason,
+      sessionId: launch.sessionId,
+    };
+  });
 
   app.post<{ Params: { id: string } }>('/api/tasks/:id/take-over', async (request, reply) =>
     decide(reply, () => {

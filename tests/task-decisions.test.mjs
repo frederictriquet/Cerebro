@@ -254,7 +254,9 @@ test('« Lancer » validates the task and starts nothing, « Je m’en charge »
   const { send, decision } = await serve(t);
   const launched = await send('POST', `/api/tasks/${task.id}/launch`, {});
   assert.equal(launched.statusCode, 200);
+  // « Lancer » validates, then tries to start the first sub-task: this project has no Git history to copy.
   assert.equal(launched.json().started, false);
+  assert.match(launched.json().reason, /historique Git/);
   assert.ok(launched.json().task.validatedAt);
   const stamp = launched.json().task.validatedAt;
   const questions = (await decision(task.id)).questions;
