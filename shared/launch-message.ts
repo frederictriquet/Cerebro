@@ -13,6 +13,11 @@ export interface LaunchMessageInput {
   copy: { path: string; branch: string | null } | null;
   /** Summary of the topics linked to the task (lot 7). */
   topics: string | null;
+  /**
+   * Where the session works: `copy` (default) is the isolated copy of the task; `epic-folder` is the folder of an epic
+   * entrusted to a session ([SPEC-PL-8]), shared with the other tasks, where Cerebro commits and merges nothing.
+   */
+  workspace?: 'copy' | 'epic-folder';
 }
 
 const block = (title: string, body: string): string => `## ${title}\n${body.trim()}`;
@@ -43,12 +48,15 @@ export function launchMessage(input: LaunchMessageInput): string {
       ),
     );
   }
+  const inEpicFolder = input.workspace === 'epic-folder';
   parts.push(
     block(
-      'Copie de travail',
-      input.copy === null
-        ? 'Tu travailles dans une copie de travail propre à cette tâche : le dossier courant.'
-        : `Dossier : ${input.copy.path}${input.copy.branch === null ? '' : `\nBranche : ${input.copy.branch}`}\nChaque sous-tâche reprend le code laissé par la précédente.`,
+      inEpicFolder ? 'Dossier de travail' : 'Copie de travail',
+      inEpicFolder
+        ? `${input.copy === null ? 'Tu travailles dans le dossier de l’epic : le dossier courant.' : `Dossier : ${input.copy.path}`}\nC’est le dossier de l’epic, partagé avec ses autres tâches : elles passent dans cette même session, l’une après l’autre.`
+        : input.copy === null
+          ? 'Tu travailles dans une copie de travail propre à cette tâche : le dossier courant.'
+          : `Dossier : ${input.copy.path}${input.copy.branch === null ? '' : `\nBranche : ${input.copy.branch}`}\nChaque sous-tâche reprend le code laissé par la précédente.`,
     ),
   );
   if (input.topics !== null && input.topics.trim() !== '') parts.push(block('Sujets liés', input.topics));
@@ -60,8 +68,15 @@ export function launchMessage(input: LaunchMessageInput): string {
         '- Quand elle est finie, lance `cerebro-backlog --step-done "résumé de ce qui a été fait"`.',
         '- Une question dont la réponse conditionne la suite passe par `cerebro-notify --ask "question"` ; attends la réponse.',
         '- Si tu ne peux pas la terminer, lance `cerebro-backlog --step-fail "raison"`.',
-        '- Ne fais ni merge, ni push, ni changement de branche : Cerebro commite et réintègre la copie à la fin de la tâche.',
-        '- `cerebro-backlog --done` est refusé dans cette session : `--step-done` termine la sous-tâche.',
+        ...(inEpicFolder
+          ? [
+              '- Ne fais ni merge, ni push, ni changement de branche.',
+              '- Cerebro t’enverra la sous-tâche suivante dans cette conversation : n’en commence aucune avant.',
+            ]
+          : [
+              '- Ne fais ni merge, ni push, ni changement de branche : Cerebro commite et réintègre la copie à la fin de la tâche.',
+              '- `cerebro-backlog --done` est refusé dans cette session : `--step-done` termine la sous-tâche.',
+            ]),
       ].join('\n'),
     ),
   );

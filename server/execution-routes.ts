@@ -43,7 +43,7 @@ export function registerExecutionRoutes(context: RouteContext): void {
   );
   app.post<{ Params: { id: string } }>('/api/subtasks/:id/done', async (request, reply) =>
     guarded(reply, () => {
-      execution.markDone(request.params.id);
+      if (!context.epicRunner.markSubtaskDone(request.params.id)) execution.markDone(request.params.id);
       scheduler.poke();
       return { ok: true };
     }),

@@ -353,3 +353,93 @@ test('a task held by the cap of its project waits for a place, and the next plac
   assert.match(view.nextPlace, /^fin de \w{4} ou de \w{4}$/);
   assert.deepEqual(new Set(view.nextPlace.replace('fin de ', '').split(' ou de ')), new Set(labels));
 });
+
+test('the tasks of an epic entrusted to a session are shown as the run’s, kept out of the queue, and its session is not « à la main »', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 5 });
+  const epic = f.db.createEpic(owner.id, 'Epic', '', null);
+  const working = f.task(owner, { subtasks: ['in_progress', 'todo'] });
+  const waiting = f.task(owner, { subtasks: ['todo'] });
+  const outside = f.task(owner);
+  for (const made of [working, waiting]) f.db.updateTask(made.id, { epicId: epic.id });
+  const mine = f.session(owner, 'running');
+  const store = (patch) => {
+    const run = {
+      id: randomUUID(),
+      epicId: epic.id,
+      projectId: owner.id,
+      status: 'running',
+      order: [working.id, waiting.id],
+      members: [working.id, waiting.id],
+      versions: {},
+      results: {},
+      currentTaskId: working.id,
+      currentSubtaskId: working.subtasks[0],
+      sessionId: mine.id,
+      epicSessionId: mine.id,
+      singleSession: true,
+      bySubtask: true,
+      imposed: true,
+      commandRunId: null,
+      stepStartedAt: 1,
+      contextRoot: '/tmp',
+      options: {},
+      error: null,
+      startedAt: 1,
+      updatedAt: Date.now(),
+      ...patch,
+    };
+    f.sql.prepare('DELETE FROM epic_runs').run();
+    f.sql
+      .prepare('INSERT INTO epic_runs (id, epic_id, data) VALUES (?, ?, ?)')
+      .run(run.id, epic.id, JSON.stringify(run));
+  };
+  store({});
+  const plan = await f.scheduler.plan();
+  assert.deepEqual(
+    plan.items.map((item) => item.taskId),
+    [outside.id],
+    'the queue leaves the run’s tasks alone',
+  );
+  let view = await f.view();
+  const only = (id) => {
+    const cards = f.find(view, id);
+    assert.equal(cards.length, 1, id);
+    return cards[0];
+  };
+  assert.deepEqual(
+    [only(working.id).column, only(working.id).waits, only(working.id).sessionId],
+    ['running', 'session', mine.id],
+  );
+  assert.equal(only(working.id).subtask.id, working.subtasks[0]);
+  assert.deepEqual([only(waiting.id).column, only(waiting.id).waits], ['task', 'task']);
+  assert.equal(only(outside.id).column, 'queue');
+  assert.ok(!view.columns.running.some((card) => card.byHand), 'the session of the run is not « à la main »');
+
+  store({ status: 'waiting-validation', error: 'Tour terminé sans clôture de la sous-tâche' });
+  view = await f.view();
+  assert.deepEqual([only(working.id).column, only(working.id).waits], ['answer', 'you']);
+  assert.equal(only(working.id).detail, 'Tour terminé sans clôture de la sous-tâche');
+  assert.equal(view.waitingForYou, 1);
+
+  const question = randomUUID();
+  f.sql
+    .prepare(
+      `INSERT INTO task_questions (id, task_id, kind, text, options, status, created_at) VALUES (?, ?, 'question', 'Quel format ?', '[]', 'open', 1)`,
+    )
+    .run(question, waiting.id);
+  store({
+    status: 'blocked',
+    blockReason: 'question',
+    currentTaskId: null,
+    currentSubtaskId: null,
+    error: 'Attend ta réponse : « Quel format ? »',
+  });
+  f.sql.prepare('UPDATE task_subtasks SET status = ? WHERE id = ?').run('done', working.subtasks[0]);
+  f.sql.prepare('UPDATE task_subtasks SET status = ? WHERE id = ?').run('done', working.subtasks[1]);
+  f.db.updateTask(working.id, { status: 'done' });
+  view = await f.view();
+  const held = only(waiting.id);
+  assert.deepEqual([held.column, held.waits, held.questionId], ['answer', 'you', question]);
+  assert.match(held.detail, /Attend ta réponse/);
+});

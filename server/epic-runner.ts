@@ -14,6 +14,12 @@ import { workspaceFor } from './provenance.ts';
 import { EpicWorkspaceConflict, type EpicWorkspaces } from './epic-workspace.ts';
 import { epicReviewInstructions, epicReviewScope } from './epic-review.ts';
 import { isReviewTask } from '../shared/epic-review.ts';
+import { taskExcerpt, waitingSubtaskIds, type TaskSubtask } from '../shared/analysis.ts';
+import { launchMessage } from '../shared/launch-message.ts';
+import { TaskAnalysisStore } from './task-analysis-store.ts';
+import { TaskRunStore } from './task-runs.ts';
+import { loadTriageInputs } from './task-triage.ts';
+import { ExecutionError, stepText } from './task-execution.ts';
 import { join, resolve } from 'node:path';
 import { git } from './git.ts';
 import { canonicalWorktreePath } from './worktree-gate.ts';
@@ -120,6 +126,8 @@ export class EpicRunner {
   private sessions: SessionManager;
   private commands: CommandExecutor;
   private workspaces: EpicWorkspaces;
+  private runs: TaskRunStore;
+  private analyses: TaskAnalysisStore;
   private broadcast: (event: unknown) => void;
   private busy = new Set<string>();
   private resolvedWorkspaces = new Map<string, ResolvedWorkspace & { at: number }>();
@@ -142,6 +150,8 @@ export class EpicRunner {
     this.sessions = sessions;
     this.commands = commands;
     this.workspaces = workspaces;
+    this.runs = new TaskRunStore(db);
+    this.analyses = new TaskAnalysisStore(db);
     this.broadcast = broadcast;
     this.knownSessions = new Set(db.listSessions().map((session) => session.id));
   }
@@ -301,11 +311,16 @@ export class EpicRunner {
         throw new Error('Une tâche est déjà confiée à une exécution active.');
     return { epic, members, order: taskOrder(open, all) };
   }
+  /** Throws what `start` would throw about the epic's tasks (none open, cycle, task already busy), changing nothing. */
+  assertStartable(epicId: string): void {
+    if (this.list(epicId).some(isActiveRun)) throw new Error('Epic déjà en cours : utilisez reprendre ou arrêter.');
+    if (!this.plan(epicId).order.length) throw new Error('Aucune tâche ouverte.');
+  }
   // Serialized with the epic's other workspace operations: no concurrent start, folder choice or step launch can slip in while HEAD is read.
   start(
     epicId: string,
     options: EpicRun['options'],
-    settings: { singleSession?: boolean } = {},
+    settings: { singleSession?: boolean; entrustedSessionId?: string } = {},
   ): Promise<EpicRunRecord> {
     return this.workspaces.withPreparation(epicId, async () => {
       const runs = this.list(epicId);
@@ -333,8 +348,12 @@ export class EpicRunner {
         results: {},
         currentTaskId: null,
         sessionId: null,
-        epicSessionId: null,
-        singleSession: settings.singleSession === true,
+        // [SPEC-PL-8] An epic entrusted to a session works by sub-task, in that session, which stays its owner's.
+        epicSessionId: settings.entrustedSessionId ?? null,
+        singleSession: settings.singleSession === true || settings.entrustedSessionId !== undefined,
+        ...(settings.entrustedSessionId === undefined
+          ? {}
+          : { bySubtask: true, imposed: true, currentSubtaskId: null }),
         commandRunId: null,
         stepStartedAt: 0,
         contextRoot,
@@ -388,6 +407,7 @@ export class EpicRunner {
     const run = this.stored(id);
     if (!run) throw new Error('Exécution introuvable.');
     if (!isActiveRun(run)) throw new Error('Cette exécution n’est plus en cours.');
+    if (run.imposed) throw new Error('La session de cet epic est imposée : arrêtez l’exécution pour en changer.');
     run.singleSession = enabled;
     if (enabled) {
       const currentTask = run.currentTaskId ? this.db.getTask(run.currentTaskId) : null;
@@ -413,8 +433,8 @@ export class EpicRunner {
     run.error = 'Arrêt demandé par l’utilisateur.';
     this.save(run);
     if (run.commandRunId) this.commands.stop(run.commandRunId);
-    if (run.sessionId) this.sessions.kill(run.sessionId);
-    if (run.epicSessionId && run.epicSessionId !== run.sessionId) this.sessions.kill(run.epicSessionId);
+    this.killStepSessions(run);
+    this.releaseSubtask(run);
     return this.resolved(run);
   }
   selectWorkspace(epicId: string, path: string): WorkspaceContext {
@@ -477,7 +497,8 @@ export class EpicRunner {
     const workspace = this.workspaces.current(stored.epicId);
     if (workspace) this.workspaces.assert(workspace);
     const run = withWorkspace(stored, { context: workspace, conflict: false, error: null });
-    if (run.currentTaskId) this.releaseInterruptedStep(run, run.currentTaskId, workspace);
+    if (run.bySubtask && run.currentSubtaskId) this.releaseSubtaskStep(run);
+    else if (run.currentTaskId) this.releaseInterruptedStep(run, run.currentTaskId, workspace);
     if (replan) this.replanOrder(run);
     run.status = 'running';
     run.error = null;
@@ -527,6 +548,7 @@ export class EpicRunner {
   }
   private clearStep(run: EpicRunView): void {
     run.currentTaskId = null;
+    run.currentSubtaskId = null;
     run.sessionId = null;
     run.commandRunId = null;
     run.waitingSince = null;
@@ -540,7 +562,10 @@ export class EpicRunner {
       .all() as { data: string }[]) {
       const stored = JSON.parse(row.data) as EpicRunRecord;
       if (this.busy.has(stored.id)) continue;
-      const waitOver = stored.status === 'blocked' && stored.blockReason === 'session-waiting' && this.waitOver(stored);
+      const waitOver =
+        stored.status === 'blocked' &&
+        ((stored.blockReason === 'session-waiting' && this.waitOver(stored)) ||
+          (stored.blockReason === 'question' && this.questionOver(stored)));
       if (!waitOver && !['running', 'waiting-validation'].includes(stored.status)) continue;
       const run = withWorkspace(stored, this.cachedWorkspace(stored.epicId));
       if (waitOver) {
@@ -588,6 +613,7 @@ export class EpicRunner {
       return;
     }
     this.refreshPlan(run);
+    if (run.bySubtask) return this.tickBySubtask(run, epic);
     if (run.currentTaskId && !this.completeStep(run, this.db.getTask(run.currentTaskId)!)) return;
     const next = this.resolveStep(run);
     if (!next) return;
@@ -921,7 +947,7 @@ export class EpicRunner {
       const latest = this.stored(run.id);
       if (this.closed || !latest || latest.status === 'stopped')
         throw new Error('Epic arrêté avant l’envoi de l’étape suivante.');
-      this.sessions.rename?.(shared.id, title);
+      if (!run.imposed) this.sessions.rename?.(shared.id, title);
       this.changeTask(next.id, { status: 'started', sessionId: shared.id });
       const message = this.followUpStepPrompt(run, epic, next, stepNumber);
       const sent = await this.sendStepPrompt(shared.id, message, run.id);
@@ -960,6 +986,353 @@ export class EpicRunner {
       `(consigne complète enregistrée dans ${file} : lis d’abord ce fichier intégralement). ${closing}`
     );
   }
+  // The step's sessions end with it, except the one an owner imposed: it stays theirs.
+  private killStepSessions(run: EpicRunRecord): void {
+    if (run.imposed) return;
+    if (run.sessionId) this.sessions.kill(run.sessionId);
+    if (run.epicSessionId && run.epicSessionId !== run.sessionId) this.sessions.kill(run.epicSessionId);
+  }
+  // A run that ends or is left while a sub-task is under way hands that sub-task back to be started again.
+  private releaseSubtask(run: EpicRunRecord): void {
+    if (!run.bySubtask || !run.currentSubtaskId) return;
+    const subtask = this.runs.subtask(run.currentSubtaskId);
+    if (subtask?.status === 'in_progress') this.runs.setSubtask(run.currentSubtaskId, { status: 'todo' });
+  }
+  // [SPEC-PL-8] Resuming a run whose sub-task was not closed: a session still at work keeps it, one that is idle, gone
+  // or exited gets it again.
+  private releaseSubtaskStep(run: EpicRunView): void {
+    const session = run.epicSessionId ? this.db.getSession(run.epicSessionId) : null;
+    if (session?.status === 'waiting') throw new Error('Répondez d’abord à la question de la session.');
+    const subtask = run.currentSubtaskId ? this.runs.subtask(run.currentSubtaskId) : null;
+    if (subtask === null) return this.clearStep(run);
+    if (
+      subtask.status === 'in_progress' &&
+      (session === null || session.status === 'idle' || session.status === 'exited')
+    ) {
+      this.runs.setSubtask(run.currentSubtaskId!, { status: 'todo' });
+      this.clearStep(run);
+    }
+  }
+  // The task is the one `resolveStep` would pick: the first of the order whose prerequisites are done.
+  private nextTask(run: EpicRunRecord): Task | undefined {
+    return run.order
+      .map((id) => this.db.getTask(id))
+      .find(
+        (task): task is Task =>
+          task !== null &&
+          task.status !== 'done' &&
+          task.dependsOn.every((id) => this.db.getTask(id)?.status === 'done'),
+      );
+  }
+  // What the next sub-task of a task is: ready, held back by an open question, all done, or none (never analyzed).
+  private nextSubtask(
+    task: Task,
+  ): { kind: 'none' | 'finished' } | { kind: 'ready'; subtask: TaskSubtask } | { kind: 'blocked'; reason: string } {
+    const all = this.analyses.subtasks(task.id).filter((subtask) => subtask.status !== 'cancelled');
+    if (all.length === 0) return { kind: 'none' };
+    const left = all.filter((subtask) => subtask.status !== 'done');
+    if (left.length === 0) return { kind: 'finished' };
+    const input = loadTriageInputs(this.db.connection, [task.id]).get(task.id);
+    const waiting = input === undefined ? new Set<string>() : waitingSubtaskIds(input);
+    const ready = left.find(
+      (subtask) => (subtask.status === 'todo' || subtask.status === 'in_progress') && !waiting.has(subtask.id),
+    );
+    if (ready !== undefined) return { kind: 'ready', subtask: ready };
+    const open = this.analyses.questions(task.id).find((question) => question.status === 'open');
+    return {
+      kind: 'blocked',
+      reason:
+        open === undefined
+          ? 'Aucune sous-tâche prête : chacune attend une autre sous-tâche.'
+          : `Attend ta réponse : « ${taskExcerpt(open.text)} »`,
+    };
+  }
+  // A run held back by a question starts again once its answer is given.
+  private questionOver(run: EpicRunRecord): boolean {
+    const next = this.nextTask(run);
+    return next === undefined || this.nextSubtask(next).kind !== 'blocked';
+  }
+  private async tickBySubtask(run: EpicRunView, epic: Epic): Promise<void> {
+    const current = run.currentTaskId ? this.db.getTask(run.currentTaskId) : null;
+    if (run.currentTaskId && current === null) {
+      this.halt(run, 'blocked', 'La tâche de l’étape courante a disparu.');
+      return;
+    }
+    if (current !== null) {
+      const closed = run.currentSubtaskId ? this.completeSubtaskStep(run, current) : this.completeStep(run, current);
+      if (!closed) return;
+    }
+    const step = this.resolveSubtaskStep(run);
+    if (step === null) return;
+    if (step.subtask === null) await this.launchStep(run, epic, step.task);
+    else await this.launchSubtaskStep(run, epic, step.task, step.subtask);
+    this.abortIfStopped(run);
+  }
+  // The task is done when its last sub-task is: nothing to commit or merge, the work is in the epic's folder.
+  private finishEntrustedTask(run: EpicRunView, task: Task): void {
+    this.changeTask(task.id, { status: 'done' });
+    this.db.recordTaskEvent(task.id, 'note', 'Tâche terminée dans la session confiée à l’epic.');
+    run.results[task.id] = 'declared-done';
+  }
+  // The session the steps go to must be free of work and of any dialog before it is sent the next one.
+  private sharedSessionFree(run: EpicRunView): boolean {
+    const shared = run.epicSessionId ? this.db.getSession(run.epicSessionId) : null;
+    if (shared === null || shared.status === 'exited') {
+      this.halt(
+        run,
+        'blocked',
+        'La session confiée est terminée ou supprimée : arrêtez l’exécution et confiez l’epic à une autre session.',
+      );
+      return false;
+    }
+    if (shared.status === 'running' || shared.status === 'starting') {
+      this.save(run);
+      return false;
+    }
+    if (shared.status === 'waiting') {
+      this.halt(
+        run,
+        'blocked',
+        shared.attentionReason ?? 'La session de l’epic attend une réponse avant l’étape suivante.',
+        'session-waiting',
+      );
+      return false;
+    }
+    return true;
+  }
+  private resolveSubtaskStep(run: EpicRunView): { task: Task; subtask: TaskSubtask | null } | null {
+    for (;;) {
+      const pending = run.order.map((id) => this.db.getTask(id)!).filter((task) => task.status !== 'done');
+      if (!pending.length) {
+        run.status = 'succeeded';
+        run.error = null;
+        this.save(run);
+        return null;
+      }
+      const next = this.nextTask(run);
+      if (next === undefined) {
+        this.halt(run, 'blocked', 'Aucune tâche éligible : dépendance non satisfaite.');
+        return null;
+      }
+      const busyElsewhere =
+        this.commands.active(next.id) ||
+        (next.sessionId &&
+          next.sessionId !== run.epicSessionId &&
+          this.db.getSession(next.sessionId)?.status !== 'exited');
+      if (busyElsewhere) {
+        this.halt(run, 'blocked', 'La tâche suivante possède déjà une exécution active.');
+        return null;
+      }
+      const found = next.execution.type === 'command' ? ({ kind: 'none' } as const) : this.nextSubtask(next);
+      if (found.kind === 'finished') {
+        this.finishEntrustedTask(run, next);
+        continue;
+      }
+      if (found.kind === 'blocked') {
+        this.halt(run, 'blocked', found.reason, 'question');
+        return null;
+      }
+      if (next.execution.type !== 'command' && !isReviewTask(next) && !this.sharedSessionFree(run)) return null;
+      return { task: next, subtask: found.kind === 'ready' ? found.subtask : null };
+    }
+  }
+  // Follows the sub-task being worked on; true once it is closed and the run can move on.
+  private completeSubtaskStep(run: EpicRunView, task: Task): boolean {
+    const subtask = run.currentSubtaskId ? this.runs.subtask(run.currentSubtaskId) : null;
+    if (subtask === null) {
+      this.halt(run, 'blocked', 'Sous-tâche introuvable : reprenez l’exécution.');
+      return false;
+    }
+    const session = run.epicSessionId ? this.db.getSession(run.epicSessionId) : null;
+    const move = (): true => {
+      this.clearStep(run);
+      run.status = 'running';
+      run.error = null;
+      this.save(run);
+      return true;
+    };
+    if (subtask.status === 'cancelled') return move();
+    if (subtask.status === 'done') {
+      // Closed: an explicit question or an open dialog still holds the session before the next one is sent.
+      if (session !== null && session.status === 'waiting') {
+        this.halt(
+          run,
+          'blocked',
+          askedQuestion(session)
+            ? 'Une question de la session reste en attente.'
+            : (session.attentionReason ?? 'La session de l’epic attend une confirmation avant l’étape suivante.'),
+          'session-waiting',
+        );
+        return false;
+      }
+      return move();
+    }
+    if (session === null || session.status === 'exited') {
+      const code = session?.exitCode ?? null;
+      run.results[task.id] = 'failed';
+      this.halt(
+        run,
+        'failed',
+        session === null
+          ? `Sous-tâche ${subtask.position} : la session confiée a disparu avant --step-done.`
+          : code !== null && code !== 0
+            ? `Sous-tâche ${subtask.position} : session sortie avec le code ${code}.`
+            : `Sous-tâche ${subtask.position} : session terminée sans --step-done.`,
+      );
+      return false;
+    }
+    if (session.status === 'running' || session.status === 'starting') {
+      run.waitingSince = null;
+      this.save(run);
+      return false;
+    }
+    if (session.status === 'waiting') {
+      if (!askedQuestion(session)) {
+        run.waitingSince ??= session.updatedAt;
+        if (Date.now() - run.waitingSince < this.waitingGraceMs) {
+          this.save(run);
+          return false;
+        }
+      }
+      run.results[task.id] = 'blocked';
+      this.halt(run, 'blocked', session.attentionReason ?? 'La session attend une réponse.', 'session-waiting');
+      return false;
+    }
+    // Turn over without `--step-done`: nothing proves the sub-task is done.
+    run.results[task.id] = 'waiting-validation';
+    this.halt(run, 'waiting-validation', 'Tour terminé sans clôture de la sous-tâche');
+    return false;
+  }
+  // [SPEC-PL-8] The sub-task goes to the session as the message of [SPEC-PL-7], closed by `--step-done`.
+  private async launchSubtaskStep(run: EpicRunView, epic: Epic, task: Task, subtask: TaskSubtask): Promise<void> {
+    run.currentTaskId = task.id;
+    run.currentSubtaskId = subtask.id;
+    run.stepStartedAt = Date.now();
+    this.save(run);
+    await this.workspaces.withPreparation(run.epicId, async () => {
+      const shared = run.epicSessionId ? this.db.getSession(run.epicSessionId) : null;
+      if (shared === null || shared.status === 'exited')
+        throw new Error('La session confiée est terminée ou supprimée.');
+      const workspace = this.workspaces.current(run.epicId) ?? workspaceFor(this.db, shared.id);
+      if (workspace) {
+        this.workspaces.assert({ path: workspace.path, mode: workspace.mode });
+        run.workspace = this.workspaces.remember(run.epicId, { path: workspace.path, mode: workspace.mode });
+        run.contextRoot = workspace.path;
+      }
+      const latest = this.stored(run.id);
+      if (this.closed || !latest || latest.status === 'stopped')
+        throw new Error('Epic arrêté avant l’envoi de la sous-tâche.');
+      this.runs.setSubtask(subtask.id, { status: 'in_progress' });
+      this.changeTask(task.id, { status: 'started', sessionId: shared.id });
+      this.db.recordTaskEvent(
+        task.id,
+        'launched',
+        `Sous-tâche ${subtask.position} envoyée à la session confiée : ${subtask.title}.`,
+      );
+      const sent = await this.sendStepPrompt(shared.id, this.subtaskStepPrompt(run, epic, task, subtask), run.id);
+      if (!sent) {
+        this.runs.setSubtask(subtask.id, { status: 'todo' });
+        this.clearStep(run);
+        const after = this.stored(run.id);
+        if (this.closed || !after || after.status === 'stopped') return;
+        throw new Error('Impossible d’envoyer la sous-tâche à la session de l’epic.');
+      }
+      this.sessions.setRunning?.(shared.id);
+      run.sessionId = shared.id;
+    });
+  }
+  private subtaskStepPrompt(run: EpicRunView, epic: Epic, task: Task, subtask: TaskSubtask): string {
+    const all = this.analyses.subtasks(task.id).filter((entry) => entry.status !== 'cancelled');
+    const body = launchMessage({
+      taskText: task.text,
+      subtask,
+      subtaskTotal: all.length,
+      epic: { title: epic.title, description: epic.description },
+      done: all.filter((entry) => entry.status === 'done'),
+      copy: { path: run.contextRoot, branch: null },
+      topics: null,
+      workspace: 'epic-folder',
+    });
+    const taskNumber = run.order.indexOf(task.id) + 1;
+    const header =
+      `[CEREBRO_EPIC_STEP ${run.id} ${task.id}] Sous-tâche ${subtask.position}/${all.length} de la tâche ` +
+      `${taskNumber}/${run.order.length} de l’epic « ${epic.title} ».`;
+    const inline = `${header} ${body.trim().replace(/\s*\n+\s*/g, ' · ')}`;
+    if (Buffer.byteLength(inline, 'utf8') <= 1800) return inline;
+    const dir = join(ATTACHMENTS_DIR, `project-${run.projectId}`, `epic-run-${run.id}`);
+    const file = join(dir, `step-${task.id}-${subtask.position}.md`);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${body}\n`, { mode: 0o600 });
+    return (
+      `${header} Consigne complète enregistrée dans ${file} : lis d’abord ce fichier intégralement, traite uniquement ` +
+      'cette sous-tâche, puis lance cerebro-backlog --step-done "résumé", explique le résultat et termine ton tour.'
+    );
+  }
+  // The run whose current sub-task `sessionId` works on, when that session is the one an epic was entrusted to.
+  private entrustedRun(sessionId: string): EpicRunRecord | null {
+    for (const row of this.db.connection.prepare(`SELECT data FROM epic_runs WHERE ${ACTIVE_RUN}`).all() as {
+      data: string;
+    }[]) {
+      const run = JSON.parse(row.data) as EpicRunRecord;
+      if (run.bySubtask && run.epicSessionId === sessionId && run.currentSubtaskId) return run;
+    }
+    return null;
+  }
+  /** `cerebro-backlog --step-done` from the session of an epic entrusted to it; null when it is not that. */
+  stepDone(sessionId: string, summary: unknown): { remaining: number } | null {
+    const run = this.entrustedRun(sessionId);
+    if (run === null) return null;
+    const text = stepText(summary, 'Le résumé');
+    const subtask = this.runs.subtask(run.currentSubtaskId!);
+    if (subtask === null || subtask.status !== 'in_progress')
+      throw new ExecutionError(409, 'Cette sous-tâche n’est plus en cours : rien à clore.');
+    this.db.transaction(() => {
+      this.runs.setSubtask(run.currentSubtaskId!, { status: 'done', summary: text });
+      this.db.recordTaskEvent(subtask.taskId, 'note', `Sous-tâche ${subtask.position} terminée : ${taskExcerpt(text)}`);
+    });
+    const task = this.db.getTask(subtask.taskId);
+    if (task) this.broadcast({ type: 'task', task });
+    this.poke();
+    return {
+      remaining: this.analyses.subtasks(subtask.taskId).filter((s) => s.status !== 'done' && s.status !== 'cancelled')
+        .length,
+    };
+  }
+  /** `cerebro-backlog --step-fail`: the run fails with the reason and waits for its owner. */
+  stepFail(sessionId: string, reason: unknown): boolean {
+    const run = this.entrustedRun(sessionId);
+    if (run === null) return false;
+    const text = stepText(reason, 'La raison');
+    const subtask = this.runs.subtask(run.currentSubtaskId!);
+    if (subtask === null || subtask.status !== 'in_progress')
+      throw new ExecutionError(409, 'Cette sous-tâche n’est plus en cours : rien à clore.');
+    run.results[subtask.taskId] = 'failed';
+    this.halt(this.resolved(run), 'failed', `Sous-tâche ${subtask.position} : ${text}`);
+    return true;
+  }
+  /** « Marquer terminée » on the sub-task of an entrusted run that ended its turn without closing it. */
+  markSubtaskDone(subtaskId: string): boolean {
+    for (const row of this.db.connection.prepare(`SELECT data FROM epic_runs WHERE ${ACTIVE_RUN}`).all() as {
+      data: string;
+    }[]) {
+      const run = JSON.parse(row.data) as EpicRunRecord;
+      if (!run.bySubtask || run.currentSubtaskId !== subtaskId) continue;
+      const subtask = this.runs.subtask(subtaskId);
+      if (subtask === null || subtask.status !== 'in_progress') return false;
+      this.db.transaction(() => {
+        this.runs.setSubtask(subtaskId, { status: 'done' });
+        this.db.recordTaskEvent(subtask.taskId, 'note', `Sous-tâche ${subtask.position} marquée terminée.`);
+      });
+      if (run.status === 'waiting-validation') {
+        run.status = 'running';
+        run.error = null;
+        this.save(run);
+      }
+      this.poke();
+      return true;
+    }
+    return false;
+  }
   private async sendStepPrompt(sessionId: string, text: string, runId: string): Promise<boolean> {
     if (!this.sessions.writeInput(sessionId, text)) return false;
     if (this.inputDelayMs > 0) await delay(this.inputDelayMs);
@@ -976,8 +1349,8 @@ export class EpicRunner {
     }
     if (this.closed || latest?.status === 'stopped') {
       if (run.commandRunId) this.commands.stop(run.commandRunId);
-      if (run.sessionId) this.sessions.kill(run.sessionId);
-      if (run.epicSessionId && run.epicSessionId !== run.sessionId) this.sessions.kill(run.epicSessionId);
+      this.killStepSessions(run);
+      this.releaseSubtask(run);
       run.status = 'stopped';
     }
     this.save(run);
@@ -985,8 +1358,8 @@ export class EpicRunner {
   // The epic was deleted during the step's launch, taking its run with it: nothing would follow this step any more, so it is undone and its task handed back to the backlog.
   private abandon(run: EpicRunView): void {
     if (run.commandRunId) this.commands.stop(run.commandRunId);
-    if (run.sessionId) this.sessions.kill(run.sessionId);
-    if (run.epicSessionId && run.epicSessionId !== run.sessionId) this.sessions.kill(run.epicSessionId);
+    this.killStepSessions(run);
+    this.releaseSubtask(run);
     const task = run.currentTaskId ? this.db.getTask(run.currentTaskId) : null;
     if (task && task.status !== 'done') this.changeTask(task.id, { status: 'todo', sessionId: null });
   }

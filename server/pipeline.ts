@@ -7,6 +7,7 @@ import {
   type PipelineView,
   type PipelineWaits,
 } from '../shared/pipeline.ts';
+import { isActiveRun, type EpicRun } from '../shared/backlog.ts';
 import type { Session } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { HoldKind, Scheduler } from './scheduler.ts';
@@ -53,6 +54,15 @@ export async function buildPipeline(
       { id: row.id, kind: row.kind, text: row.text, sessionId: row.session_id },
     ]);
   const undelivered = new Set(store.answersToType().map((question) => question.taskId));
+  // [SPEC-PL-8] The epics entrusted to a session: their tasks are the run's, the session is its owner's.
+  const entrusted = new Map<string, EpicRun>();
+  const imposedSessions = new Set<string>();
+  for (const row of db.connection.prepare('SELECT data FROM epic_runs').all() as { data: string }[]) {
+    const epicRun = JSON.parse(row.data) as EpicRun;
+    if (!epicRun.bySubtask || !isActiveRun(epicRun)) continue;
+    if (epicRun.epicSessionId) imposedSessions.add(epicRun.epicSessionId);
+    for (const id of epicRun.order) entrusted.set(id, epicRun);
+  }
 
   // One place in the queue per task: the sub-task of smallest rank, in the order of the plan.
   const queued = new Map<string, number>();
@@ -105,6 +115,42 @@ export async function buildPipeline(
       const at = ended ?? task.updatedAt;
       if ((ended !== null || task.triage !== null) && now - at <= DONE_VISIBLE_HOURS * 3_600_000)
         add({ ...base, key: `${task.id}:done`, column: 'done', label: label(), detail: 'Terminée', at });
+      continue;
+    }
+    const epicRun = entrusted.get(task.id);
+    if (epicRun !== undefined && run === null) {
+      const where = { ...base, label: label(epicRun.currentSubtaskId ?? undefined), at: epicRun.updatedAt };
+      const subtask = subtasks.find((entry) => entry.id === epicRun.currentSubtaskId) ?? null;
+      const shared = epicRun.epicSessionId;
+      if (epicRun.currentTaskId === task.id) {
+        const stalled = epicRun.status !== 'running';
+        add({
+          ...where,
+          key: `${task.id}:epic`,
+          column: stalled ? 'answer' : 'running',
+          subtask: subtaskOf(subtask),
+          waits: stalled ? 'you' : 'session',
+          detail: stalled ? (epicRun.error ?? 'Exécution de l’epic arrêtée') : 'Session confiée au travail',
+          sessionId: shared ?? null,
+        });
+      } else {
+        const next = epicRun.order.find(
+          (id) =>
+            db.getTask(id)?.status !== 'done' &&
+            db.getTask(id)?.dependsOn.every((d) => db.getTask(d)?.status === 'done'),
+        );
+        const held = epicRun.blockReason === 'question' && next === task.id;
+        const asked = questions.find((question) => question.kind !== 'session');
+        add({
+          ...where,
+          key: `${task.id}:epic`,
+          column: held ? 'answer' : 'task',
+          waits: held ? 'you' : 'task',
+          detail: held ? (epicRun.error ?? 'Attend ta réponse') : 'Attend son tour dans la session confiée',
+          questionId: held ? (asked?.id ?? null) : null,
+          sessionId: held ? (shared ?? null) : null,
+        });
+      }
       continue;
     }
     if (task.automation !== 'auto') continue;
@@ -325,6 +371,7 @@ export async function buildPipeline(
   // Sessions at work that no task started: « à la main ».
   const byHand = (session: Session): boolean =>
     session.subtaskId === null &&
+    !imposedSessions.has(session.id) &&
     inScope(session.projectId) &&
     (session.status === 'starting' || session.status === 'running');
   for (const session of sessions.values())

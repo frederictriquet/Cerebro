@@ -3,6 +3,7 @@ import type { RouteContext } from './route-context.ts';
 import { error } from './routes-util.ts';
 import { buildPipeline } from './pipeline.ts';
 import { dismissReview, editSubtasks, moveInQueue, parseSubtaskEdits, PipelineError } from './pipeline-actions.ts';
+import { entrustEpic } from './epic-entrust.ts';
 
 /** [SPEC-PL-12] `GET /api/pipeline?projectId=`: the screen of the queue, computed at each read. */
 export function registerPipelineRoutes(context: RouteContext): void {
@@ -55,6 +56,19 @@ export function registerPipelineRoutes(context: RouteContext): void {
       announce(request.params.id);
       scheduler.poke();
       return { ok: true };
+    }),
+  );
+
+  // [SPEC-PL-8] « Confier à une session » : `{ sessionId }`.
+  app.post<{ Params: { id: string } }>('/api/epics/:id/entrust', async (request, reply) =>
+    guarded(reply, async () => {
+      await context.catalog.ready();
+      const body = (typeof request.body === 'object' && request.body !== null ? request.body : {}) as {
+        sessionId?: unknown;
+      };
+      const run = await entrustEpic(context, request.params.id, body.sessionId);
+      reply.code(202);
+      return run;
     }),
   );
 }

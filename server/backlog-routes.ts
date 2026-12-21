@@ -217,11 +217,15 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
     if (body?.action !== 'done' && body?.action !== 'fail')
       return error(reply, 400, 'action doit valoir « done » ou « fail »');
     try {
+      // [SPEC-PL-8] The session an epic was entrusted to closes the sub-task through the epic's run.
       if (body.action === 'done') {
+        const entrusted = epicRunner.stepDone(checked.value.id, body.text);
+        if (entrusted !== null) return { ok: true, remaining: entrusted.remaining };
         const { remaining } = scheduler.execution.stepDone(checked.value.id, body.text);
         scheduler.poke();
         return { ok: true, remaining };
       }
+      if (epicRunner.stepFail(checked.value.id, body.text)) return { ok: true };
       scheduler.execution.stepFail(checked.value.id, body.text);
       return { ok: true };
     } catch (cause) {

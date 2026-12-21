@@ -45,6 +45,15 @@ const SWEEP_EVERY_MS = 3_600_000;
 const remaining = (subtasks: readonly TaskSubtask[]): TaskSubtask[] =>
   subtasks.filter((subtask) => subtask.status !== 'done' && subtask.status !== 'cancelled');
 
+/** The text `--step-done` and `--step-fail` carry: required, one message long at most. */
+export function stepText(value: unknown, label: string): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text === '') throw new ExecutionError(400, `${label} est requis`);
+  if (text.length > MAX_STEP_TEXT)
+    throw new ExecutionError(400, `${label} dépasse ${MAX_STEP_TEXT} caractères (${text.length}) : abrège-le`);
+  return text;
+}
+
 /**
  * [SPEC-PL-7] [SPEC-PL-14] What happens to a run once its sessions work: the sub-task they close or fail, the session
  * closed at the end of its turn, the commit and the merge that end the task, and what the owner decides afterwards.
@@ -92,11 +101,7 @@ export class TaskExecution {
   }
 
   private text(value: unknown, label: string): string {
-    const text = typeof value === 'string' ? value.trim() : '';
-    if (text === '') throw new ExecutionError(400, `${label} est requis`);
-    if (text.length > MAX_STEP_TEXT)
-      throw new ExecutionError(400, `${label} dépasse ${MAX_STEP_TEXT} caractères (${text.length}) : abrège-le`);
-    return text;
+    return stepText(value, label);
   }
 
   /** `cerebro-backlog --step-done "résumé"`: the sub-task is done; its session is closed when its turn ends. */

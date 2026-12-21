@@ -31,7 +31,13 @@ export interface EpicRun {
   // Shared LLM session retained across steps (including across an intermediate command step) when singleSession is on.
   epicSessionId?: string | null;
   // Why a blocked run is blocked: 'session-waiting' clears by itself once the step's session stops waiting or its task is done; any other block needs an explicit resume.
-  blockReason?: 'session-waiting' | null;
+  blockReason?: 'session-waiting' | 'question' | null;
+  // [SPEC-PL-8] An epic entrusted to a session: the steps are the sub-tasks of its tasks, each closed by `--step-done`.
+  // `imposed`: the session belongs to its owner, and the run never closes, renames or stops it.
+  bySubtask?: boolean;
+  imposed?: boolean;
+  // The sub-task being worked on, when `bySubtask` is on and `currentTaskId` has sub-tasks.
+  currentSubtaskId?: string | null;
   // HEAD of the project folder when the run started: base of the epic review when work is not isolated in a worktree.
   baseHead?: string | null;
   workspace?: WorkspaceContext | null;
@@ -156,7 +162,10 @@ const epicRun = object<EpicRun>({
   autoValidate: optional(boolean),
   singleSession: optional(boolean),
   epicSessionId: optional(nullable(string)),
-  blockReason: optional(nullable(literal('session-waiting'))),
+  blockReason: optional(nullable(literal('session-waiting', 'question'))),
+  bySubtask: optional(boolean),
+  imposed: optional(boolean),
+  currentSubtaskId: optional(nullable(string)),
   baseHead: optional(nullable(string)),
   workspace: optional(nullable(workspaceContextSchema)),
   workspaceConflict: optional(boolean),
