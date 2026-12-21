@@ -526,6 +526,7 @@ test('the view tells the settings, the state of Slack and why a file was not rea
     { ...view, slackError: { message: 4, at: 1 } },
     { ...view, slackError: { message: 'x', at: '1' } },
     { ...view, slackError: 'x' },
+    { ...view, slackError: undefined },
     { ...view, fileError: 4 },
   ])
     assert.equal(parseReminderView(broken), null, JSON.stringify(broken));
