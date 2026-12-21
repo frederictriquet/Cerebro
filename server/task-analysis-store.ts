@@ -91,7 +91,11 @@ const analysisFromRow = (row: AnalysisRow): TaskAnalysis => ({
   effort: row.effort,
   verdict: row.verdict,
   confidence: row.confidence,
-  result: row.result === null ? null : (JSON.parse(row.result) as AnalysisResult),
+  result: row.trigger === 'correction' || row.result === null ? null : (JSON.parse(row.result) as AnalysisResult),
+  correction:
+    row.trigger === 'correction' && row.result !== null
+      ? (JSON.parse(row.result) as { note: string; dependsOn: string[] })
+      : null,
   error: row.error,
   createdAt: row.created_at,
   startedAt: row.started_at,
@@ -284,6 +288,60 @@ export class TaskAnalysisStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));
+  }
+
+  getQuestion(id: string): TaskQuestion | null {
+    return this.question(id);
+  }
+
+  /** [SPEC-PL-3] The answer lifts the prerequisite at once: a question that is not `open` blocks nothing. */
+  markAnswered(id: string, answer: string, note: string | null): void {
+    this.sql
+      .prepare(`UPDATE task_questions SET status = 'answered', answer = ?, note = ?, answered_at = ? WHERE id = ?`)
+      .run(answer, note, Date.now(), id);
+  }
+
+  /** The confirmations still open on a task are answered by the owner's gesture (launch, take over). */
+  resolveConfirmations(taskId: string, answer: string): void {
+    this.sql
+      .prepare(
+        `UPDATE task_questions SET status = 'answered', answer = ?, answered_at = ?
+         WHERE task_id = ? AND kind = 'confirm' AND status = 'open'`,
+      )
+      .run(answer, Date.now(), taskId);
+  }
+
+  dropOpenQuestions(taskId: string): void {
+    this.sql.prepare(`UPDATE task_questions SET status = 'dropped' WHERE task_id = ? AND status = 'open'`).run(taskId);
+  }
+
+  /** An action asked of the owner, waited for by `subtaskId` when given (else by the whole task). */
+  openAction(taskId: string, text: string, label: string, subtaskId: string | null): TaskQuestion {
+    const id = randomUUID();
+    this.sql
+      .prepare(
+        `INSERT INTO task_questions (id, task_id, kind, text, options, status, created_at)
+         VALUES (?, ?, 'action', ?, ?, 'open', ?)`,
+      )
+      .run(id, taskId, text, JSON.stringify([{ label, detail: '', proposed: true }]), Date.now());
+    if (subtaskId !== null)
+      this.sql
+        .prepare(`INSERT INTO subtask_prerequisites (subtask_id, kind, ref) VALUES (?, 'question', ?)`)
+        .run(subtaskId, id);
+    return this.question(id) as TaskQuestion;
+  }
+
+  /** [SPEC-PL-4] The correction of the verdict is an analysis of its own; the original one stays in the history. */
+  recordCorrection(taskId: string, verdict: TaskVerdict, note: string, dependsOn: string[]): TaskAnalysis {
+    const id = randomUUID();
+    const now = Date.now();
+    this.sql
+      .prepare(
+        `INSERT INTO task_analyses (id, task_id, "trigger", status, verdict, result, created_at, started_at, finished_at)
+         VALUES (?, ?, 'correction', 'done', ?, ?, ?, ?, ?)`,
+      )
+      .run(id, taskId, verdict, JSON.stringify({ note, dependsOn }), now, now, now);
+    return this.get(id) as TaskAnalysis;
   }
 
   /** Oldest first. */

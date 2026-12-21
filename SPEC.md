@@ -789,6 +789,42 @@ Code : `server/task-analysis.ts` (`TaskAnalyzer`, déclencheurs, file, appel de 
 - Confirmation posée par Cerebro ([SPEC-PL-4]) : après chaque analyse, si la tâche n'est pas validée et que le projet attend sa validation (`launch = 'validated'`) ou qu'une sous-tâche est sous le seuil, une question `confirm` à trois options (« Lancer », « Lancer, relecture à la fin », « Je m'en charge ») bloque les sous-tâches concernées ; elle est unique, reprise telle quelle par l'analyse suivante, et passe `dropped` quand elle ne sert plus (tâche validée ou confiance au-dessus du seuil).
 - Redémarrage ([SPEC-PL-14]) : `recoverInterrupted` passe en `interrupted` toute analyse `running` et remet la tâche en file avec le même déclencheur. Une analyse déjà en file repart. Aucune autre ligne ne déclenche d'analyse : ni une tâche jamais analysée, ni une analyse terminée ou échouée, ni une question ouverte.
 
+## [SPEC-PL-1] Triage d'une tâche
+
+- `Task.triage` (`shared/analysis.ts`, `TaskTriage`) : verdict, confiance, verdict corrigé ou non, dernière analyse (état, déclencheur, message d'échec), nombre de questions ouvertes, de sous-tâches bloquées, de sous-tâches terminées et au total. `null` tant qu'aucune analyse n'a existé ; un serveur plus ancien n'envoie pas le champ, `parseTask` le lit `null`.
+- Le champ est calculé à la sortie, jamais stocké ni écrit par `taskFromRow` : `CerebroDatabase.withTriage(tâches)` le pose, et le serveur l'appelle là où une tâche part vers l'interface : `GET /api/tasks`, le snapshot de `/ws/events`, chaque événement `{type:'task'}` (le `broadcast` de `buildServer` l'ajoute, quel que soit l'émetteur), les réponses des routes de décision et `PATCH /api/tasks/:id`. `computeTriage` (pure, testée) lit les analyses, les sous-tâches, les prérequis et les questions ouvertes.
+- Verdict affiché : « humain » si une question, une action ou une confirmation ouverte bloque une sous-tâche qui reste à faire, ou ne nomme aucune sous-tâche (elle bloque alors la tâche entière) ; sinon « prérequis » si une tâche dont elle dépend n'est pas terminée ; sinon « autonome ». Une correction de l'utilisateur remplace ce calcul jusqu'à la prochaine analyse réussie ; une analyse en échec ne la lève pas. Confiance : la plus basse des sous-tâches restantes (ni `done` ni `cancelled`).
+- Nom d'une sous-tâche : les 4 premiers caractères de la tâche, puis son rang dans la liste ordonnée par `position` (`c2d8·2`) ; une tâche d'une seule sous-tâche garde son identifiant (`subtaskLabel`). Le rang, pas `position`, parce que le remplacement des sous-tâches à faire donne de nouvelles positions.
+
+## [SPEC-PL-3] Questions et décisions
+
+Code : `server/task-decisions.ts` (`TaskDecisions`), `server/analysis-routes.ts`.
+
+- Répondre à une question (`POST /api/task-questions/:id/answer`, `{answer, note?}`) : transaction qui passe la question `answered` (le prérequis est levé aussitôt, une question qui n'est plus `open` ne bloque rien), ajoute au texte de la tâche « Décision du AAAA-MM-JJ (c2d8·2, <première ligne de la question>) : <réponse>. Précision : <note>. » (la sous-tâche nommée est la première qui attend la question, sinon la tâche), et note la réponse dans l'historique. Le texte ayant changé, l'analyse repart si le projet l'a réglé ainsi, et reprend la question répondue telle quelle. 404 question inconnue, 409 question qui n'est plus ouverte, 400 réponse absente ou texte final au-delà de `MAX_TASK_LENGTH` (20 000 caractères) : la question reste ouverte.
+- Une action (`kind: 'action'`) lève son prérequis sans toucher au texte ni lancer d'analyse ; sa réponse est « Fait » par défaut. Une confirmation n'accepte que ses trois options : « Lancer » valide la tâche, « Lancer, relecture à la fin » la valide et pose `runSettings.review`, « Je m'en charge » la sort de l'automatisation. Une question `session` se répond dans sa session (lot 5).
+- Valider une tâche (`validated_at`, événement `validated`) répond aussi aux confirmations qu'elle attendait ; la validation est gardée, une seconde n'écrase pas la première.
+
+## [SPEC-PL-4] Validation et correction
+
+- `POST /api/tasks/:id/launch` (`{review?}`) valide la tâche et répond `{task, started: false}` : aucune sous-tâche ne part avant le planificateur du lot 5. 409 pour une tâche terminée ou une commande. `POST /api/tasks/:id/take-over` : `automation = 'manual'`, les confirmations ouvertes passent répondues « Je m'en charge ». `PATCH /api/tasks/:id` accepte `automation` (`auto` refusé en 409 dès qu'une session a démarré la tâche) et `runSettings` (objet vide ou `null` : les réglages du projet).
+- « Traiter dans une session… » (`POST /api/tasks/:id/start`) et « Rattacher » (`/api/backlog/:id/claim`, `/api/sessions/:id/claim`) posent `automation = 'manual'`. Rendre une tâche au backlog ne la remet pas en automatique : c'est « Remettre en automatique » (`PATCH automation: 'auto'`).
+- `POST /api/tasks/:id/verdict` (`{verdict, note?, dependsOn?}`) enregistre une analyse `correction` (la note et les dépendances dans `result`) sans toucher à l'analyse d'origine. Autonome : les questions ouvertes passent `dropped` et la tâche est validée. Humain (note obligatoire) : une action « Intervention humaine : <note> » bloque la première sous-tâche à faire. Prérequis (au moins une tâche) : les tâches choisies, d'un projet quelconque de la machine, sont ajoutées comme dépendances après `checkDependencies` (400 sur un cycle).
+
+## [SPEC-PL-12] Routes d'analyse
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | /api/tasks/:id/analyses | analyses de la tâche, de la plus ancienne à la plus récente, corrections comprises |
+| GET | /api/tasks/:id/decision | `{task (avec triage), analyses, subtasks (avec prérequis), questions}` pour l'inspecteur de décision |
+| GET | /api/task-questions?status=open | questions ouvertes (`PendingQuestion`) : celles qui bloquent le plus de sous-tâches d'abord, puis les plus anciennes ; `task-questions` est une route relayée |
+| POST | /api/task-questions/:id/answer | voir [SPEC-PL-3] |
+| POST | /api/tasks/:id/analyze | « Ré-analyser » : 202 `{queued}` (faux si une analyse attend déjà), 409 pour une tâche terminée, de commande, de revue d'epic ou source d'une délégation |
+| POST | /api/projects/:id/analyze-open | « Analyser les N tâches ouvertes » : 202 `{queued}` ; seules les tâches jamais analysées et éligibles |
+| POST | /api/tasks/:id/verdict, /launch, /take-over | voir [SPEC-PL-4] |
+| GET | /api/tasks/:id/history | événements de la tâche |
+
+Chaque changement diffuse `{type:'task'}` (avec son triage) et `{type:'pipeline'}`. Sans analyseur (`buildServer` sans l'option `analyzer`), « Ré-analyser » met l'analyse en file et rien ne la prend.
+
 # Calendrier Outlook
 
 Avertit l'utilisateur de ses rendez-vous Outlook dans la puce « prochaine réunion » de la barre du haut, 5 minutes avant leur début, et les liste dans l'espace Agenda du rail.

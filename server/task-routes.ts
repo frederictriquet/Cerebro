@@ -1,6 +1,14 @@
 import { taskExcerpt } from '../shared/analysis.ts';
 import { isActiveRun } from '../shared/backlog.ts';
-import type { Epic, Task, TaskExecution, TaskStatus } from '../shared/types.ts';
+import {
+  parseTaskRunSettings,
+  type Epic,
+  type Task,
+  type TaskAutomation,
+  type TaskExecution,
+  type TaskRunSettings,
+  type TaskStatus,
+} from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error } from './routes-util.ts';
 import { badRequest, conflict, type RouteContext } from './route-context.ts';
@@ -120,7 +128,7 @@ export function registerTaskRoutes(ctx: RouteContext): void {
     commands.stop(request.params.id) ? reply.send({ ok: true }) : error(reply, 409, 'Commande non active'),
   );
 
-  app.get('/api/tasks', async () => db.listTasks());
+  app.get('/api/tasks', async () => db.withTriage(db.listTasks()));
 
   // [SPEC-PL-12] The history of a task: what happened to its date and its dependencies, notes, validation.
   app.get<{ Params: { id: string } }>('/api/tasks/:id/history', async (request, reply) =>
@@ -180,6 +188,8 @@ export function registerTaskRoutes(ctx: RouteContext): void {
       dependsOn?: string[];
       epicId?: string | null;
       dueDate?: string | null;
+      automation?: TaskAutomation;
+      runSettings?: TaskRunSettings | null;
     } = {};
     if (body.execution !== undefined) {
       const execution = await badRequest.orError(reply, () =>
@@ -213,10 +223,25 @@ export function registerTaskRoutes(ctx: RouteContext): void {
       if (!epic.ok) return error(reply, 400, epic.message);
       changes.epicId = epic.id;
     }
+    // [SPEC-PL-12] « Remettre en automatique » gives the task back to the queue while no session has started it.
+    if (body.automation !== undefined) {
+      if (body.automation !== 'auto' && body.automation !== 'manual')
+        return error(reply, 400, 'automation attend auto ou manual');
+      if (body.automation === 'auto' && (db.getTask(request.params.id) as Task).status !== 'todo')
+        return error(reply, 409, 'Une session a démarré cette tâche : elle ne revient pas à l’automatique.');
+      changes.automation = body.automation;
+    }
+    if (body.runSettings !== undefined) {
+      const empty = asRecord(body.runSettings) !== null && Object.keys(body.runSettings as object).length === 0;
+      const runSettings = body.runSettings === null || empty ? null : parseTaskRunSettings(body.runSettings);
+      if (body.runSettings !== null && !empty && runSettings === null)
+        return error(reply, 400, 'runSettings attend { agent, model, effort, account, review } ou null');
+      changes.runSettings = runSettings;
+    }
     const task = db.updateTask(request.params.id, changes);
     if (task === null) return error(reply, 404, 'Tâche introuvable');
     broadcast({ type: 'task', task });
-    return reply.send(task);
+    return reply.send(db.withTriage([task])[0]);
   });
 
   app.delete<{ Params: { id: string } }>('/api/tasks/:id', async (request, reply) => {
@@ -286,7 +311,8 @@ export function registerTaskRoutes(ctx: RouteContext): void {
         project,
         request.body,
         (session) => {
-          const updated = db.updateTask(task.id, { status: 'started', sessionId: session.id });
+          // [SPEC-PL-4] A task opened by hand in a session leaves the automation.
+          const updated = db.updateTask(task.id, { status: 'started', sessionId: session.id, automation: 'manual' });
           if (updated !== null) broadcast({ type: 'task', task: updated });
           return { task: updated, session };
         },

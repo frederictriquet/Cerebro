@@ -75,6 +75,7 @@ const RELAYED_API_ROUTES = new Set([
   'projects',
   'sessions',
   'slack',
+  'task-questions',
   'tasks',
   'todos',
   'trust-folders',

@@ -155,6 +155,20 @@ export function analysisPrompt(
 }
 
 /**
+ * The reason a task is not analyzed, or null when it is. The automatic triggers also leave alone a task its owner
+ * took over; an analysis the owner asks for does not.
+ */
+export function taskIneligibility(store: TaskAnalysisStore, task: Task, trigger: AnalysisTrigger): string | null {
+  if (task.status !== 'todo') return 'La tâche n’est plus à faire.';
+  if (task.execution.type !== 'llm') return 'Une tâche de commande n’est jamais analysée.';
+  if (isReviewTask(task)) return 'Une tâche de relecture d’epic n’est pas analysée.';
+  if (store.isDelegated(task.id)) return 'La tâche est traitée dans un autre projet : sa copie y est analysée.';
+  if (task.automation === 'manual' && AUTOMATIC_TRIGGERS.includes(trigger))
+    return 'La tâche est sortie de l’automatisation.';
+  return null;
+}
+
+/**
  * [SPEC-PL-2] [SPEC-PL-14] Analyzes the tasks, one at a time, in the order they were queued. A task enters the queue
  * when it is created, when a task it waited for is done, or when its text changes, as each project allows; the
  * queue lives in the database, so a restart replays only what was running. Nothing starts from the rows already
@@ -206,15 +220,9 @@ export class TaskAnalyzer {
     });
   }
 
-  /** The reason a task is not analyzed, or null when it is. Automatic triggers also leave a task taken over. */
+  /** The reason a task is not analyzed, or null when it is ([SPEC-PL-2]). */
   ineligibility(task: Task, trigger: AnalysisTrigger): string | null {
-    if (task.status !== 'todo') return 'La tâche n’est plus à faire.';
-    if (task.execution.type !== 'llm') return 'Une tâche de commande n’est jamais analysée.';
-    if (isReviewTask(task)) return 'Une tâche de relecture d’epic n’est pas analysée.';
-    if (this.store.isDelegated(task.id)) return 'La tâche est traitée dans un autre projet : sa copie y est analysée.';
-    if (task.automation === 'manual' && AUTOMATIC_TRIGGERS.includes(trigger))
-      return 'La tâche est sortie de l’automatisation.';
-    return null;
+    return taskIneligibility(this.store, task, trigger);
   }
 
   private heard(change: TaskChange): void {

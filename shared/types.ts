@@ -2,6 +2,7 @@
 // des deux côtés, et les parseurs qui valident ce qui arrive d'un autre processus.
 import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parseItems } from './parse.ts';
 import type { CommandRun, EpicRun } from './backlog.ts';
+import { parseTaskTriage, type TaskTriage } from './analysis.ts';
 
 export type Agent = 'claude' | 'codex' | 'grok' | 'gemini';
 // « default » (agent configuration) remains a stored mode: sessions launched before its removal keep it.
@@ -602,6 +603,8 @@ export interface Task {
   validatedAt: number | null;
   /** [SPEC-PL-11] Execution settings of the task, or null for the project's. */
   runSettings: TaskRunSettings | null;
+  /** [SPEC-PL-1] Verdict, confidence and counts of the analysis; null until a task has an analysis. */
+  triage: TaskTriage | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -1273,6 +1276,7 @@ export function parseTask(v: unknown): Task | null {
     automation: v.automation === 'manual' ? 'manual' : 'auto',
     validatedAt: typeof v.validatedAt === 'number' ? v.validatedAt : null,
     runSettings: parseTaskRunSettings(v.runSettings),
+    triage: parseTaskTriage(v.triage),
     createdAt,
     updatedAt,
   };

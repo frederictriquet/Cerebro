@@ -91,7 +91,9 @@ export function registerClaimRoutes(ctx: RouteContext): void {
       toClaim.push(task);
     }
     const claimed = db.transaction(() =>
-      toClaim.map((task) => db.updateTask(task.id, { status: 'started', sessionId: session.id }) ?? task),
+      toClaim.map(
+        (task) => db.updateTask(task.id, { status: 'started', sessionId: session.id, automation: 'manual' }) ?? task,
+      ),
     );
     for (const task of claimed) broadcast({ type: 'task', task });
     return { ok: true, claimed, already };

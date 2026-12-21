@@ -47,6 +47,7 @@ import {
   type WorkspaceMode,
 } from '../shared/types.ts';
 import { taskExcerpt, type TaskEvent, type TaskEventKind } from '../shared/analysis.ts';
+import { loadTriage } from './task-triage.ts';
 import type { GlobalBacklog, GlobalEpic, GlobalTask } from '../shared/backlog.ts';
 import type { TodoItem } from '../shared/todos.ts';
 import { inspectSkillDirectory, toPublicDiscoveredSkills, type StoredSkillExtension } from './skills.ts';
@@ -244,6 +245,8 @@ function taskFromRow(row: TaskRow, dependsOn: string[]): Task {
       row.run_settings === null || row.run_settings === undefined
         ? null
         : parseTaskRunSettings(JSON.parse(row.run_settings)),
+    // Computed on the way out, where a task is sent to the interface (`withTriage`).
+    triage: null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1695,6 +1698,12 @@ export class CerebroDatabase {
     ).map((row) => taskFromRow(row, deps.get(row.id) ?? []));
   }
 
+  /** The tasks as the interface reads them, with their triage ([SPEC-PL-1]) computed from the analysis rows. */
+  withTriage(tasks: Task[]): Task[] {
+    const triage = loadTriage(this.connection, tasks.length === 1 ? [(tasks[0] as Task).id] : null);
+    return tasks.map((task) => ({ ...task, triage: triage.get(task.id) ?? null }));
+  }
+
   getTask(id: string): Task | null {
     const row = this.connection.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as unknown as TaskRow | undefined;
     return row === undefined ? null : taskFromRow(row, this.taskDependencies(id));
@@ -1752,6 +1761,7 @@ export class CerebroDatabase {
       automation: 'auto',
       validatedAt: null,
       runSettings: null,
+      triage: null,
       createdAt: now,
       updatedAt: now,
     };

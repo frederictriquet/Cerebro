@@ -78,6 +78,9 @@ test('une session rattache des tâches existantes, qu’elle peut ensuite clore'
       [a.id],
     );
     assert.equal(db.getTask(a.id).status, 'started');
+    // [SPEC-PL-4] A task attached to a session by hand leaves the automation.
+    assert.equal(db.getTask(a.id).automation, 'manual');
+    assert.equal(db.getTask(b.id).automation, 'auto');
     assert.equal(db.getTask(a.id).sessionId, session.id);
     assert.equal(db.getTask(b.id).status, 'todo');
 

@@ -33,12 +33,13 @@ import { SessionManager } from './sessions.ts';
 import { registerSessionTaskRoutes } from './session-tasks.ts';
 import { SlackNotifier } from './slack.ts';
 import { registerVscodeRelay, VscodeServer } from './vscode.ts';
-import type { Session } from '../shared/types.ts';
+import type { Session, Task } from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error } from './routes-util.ts';
 import { createRouteContext, sendSocket } from './route-context.ts';
 import { registerProjectRoutes } from './project-routes.ts';
 import { registerSessionRoutes } from './session-routes.ts';
+import { registerAnalysisRoutes } from './analysis-routes.ts';
 import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
 import { registerTaskRoutes } from './task-routes.ts';
 import { registerEpicRoutes } from './epic-routes.ts';
@@ -112,7 +113,11 @@ export async function buildServer(
   const eventSockets = new Set<WebSocket>();
   const eventHeartbeat = startHeartbeat();
   const broadcast = (event: unknown): void => {
-    for (const socket of eventSockets) sendSocket(socket, event);
+    // A task leaves the server with its triage ([SPEC-PL-1]), whoever broadcasts it.
+    const record = asRecord(event);
+    const task = record?.type === 'task' ? (record.task as Task | undefined) : undefined;
+    const sent = task === undefined ? event : { ...record, task: db.withTriage([task])[0] };
+    for (const socket of eventSockets) sendSocket(socket, sent);
   };
   const peers = new PeerSync(db, () => broadcast({ type: 'peers' }));
   const notifier = new SlackNotifier(sessions, db, peers, () => broadcast({ type: 'slack-watches' }));
@@ -436,6 +441,7 @@ export async function buildServer(
   registerGlobalBacklogRoutes(context);
   registerDelegationRoutes(context);
   registerClaimRoutes(context);
+  registerAnalysisRoutes(context, () => analyzer?.poke());
   registerHookRoutes(context);
 
   app.get('/ws/events', { websocket: true }, (socket) => {
@@ -445,7 +451,7 @@ export async function buildServer(
       type: 'snapshot',
       projects: db.listProjects(),
       sessions: db.listSessions(),
-      tasks: db.listTasks(),
+      tasks: db.withTriage(db.listTasks()),
       epics: db.listEpics(),
       extensions: db.listExtensions(),
       // Annonce les événements epic-run et command-run : sans ce champ (instance antérieure), l'UI les relit périodiquement.

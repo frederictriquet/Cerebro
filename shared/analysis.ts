@@ -121,6 +121,8 @@ export interface TaskAnalysis {
   verdict: TaskVerdict | null;
   confidence: number | null;
   result: AnalysisResult | null;
+  /** The owner's correction ([SPEC-PL-4]), for an analysis of trigger `correction`. */
+  correction: { note: string; dependsOn: string[] } | null;
   error: string | null;
   createdAt: number;
   startedAt: number | null;
@@ -296,4 +298,168 @@ export function parseAnalysisResult(raw: unknown): AnalysisResult {
     questions,
     dependsOn: [...new Set(stringsOf(raw.dependsOn, 'dependsOn'))],
   };
+}
+
+/** [SPEC-PL-1] A sub-task is named `c2d8·2`: the first four characters of its task, then its rank; alone, the task's. */
+export function subtaskLabel(taskId: string, orderedSubtaskIds: readonly string[], subtaskId: string): string {
+  const rank = orderedSubtaskIds.indexOf(subtaskId);
+  return orderedSubtaskIds.length <= 1 || rank < 0 ? taskId.slice(0, 4) : `${taskId.slice(0, 4)}·${rank + 1}`;
+}
+
+/** What the Triage cell and the decision inspector read about a task, computed from the analysis rows. */
+export interface TaskTriage {
+  /** The verdict shown: the owner's correction while it is the latest word, else computed. Null: not analyzed yet. */
+  verdict: TaskVerdict | null;
+  /** The lowest confidence of the sub-tasks that remain; null when none remain or none has one. */
+  confidence: number | null;
+  corrected: boolean;
+  /** The latest analysis of the task (a correction is not one): state, trigger, failure message. */
+  analysis: { status: AnalysisStatus; trigger: AnalysisTrigger; error: string | null } | null;
+  openQuestions: number;
+  blockedSubtasks: number;
+  subtasksDone: number;
+  subtasksTotal: number;
+}
+
+export function parseTaskTriage(v: unknown): TaskTriage | null {
+  if (!isRecord(v)) return null;
+  const verdict = TASK_VERDICTS.find((candidate) => candidate === v.verdict) ?? null;
+  const analysis = isRecord(v.analysis) ? v.analysis : null;
+  const status = analysis === null ? undefined : ANALYSIS_STATUSES.find((candidate) => candidate === analysis.status);
+  const trigger = analysis === null ? undefined : ANALYSIS_TRIGGERS.find((candidate) => candidate === analysis.trigger);
+  return {
+    verdict,
+    confidence: asNumber(v.confidence),
+    corrected: v.corrected === true,
+    analysis:
+      status === undefined || trigger === undefined
+        ? null
+        : { status, trigger, error: typeof analysis?.error === 'string' ? analysis.error : null },
+    openQuestions: asNumber(v.openQuestions) ?? 0,
+    blockedSubtasks: asNumber(v.blockedSubtasks) ?? 0,
+    subtasksDone: asNumber(v.subtasksDone) ?? 0,
+    subtasksTotal: asNumber(v.subtasksTotal) ?? 0,
+  };
+}
+
+/** The rows [SPEC-PL-1] reads: the analyses oldest first, the sub-tasks with their prerequisites, the open questions. */
+export interface TriageInput {
+  /** Tasks this one waits for that are not done. */
+  openDependencies: number;
+  analyses: { trigger: AnalysisTrigger; status: AnalysisStatus; verdict: TaskVerdict | null; error: string | null }[];
+  subtasks: { id: string; status: SessionTaskStatus; confidence: number | null }[];
+  prerequisites: { subtaskId: string; kind: 'question' | 'subtask'; ref: string }[];
+  /** Questions with status `open`. */
+  openQuestions: { id: string }[];
+}
+
+const isRemaining = (status: SessionTaskStatus): boolean => status !== 'done' && status !== 'cancelled';
+
+/**
+ * [SPEC-PL-1] The verdict, confidence and counts of a task.
+ * Verdict: « humain » when an open question, action or confirmation blocks a sub-task that remains, or blocks the
+ * whole task (it names no sub-task); else « prérequis » when a task it depends on is open; else « autonome ». A
+ * correction by the owner replaces it until the next analysis that succeeds. Null when no analysis ever ran.
+ */
+export function computeTriage(input: TriageInput): TaskTriage | null {
+  if (input.analyses.length === 0) return null;
+  const own = input.analyses.filter((analysis) => analysis.trigger !== 'correction');
+  const lastOwn = own.at(-1) ?? null;
+  const lastDone = [...input.analyses].reverse().find((a) => a.status === 'done' && a.trigger !== 'correction');
+  const lastDoneAt = lastDone === undefined ? -1 : input.analyses.lastIndexOf(lastDone);
+  const lastCorrectionAt = input.analyses.findLastIndex((a) => a.trigger === 'correction');
+  const corrected = lastCorrectionAt > lastDoneAt;
+
+  const remaining = input.subtasks.filter((subtask) => isRemaining(subtask.status));
+  const remainingIds = new Set(remaining.map((subtask) => subtask.id));
+  const openIds = new Set(input.openQuestions.map((question) => question.id));
+  const subtasksByQuestion = new Map<string, string[]>();
+  const blockers = new Map<string, { questions: string[]; subtasks: string[] }>();
+  const mentioned = new Set<string>();
+  for (const row of input.prerequisites) {
+    const entry = blockers.get(row.subtaskId) ?? { questions: [], subtasks: [] };
+    if (row.kind === 'question') {
+      entry.questions.push(row.ref);
+      subtasksByQuestion.set(row.ref, [...(subtasksByQuestion.get(row.ref) ?? []), row.subtaskId]);
+      mentioned.add(row.ref);
+    } else entry.subtasks.push(row.ref);
+    blockers.set(row.subtaskId, entry);
+  }
+  // A question that names no sub-task is the whole task's.
+  const wholeTask = input.openQuestions.some((question) => !mentioned.has(question.id));
+  const blocksRemaining = input.openQuestions.some((question) =>
+    (subtasksByQuestion.get(question.id) ?? []).some((id) => remainingIds.has(id)),
+  );
+
+  const waiting = (subtask: { id: string; status: SessionTaskStatus }): boolean => {
+    if (subtask.status !== 'todo' && subtask.status !== 'blocked') return false;
+    if (wholeTask) return true;
+    const entry = blockers.get(subtask.id);
+    return (
+      entry !== undefined &&
+      (entry.questions.some((id) => openIds.has(id)) || entry.subtasks.some((id) => remainingIds.has(id)))
+    );
+  };
+  const confidences = remaining.flatMap((subtask) => (subtask.confidence === null ? [] : [subtask.confidence]));
+  const effective =
+    lastDone === undefined
+      ? null
+      : wholeTask || blocksRemaining
+        ? 'human'
+        : input.openDependencies > 0
+          ? 'prerequisite'
+          : 'autonomous';
+  return {
+    verdict: corrected ? (input.analyses[lastCorrectionAt]?.verdict ?? effective) : effective,
+    confidence: confidences.length === 0 ? null : Math.min(...confidences),
+    corrected,
+    analysis: lastOwn === null ? null : { status: lastOwn.status, trigger: lastOwn.trigger, error: lastOwn.error },
+    openQuestions: input.openQuestions.length,
+    blockedSubtasks: input.subtasks.filter(waiting).length,
+    subtasksDone: input.subtasks.filter((subtask) => subtask.status === 'done').length,
+    subtasksTotal: input.subtasks.filter((subtask) => subtask.status !== 'cancelled').length,
+  };
+}
+
+/** [SPEC-PL-3] The paragraph an answer adds to the text of the task, in the form `cerebro-backlog --note` writes. */
+export function decisionParagraph(
+  day: string,
+  label: string,
+  question: string,
+  answer: string,
+  note: string | null,
+): string {
+  const title = taskExcerpt(question);
+  const said = answer.trim().replace(/[.\s]+$/, '');
+  const extra = note === null || note.trim() === '' ? '' : ` Précision : ${note.trim().replace(/[.\s]+$/, '')}.`;
+  return `\n\nDécision du ${day} (${label}, ${title}) : ${said}.${extra}`;
+}
+
+/** [SPEC-PL-3] An open question with what it blocks, for the « À trancher » lists. */
+export interface PendingQuestion {
+  question: TaskQuestion;
+  projectId: string;
+  taskTitle: string;
+  /** Sub-tasks it blocks, directly or through the sub-tasks that wait for them. */
+  blockedSubtasks: number;
+  /** Names (`c2d8·2`) of the sub-tasks it blocks directly; empty when it blocks the whole task. */
+  subtaskLabels: string[];
+}
+
+/** Sub-tasks still to do that wait for the question, directly or through a chain of `after`. */
+export function subtasksBlockedBy(input: TriageInput, questionId: string): string[] {
+  const direct = input.prerequisites.filter((row) => row.kind === 'question' && row.ref === questionId);
+  const todo = input.subtasks.filter((subtask) => subtask.status === 'todo' || subtask.status === 'blocked');
+  const named = new Set(input.prerequisites.filter((row) => row.kind === 'question').map((row) => row.ref));
+  if (!named.has(questionId)) return todo.map((subtask) => subtask.id);
+  const blocked = new Set(direct.map((row) => row.subtaskId));
+  for (let grown = true; grown;) {
+    grown = false;
+    for (const row of input.prerequisites)
+      if (row.kind === 'subtask' && blocked.has(row.ref) && !blocked.has(row.subtaskId)) {
+        blocked.add(row.subtaskId);
+        grown = true;
+      }
+  }
+  return todo.filter((subtask) => blocked.has(subtask.id)).map((subtask) => subtask.id);
 }
