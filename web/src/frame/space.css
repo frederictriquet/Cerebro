@@ -8,10 +8,8 @@
   margin: 0 0 10px;
 }
 
-/* The home restyles every h1 (`.home h1`) with the same specificity and later in the cascade: the second selector keeps the
-   title of a space the same in « Tous » and in a project. */
-.space-head h1,
-.home .space-head h1 {
+/* The home restyles its own h1 (`.home h1`): a space never sits under `.home`, in « Tous » or in a project. */
+.space-head h1 {
   margin: 0;
   font-size: 16px;
   font-weight: 650;

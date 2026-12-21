@@ -22,8 +22,7 @@
   list-style: none;
 }
 
-/* The rules of the home (`.home h2`) are as specific as the ones of a space and come later: the space says its sizes
-   again, so that « Tous » and a project show the same « Sans epic ». */
+/* The title « Sans epic » of the loose tasks: the same in « Tous » and in a project. */
 .backlog-space .backlog-loose-head h2 {
   margin: 4px 0 0;
   color: var(--faint);

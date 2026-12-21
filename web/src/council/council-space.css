@@ -98,7 +98,7 @@
   margin: 0 0 12px;
 }
 
-/* The rules of the home (`.home h2`) are as specific as the card headings and come later: the report says its own. */
+/* The headings of the cards of the report keep their own margin. */
 .council-view .card h2 {
   margin: 0 0 12px;
   font-size: 12px;

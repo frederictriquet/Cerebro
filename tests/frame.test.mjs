@@ -403,6 +403,19 @@ test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte
   assert.match(renderToStaticMarkup(h(HomeView, { space: 'settings' })), /data-project="null"/);
   // A space screen has neither the board nor the title of the home.
   assert.doesNotMatch(renderToStaticMarkup(h(HomeView, { space: 'git' })), /home-board|Accueil/);
+  // The rules of the home (`.home h2`, its padding...) reach the board only: a space wears the plain wrapper, as in a project.
+  assert.match(home, /^<div class="pane padded home">/);
+  for (const space of ['sessions', 'tasks', 'agenda', 'topics', 'git', 'council', 'stats', 'settings']) {
+    assert.match(renderToStaticMarkup(h(HomeView, { space })), /^<div class="pane padded">/, space);
+  }
+});
+
+test('[SPEC-UI-1] « Tous » et un projet portent la classe de l’accueil sur le plateau seulement', async () => {
+  // Measured in Chrome: under `.home`, the sub-headings of the Agenda were 16 px in « Tous » and 11 px in a project.
+  for (const file of ['HomeView.tsx', 'ProjectView.tsx']) {
+    const source = await readFile(new URL(`../web/src/${file}`, import.meta.url), 'utf8');
+    assert.match(source, /className=\{`pane padded\$\{space === undefined \? ' home' : ''\}`\}/, file);
+  }
 });
 
 test('sans projet, l’accueil propose le premier, mais pas avant le premier instantané', async () => {

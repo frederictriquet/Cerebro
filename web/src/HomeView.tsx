@@ -23,8 +23,10 @@ export function HomeView({ space, councilId }: { space?: Space; councilId?: stri
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
 
+  // [SPEC-UI-1] « Tous » and a project show the same spaces: only the board wears `home` (as in `ProjectView`), so that
+  // the rules of the home (`.home h2`, `.home .empty-hint`, its padding...) do not reach the screens of the spaces.
   return (
-    <div className="pane padded home">
+    <div className={`pane padded${space === undefined ? ' home' : ''}`}>
       {space === undefined ? (
         <>
           <h1 className="sr-only">Accueil</h1>
