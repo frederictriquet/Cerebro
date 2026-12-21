@@ -127,3 +127,39 @@ Remèdes, à demander seulement si l'essai révèle une lenteur ou une pile trop
 - Liste de « Tous » lente à s'ouvrir : ne monter les lignes d'une section qu'au premier affichage de celle-ci à l'écran, ou replier d'office les sections au-delà de la cinquième quand « Tous » dépasse 300 lignes ouvertes. Point de départ : 0,81 s pour 444 lignes, 2,2 s avec le processeur ralenti 4 fois.
 - Carte lente à répondre à un clic ou au zoom : mémoriser les cartes et les liens pour qu'un choix ne redessine pas les 208 cartes et les 173 liens de « Tous ». Point de départ : 43 à 82 ms par choix, 15 à 74 ms par palier de zoom, 0,2 s par choix avec le processeur ralenti 4 fois.
 - Pile de cartes trop haute : au-delà de 8 cartes au même niveau d'un couloir, répartir la colonne sur plusieurs sous-colonnes. Point de départ : la colonne la plus haute compte 19 cartes, au niveau 1 du couloir « Sans epic » d'un projet (une tâche attendue par 24 autres), soit 1 266 px de haut pour un cadre de carte qui en montre 577 à 1440 × 900.
+
+## Lot 4 · analyse des tâches
+
+L'instance de test permanente lance l'analyseur : créer ou modifier une tâche d'un projet de la base de test y met une analyse en file, et celle-ci appelle un vrai agent (un appel sans outil, compte Claude de la machine, modèle réglé sur « Découpage » ; la base de test le règle sur le moins cher). Les analyses inventées par `--add-analyses` n'appellent aucun agent. Ce qui suit a été constaté sur une instance jetable avec un agent simulé, sauf mention contraire.
+
+### Message direct Slack d'une question de l'analyse
+
+L'instance de test n'a pas de jeton Slack : le message n'a été vu qu'avec une API Slack simulée (déduit, non vérifié sur un vrai fil).
+
+Préparation : une instance avec le bot Slack, la case « Confirmations » cochée pour le projet (réglage Slack du projet sur « Réglages généraux » ou « Personnalisé »).
+
+1. Créer dans le projet une tâche vague, par exemple « Améliorer la page d'accueil ». Attendu : après l'analyse, un message direct du bot, « <projet> · <tâche> : N décisions à prendre », puis une puce par décision et le lien « Ouvrir la tâche dans Cerebro ».
+2. Ouvrir le lien. Attendu : l'espace Tâches du projet s'ouvre sur la tâche, inspecteur de décision affiché.
+3. Ré-analyser la tâche sans répondre. Attendu : aucun deuxième message pour les questions déjà annoncées.
+4. Régler le projet sur « Aucun envoi », créer une autre tâche vague. Attendu : aucun message.
+5. Rendre le bot injoignable (jeton faux) et créer une tâche vague. Attendu : l'historique de la tâche écrit « Le message Slack n'a pas pu être envoyé : … ».
+
+### Une vraie analyse, sur l'instance de test
+
+1. Créer une tâche vague dans un projet de test. Attendu : « En analyse » dans la colonne Triage, puis un verdict (« Humain · N questions » ou « Autonome · 0,9x »), les sous-tâches et les questions dans l'inspecteur. L'analyse consomme une petite part du quota du compte retenu.
+2. Répondre à une question par un bouton, puis par « Autre réponse… ». Attendu : la réponse s'ajoute à la description de la tâche, la question disparaît de « À trancher » et le badge du rail baisse.
+3. Cliquer « Valider ». Attendu : la tâche reste en attente (aucune session ne part avant le lot 5) et l'historique écrit « Tâche validée. ».
+
+### La Liste à 1440 px avec l'inspecteur ouvert, sur des données réelles
+
+Seules des tâches inventées ont été mesurées (13 tâches, titres de 16 à 43 caractères).
+
+1. Fenêtre de 1440 px, une tâche choisie dans la Liste. Attendu : aucun titre coupé avant son 28e caractère, la colonne Exécution et le bouton « Traiter dans une session… » ont quitté les lignes, ils reviennent dès que l'inspecteur se ferme.
+2. Même essai avec un titre long et plusieurs « Attend : … ». Attendu : « Attend : … » se réduit avant le titre.
+
+### Vue mobile sur un vrai téléphone
+
+Seule l'émulation à 390×844 a été vue. Le téléphone sert `web/dist` : `npm run build` sur la machine cible avant l'essai.
+
+1. Onglet « À traiter ». Attendu : une section « À trancher » avec les questions ouvertes ; une question de session n'y figure pas.
+

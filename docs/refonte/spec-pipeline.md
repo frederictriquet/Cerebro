@@ -179,3 +179,24 @@ Tests de migration attendus (modèle : `tests/project-pin.test.mjs:36`) : une ba
 - File commune à plusieurs machines ; lancement d'une tâche d'une machine sur une autre.
 - Fin automatique d'une résolution de conflit ; réintégration forcée.
 - Écran Pipeline complet sur mobile.
+
+## [SPEC-PL-17] Choix de la réalisation du lot 4
+
+Choix de cette spec (21/12/2026), à relire à la clôture du lot ; chacun reste réversible d'un mot.
+
+- Déclencheur ([SPEC-PL-2]) : un écouteur appelé par `createTask` et `updateTask`, enregistré par `buildServer` et non par le constructeur de la base ; un script qui écrit par `CerebroDatabase` (la base de test) n'enfile donc rien. La file est lancée par l'option `analyzer` de `buildServer`, que `startServer` renseigne ; les tests injectent un agent simulé.
+- Plafond de quota de l'analyse ([SPEC-PL-2], [SPEC-PL-5]) : 90 % du compte Claude retenu, en constante jusqu'au lot 5 qui la remplace par le réglage ; les autres agents comptent pour une charge nulle jusqu'au lot 5. L'analyseur choisit le compte comme `runHeadless` le ferait (`chooseClaudeAccount`), lit sa charge dans `usageTracker.claudeLoads()` et le lui impose par l'option `claudeAccount`.
+- Pas de colonne Analyse avant l'écran Pipeline (lot 5) : un échec d'analyse s'écrit dans la cellule Triage (« Analyse échouée ») et dans l'inspecteur, avec « Ré-analyser ».
+- Données en lot : champ calculé `Task.triage` (verdict, confiance, état de l'analyse, questions ouvertes, sous-tâches n/m), lu avec une valeur nulle par une machine plus ancienne ; `GET /api/tasks/:id/decision`, `GET /api/task-questions?status=open` ; `task-questions` est relayé entre machines.
+- « Lancer » valide seulement jusqu'au lot 5 (ni exécution ni copie avant lui) : `POST /api/tasks/:id/launch` pose `validated_at`, écrit l'événement `validated`, range la relecture demandée dans `run_settings.review` et répond `started: false` ; le bouton s'appelle « Valider » et « Valider, relecture à la fin » (« Valider quand même » quand une question est ouverte), et le lot 5 le renomme « Lancer ».
+- Jusqu'au lot 5 l'analyse remplace toujours les sous-tâches à faire (le découpage modifié à la main arrive avec lui).
+- « Traiter dans une session… » (libellé du bouton de la ligne et de l'inspecteur) et « Rattacher » posent `automation = 'manual'`.
+- Projet en pause : l'analyse d'une tâche créée pendant la pause reste en file et l'analyseur la prend à la reprise ; « Ré-analyser » à la main reste permis.
+- Ne sont pas analysées, en plus de [SPEC-PL-2] : la tâche source d'une délégation (sa copie, dans le projet cible, l'est) et la tâche de relecture d'epic créée par Cerebro.
+- Une question ouverte qui ne nomme aucune sous-tâche bloque toute la tâche ; le schéma de sortie exige au moins une sous-tâche ; une sortie dont les dépendances forment un cycle est rejetée (analyse `failed`).
+- Une décision plus longue que le texte d'une tâche admet est refusée avec la limite en message (comme `--note`), et la question reste ouverte.
+- Message direct Slack ([SPEC-SL-3]) : un message par analyse qui pose des questions ; `task_questions.notified_at` s'écrit après l'envoi réussi et la question n'est plus annoncée ; un envoi impossible s'écrit dans l'historique de la tâche (« Le message Slack n'a pas pu être envoyé : … ») et dans le journal du serveur, sans nouvelle tentative. Le lien du message est la route `#/p/<projet>/tasks/<tâche>`. Aucune notification du navigateur pour une question de l'analyse ([SPEC-PL-3] : la cloche ne les compte pas).
+- Un seul index partiel unique sur la file : une tâche déjà en file n'y entre pas deux fois ; une analyse en cours n'empêche pas la suivante (description modifiée pendant ce temps).
+- Au redémarrage, une analyse `queued` repart comme une analyse `running` interrompue ([SPEC-PL-14]).
+- Modèle par défaut du Découpage : l'alias `sonnet` (`DEFAULT_COMMIT_SETTINGS`), effort `high` ; la résolution de l'alias vers Sonnet 5.5 est déduite, non vérifiée.
+- Interface ([SPEC-PL-10], [SPEC-DP-4]) : « Autre réponse… » ouvre une réponse libre pour une question de sorte `question` ; la carte d'une tâche que personne ne traite prend la couleur de son verdict dans la colonne Triage (« autonome » partage celle de « en cours », « humain » celle de « en attente ») ; une alerte « Analyse en cours » n'est levée que pour une tâche qui en retient d'autres ; une tâche bloquée par une dépendance garde « Bloquée » sur sa carte ; le panneau « À trancher » de l'accueil prend 2,4 parts de hauteur contre une au panneau « À traiter ».

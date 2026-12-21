@@ -144,7 +144,7 @@ Ajoutés à la relecture des specs (20/12/2026), marqués de même dans leur blo
 - Fenêtre de lecture de l'agenda étendue au mois en cours, au-delà de la semaine en cours et de la suivante décidées ([SPEC-AG-1]).
 - Rappel par message direct Slack décoché par défaut quand d'autres machines sont déclarées ([SPEC-AG-4]).
 - Prompts composés par Cerebro non collectés ; un élément ne se compare qu'aux topics de son projet et aux topics sans projet ([SPEC-TP-2], [SPEC-TP-3]).
-- Badge Topics du rail : topics suivis enrichis, comme dans les maquettes ; une proposition se notifie par le navigateur, Slack et la vue mobile ([SPEC-TP-3], [SPEC-UI-1], [SPEC-UI-13]).
+- Badge Topics du rail : topics suivis enrichis, comme dans les maquettes ; une proposition se notifie par Slack et la vue mobile, sans le navigateur ([SPEC-TP-3], [SPEC-UI-1], [SPEC-UI-13]).
 - Listes déroulantes du bureau remplacées par un groupe de boutons ou une recherche ([SPEC-UI-15]).
 - Élément du cadre ou de l'accueil masqué jusqu'au lot qui crée sa donnée, sans emplacement vide ni nombre d'exemple ([SPEC-UI-1]).
 - Barre d'état trop étroite : comptes entiers seulement et « +N » pour les jauges des autres ; sous 800 px, ni puce « prochaine réunion » ni version, le rappel avant une réunion continue ([SPEC-UI-1]).
@@ -159,3 +159,20 @@ Ajoutés à la relecture des specs (20/12/2026), marqués de même dans leur blo
 - Écarts de mise en page du lot 2 avec les maquettes, acceptés : arborescence des fichiers d'une session fermée à la première ouverture, puis mémorisée ; cases à cocher au lieu d'interrupteurs et textes d'aide non repris dans la fenêtre « Nouvelle session » ; libellé au-dessus du champ dans Réglages › Général ; dans Tâches, onglets « Avec agent » et « Commande » avant le champ, « ⌘+Entrée pour ajouter », saisie réduite en « Tous » ; Council et Stats, sans maquette, suivent le schéma des autres espaces ([SPEC-UI-5], [SPEC-UI-6], [SPEC-UI-9], [SPEC-UI-10], [SPEC-UI-12]).
 - Espace Tâches en « Tous » : backlog global en tête, puis les tâches de tous les projets de la machine ([SPEC-UI-6]).
 - Défaut hérité de `master` corrigé dans la branche : lancement en copie isolée refusé au hasard, commit 857dcdb, reprenable seul sur `master`.
+
+Ajoutés au lot 4 (21/12/2026), détaillés dans [SPEC-PL-17] :
+
+- Analyse déclenchée par un écouteur de `createTask` et `updateTask` enregistré par `buildServer` : un script qui écrit par la base n'enfile rien ([SPEC-PL-2]).
+- Plafond de quota de l'analyse : 90 % du compte Claude retenu, en constante jusqu'au lot 5 ([SPEC-PL-2], [SPEC-PL-5]).
+- Pas de colonne Analyse avant le lot 5 : l'échec s'écrit dans Triage et l'inspecteur ; `Task.triage` calculé, `GET /api/tasks/:id/decision` et `GET /api/task-questions` ([SPEC-PL-12]).
+- « Lancer » valide seulement jusqu'au lot 5, boutons « Valider » et « Valider, relecture à la fin » ([SPEC-PL-4]).
+- « Traiter dans une session… » et « Rattacher » sortent la tâche de l'automatisation ; le bouton de la ligne et celui de l'inspecteur portent ce libellé ([SPEC-PL-4]).
+- Projet en pause : l'analyse reste en file et reprend avec le projet ([SPEC-PL-6]).
+- Non analysées en plus : tâche source d'une délégation, tâche de relecture d'epic ([SPEC-PL-2]).
+- Question sans sous-tâche visée : bloque toute la tâche ; décision trop longue refusée ; cycle dans la sortie rejeté ([SPEC-PL-3]).
+- Message direct d'une question de l'analyse : un par analyse, `notified_at` après envoi réussi, échec écrit dans l'historique de la tâche ; lien `#/p/<projet>/tasks/<tâche>` ([SPEC-SL-3], [SPEC-PL-13]).
+- Aucune notification du navigateur pour une question de l'analyse ni pour une proposition de topic ([SPEC-PL-3], [SPEC-TP-3]).
+- Redémarrage : une analyse `queued` repart ; projet en pause, analyse gardée ([SPEC-PL-14]).
+- Découpage : alias `sonnet`, effort `high` par défaut ; résolution de l'alias déduite, non vérifiée ([SPEC-PL-2]).
+- Liste à l'étroit : la colonne Exécution, puis le bouton de la ligne, quittent le tableau pour garder 28 caractères au titre ([SPEC-DP-3]).
+
