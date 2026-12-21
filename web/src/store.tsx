@@ -48,6 +48,8 @@ import {
   type ExtensionInput,
   type SessionDefaults,
   type SessionLaunchSpec,
+  type TaskAutomation,
+  type TaskRunSettings,
   type Project,
   type Session,
   type Task,
@@ -160,6 +162,10 @@ export interface TaskPatch {
   dependsOn?: string[];
   epicId?: string | null;
   dueDate?: string | null;
+  // [SPEC-PL-4] `auto` : la file de Cerebro peut la lancer ; `manual` : son propriétaire s'en charge.
+  automation?: TaskAutomation;
+  // [SPEC-PL-11] Réglages d'exécution de la tâche ; null ou objet vide : ceux du projet.
+  runSettings?: TaskRunSettings | null;
 }
 
 export interface ProjectPatch {

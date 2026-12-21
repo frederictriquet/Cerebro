@@ -8,6 +8,7 @@ import { useStore } from '../store.tsx';
 import { CommandRunView } from './CommandRunView.tsx';
 import { useBacklog } from './context.ts';
 import { DelegateButton, TaskDelegation } from './Delegation.tsx';
+import { DecisionPanel, isAnalyzable } from './DecisionPanel.tsx';
 import { DueControl, DuePill } from './DueControl.tsx';
 import { EpicChoice } from './EpicChoice.tsx';
 import { taskState } from './task-state.ts';
@@ -93,6 +94,7 @@ export function TaskInspector({ task }: { task: Task }) {
         </DelayedActionButton>
       </div>
       {task.execution?.type === 'command' ? <CommandRunView task={task} /> : null}
+      {isAnalyzable(task) ? <DecisionPanel task={task} /> : null}
       <div className="task-detail">
         {editing ? (
           <>

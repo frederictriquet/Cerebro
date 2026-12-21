@@ -833,3 +833,136 @@ li.task-line.selected {
   color: var(--idle);
   border-color: var(--idle-border);
 }
+
+/* [SPEC-PL-10] The decision view of the inspector of a task. */
+.decision-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.decision-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.decision-head h3,
+.decision-section h3 {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.decision-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.decision-reasons,
+.decision-files,
+.decision-history,
+.decision-questions,
+.decision-subtasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.decision-reasons li {
+  padding-left: 12px;
+  position: relative;
+}
+
+.decision-reasons li::before {
+  content: '–';
+  position: absolute;
+  left: 0;
+  color: var(--faint);
+}
+
+.decision-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--waiting-border);
+  border-radius: 6px;
+}
+
+.decision-question + .decision-question {
+  margin-top: 6px;
+}
+
+.decision-question-text {
+  margin: 0;
+}
+
+.decision-note {
+  width: 100%;
+}
+
+.decision-options {
+  flex-wrap: wrap;
+}
+
+.decision-subtask details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.decision-subtask-name {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.decision-subtask-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.decision-confidence {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.decision-confidence.under {
+  color: var(--waiting);
+}
+
+.decision-waits {
+  margin: 0 0 4px 22px;
+}
+
+.decision-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.decision-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.decision-history li {
+  padding: 2px 0;
+}

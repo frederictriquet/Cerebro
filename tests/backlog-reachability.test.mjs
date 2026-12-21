@@ -49,6 +49,10 @@ const store = () => ({
 });
 const marker = (fn, text, extra = {}) => h('button', { type: 'button', 'data-fn': fn, ...extra }, text);
 const stubs = {
+  'LlmSelector.tsx': { LlmSelector: () => null },
+  'backlog/useTaskDecision.ts': {
+    useTaskDecision: () => ({ decision: null, events: [], error: null, retry: () => {} }),
+  },
   'store.tsx': { useStore: store, useRunEvents: () => {} },
   'epic-runs.ts': {
     useEpicRun: () => ({ run: state.run, refresh: async () => {} }),
@@ -172,6 +176,9 @@ const task = (id, over = {}) => ({
   sourceSessionId: null,
   dependsOn: [],
   triage: null,
+  automation: 'auto',
+  validatedAt: null,
+  runSettings: null,
   execution: { type: 'llm' },
   epicId: null,
   originTaskId: null,
@@ -363,6 +370,12 @@ test('the inspector of a task offers start, delegate, claim, close, delete, its 
     'Rattacher à une session…',
     'Marquer terminée',
     'Supprimer',
+    // [SPEC-PL-10] The decision view sits between the actions and the text of the task.
+    'Valider',
+    'Valider, relecture à la fin',
+    'Je m’en charge',
+    'Corriger le verdict',
+    'Ré-analyser',
     'Ajouter une dépendance…',
     '+1 jour',
     '+1 semaine',

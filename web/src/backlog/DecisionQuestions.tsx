@@ -1,0 +1,76 @@
+import { useState } from 'react';
+import type { TaskQuestion, TaskSubtask } from '../../../shared/analysis.ts';
+import { useAsyncAction } from '../async-action.ts';
+import { answerQuestion } from './decision-api.ts';
+import { blockedLabels, optionWords, QUESTION_KIND_LABELS } from './decision-model.ts';
+import './backlog.css';
+
+// [SPEC-PL-3] [SPEC-PL-10] The questions of the analysis still open: the text, what it holds, one button per option
+// (a click answers, with the precision typed above), and why an answer was refused.
+function QuestionItem({ question, subtasks }: { question: TaskQuestion; subtasks: readonly TaskSubtask[] }) {
+  const [note, setNote] = useState('');
+  const { run, busy, error } = useAsyncAction((answer: string) => answerQuestion(question.id, answer, note.trim()), {
+    fallback: 'Réponse impossible',
+  });
+  const holds = blockedLabels(question, subtasks);
+  return (
+    <li className="decision-question" data-kind={question.kind}>
+      <p className="decision-question-text">
+        <span className="pill task-status triage-human">{QUESTION_KIND_LABELS[question.kind]}</span> {question.text}
+      </p>
+      {holds.length > 0 ? <p className="meta">Retient {holds.join(', ')}</p> : null}
+      <input
+        className="decision-note"
+        aria-label="Précision"
+        placeholder="Précision (facultatif)"
+        value={note}
+        disabled={busy}
+        onChange={(event) => setNote(event.target.value)}
+      />
+      <div className="row-actions decision-options" role="group" aria-label="Réponses">
+        {question.options.map((option) => {
+          const words = optionWords(option.label, option.detail);
+          return (
+            <button
+              key={option.label}
+              type="button"
+              className={option.proposed ? 'btn primary' : 'btn'}
+              title={words.detail === '' ? undefined : words.detail}
+              disabled={busy}
+              onClick={() => void run(option.label)}
+            >
+              {words.label}
+              {option.proposed ? ' (proposé)' : ''}
+            </button>
+          );
+        })}
+      </div>
+      {error === null ? null : (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+export function DecisionQuestions({
+  questions,
+  subtasks,
+}: {
+  questions: readonly TaskQuestion[];
+  subtasks: readonly TaskSubtask[];
+}) {
+  const open = questions.filter((question) => question.status === 'open');
+  if (open.length === 0) return null;
+  return (
+    <section className="decision-section" aria-label="À trancher">
+      <h3>À trancher</h3>
+      <ul className="decision-questions">
+        {open.map((question) => (
+          <QuestionItem key={question.id} question={question} subtasks={subtasks} />
+        ))}
+      </ul>
+    </section>
+  );
+}
