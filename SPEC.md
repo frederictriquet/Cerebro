@@ -873,7 +873,7 @@ Migration : les tables et colonnes se créent à l'ouverture de la base, sans to
 
 ## Question en cours de travail ([SPEC-PL-9])
 
-`cerebro-notify --ask` depuis une session de sous-tâche enregistre une question de sorte `session`. Un dialogue d'autorisation ou une question de l'agent ne crée aucune ligne `task_questions` : la session passe `waiting` et le Pipeline la range dans « Attend ta réponse ». La réponse du propriétaire est tapée dans la session à la première place libre, sous le plafond de la machine et la suspension mais sans tenir compte du quota ni de la fenêtre horaire. Une réponse qui ne se tape pas (session disparue) fait échouer l'exécution en gardant la réponse ; une réponse tapée à la main avant la livraison annule la frappe.
+`cerebro-notify --ask` depuis une session de sous-tâche enregistre une question de sorte `session`. Un dialogue d'autorisation ou une question de l'agent ne crée aucune ligne `task_questions` : la session passe `waiting` et le Pipeline la range dans « Attend ta réponse ». Le propriétaire répond dans le champ « Réponse à taper dans la session… » de la question (sans option), dans le panneau « À trancher » du Pipeline ou l'inspecteur de la tâche (`QuestionItem`). La réponse est tapée dans la session à la première place libre, sous le plafond de la machine et la suspension mais sans tenir compte du quota ni de la fenêtre horaire. Une réponse qui ne se tape pas (session disparue) fait échouer l'exécution en gardant la réponse ; une réponse tapée à la main avant la livraison annule la frappe.
 
 ## Epic confié à une session ([SPEC-PL-8])
 

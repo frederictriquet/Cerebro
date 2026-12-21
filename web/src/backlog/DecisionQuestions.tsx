@@ -53,8 +53,9 @@ export function QuestionItem({
           </button>
         ))}
       </div>
-      {question.kind === 'question' ? (
-        // [SPEC-PL-3] « Autre réponse… » : a question also takes an answer of the owner's own.
+      {question.kind === 'question' || question.kind === 'session' ? (
+        // [SPEC-PL-3] « Autre réponse… » : a question also takes an answer of the owner's own. [SPEC-PL-9] A question a
+        // session asked has no option: its answer is the owner's text, which Cerebro types into the session.
         <form
           className="decision-other"
           onSubmit={(event) => {
@@ -63,8 +64,8 @@ export function QuestionItem({
           }}
         >
           <input
-            aria-label="Autre réponse"
-            placeholder="Autre réponse…"
+            aria-label={question.kind === 'session' ? 'Réponse à taper dans la session' : 'Autre réponse'}
+            placeholder={question.kind === 'session' ? 'Réponse à taper dans la session…' : 'Autre réponse…'}
             value={other}
             disabled={busy}
             onChange={(event) => setOther(event.target.value)}

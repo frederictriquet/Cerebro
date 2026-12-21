@@ -311,6 +311,27 @@ test('a question takes an answer of the owner’s own, a confirmation does not',
   assert.match(html(h(DecisionPanel, { task: task() })), /placeholder="Autre réponse…"/);
 });
 
+test('[SPEC-PL-9] a question a session asked has no option: it takes the owner’s text, typed into the session', async () => {
+  full();
+  const asked = question('qs', { kind: 'session', text: 'Quel nom donner au fichier ?', options: [] });
+  scripted.decision.questions = [asked];
+  const own = await interactive(
+    'backlog/DecisionQuestions.tsx',
+    'DecisionQuestions',
+    { questions: scripted.decision.questions, subtasks: scripted.decision.subtasks },
+    ['', 'resultat.txt'],
+  );
+  const forms = findAll(own.tree, (node) => node.type === 'form' && node.props.className === 'decision-other');
+  assert.equal(forms.length, 1, 'the owner has a field to answer in');
+  const field = findAll(forms[0], (node) => node.type === 'input')[0];
+  assert.equal(field.props['aria-label'], 'Réponse à taper dans la session');
+  assert.equal(field.props.placeholder, 'Réponse à taper dans la session…');
+  assert.equal(findAll(own.tree, (node) => node.type === 'button' && node.props.type !== 'submit').length, 0);
+  forms[0].props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(calls, [['answerQuestion', 'qs', 'resultat.txt', '']]);
+});
+
 test('a question already answered is not offered again', async () => {
   full();
   const answered = [{ ...question('q1'), status: 'answered', answer: 'Prestataire A' }];
