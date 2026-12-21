@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { dirname, join, normalize } from 'node:path/posix';
 import * as react from 'react';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 
@@ -16,7 +17,7 @@ export async function compile(relativePath) {
   const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
-  return async (modules) => {
+  const run = async (modules) => {
     const exports = {};
     await execute(
       (id) => {
@@ -27,11 +28,56 @@ export async function compile(relativePath) {
     );
     return exports;
   };
+  // What the file imports at run time, as written in the file (type-only imports are gone).
+  run.deps = transformed.deps;
+  return run;
+}
+
+/**
+ * A set of web/src files compiled from source, sharing their module instances: `load(path)` returns the exports of a
+ * file with everything it imports from web/src compiled too, except the modules the test replaces. `stubs` maps a path
+ * relative to web/src (`store.tsx`) to the exports that stand in for it. Stylesheets are empty; packages and the
+ * files of shared/ are the real ones. `reactModule` replaces `react` everywhere.
+ */
+export function createTree(stubs = {}, reactModule = react) {
+  const loaded = new Map();
+  const resolve = async (specifier, from) => {
+    if (specifier === 'react') return reactModule;
+    if (!specifier.startsWith('.')) return import(specifier);
+    if (specifier.endsWith('.css')) return {};
+    const path = normalize(join(dirname(from), specifier));
+    if (Object.hasOwn(stubs, path)) return stubs[path];
+    if (path.startsWith('..')) return import(new URL(`../../web/src/${path}`, import.meta.url).href);
+    return load(path);
+  };
+  const load = (path) => {
+    if (!loaded.has(path))
+      loaded.set(
+        path,
+        (async () => {
+          const run = await compile(path);
+          const modules = {};
+          for (const specifier of run.deps) modules[specifier] = await resolve(specifier, path);
+          return run(modules);
+        })(),
+      );
+    return loaded.get(path);
+  };
+  return { load };
+}
+
+// Values `provide` gives to contexts for the components run as plain functions.
+const provided = new WeakMap();
+
+/** Sets what `useContext(context)` returns to a component run as a plain function under `fakeReact`. */
+export function provide(context, value) {
+  provided.set(context, value);
 }
 
 /**
  * `react` whose `useState` hands out `states` in call order (then the initial value) and records each update as
- * `{ index, value }`: a component then runs as a plain function and its handlers can be called.
+ * `{ index, value }`: a component then runs as a plain function and its handlers can be called. Memo, callback, ref
+ * and effect hooks work without a render, and `useContext` returns what `provide` set (else the default value).
  */
 export function fakeReact(states = []) {
   const updates = [];
@@ -48,6 +94,13 @@ export function fakeReact(states = []) {
         },
       ];
     },
+    // The other hooks as a plain function call can run them: no memory between calls, no effect.
+    useMemo: (compute) => compute(),
+    useCallback: (callback) => callback,
+    useRef: (initial) => ({ current: initial }),
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useContext: (context) => (provided.has(context) ? provided.get(context) : context._currentValue),
   };
   return { react: fake, updates };
 }

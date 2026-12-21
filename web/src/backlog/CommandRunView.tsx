@@ -5,21 +5,24 @@ import { api, apiParsed, markOperationSeen } from '../api.ts';
 import { usePolling } from '../polling.tsx';
 import { useRunEvents, useStore } from '../store.tsx';
 
-export function CommandRunView({ task, onActive }: { task: Task; onActive: (active: boolean) => void }) {
+// Runs of a command task, latest first. The status follows the command-run events (without the output), or is read
+// every runPollMs on a machine that does not broadcast them; the output is read again only while the detail is open,
+// every second as long as the command runs. `onActive` hears whether the latest run is running.
+export function useCommandRuns(
+  taskId: string,
+  options: { detailOpen?: boolean; onActive?: (active: boolean) => void } = {},
+): { run: CommandRun | undefined; refresh: () => Promise<void> } {
+  const { detailOpen = false, onActive } = options;
   const { connected, runPollMs } = useStore();
-  const detail = useRef<HTMLDetailsElement>(null);
-  const [open, setOpen] = useState(false);
   const [runs, setRuns] = useState<CommandRun[]>([]);
   const run = runs[0];
-  // Statut suivi par les événements command-run (sans la sortie), ou relu toutes les runPollMs face à une machine
-  // qui ne les diffuse pas ; la sortie n'est relue que détail ouvert, chaque seconde tant que la commande tourne.
-  const fetchRuns = useCallback(() => apiParsed(`/api/tasks/${task.id}/runs`, parseCommandRuns), [task.id]);
-  const pollMs = open && run?.status === 'running' ? 1000 : runPollMs;
+  const fetchRuns = useCallback(() => apiParsed(`/api/tasks/${taskId}/runs`, parseCommandRuns), [taskId]);
+  const pollMs = detailOpen && run?.status === 'running' ? 1000 : runPollMs;
   const refresh = usePolling(fetchRuns, pollMs ?? 0, {
     enabled: pollMs !== null,
     onData: (list) => {
       setRuns(list);
-      onActive(list[0]?.status === 'running');
+      onActive?.(list[0]?.status === 'running');
     },
     onError: () => {},
   });
@@ -27,15 +30,30 @@ export function CommandRunView({ task, onActive }: { task: Task; onActive: (acti
     if (connected) void refresh();
   }, [connected, refresh]);
   useRunEvents((event) => {
-    if (event.type !== 'command-run' || event.run.taskId !== task.id) return;
+    if (event.type !== 'command-run' || event.run.taskId !== taskId) return;
     setRuns((list) =>
       list[0]?.id === event.run.id
         ? [{ ...list[0], ...event.run }, ...list.slice(1)]
         : [{ ...event.run, output: '' }, ...list],
     );
-    onActive(event.run.status === 'running');
+    onActive?.(event.run.status === 'running');
     if (event.run.status !== 'running') void refresh();
   });
+  return { run, refresh };
+}
+
+// Mounted by the list for every command task, so that a running command hides its « Traiter » button whichever task
+// the inspector is on. Draws nothing.
+export function CommandRunTracker({ task, onActive }: { task: Task; onActive: (active: boolean) => void }) {
+  useCommandRuns(task.id, { onActive });
+  return null;
+}
+
+// [SPEC-UI-6] The command of a task in the inspector: status, command line, exit code, output and the stop button.
+export function CommandRunView({ task }: { task: Task }) {
+  const detail = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  const { run, refresh } = useCommandRuns(task.id, { detailOpen: open });
   useEffect(() => {
     if (detail.current?.open && run?.finishedAt) markOperationSeen(run.id);
   }, [run?.id, run?.finishedAt]);

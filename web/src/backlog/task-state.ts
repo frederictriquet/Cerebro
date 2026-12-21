@@ -1,0 +1,182 @@
+import { ACTIVE_RUN_STATUSES, type EpicRun } from '../../../shared/backlog.ts';
+import type { Epic, Session, Task, WorkspaceMode } from '../../../shared/types.ts';
+import { WORKSPACE_TARGET } from '../format.ts';
+import { dependencyOrder, dependents, openBlockers, taskLabel, taskPill } from './tasks.ts';
+
+// [SPEC-UI-6] What a row of the list and the inspector both say about a task or an epic: its status, what blocks it
+// and which actions it offers. One place, so that the two never disagree.
+
+export interface StartButton {
+  label: 'Traiter' | 'Relancer' | 'Lancement…';
+  disabled: boolean;
+  title: string | undefined;
+}
+
+export interface TaskWorld {
+  sessions: readonly Session[];
+  /** The tasks of every project: the copy of a task handed to another project is found there. */
+  tasks: readonly Task[];
+  /** The tasks of the project of the task. */
+  projectTasks: readonly Task[];
+  /** Ids of the tasks and epics whose launch is under way. */
+  launching: ReadonlySet<string>;
+  /** A command of the task is running. */
+  commandActive: boolean;
+}
+
+export interface TaskState {
+  /** The session working on the task. */
+  session: Session | undefined;
+  /** The session the task came from. */
+  source: Session | undefined;
+  /** Dependencies of the task that still exist. */
+  dependencies: Task[];
+  /** Dependencies still open: while any is, the task cannot start. */
+  blockers: Task[];
+  /** Tasks that can be added as a dependency without a cycle. */
+  candidates: Task[];
+  pill: { label: string; className: string };
+  /** Handed to another project: started there, not here. */
+  delegated: boolean;
+  /** Its session is still alive: restarting would start a second one and detach the first. */
+  sessionActive: boolean;
+  /** The primary button, or null when none applies. */
+  start: StartButton | null;
+  canDelegate: boolean;
+  /** Whether the « Rattacher » button may be offered (the button itself checks the task is claimable). */
+  canClaim: boolean;
+}
+
+export function taskState(task: Task, world: TaskWorld): TaskState {
+  const { sessions, tasks, projectTasks, launching, commandActive } = world;
+  const session = sessions.find((candidate) => candidate.id === task.sessionId);
+  const source = sessions.find((candidate) => candidate.id === task.sourceSessionId);
+  const byId = new Map(projectTasks.map((candidate) => [candidate.id, candidate]));
+  const dependencies = task.dependsOn.map((id) => byId.get(id)).filter((dep): dep is Task => dep !== undefined);
+  const blockers = openBlockers(task, [...projectTasks]);
+  const delegated = tasks.some((candidate) => candidate.originTaskId === task.id);
+  const sessionActive = task.status === 'started' && session !== undefined && session.status !== 'exited';
+  const excluded = dependents(task.id, [...projectTasks]);
+  const candidates = projectTasks.filter(
+    (candidate) => candidate.id !== task.id && !task.dependsOn.includes(candidate.id) && !excluded.has(candidate.id),
+  );
+  const launchingNow = launching.has(task.id);
+  return {
+    session,
+    source,
+    dependencies,
+    blockers,
+    candidates,
+    pill: taskPill(task, session, blockers.length > 0),
+    delegated,
+    sessionActive,
+    start:
+      task.status !== 'done' && !sessionActive && !commandActive && !delegated
+        ? {
+            label: launchingNow ? 'Lancement…' : task.status === 'started' ? 'Relancer' : 'Traiter',
+            disabled: launchingNow || blockers.length > 0,
+            title: blockers.length > 0 ? "Terminez d'abord les tâches dont celle-ci dépend" : undefined,
+          }
+        : null,
+    canDelegate:
+      task.status === 'todo' &&
+      task.epicId === null &&
+      task.execution?.type !== 'command' &&
+      !delegated &&
+      blockers.length === 0,
+    canClaim: !sessionActive && !commandActive,
+  };
+}
+
+export interface EpicWorld {
+  sessions: readonly Session[];
+  /** The tasks of every project. */
+  tasks: readonly Task[];
+  /** The epics of every project: the copy of an epic handed to another project is found there. */
+  epics: readonly Epic[];
+  /** The tasks of the project of the epic. */
+  projectTasks: readonly Task[];
+  launching: ReadonlySet<string>;
+  /** Where the project starts its conversations; a run already started keeps its own place. */
+  workspaceMode: WorkspaceMode;
+}
+
+export interface EpicState {
+  members: Task[];
+  /** The tasks still to do, in the order the server runs them. */
+  open: Task[];
+  done: number;
+  /** Rank of each open task in that order, from 1. */
+  position: Map<string, number>;
+  /** Open dependencies of its tasks that lie outside the epic. */
+  outsideBlockers: Task[];
+  /** The live session working on one of its tasks. */
+  activeSession: Session | undefined;
+  /** The run already started goes on where it began. */
+  continuedWorkspace: NonNullable<EpicRun['workspace']> | null;
+  /** The server refuses another run while one is active or failed (resumed from its panel). */
+  runHoldsEpic: boolean;
+  /** Handed to another project, itself or through one of its tasks. */
+  delegated: boolean;
+  startBlocked: boolean;
+  /** Why the button is disabled, written beside it: a tooltip alone went unnoticed. */
+  startHint: string;
+  /** The primary button, null while a run holds the epic. */
+  start: { label: string; disabled: boolean; title: string } | null;
+  canDelegate: boolean;
+}
+
+export function epicState(epic: Epic, world: EpicWorld, run: EpicRun | null): EpicState {
+  const { sessions, tasks, epics, projectTasks, launching, workspaceMode } = world;
+  const members = projectTasks.filter((task) => task.epicId === epic.id);
+  const open = dependencyOrder([...members]).filter((task) => task.status !== 'done');
+  const byId = new Map(projectTasks.map((task) => [task.id, task]));
+  const outsideBlockers = open
+    .flatMap((task) => task.dependsOn)
+    .map((id) => byId.get(id))
+    .filter((task): task is Task => task !== undefined && task.epicId !== epic.id && task.status !== 'done');
+  const activeSession = open
+    .map((task) => (task.status === 'started' ? sessions.find((session) => session.id === task.sessionId) : undefined))
+    .find((session) => session !== undefined && session.status !== 'exited');
+  const continuedWorkspace = run?.workspace ?? null;
+  const runHoldsEpic = run !== null && (ACTIVE_RUN_STATUSES.includes(run.status) || run.status === 'failed');
+  const delegated =
+    epics.some((other) => other.originEpicId === epic.id) ||
+    open.some((task) => tasks.some((other) => other.originTaskId === task.id));
+  const startBlocked = open.length === 0 || outsideBlockers.length > 0 || activeSession !== undefined || delegated;
+  const startHint =
+    open.length === 0
+      ? 'Aucune tâche ouverte dans cet epic'
+      : delegated
+        ? 'Traité dans un autre projet : supprimez sa copie pour le traiter ici'
+        : outsideBlockers.length > 0
+          ? `Attend des tâches hors de l'epic : ${outsideBlockers.map((task) => taskLabel(task, 60)).join(' · ')}`
+          : activeSession !== undefined
+            ? 'Une session traite déjà cet epic'
+            : `Le serveur ordonnance les ${open.length} tâche(s) selon leurs dépendances${continuedWorkspace ? `, dans ${continuedWorkspace.path}` : ''}`;
+  const launchingNow = launching.has(epic.id);
+  const label = launchingNow
+    ? 'Lancement…'
+    : continuedWorkspace?.mode === 'isolated'
+      ? 'Poursuivre l’epic dans son worktree'
+      : continuedWorkspace !== null
+        ? 'Poursuivre l’epic dans son dossier d’origine'
+        : open.every((task) => task.execution?.type === 'command')
+          ? "Traiter l'epic"
+          : `Traiter l'epic ${WORKSPACE_TARGET[workspaceMode]}`;
+  return {
+    members,
+    open,
+    done: members.length - open.length,
+    position: new Map(open.map((task, index) => [task.id, index + 1])),
+    outsideBlockers,
+    activeSession,
+    continuedWorkspace,
+    runHoldsEpic,
+    delegated,
+    startBlocked,
+    startHint,
+    start: runHoldsEpic ? null : { label, disabled: launchingNow || startBlocked, title: startHint },
+    canDelegate: !runHoldsEpic && !delegated && open.length > 0,
+  };
+}

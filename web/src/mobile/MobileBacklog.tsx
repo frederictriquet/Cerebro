@@ -103,8 +103,9 @@ function TaskItem({
 }) {
   const pill = taskPill(task, session, blockers.length > 0);
   const command = task.execution?.type === 'command';
-  // Règles de TaskRow : pas de lancement tant qu'une dépendance est ouverte ni pendant que sa session tourne
-  // (le serveur refuserait). Une commande ne crée pas de session : elle se lance depuis la version complète.
+  // Mêmes règles que `taskState` (backlog/task-state.ts) : pas de lancement tant qu'une dépendance est ouverte ni
+  // pendant que sa session tourne (le serveur refuserait). Une commande ne crée pas de session : elle se lance depuis
+  // la version complète.
   const sessionActive = task.status === 'started' && session !== undefined && session.status !== 'exited';
   const startable = blockers.length === 0 && !sessionActive && !command;
   return (

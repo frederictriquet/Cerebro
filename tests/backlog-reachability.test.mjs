@@ -1,0 +1,925 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { claimableTask, epicPrompt } from '../web/src/backlog/tasks.ts';
+import { createTree, fakeReact, findAll, h, provide, settle, textOf } from './fixtures/component-harness.mjs';
+
+// [SPEC-UI-6] Nothing of the backlog is lost in the list and the inspector: each function of the former backlog is
+// found where this file says it is. The real components run; only the store, the network, the storage and the
+// children that have their own tests are replaced by markers (`data-fn`).
+
+// Mutable state of the stubs, set by each test.
+const state = {
+  projects: [],
+  sessions: [],
+  tasks: [],
+  epics: [],
+  run: null,
+  collapsed: new Set(),
+  asked: [],
+  // What the components asked of the store and of the backlog, and the message the store fails with, if any.
+  calls: [],
+  fail: null,
+};
+const act =
+  (name) =>
+  async (...args) => {
+    state.calls.push([name, ...args]);
+    if (state.fail) throw new Error(state.fail);
+  };
+const store = () => ({
+  projects: state.projects,
+  sessions: state.sessions,
+  tasks: state.tasks,
+  epics: state.epics,
+  updateTask: act('updateTask'),
+  deleteTask: act('deleteTask'),
+  updateEpic: act('updateEpic'),
+  deleteEpic: act('deleteEpic'),
+  startTask: act('startTask'),
+  startCommandTask: act('startCommandTask'),
+  startEpic: act('startEpic'),
+  deleteCompletedBacklog: act('deleteCompletedBacklog'),
+});
+const marker = (fn, text, extra = {}) => h('button', { type: 'button', 'data-fn': fn, ...extra }, text);
+const stubs = {
+  'store.tsx': { useStore: store, useRunEvents: () => {} },
+  'epic-runs.ts': { useEpicRun: () => ({ run: state.run, refresh: async () => {} }), RUN_ACTIVE: [] },
+  'storage.ts': {
+    useStoredFlag: (key, fallback) => {
+      state.asked.push(key);
+      return [state.collapsed.has(key) || fallback, (next) => state.calls.push(['stored', key, next])];
+    },
+  },
+  'DelayedActionButton.tsx': {
+    DelayedActionButton: ({ children }) => h('button', { type: 'button', 'data-fn': 'delayed' }, children),
+  },
+  'Dialog.tsx': {
+    LaunchSessionDialog: (props) => h('div', { 'data-fn': 'launch-dialog', 'data-title': props.title }, props.children),
+  },
+  'backlog/TaskComposer.tsx': { TaskComposer: () => h('div', { 'data-fn': 'composer' }) },
+  'backlog/Delegation.tsx': {
+    DelegateButton: ({ kind }) => marker(`delegate-${kind}`, 'Traiter dans un autre projet…'),
+    TaskDelegation: () => h('span', { 'data-fn': 'task-delegation' }),
+    EpicDelegation: () => h('span', { 'data-fn': 'epic-delegation' }),
+  },
+  // The real button hides itself for a task that cannot be claimed: same rule.
+  'ClaimControls.tsx': {
+    ClaimToSessionButton: ({ task }) =>
+      claimableTask(task, state.sessions, state.tasks) ? marker('claim', 'Rattacher à une session…') : null,
+  },
+  'EpicReviewActions.tsx': { EpicReviewActions: () => h('span', { 'data-fn': 'epic-review' }, 'Review de l’epic') },
+  'backlog/EpicRunPanel.tsx': {
+    EpicRunPanel: ({ run }) => h('div', { 'data-fn': 'epic-run-panel', 'data-status': run.status }),
+  },
+  'backlog/CommandRunView.tsx': {
+    CommandRunView: () => h('details', { 'data-fn': 'command-run' }),
+    CommandRunTracker: ({ task }) => h('i', { 'data-fn': 'command-tracker', 'data-task': task.id }),
+  },
+  'PickerField.tsx': {
+    PickerField: ({ label, items }) => marker('picker', label, { 'data-label': label, 'data-count': items.length }),
+  },
+  'backlog/TaskSessionLink.tsx': {
+    TaskSessionLink: ({ session }) => h('a', { 'data-fn': 'session-link', href: `#/s/${session.id}` }, session.title),
+  },
+  'route.ts': { href: (hash) => hash },
+};
+const tree = createTree(stubs);
+const { BacklogContext } = await tree.load('backlog/context.ts');
+const { TaskLine } = await tree.load('backlog/TaskLine.tsx');
+const { EpicGroup } = await tree.load('backlog/EpicGroup.tsx');
+const { TaskInspector } = await tree.load('backlog/TaskInspector.tsx');
+const { EpicInspector } = await tree.load('backlog/EpicInspector.tsx');
+const { Backlog } = await tree.load('backlog/Backlog.tsx');
+const { backlogList } = await tree.load('backlog/list-model.ts');
+
+const task = (id, over = {}) => ({
+  id,
+  projectId: 'p',
+  text: `Task ${id}\nDetails of ${id}`,
+  status: 'todo',
+  sessionId: null,
+  sourceSessionId: null,
+  dependsOn: [],
+  execution: { type: 'llm' },
+  epicId: null,
+  originTaskId: null,
+  dueDate: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+const epic = (id, over = {}) => ({
+  id,
+  projectId: 'p',
+  title: `Epic ${id}`,
+  description: '',
+  sourceSessionId: null,
+  originEpicId: null,
+  dueDate: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+const session = (id, status) => ({ id, status, title: `Session ${id}` });
+const command = { type: 'command', commandId: 'c', completion: 'manual' };
+
+function setWorld({ tasks = [], epics = [], sessions = [], run = null, collapsed = [] }) {
+  Object.assign(state, {
+    projects: [{ id: 'p', name: 'Atelier', workspaceMode: 'isolated' }],
+    sessions,
+    tasks,
+    epics,
+    run,
+    collapsed: new Set(collapsed),
+    asked: [],
+    calls: [],
+    fail: null,
+  });
+}
+const scope = (over = {}) => ({
+  projectId: 'p',
+  projectTasks: state.tasks.filter((t) => t.projectId === 'p'),
+  epics: state.epics.filter((e) => e.projectId === 'p'),
+  launching: new Set(),
+  commandActive: new Set(),
+  setCommandActive: (taskId, active) => {
+    state.calls.push(['scope.setCommandActive', taskId, active]);
+  },
+  startTask: (candidate) => {
+    state.calls.push(['scope.startTask', candidate.id]);
+  },
+  startEpic: (candidate, prompt) => {
+    state.calls.push(['scope.startEpic', candidate.id, prompt]);
+  },
+  reportError: (message) => {
+    state.calls.push(['reportError', message]);
+  },
+  ...over,
+});
+const inScope = (element, over) => h(BacklogContext.Provider, { value: scope(over) }, element);
+// A component of the backlog run as a plain function, to read its tree and call its handlers: `states` feed its
+// useState calls in order, and the context of the backlog holds a scope.
+async function plain(path, states = [], over) {
+  const fake = fakeReact(states);
+  const fresh = createTree(stubs, fake.react);
+  const { BacklogContext: Context } = await fresh.load('backlog/context.ts');
+  provide(Context, scope(over));
+  return { ...(await fresh.load(path)), updates: fake.updates };
+}
+const render = (element, over) => renderToStaticMarkup(inScope(element, over));
+// Texts of the buttons, in document order.
+const buttons = (html) =>
+  [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((match) =>
+    match[1].replace(/<[^>]*>/g, '').replaceAll('&#x27;', "'"),
+  );
+const markers = (html) => [...html.matchAll(/data-fn="([^"]+)"/g)].map((match) => match[1]);
+
+const noop = () => {};
+const line = (candidate, over = {}, index) =>
+  render(h(TaskLine, { task: candidate, index, selected: false, onSelect: noop }), over);
+// The buttons of a line after its title, which selects it.
+const lineButtons = (html) => buttons(html).slice(1);
+
+test('a line offers one button, the start of its task: Traiter, Relancer, Lancement…, or none', () => {
+  const todo = task('a');
+  setWorld({ tasks: [todo] });
+  assert.deepEqual(lineButtons(line(todo)), ['Traiter']);
+  const started = task('b', { status: 'started', sessionId: 's' });
+  setWorld({ tasks: [started], sessions: [session('s', 'exited')] });
+  assert.deepEqual(lineButtons(line(started)), ['Relancer']);
+  setWorld({ tasks: [todo] });
+  assert.deepEqual(lineButtons(line(todo, { launching: new Set(['a']) })), ['Lancement…']);
+  assert.match(line(todo, { launching: new Set(['a']) }), /disabled=""/);
+  setWorld({ tasks: [started], sessions: [session('s', 'running')] });
+  assert.deepEqual(lineButtons(line(started)), [], 'a live session already works on it');
+  setWorld({ tasks: [task('d', { status: 'done' })] });
+  assert.deepEqual(lineButtons(line(task('d', { status: 'done' }))), []);
+  const copy = task('copy', { projectId: 'other', originTaskId: 'a' });
+  setWorld({ tasks: [todo, copy] });
+  assert.deepEqual(lineButtons(line(todo)), [], 'handled in another project');
+  const cmd = task('m', { execution: command });
+  setWorld({ tasks: [cmd] });
+  assert.deepEqual(lineButtons(line(cmd, { commandActive: new Set(['m']) })), [], 'its command is running');
+});
+
+test('a line shows its rank, title, status, session, due date and what the task waits for', () => {
+  const first = task('first');
+  const waiting = task('second', { dependsOn: ['first'], dueDate: '2000-01-01', status: 'todo' });
+  setWorld({ tasks: [first, waiting] });
+  const html = line(waiting, {}, 2);
+  assert.match(html, /<span class="task-index">2\.<\/span><span>Task second<\/span>/);
+  assert.match(html, /task-status blocked">Bloquée/);
+  assert.match(html, /Attend : Task first/);
+  assert.match(html, /Échéance .*en retard/);
+  assert.match(html, /disabled=""/, 'the start is disabled while a dependency is open');
+  assert.match(html, /title="Terminez d&#x27;abord les tâches dont celle-ci dépend"/);
+  const started = task('s', { status: 'started', sessionId: 'w' });
+  setWorld({ tasks: [started], sessions: [session('w', 'running')] });
+  assert.match(line(started), /data-fn="session-link" href="#\/s\/w"/);
+});
+
+test('a line of a command task carries the tracker that follows its command, and tells when it is selected', () => {
+  const cmd = task('m', { execution: command });
+  setWorld({ tasks: [cmd] });
+  assert.deepEqual(markers(line(cmd)), ['task-delegation', 'command-tracker']);
+  assert.deepEqual(markers(line(task('a'))), ['task-delegation']);
+  const selected = render(h(TaskLine, { task: cmd, selected: true, onSelect: noop }));
+  assert.match(selected, /class="task-line todo selected"/);
+  assert.match(selected, /aria-current="true"/);
+});
+
+const inspect = (candidate, over) => render(h(TaskInspector, { task: candidate }), over);
+
+test('the inspector of a task offers start, delegate, claim, close, delete, its text, dependencies, due date and epic', () => {
+  const open = task('a');
+  const other = task('b');
+  const inEpic = epic('e');
+  setWorld({ tasks: [open, other], epics: [inEpic] });
+  const html = inspect(open);
+  assert.deepEqual(buttons(html), [
+    'Traiter',
+    'Traiter dans un autre projet…',
+    'Rattacher à une session…',
+    'Marquer terminée',
+    'Supprimer',
+    'Ajouter une dépendance…',
+    '+1 jour',
+    '+1 semaine',
+    '+1 mois',
+    'Epic',
+    'Éditer',
+  ]);
+  assert.match(html, /<pre class="task-text">Task a\nDetails of a<\/pre>/);
+  assert.match(html, /aucune tâche/);
+  assert.match(html, /aria-label="Échéance"/);
+  assert.match(html, /data-label="Ajouter une dépendance…" data-count="1"/);
+  assert.match(html, /data-label="Epic"/);
+});
+
+test('the inspector hides what does not apply: no epic field without epic, no delegation inside an epic', () => {
+  const inside = task('a', { epicId: 'e' });
+  setWorld({ tasks: [inside], epics: [] });
+  assert.ok(!buttons(inspect(inside)).includes('Epic'));
+  setWorld({ tasks: [inside], epics: [epic('e')] });
+  const html = inspect(inside);
+  assert.ok(!buttons(html).includes('Traiter dans un autre projet…'));
+  assert.ok(buttons(html).includes('Epic'));
+  const alone = task('x');
+  setWorld({ tasks: [alone], epics: [] });
+  assert.ok(!buttons(inspect(alone)).includes('Ajouter une dépendance…'), 'no other task to depend on');
+});
+
+test('a finished task is reopened from its inspector, and no start, delegation or claim is offered', () => {
+  const done = task('a', { status: 'done' });
+  setWorld({ tasks: [done] });
+  assert.deepEqual(buttons(inspect(done)).slice(0, 3), ['Rouvrir', 'Supprimer', '+1 jour']);
+  assert.ok(!markers(inspect(done)).includes('claim'), 'a finished task is not claimed');
+});
+
+test('a task started by a dead session is restarted from the inspector with Relancer', () => {
+  const started = task('a', { status: 'started', sessionId: 's' });
+  setWorld({ tasks: [started], sessions: [session('s', 'exited')] });
+  assert.equal(buttons(inspect(started))[0], 'Relancer');
+});
+
+test('the inspector lists the dependencies with a button to remove each, and links the session the task came from', () => {
+  const first = task('first');
+  const second = task('second', { dependsOn: ['first'], sourceSessionId: 'origin' });
+  setWorld({ tasks: [first, second], sessions: [session('origin', 'exited')] });
+  const html = inspect(second);
+  assert.match(
+    html,
+    /task-dep todo">Task first<button type="button" class="task-dep-remove" aria-label="Retirer la dépendance">×/,
+  );
+  assert.match(html, /Attend : Task first/);
+  assert.match(html, /<a class="meta" href="#\/s\/origin">Issue de « Session origin »<\/a>/);
+});
+
+test('a command task shows its command in the inspector and cannot be delegated or claimed', () => {
+  const cmd = task('m', { execution: command });
+  setWorld({ tasks: [cmd] });
+  const html = inspect(cmd);
+  assert.deepEqual(
+    markers(html).filter((name) => name === 'command-run'),
+    ['command-run'],
+  );
+  assert.ok(!buttons(html).includes('Traiter dans un autre projet…'));
+  assert.ok(buttons(inspect(cmd, { commandActive: new Set(['m']) })).every((label) => label !== 'Traiter'));
+});
+
+test('the inspector edits the text of the task in a field with save and cancel, and nothing else meanwhile', async () => {
+  const open = task('a');
+  setWorld({ tasks: [open, task('b')] });
+  const { TaskInspector: Editing } = await plain('backlog/TaskInspector.tsx', [true, 'Edited text']);
+  const rendered = Editing({ task: open });
+  const labels = findAll(rendered, (node) => node.type === 'button').map((node) => textOf(node));
+  // The actions of the head stay, as in the former row; the detail is the field with its two buttons.
+  assert.deepEqual(labels, ['Traiter', 'Marquer terminée', 'Enregistrer', 'Annuler']);
+  assert.deepEqual(
+    findAll(rendered, (node) => node.type === 'textarea').map((node) => node.props.value),
+    ['Edited text'],
+  );
+  assert.equal(findAll(rendered, (node) => node.type === 'pre').length, 0, 'the text is not shown twice');
+  const view = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  const idle = findAll(view.TaskInspector({ task: open }), (node) => node.type === 'button').map((node) =>
+    textOf(node),
+  );
+  assert.ok(idle.includes('Éditer') && !idle.includes('Enregistrer'));
+});
+
+const group = (e, over = {}) => {
+  const list = backlogList(
+    state.tasks.filter((t) => t.projectId === 'p'),
+    state.epics,
+    over.showDone ?? false,
+  );
+  return list.groups.find((candidate) => candidate.epic.id === e.id);
+};
+const header = (e, selection = null, over) =>
+  render(h(EpicGroup, { group: group(e), selection, onSelect: noop }), over);
+
+test("an epic header shows its progress, the session working on it, « Traiter l'epic » and « Déléguer »", () => {
+  const e = epic('e', { dueDate: '2000-01-01' });
+  const a = task('a', { epicId: 'e', status: 'done' });
+  const b = task('b', { epicId: 'e', status: 'started', sessionId: 'w' });
+  const c = task('c', { epicId: 'e', dependsOn: ['b'] });
+  setWorld({ tasks: [a, b, c], epics: [e], sessions: [session('w', 'exited')] });
+  const html = header(e);
+  assert.deepEqual(buttons(html).slice(0, 5), [
+    '▾',
+    'EpicEpic e',
+    "Traiter l'epic dans un worktree",
+    'Traiter dans un autre projet…',
+    '1.Task b',
+  ]);
+  assert.match(html, /1\/3 terminée/);
+  assert.match(html, /<span class="epic-progress" aria-hidden="true"><span style="width:33\.3+%"/);
+  assert.match(html, /Échéance .*en retard/);
+  assert.match(html, /<span class="task-index">1\.<\/span><span>Task b<\/span>/);
+  assert.match(html, /<span class="task-index">2\.<\/span><span>Task c<\/span>/);
+  assert.ok(!html.includes('Task a'), 'the finished task is hidden by the filter');
+});
+
+test('an epic header links the live session working on it and shows its delegation', async () => {
+  const e = epic('e');
+  const working = task('a', { epicId: 'e', status: 'started', sessionId: 'w' });
+  setWorld({ tasks: [working], epics: [e], sessions: [session('w', 'running')] });
+  // As a function: the line of the task, which links its session too, stays unexpanded.
+  const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx');
+  const view = Group({ group: group(e), selection: null, onSelect: noop });
+  assert.deepEqual(
+    findAll(view, byComponent('TaskSessionLink')).map((link) => link.props.session.id),
+    ['w'],
+  );
+  assert.equal(findAll(view, byComponent('EpicDelegation')).length, 1);
+  assert.ok(markers(inspectEpic(e)).includes('epic-delegation'));
+});
+
+test("an epic header writes why « Traiter l'epic » is disabled, and names where a started run goes on", () => {
+  const e = epic('e');
+  const blocked = task('a', { epicId: 'e', dependsOn: ['x'] });
+  setWorld({ tasks: [blocked, task('x', { text: 'Prepare data' })], epics: [e] });
+  const html = header(e);
+  assert.match(html, /<p class="hint epic-start-reason">Attend des tâches hors de l&#x27;epic : Prepare data<\/p>/);
+  assert.match(html, /disabled=""/);
+  setWorld({
+    tasks: [task('a', { epicId: 'e' })],
+    epics: [e],
+    run: { status: 'stopped', workspace: { mode: 'isolated', path: '/copy' } },
+  });
+  assert.ok(buttons(header(e)).includes('Poursuivre l’epic dans son worktree'));
+  setWorld({
+    tasks: [task('a', { epicId: 'e' })],
+    epics: [e],
+    run: { status: 'stopped', workspace: { mode: 'shared', path: '/project' } },
+  });
+  assert.ok(buttons(header(e)).includes('Poursuivre l’epic dans son dossier d’origine'));
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e], run: { status: 'waiting-validation', workspace: null } });
+  const held = header(e);
+  assert.ok(
+    !buttons(held).some((label) => label.includes("l'epic") || label.includes('l’epic')),
+    'a run holds the epic',
+  );
+  assert.ok(!held.includes('epic-start-reason'));
+  assert.ok(!buttons(held).includes('Traiter dans un autre projet…'));
+});
+
+test('an epic header folds its tasks, remembers it per epic, and says when it is empty or finished', () => {
+  const e = epic('e');
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e], collapsed: ['cerebro.epicCollapsed.e'] });
+  const folded = header(e);
+  assert.deepEqual(state.asked, ['cerebro.epicCollapsed.e']);
+  assert.match(folded, /aria-expanded="false" aria-label="Déplier l&#x27;epic Epic e">▸/);
+  assert.ok(!folded.includes('Task a'));
+  setWorld({ tasks: [], epics: [e] });
+  assert.match(header(e), /Epic vide : rangez-y des tâches \(champ « Epic » d’une tâche ou de la saisie\)\./);
+  setWorld({ tasks: [task('a', { epicId: 'e', status: 'done' }), task('b', { epicId: 'e' })], epics: [e] });
+  const finished = render(
+    h(EpicGroup, {
+      group: backlogList(state.tasks, state.epics, false).groups[0],
+      selection: null,
+      onSelect: noop,
+    }),
+  );
+  assert.ok(finished.includes('Task b'));
+});
+
+test('selecting an epic header or a line is told to the list, and the selected one is marked', async () => {
+  const e = epic('e');
+  const inside = task('a', { epicId: 'e' });
+  setWorld({ tasks: [inside], epics: [e] });
+  const picks = [];
+  const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx');
+  const rendered = Group({
+    group: group(e),
+    selection: { kind: 'epic', id: 'e' },
+    onSelect: (selection) => picks.push(selection),
+  });
+  assert.equal(findAll(rendered, (node) => node.props?.className === 'epic-line selected').length, 1);
+  const [title] = findAll(rendered, (node) => node.props?.className === 'epic-line-title');
+  assert.equal(title.props['aria-current'], 'true');
+  title.props.onClick();
+  const [row] = findAll(rendered, (node) => typeof node.type === 'function' && node.props?.task?.id === 'a');
+  assert.equal(row.props.selected, false);
+  row.props.onSelect();
+  assert.deepEqual(picks, [
+    { kind: 'epic', id: 'e' },
+    { kind: 'task', id: 'a' },
+  ]);
+  const other = Group({ group: group(e), selection: { kind: 'task', id: 'a' }, onSelect: () => {} });
+  assert.equal(findAll(other, (node) => node.props?.className === 'epic-line').length, 1, 'the header is not selected');
+  const [selectedRow] = findAll(other, (node) => typeof node.type === 'function' && node.props?.task?.id === 'a');
+  assert.equal(selectedRow.props.selected, true);
+  const { TaskLine: Line } = await plain('backlog/TaskLine.tsx');
+  const lineTitle = findAll(
+    Line({ task: inside, index: 1, selected: false, onSelect: () => picks.push('line') }),
+    (node) => node.props?.className === 'task-line-title',
+  );
+  lineTitle[0].props.onClick();
+  assert.equal(picks.at(-1), 'line');
+});
+
+const inspectEpic = (e, over) => render(h(EpicInspector, { epic: e }), over);
+
+test('the inspector of an epic offers review, edition, deletion, due date, description and its run', () => {
+  const e = epic('e', { description: 'Common context' });
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
+  const html = inspectEpic(e);
+  assert.deepEqual(buttons(html), ['Éditer', "Supprimer l'epic", '+1 jour', '+1 semaine', '+1 mois']);
+  assert.ok(markers(html).includes('epic-review'), 'the review actions of the epic');
+  assert.match(html, /<p class="epic-description">Common context<\/p>/);
+  assert.match(html, /aria-label="Échéance"/);
+  assert.ok(!markers(html).includes('epic-run-panel'));
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e], run: { id: 'r', status: 'blocked', workspace: null } });
+  assert.match(inspectEpic(e), /data-fn="epic-run-panel" data-status="blocked"/);
+});
+
+test('the inspector of an epic edits title, description and due date in a form', async () => {
+  const e = epic('e', { description: 'Context', dueDate: '2030-01-01' });
+  setWorld({ tasks: [], epics: [e] });
+  const { EpicInspector: Editing } = await plain('backlog/EpicInspector.tsx', [true]);
+  const forms = findAll(Editing({ epic: e }), (node) => node.props.submitLabel === 'Enregistrer');
+  assert.equal(forms.length, 1);
+  assert.deepEqual(
+    [forms[0].props.initialTitle, forms[0].props.initialDescription, forms[0].props.initialDueDate],
+    ['Epic e', 'Context', '2030-01-01'],
+  );
+  assert.equal(forms[0].props.withDueDate, true);
+});
+
+const space = async (over, states) => {
+  const { Backlog: Fresh } = await plain('backlog/Backlog.tsx', states);
+  return Fresh({ projectId: 'p', ...over });
+};
+const spaceMarkup = () => renderToStaticMarkup(h(Backlog, { projectId: 'p' }));
+
+test('the space puts the entry above the list and the inspector of the first line at its right', () => {
+  const e = epic('e');
+  setWorld({ tasks: [task('a', { epicId: 'e' }), task('loose')], epics: [e] });
+  const html = spaceMarkup();
+  assert.equal(markers(html)[0], 'composer');
+  assert.ok(markers(html).includes('delegate-epics'), 'the epic header offers « Déléguer »');
+  assert.ok(!html.includes('Supprimer toutes les terminées'), 'nothing to delete: no finished task');
+  assert.ok(html.indexOf('<h1>Tâches</h1>') < html.indexOf('data-fn="composer"'));
+  assert.ok(html.indexOf('data-fn="composer"') < html.indexOf('class="space-split"'));
+  assert.match(html, /<h1>Tâches<\/h1><span class="space-count">2 tâches ouvertes<\/span>/);
+  assert.match(html, /<h2>Sans epic<\/h2>/);
+  assert.match(html, /<aside class="space-inspector" aria-label="Epic">.*Supprimer l&#x27;epic/s);
+  setWorld({ tasks: [task('only')], epics: [] });
+  assert.match(spaceMarkup(), /<aside class="space-inspector" aria-label="Tâche">.*Marquer terminée/s);
+});
+
+test('the space offers the filter with the finished tasks and deleting them all once they are shown', async () => {
+  setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
+  const open = spaceMarkup();
+  assert.deepEqual(buttons(open).slice(0, 2), ['Ouvertes', 'Avec les terminées (1)']);
+  assert.match(open, /role="radio" aria-checked="true" class="choice checked"[^>]*>Ouvertes/);
+  assert.ok(!buttons(open).includes('Supprimer toutes les terminées'));
+  assert.ok(!open.includes('Task b'));
+  const all = await space({}, ['all']);
+  const labels = findAll(all, (node) => node.type === 'button' || node.props?.onAction).map((node) =>
+    textOf(node.props.children),
+  );
+  assert.ok(labels.includes('Supprimer toutes les terminées'));
+  setWorld({ tasks: [task('a')], epics: [] });
+  assert.ok(
+    !buttons(spaceMarkup()).some((label) => label.startsWith('Avec les terminées')),
+    'no filter without finished tasks',
+  );
+});
+
+test('an empty project says so, with no inspector', () => {
+  setWorld({ tasks: [], epics: [] });
+  const html = spaceMarkup();
+  assert.match(html, /Aucune tâche\. Sélectionnez du texte dans un terminal/);
+  assert.ok(!html.includes('space-inspector'));
+  assert.ok(!html.includes('space-split'));
+});
+
+test('an epic is started from a dialog with the single-session choice, a task of an agent from the session dialog', async () => {
+  const e = epic('e');
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
+  const withEpic = await space({}, ['open', null, null, null, { epic: e, prompt: 'Treat the epic' }]);
+  const dialogs = findAll(withEpic, (node) => typeof node.type === 'function' && node.type.name === 'StartEpicDialog');
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].props.initialPrompt, 'Treat the epic');
+  const expanded = dialogs[0].type(dialogs[0].props);
+  assert.equal(expanded.props.title, "Traiter l'epic : Epic e");
+  const checkbox = findAll(expanded, (node) => node.type === 'input' && node.props.type === 'checkbox');
+  assert.equal(checkbox.length, 1);
+  assert.match(textOf(expanded.props.children), /Même session LLM pour tout l’epic/);
+  const withTask = await space({}, ['open', null, null, task('a')]);
+  const launch = findAll(withTask, (node) => node.props?.title === 'Traiter : Task a');
+  assert.equal(launch.length, 1);
+  assert.equal(launch[0].props.initialPrompt, task('a').text);
+});
+
+// What each control does once it is there: every button acts on its own task or epic, and a refusal of the server
+// reaches the zone of errors of the backlog.
+const click = (rendered, predicate) => {
+  const [node] = findAll(rendered, predicate);
+  assert.ok(node, 'the control exists');
+  return (node.props.onClick ?? node.props.onAction)();
+};
+const byLabel = (label) => (node) => node.type === 'button' && textOf(node) === label;
+const byComponent = (name, label) => (node) =>
+  typeof node.type === 'function' && node.type.name === name && (label === undefined || node.props.label === label);
+const plainValue = (value) => (value instanceof Set ? [...value] : value);
+const changes = (updates) => updates.map(({ index, value }) => [index, plainValue(value)]);
+
+test('the buttons of the inspector of a task start, close and delete that task', async () => {
+  const spare = task('spare');
+  setWorld({ tasks: [spare, task('other')], epics: [] });
+  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  const view = Inspector({ task: spare });
+  click(view, byLabel('Traiter'));
+  click(view, byLabel('Marquer terminée'));
+  click(view, byComponent('DelayedActionButton'));
+  await settle();
+  assert.deepEqual(state.calls, [
+    ['scope.startTask', 'spare'],
+    ['updateTask', 'spare', { status: 'done' }],
+    ['deleteTask', 'spare'],
+  ]);
+  const done = task('done', { status: 'done' });
+  setWorld({ tasks: [done], epics: [] });
+  const finished = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  click(finished.TaskInspector({ task: done }), byLabel('Rouvrir'));
+  assert.deepEqual(state.calls, [['updateTask', 'done', { status: 'todo' }]]);
+});
+
+test('the delegation and the claim of the inspector are given the task, its project and the error zone', async () => {
+  const spare = task('spare');
+  setWorld({ tasks: [spare], sessions: [session('s', 'running')], epics: [] });
+  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  const view = Inspector({ task: spare });
+  const [delegate] = findAll(view, byComponent('DelegateButton'));
+  assert.deepEqual([delegate.props.kind, delegate.props.id, delegate.props.projectId], ['tasks', 'spare', 'p']);
+  delegate.props.onError('Delegation refused');
+  const [claim] = findAll(view, byComponent('ClaimToSessionButton'));
+  assert.equal(claim.props.task.id, 'spare');
+  claim.props.onError('Claim refused');
+  assert.deepEqual(state.calls, [
+    ['reportError', 'Delegation refused'],
+    ['reportError', 'Claim refused'],
+  ]);
+});
+
+test('the dependencies, due date and epic of a task are changed from its inspector', async () => {
+  const first = task('first');
+  const second = task('second', { dependsOn: ['first'], epicId: 'e' });
+  setWorld({ tasks: [first, second, task('spare')], epics: [epic('e'), epic('e2')] });
+  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  const view = Inspector({ task: second });
+  click(view, (node) => node.props?.['aria-label'] === 'Retirer la dépendance');
+  const [picker] = findAll(view, byComponent('PickerField', 'Ajouter une dépendance…'));
+  picker.props.onPick({ id: 'spare' });
+  const [due] = findAll(view, byComponent('DueControl'));
+  due.props.onChange('2031-02-03');
+  const [choice] = findAll(view, byComponent('EpicChoice'));
+  assert.equal(choice.props.value, 'e');
+  choice.props.onChange('');
+  choice.props.onChange('e2');
+  await settle();
+  assert.deepEqual(state.calls, [
+    ['updateTask', 'second', { dependsOn: [] }],
+    ['updateTask', 'second', { dependsOn: ['first', 'spare'] }],
+    ['updateTask', 'second', { dueDate: '2031-02-03' }],
+    ['updateTask', 'second', { epicId: null }],
+    ['updateTask', 'second', { epicId: 'e2' }],
+  ]);
+});
+
+test('the text of a task is edited from its inspector: open, save, cancel, and no empty text', async () => {
+  const spare = task('spare');
+  setWorld({ tasks: [spare], epics: [] });
+  const idle = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  click(idle.TaskInspector({ task: spare }), byLabel('Éditer'));
+  assert.deepEqual(changes(idle.updates), [
+    [1, spare.text],
+    [0, true],
+  ]);
+  const editing = await plain('backlog/TaskInspector.tsx', [true, 'Edited text']);
+  const view = editing.TaskInspector({ task: spare });
+  click(view, byLabel('Enregistrer'));
+  await settle();
+  assert.deepEqual(state.calls, [['updateTask', 'spare', { text: 'Edited text' }]]);
+  assert.deepEqual(changes(editing.updates), [[0, false]]);
+  click(view, byLabel('Annuler'));
+  assert.deepEqual(changes(editing.updates).slice(1), [
+    [1, spare.text],
+    [0, false],
+  ]);
+  const empty = await plain('backlog/TaskInspector.tsx', [true, '   ']);
+  const blank = empty.TaskInspector({ task: spare });
+  assert.equal(findAll(blank, byLabel('Enregistrer'))[0].props.disabled, true);
+  state.calls.length = 0;
+  click(blank, byLabel('Enregistrer'));
+  await settle();
+  assert.deepEqual(state.calls, [], 'nothing is saved');
+});
+
+test('a refusal of the server reaches the error zone of the backlog, with its own message', async () => {
+  const spare = task('spare');
+  setWorld({ tasks: [spare], epics: [epic('e')] });
+  state.fail = 'Refused by the server';
+  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  const view = Inspector({ task: spare });
+  click(view, byLabel('Marquer terminée'));
+  click(view, byComponent('DelayedActionButton'));
+  const { EpicInspector: EpicView } = await plain('backlog/EpicInspector.tsx', [false]);
+  const epicView = EpicView({ epic: epic('e') });
+  click(epicView, byComponent('DelayedActionButton'));
+  await settle();
+  assert.deepEqual(
+    state.calls.filter(([name]) => name === 'reportError'),
+    [
+      ['reportError', 'Refused by the server'],
+      ['reportError', 'Refused by the server'],
+      ['reportError', 'Refused by the server'],
+    ],
+  );
+});
+
+test('the header of an epic starts it with its prompt, delegates it and folds its tasks', async () => {
+  const e = epic('e', { description: 'Common context' });
+  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
+  const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx');
+  const view = Group({ group: group(e), selection: null, onSelect: () => {} });
+  click(view, byLabel("Traiter l'epic dans un worktree"));
+  click(view, (node) => node.props?.className === 'epic-line-caret');
+  const [delegate] = findAll(view, byComponent('DelegateButton'));
+  assert.deepEqual([delegate.props.kind, delegate.props.id, delegate.props.projectId], ['epics', 'e', 'p']);
+  delegate.props.onError('Delegation refused');
+  assert.deepEqual(state.calls, [
+    ['scope.startEpic', 'e', epicPrompt(e)],
+    ['stored', 'cerebro.epicCollapsed.e', true],
+    ['reportError', 'Delegation refused'],
+  ]);
+});
+
+test('the inspector of an epic opens its form, deletes it, changes its due date and saves the form', async () => {
+  const e = epic('e', { description: 'Context' });
+  setWorld({ tasks: [], epics: [e] });
+  const idle = await plain('backlog/EpicInspector.tsx', [false]);
+  const view = idle.EpicInspector({ epic: e });
+  click(view, byLabel('Éditer'));
+  assert.deepEqual(changes(idle.updates), [[0, true]]);
+  click(view, byComponent('DelayedActionButton'));
+  findAll(view, byComponent('DueControl'))[0].props.onChange('2031-02-03');
+  await settle();
+  assert.deepEqual(state.calls, [
+    ['deleteEpic', 'e'],
+    ['updateEpic', 'e', { dueDate: '2031-02-03' }],
+  ]);
+  state.calls.length = 0;
+  const editing = await plain('backlog/EpicInspector.tsx', [true]);
+  const [form] = findAll(editing.EpicInspector({ epic: e }), byComponent('EpicForm'));
+  await form.props.onSubmit('New title', 'New description', '2032-04-05');
+  assert.deepEqual(state.calls, [
+    ['updateEpic', 'e', { title: 'New title', description: 'New description', dueDate: '2032-04-05' }],
+  ]);
+  assert.deepEqual(changes(editing.updates), [[0, false]]);
+  const cancelling = await plain('backlog/EpicInspector.tsx', [true]);
+  const [cancelForm] = findAll(cancelling.EpicInspector({ epic: e }), byComponent('EpicForm'));
+  cancelForm.props.onCancel();
+  assert.deepEqual(changes(cancelling.updates), [[0, false]]);
+});
+
+// The space run as a function: the tree and the updates of its state, in the order of its useState calls.
+const spaceRun = async (states) => {
+  const loaded = await plain('backlog/Backlog.tsx', states);
+  return { tree: loaded.Backlog({ projectId: 'p' }), updates: loaded.updates };
+};
+
+test('the filter of the space and its deletion of the finished tasks act on the project, and a refusal is shown', async () => {
+  setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
+  const { tree, updates } = await spaceRun(['all']);
+  const [filter] = findAll(tree, byComponent('ChoiceGroup', 'Tâches affichées'));
+  filter.props.onChange('open');
+  assert.deepEqual(changes(updates), [[0, 'open']]);
+  click(tree, byComponent('DelayedActionButton'));
+  await settle();
+  assert.deepEqual(state.calls, [['deleteCompletedBacklog', 'p']]);
+  assert.deepEqual(changes(updates).slice(1), [[2, null]]);
+  state.fail = 'Refused by the server';
+  click(tree, byComponent('DelayedActionButton'));
+  await settle();
+  assert.deepEqual(changes(updates).slice(-2), [
+    [2, null],
+    [2, 'Refused by the server'],
+  ]);
+});
+
+test('the dialog of a task launches it and keeps its « Lancement… » until the server answers; a refusal is shown', async () => {
+  const todo = task('a');
+  setWorld({ tasks: [todo], epics: [] });
+  const { tree, updates } = await spaceRun(['open', null, null, todo]);
+  const [dialog] = findAll(tree, (node) => node.props?.title === 'Traiter : Task a');
+  assert.deepEqual([dialog.props.projectId, dialog.props.epicId, dialog.props.initialPrompt], ['p', null, todo.text]);
+  await dialog.props.onLaunch({ model: 'cheap' });
+  assert.deepEqual(state.calls, [['startTask', 'a', { model: 'cheap' }]]);
+  assert.deepEqual(changes(updates), [
+    [3, null],
+    [2, null],
+    [5, ['a']],
+    [5, []],
+  ]);
+  updates.length = 0;
+  state.fail = 'Launch refused';
+  await assert.rejects(dialog.props.onLaunch({ model: 'cheap' }), /Launch refused/);
+  assert.deepEqual(changes(updates), [
+    [3, null],
+    [2, null],
+    [5, ['a']],
+    [2, 'Launch refused'],
+    [5, []],
+  ]);
+  updates.length = 0;
+  dialog.props.onClose();
+  assert.deepEqual(changes(updates), [[3, null]]);
+});
+
+test('the scope of the space opens the dialog of a task, runs a command at once, and ignores a second click', async () => {
+  const todo = task('a');
+  const cmd = task('m', { execution: command });
+  setWorld({ tasks: [todo, cmd], epics: [] });
+  const { tree, updates } = await spaceRun(['open']);
+  const scoped = tree.props.value;
+  scoped.startTask(todo);
+  assert.deepEqual(changes(updates), [[3, todo]]);
+  assert.deepEqual(state.calls, [], 'an agent task waits for its dialog');
+  updates.length = 0;
+  scoped.startTask(cmd);
+  await settle();
+  assert.deepEqual(state.calls, [['startCommandTask', 'm']]);
+  assert.deepEqual(changes(updates), [
+    [2, null],
+    [5, ['m']],
+    [5, []],
+  ]);
+  state.calls.length = 0;
+  const busy = await spaceRun(['open', null, null, null, null, new Set(['m'])]);
+  busy.tree.props.value.startTask(cmd);
+  await settle();
+  assert.deepEqual(state.calls, [], 'already launching');
+  scoped.reportError('Zone message');
+  scoped.setCommandActive('m', true);
+  assert.deepEqual(changes(updates).slice(-2), [
+    [2, 'Zone message'],
+    [6, ['m']],
+  ]);
+});
+
+test('an epic starts from its dialog, or at once when it holds only commands; its dialog launches it', async () => {
+  const e = epic('e', { description: 'Context' });
+  const agent = task('a', { epicId: 'e' });
+  setWorld({ tasks: [agent], epics: [e] });
+  const { tree, updates } = await spaceRun(['open']);
+  tree.props.value.startEpic(e, 'Prompt');
+  assert.deepEqual(changes(updates), [[4, { epic: e, prompt: 'Prompt' }]]);
+  assert.deepEqual(state.calls, []);
+  const dialog = await spaceRun(['open', null, null, null, { epic: e, prompt: 'Prompt' }]);
+  const [shown] = findAll(dialog.tree, byComponent('StartEpicDialog'));
+  assert.deepEqual([shown.props.projectId, shown.props.initialPrompt], ['p', 'Prompt']);
+  await shown.props.onLaunch({ model: 'cheap' });
+  assert.deepEqual(state.calls, [['startEpic', 'e', { model: 'cheap' }]]);
+  assert.deepEqual(changes(dialog.updates), [
+    [4, null],
+    [2, null],
+    [5, ['e']],
+    [5, []],
+  ]);
+  // « Même session LLM pour tout l'epic » changes the prompt the dialog proposes and is sent with the launch.
+  state.calls.length = 0;
+  const single = await spaceRun(['open', null, null, null, { epic: e, prompt: 'Prompt' }, new Set(), new Set(), true]);
+  const [singleDialog] = findAll(single.tree, byComponent('StartEpicDialog'));
+  const expanded = singleDialog.type(singleDialog.props);
+  assert.equal(expanded.props.promptFor(), epicPrompt(e, true));
+  assert.equal(expanded.props.epicId, 'e');
+  assert.equal(findAll(expanded, (node) => node.props?.type === 'checkbox')[0].props.checked, true);
+  await expanded.props.onLaunch({ model: 'cheap' });
+  assert.deepEqual(state.calls, [['startEpic', 'e', { model: 'cheap', singleSession: true }]]);
+  setWorld({ tasks: [task('m', { epicId: 'e', execution: command })], epics: [e] });
+  const commands = await spaceRun(['open']);
+  commands.tree.props.value.startEpic(e, 'Prompt');
+  await settle();
+  assert.deepEqual(state.calls, [['startEpic', 'e']], 'no dialog: nothing to choose for commands');
+  assert.deepEqual(changes(commands.updates).slice(0, 2), [
+    [2, null],
+    [5, ['e']],
+  ]);
+});
+
+test('a line and the head of an inspector show the title, status, session, due date and delegation of the task', async () => {
+  const started = task('a', { status: 'started', sessionId: 'w', dueDate: '2000-01-01' });
+  setWorld({ tasks: [started], sessions: [session('w', 'running')] });
+  const html = inspect(started);
+  assert.match(html, /<strong>Task a<\/strong>/);
+  assert.match(html, /task-status [a-z ]*">En cours/);
+  assert.match(html, /data-fn="session-link" href="#\/s\/w"/);
+  assert.match(html, /Échéance .*en retard/);
+  assert.ok(markers(html).includes('task-delegation'));
+  assert.ok(markers(line(started)).includes('task-delegation'));
+});
+
+test('the head of the inspector of an epic shows its title, progress, session, due date and delegation', () => {
+  const e = epic('e', { dueDate: '2000-01-01' });
+  const working = task('a', { epicId: 'e', status: 'started', sessionId: 'w' });
+  setWorld({
+    tasks: [working, task('b', { epicId: 'e', status: 'done' })],
+    epics: [e],
+    sessions: [session('w', 'running')],
+  });
+  const html = inspectEpic(e);
+  assert.match(html, /<strong>Epic e<\/strong>/);
+  assert.match(html, /1\/2 terminée/);
+  assert.match(html, /data-fn="session-link" href="#\/s\/w"/);
+  assert.match(html, /Échéance .*en retard/);
+});
+
+test('the button of a line starts its task, and the tracker of a command tells the backlog when it runs', async () => {
+  const todo = task('a');
+  const cmd = task('m', { execution: command });
+  setWorld({ tasks: [todo, cmd] });
+  const { TaskLine: Line } = await plain('backlog/TaskLine.tsx');
+  click(Line({ task: todo, selected: false, onSelect: noop }), byLabel('Traiter'));
+  const [tracker] = findAll(Line({ task: cmd, selected: false, onSelect: noop }), byComponent('CommandRunTracker'));
+  tracker.props.onActive(true);
+  assert.deepEqual(state.calls, [
+    ['scope.startTask', 'a'],
+    ['scope.setCommandActive', 'm', true],
+  ]);
+});
+
+test('an error of the backlog is shown above the list as an alert, and nothing when there is none', async () => {
+  setWorld({ tasks: [task('a')], epics: [] });
+  const failed = await spaceRun(['open', null, 'Refused by the server']);
+  const [alert] = findAll(failed.tree, (node) => node.props?.role === 'alert');
+  assert.equal(textOf(alert), 'Refused by the server');
+  assert.match(alert.props.className, /form-error/);
+  const quiet = await spaceRun(['open', null, null]);
+  assert.equal(findAll(quiet.tree, (node) => node.props?.role === 'alert').length, 0);
+});
+
+test('an epic is not started twice, counts only its open tasks to choose, and its checkbox changes the choice', async () => {
+  const e = epic('e');
+  const finishedAgent = task('d', { epicId: 'e', status: 'done' });
+  const openCommand = task('m', { epicId: 'e', execution: command });
+  setWorld({ tasks: [finishedAgent, openCommand], epics: [e] });
+  const direct = await spaceRun(['open']);
+  direct.tree.props.value.startEpic(e, 'Prompt');
+  await settle();
+  assert.deepEqual(state.calls, [['startEpic', 'e']], 'a finished agent task does not ask for a dialog');
+  state.calls.length = 0;
+  const guarded = await spaceRun(['open', null, null, null, null, new Set(['e'])]);
+  guarded.tree.props.value.startEpic(e, 'Prompt');
+  await settle();
+  assert.deepEqual(state.calls, [], 'its launch is under way');
+  const single = await spaceRun(['open', null, null, null, { epic: e, prompt: 'Prompt' }, new Set(), new Set(), true]);
+  const [shown] = findAll(single.tree, byComponent('StartEpicDialog'));
+  const [box] = findAll(shown.type(shown.props), (node) => node.props?.type === 'checkbox');
+  box.props.onChange({ target: { checked: false } });
+  assert.deepEqual(changes(single.updates).at(-1), [7, false]);
+});

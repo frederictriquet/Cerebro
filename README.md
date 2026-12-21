@@ -544,7 +544,7 @@ mettre ses findings dans le backlog, puis les traiter séparément.
   elles passent « démarrées » dans cette session, `--done <id>` les clôt et
   `--release <id>` rend au backlog celles rattachées par erreur.
 
-  Depuis l'interface, « Rattacher à une session… » (ligne de tâche du backlog)
+  Depuis l'interface, « Rattacher à une session… » (inspecteur d'une tâche du backlog)
   et « Rattacher une tâche… » (vue session) confient une tâche à une session
   active. Cerebro l'ajoute aux sous-tâches de la session et tape dans son
   terminal un message avec le texte de la tâche et la commande `--done` à
@@ -568,15 +568,14 @@ mettre ses findings dans le backlog, puis les traiter séparément.
   confiée à un agent. L'onglet « Commande » crée une tâche qui lance une
   commande enregistrée pour le projet.
 
-« Traiter » ouvre le formulaire de nouvelle session pré-rempli avec le texte de
-la tâche. La tâche passe alors « En cours » et affiche un lien vers sa session.
-Marquez-la « Terminée » une fois le travail validé ; les tâches terminées sont
-masquées par défaut.
+L'espace **Tâches** d'un projet liste les epics comme des groupes, puis les tâches « Sans epic » ; chaque tâche est une ligne avec son statut, sa session, son échéance et ce qu'elle attend. Cliquer une ligne l'ouvre dans l'inspecteur, à droite de la liste (sous elle quand la fenêtre est étroite) : texte et « Éditer », dépendances, échéance, epic, « Traiter » ou « Relancer », « Traiter dans un autre projet… », « Rattacher à une session… », « Marquer terminée » ou « Rouvrir », « Supprimer ».
+
+« Traiter » ouvre le formulaire de nouvelle session pré-rempli avec le texte de la tâche. La tâche passe alors « En cours » et affiche un lien vers sa session. Marquez-la « Terminée » une fois le travail validé ; les tâches terminées sont masquées par défaut, le filtre « Avec les terminées (N) » les montre et propose « Supprimer toutes les terminées ».
 
 ### Epics
 
-Un epic regroupe des tâches liées à un même sujet : elles s'affichent dans un
-bloc commun, numérotées dans l'ordre de leurs dépendances, avec l'avancement.
+Un epic regroupe des tâches liées à un même sujet : elles s'affichent sous l'en-tête de l'epic (replié ou déplié, choix mémorisé par navigateur), numérotées dans l'ordre de leurs dépendances, avec l'avancement. L'en-tête porte « Traiter l'epic » et « Déléguer » ; le cliquer ouvre l'inspecteur de l'epic : description et « Éditer », échéance, suivi de l'exécution, « Supprimer l'epic » et les boutons de review ci-dessous.
+
 « Traiter l'epic » démarre l'ordonnanceur serveur : il lance une seule étape à la
 fois, via son exécuteur LLM ou sa commande configurée. Chaque tâche attend son
 critère de clôture explicite avant la suivante. Par défaut, chaque étape LLM ouvre
@@ -588,7 +587,7 @@ prérequis hors epic n'est pas terminé ou si une exécution traite déjà ses t
 Le panneau de suivi permet d'arrêter ou de reprendre l'enchaînement ; une fin de
 tour LLM ne marque jamais une tâche terminée.
 
-**Review du travail d'un epic.** Deux boutons de l'en-tête d'un epic :
+**Review du travail d'un epic.** Deux boutons de l'inspecteur d'un epic :
 
 - **Review de l'epic**, disponible quand l'exécution est terminée, arrêtée ou en
   échec (jamais pendant qu'elle tourne) : lance une session de review qui

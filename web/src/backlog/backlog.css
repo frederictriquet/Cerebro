@@ -1,0 +1,173 @@
+/* [SPEC-UI-6] The Tâches space: the epics and their tasks as dense lines, the inspector of the selected one at the right. */
+
+.backlog-space {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.backlog-space .space-head {
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.backlog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.backlog-loose-head h2 {
+  margin: 4px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.backlog-loose > .task-lines {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+  overflow: hidden;
+}
+
+.epic-group {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+  overflow: hidden;
+}
+
+.epic-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 10px 6px 4px;
+  background: var(--bg-2);
+}
+
+.epic-line.selected {
+  background: var(--accent-soft);
+}
+
+.epic-line-caret {
+  flex: none;
+  width: 22px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--faint);
+  font: inherit;
+  cursor: pointer;
+}
+
+.epic-line-title {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.epic-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.epic-group > .epic-start-reason {
+  margin: 0;
+  padding: 4px 10px 6px 30px;
+}
+
+.epic-group > .empty-hint {
+  margin: 0;
+  padding: 6px 10px 8px 30px;
+}
+
+.task-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.epic-group > .task-lines {
+  border-top: 1px solid var(--line);
+}
+
+.task-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 4px 10px 4px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.task-line:last-child {
+  border-bottom: 0;
+}
+
+.task-line.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.task-line-title {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.task-line.done .task-line-title {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.task-line-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.inspector-actions {
+  margin: 10px 0;
+}
+
+.space-inspector .task-deps:last-child,
+.space-inspector .due-control {
+  margin-bottom: 8px;
+}
