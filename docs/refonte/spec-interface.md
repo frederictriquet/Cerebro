@@ -110,7 +110,7 @@ Lot 2 du plan (`docs/refonte/PLAN.md`) pour le cadre et les écrans réorganisé
 
 ## [SPEC-UI-11] Palette et raccourcis
 
-- ⌘K ouvre la palette depuis tout écran : recherche dans les sessions, tâches, topics, agenda et actions de tous les projets ; filtres Tout, Sessions, Tâches, Topics, Agenda, Actions ; ↑ ↓ pour choisir, Entrée pour ouvrir, Tab pour filtrer, Échap pour fermer. Actions : « Planifier une tâche récurrente… », « Nouvelle session avec ce texte… », « Ajouter au backlog : … ».
+- ⌘K ouvre la palette depuis tout écran : recherche dans les sessions, tâches, topics, agenda et actions de tous les projets, tâches du backlog global comprises (leur ligne dit « Backlog global » et ouvre l'espace Tâches de « Tous » sur la tâche) ; filtres Tout, Sessions, Tâches, Topics, Agenda, Actions ; ↑ ↓ pour choisir, Entrée pour ouvrir, Tab pour filtrer, Échap pour fermer. Actions : « Planifier une tâche récurrente… », « Nouvelle session avec ce texte… », « Ajouter au backlog : … ».
 - ⌘1 à ⌘9 : onglets de projet dans l'ordre affiché. G puis A, T, C ou G : Agenda, Tâches, Carte, Git. Hors d'un champ de saisie et hors du terminal.
 - Raccourcis existants inchangés : ⌘+Entrée, Ctrl+V et glisser-déposer d'image, Échap dans le terminal.
 
