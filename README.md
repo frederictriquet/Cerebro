@@ -522,6 +522,7 @@ mettre ses findings dans le backlog, puis les traiter séparément.
   tâche d'un autre projet). Trois groupes de boutons règlent la vue : « Statut » (à faire, en cours, terminées,
   combinables), « Epic » et « Grouper » (par epic, par statut ou sans groupe). En « Tous », sous le
   backlog global, une section repliable par projet montre ses tâches.
+- **La carte** : le bouton « Carte », à côté de « Liste » dans l'en-tête de l'espace Tâches (ou G puis C), dessine les dépendances : un couloir par epic, une colonne par niveau (« Niveau 0 · sans prérequis », puis 1, 2…), une carte par tâche et les liens entre elles (pleins tant que la tâche attendue n'est pas terminée, estompés ensuite, tiretés pour une délégation, épais sur le chemin critique). « Afficher » règle le chemin critique, les terminées et les autres projets ; le zoom va de 50 à 150 %. Les tâches sans lien ni epic sont dans la bande repliable « Hors graphe ». Sous la carte, « Goulots » (les tâches qui en retiennent le plus) et « Alertes du graphe » (cycles, étapes d'epic à valider) : un clic, ou Entrée, sur une ligne choisit sa carte. L'inspecteur ajoute « Dans le graphe » : niveau, ce que la tâche débloque, place sur le chemin critique et epic. La carte n'existe pas sur mobile.
 - **Depuis le terminal** : sélectionnez du texte dans une session ; une barre
   propose « Nouvelle session » (prompt pré-rempli, agent et mode au choix) et
   « Ajouter au backlog » (texte modifiable avant l'ajout ; avec plusieurs projets, le backlog cible se cherche dans un champ de recherche).
@@ -1228,8 +1229,9 @@ Les topics et « Planifier une tâche récurrente… » viennent avec les lots q
 Les raccourcis ne jouent ni dans un champ de saisie, ni dans le terminal, ni quand une fenêtre est ouverte ; ⌘K fait exception pour les champs de saisie.
 ⌘1 à ⌘9 ouvrent les neuf premiers onglets de projet, dans l'ordre affiché, en gardant l'espace affiché.
 Ils suivent la position de la touche, donc ⌘& pour le premier sur un clavier AZERTY ; « Tous » n'a pas de chiffre et un projet en pause n'a d'onglet que lorsque sa portée est ouverte.
-G puis A, T ou G ouvrent l'Agenda, les Tâches ou Git de la portée en cours (celle du projet d'une session ouverte), dans la seconde et demie qui suit.
-Une pastille en bas de l'écran rappelle les trois lettres pendant ce délai ; G puis C (Carte) viendra avec le lot 3.
+G puis A, T, C ou G ouvrent l'Agenda, la liste des Tâches, la Carte des dépendances ou Git de la portée en cours (celle du projet d'une session ouverte), dans la seconde et demie qui suit.
+G puis T ouvre toujours la liste et G puis C toujours la carte, quelle que soit la vue que le navigateur a retenue.
+Une pastille en bas de l'écran rappelle les quatre lettres pendant ce délai.
 Les infobulles du rail et des onglets de projet donnent ces raccourcis.
 
 ## Inventaire et cycle de vie des worktrees
