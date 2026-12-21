@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type ProxyOptions } from 'vite';
 import { INTERNAL_URL } from '../server/config.ts';
 import { assertLoopbackPortFree, VITE_DEV_HOST as DEV_HOST, VITE_DEV_PORT as DEV_PORT } from '../server/ports.ts';
+import { fullReloadPlugin } from './vite-full-reload.ts';
 
 const root = dirname(fileURLToPath(import.meta.url));
 // The server's own configuration (env file included), so the proxy targets the port it listens on.
@@ -58,7 +59,7 @@ export default defineConfig(async ({ command }) => {
       : null;
   return {
     root,
-    plugins: [react()],
+    plugins: [react(), fullReloadPlugin(process.env)],
     define: { __CEREBRO_BUILD__: JSON.stringify(build) },
     build: {
       outDir: 'dist',
