@@ -1,4 +1,4 @@
-import { CALENDAR_WINDOW_AFTER_MS, type CalendarEvent } from '../../shared/machine.ts';
+import { LEGACY_CALENDAR_WINDOW_AFTER_MS, type CalendarEvent } from '../../shared/machine.ts';
 
 // [SPEC: Calendrier Outlook > Widget] What the « Agenda » widget shows at `now`.
 
@@ -62,13 +62,18 @@ export function parseAgendaSeen(value: unknown): AgendaSeen | null {
 }
 
 /**
- * Updates the state with a read made at `fetchedAt`. An unknown event is new only if it starts
- * before the previous window end: otherwise it is just entering the sliding 48 h window.
- * Without a previous state, every event is known and none is new. A known event missing from
- * this read is kept until its start, so that it does not blink again if a later read has it back.
+ * Updates the state with a read made at `fetchedAt`, whose window ended at `windowEnd` ([SPEC-AG-1]; a machine that
+ * does not send it reads 48 h ahead). An unknown event is new only if it starts before the previous window end:
+ * otherwise it is just entering the window. Without a previous state, every event is known and none is new. A known
+ * event missing from this read is kept until its start, so that it does not blink again if a later read has it back.
  */
-export function trackNewEvents(state: AgendaSeen | null, events: CalendarEvent[], fetchedAt: number): AgendaSeen {
-  const horizon = fetchedAt + CALENDAR_WINDOW_AFTER_MS;
+export function trackNewEvents(
+  state: AgendaSeen | null,
+  events: CalendarEvent[],
+  fetchedAt: number,
+  windowEnd?: number | null,
+): AgendaSeen {
+  const horizon = windowEnd ?? fetchedAt + LEGACY_CALENDAR_WINDOW_AFTER_MS;
   const seen = new Set<string>();
   const fresh = new Set<string>();
   const knownSeen = new Set(state?.seen);
@@ -103,12 +108,26 @@ export function clock(at: number): string {
   return new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** « 15:00–16:00 », preceded by the short weekday when the event is not today. */
+/** Calendar days from the day of `from` to the day of `to` (rounded: a day is 23 or 25 hours long at a clock change). */
+function daysBetween(from: number, to: number): number {
+  const a = new Date(from);
+  const b = new Date(to);
+  const day = (date: Date): number => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  return Math.round((day(b) - day(a)) / 86_400_000);
+}
+
+/**
+ * « 15:00–16:00 », preceded by the short weekday when the event is not today, and by the date when it is a week or more
+ * ahead: the week of the machine reaches further than a weekday alone can name ([SPEC-AG-1]).
+ */
 export function eventHours(event: CalendarEvent, now: number): string {
   const hours = `${clock(event.start)}–${clock(event.end)}`;
-  return sameDay(event.start, now)
-    ? hours
-    : `${new Date(event.start).toLocaleDateString('fr-FR', { weekday: 'short' })} ${hours}`;
+  if (sameDay(event.start, now)) return hours;
+  const day = new Date(event.start).toLocaleDateString(
+    'fr-FR',
+    daysBetween(now, event.start) > 6 ? { weekday: 'short', day: 'numeric', month: 'short' } : { weekday: 'short' },
+  );
+  return `${day} ${hours}`;
 }
 
 /** « dans 4 min », « maintenant » under a minute. */

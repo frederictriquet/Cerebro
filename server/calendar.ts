@@ -1,11 +1,11 @@
 import ICAL from 'ical.js';
-import { CALENDAR_WINDOW_AFTER_MS, type CalendarEvent, type CalendarStatus } from '../shared/machine.ts';
+import { calendarWindow } from '../shared/calendar-window.ts';
+import type { CalendarEvent, CalendarStatus } from '../shared/machine.ts';
 
 // [SPEC: Calendrier Outlook > Lecture] Published Outlook calendar (ICS link), read every 5 minutes.
 
 const REFRESH_MS = 5 * 60_000;
 const FETCH_TIMEOUT_MS = 30_000;
-const WINDOW_BEFORE_MS = 3_600_000;
 const MAX_OCCURRENCES = 5_000;
 
 function overlaps(start: number, end: number, from: number, to: number): boolean {
@@ -17,6 +17,16 @@ function titleOf(component: ICAL.Component): string {
   return typeof summary === 'string' && summary.trim() !== '' ? summary.trim() : '(sans titre)';
 }
 
+/** [SPEC-AG-1] `LOCATION` of the component; undefined when it has none, so that the key stays out of the event. */
+function locationOf(component: ICAL.Component): string | undefined {
+  const location = component.getFirstPropertyValue('location');
+  return typeof location === 'string' && location.trim() !== '' ? location.trim() : undefined;
+}
+
+function calendarEvent(title: string, start: number, end: number, location: string | undefined): CalendarEvent {
+  return location === undefined ? { title, start, end } : { title, start, end, location };
+}
+
 function cancelled(component: ICAL.Component): boolean {
   const status = component.getFirstPropertyValue('status');
   return typeof status === 'string' && status.toUpperCase() === 'CANCELLED';
@@ -24,7 +34,7 @@ function cancelled(component: ICAL.Component): boolean {
 
 /**
  * Timed events of `ics` overlapping [from, to), recurring series expanded, sorted by start then end.
- * All-day and cancelled events are left out; only the title and times are kept.
+ * All-day and cancelled events are left out; only the title, times and place are kept.
  */
 export function expandCalendar(ics: string, from: number, to: number): CalendarEvent[] {
   const calendar = new ICAL.Component(ICAL.parse(ics));
@@ -43,7 +53,8 @@ export function expandCalendar(ics: string, from: number, to: number): CalendarE
     if (cancelled(component) || event.startDate.isDate) continue;
     const start = event.startDate.toJSDate().getTime();
     const end = event.endDate.toJSDate().getTime();
-    if (overlaps(start, end, from, to)) events.push({ title: titleOf(component), start, end });
+    if (overlaps(start, end, from, to))
+      events.push(calendarEvent(titleOf(component), start, end, locationOf(component)));
   }
 
   for (const component of vevents) {
@@ -51,10 +62,11 @@ export function expandCalendar(ics: string, from: number, to: number): CalendarE
     const event = new ICAL.Event(component);
     if (event.startDate.isDate) continue;
     const title = titleOf(component);
+    const location = locationOf(component);
     if (!event.isRecurring()) {
       const start = event.startDate.toJSDate().getTime();
       const end = event.endDate.toJSDate().getTime();
-      if (overlaps(start, end, from, to)) events.push({ title, start, end });
+      if (overlaps(start, end, from, to)) events.push(calendarEvent(title, start, end, location));
       continue;
     }
     const duration = event.endDate.toJSDate().getTime() - event.startDate.toJSDate().getTime();
@@ -65,7 +77,8 @@ export function expandCalendar(ics: string, from: number, to: number): CalendarE
       const start = occurrence.toJSDate().getTime();
       if (start >= to) break;
       if (replaced.has(`${event.uid}|${start}`)) continue;
-      if (overlaps(start, start + duration, from, to)) events.push({ title, start, end: start + duration });
+      if (overlaps(start, start + duration, from, to))
+        events.push(calendarEvent(title, start, start + duration, location));
     }
   }
   return events.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -88,8 +101,10 @@ export interface CalendarFeedOptions {
 }
 
 export class CalendarFeed {
+  /** Every event of the window of the last read, the ended ones too: `status` serves the others. */
   private events: CalendarEvent[] = [];
   private fetchedAt: number | null = null;
+  private windowEnd: number | null = null;
   private error: string | null = null;
   private timer: NodeJS.Timeout | undefined;
   private reading: Promise<void> | null = null;
@@ -133,6 +148,7 @@ export class CalendarFeed {
       enabled: this.enabled,
       events: this.events.filter((event) => event.end > now),
       fetchedAt: this.fetchedAt,
+      windowEnd: this.windowEnd,
       error: this.error,
     };
   }
@@ -147,14 +163,17 @@ export class CalendarFeed {
     } catch (cause) {
       return this.fail(failure(cause));
     }
+    // [SPEC-AG-1] Computed at each read: the window moves with the week and the month.
+    const window = calendarWindow(now);
     try {
-      this.events = expandCalendar(text, now - WINDOW_BEFORE_MS, now + CALENDAR_WINDOW_AFTER_MS);
+      this.events = expandCalendar(text, window.from, window.to);
     } catch (cause) {
       return this.fail(
         `Calendrier illisible : ${cause instanceof Error ? cause.message : String(cause)}`.slice(0, 300),
       );
     }
     this.fetchedAt = now;
+    this.windowEnd = window.to;
     this.error = null;
   }
 

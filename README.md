@@ -126,7 +126,7 @@ le même contrôle d’accès que `/api/sessions`.
 | `CEREBRO_SLACK_USER_TOKEN` | non défini | Jeton utilisateur Slack `xoxp-…`, en lecture seule. Active la [surveillance de fils et canaux](#fils-et-canaux-surveillés) ; indépendant du jeton bot. |
 | `CEREBRO_SLACK_ALERTS` | `all` | Alertes automatiques par défaut : `all`, `waiting` (questions et confirmations seulement) ou `off`. Modifiable ensuite dans l'interface. |
 | `CEREBRO_SLACK_DELAY` | `30` | Délai par défaut en secondes avant une alerte automatique. Modifiable ensuite dans l'interface. |
-| `CEREBRO_CALENDAR_ICS_URL` | non défini | Lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Affiche la puce « prochaine réunion » de la barre du haut : réunion suivante ou en cours, liste des 48 h au clic, alerte 5 minutes avant le début. L'espace **Agenda** du rail liste les mêmes réunions jour par jour. Le lien donne accès à tout l'agenda : placez-le dans `$CEREBRO_DATA_DIR/env`. Il n'est jamais transmis aux agents. Relu toutes les 5 minutes. |
+| `CEREBRO_CALENDAR_ICS_URL` | non défini | Lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Affiche la puce « prochaine réunion » de la barre du haut : réunion suivante ou en cours, liste au clic, alerte 5 minutes avant le début. L'espace **Agenda** du rail liste les mêmes réunions jour par jour. Le lien donne accès à tout l'agenda : placez-le dans `$CEREBRO_DATA_DIR/env`. Il n'est jamais transmis aux agents. Relu toutes les 5 minutes. |
 | `CEREBRO_MACHINE_NAME` | nom d'hôte | Nom de la machine dans le sélecteur multi-machines. |
 | `CEREBRO_PUBLIC_URL` | `http://${CEREBRO_HOST}:${CEREBRO_PORT}` | Base des liens « Ouvrir dans Cerebro » envoyés sur Slack ; origine acceptée pour les WebSockets et les requêtes de modification. |
 
@@ -1199,7 +1199,7 @@ Le cadre lit l'inventaire de toutes les copies toutes les 30 secondes tant que l
 ## Espaces Agenda et Topics
 
 L'espace **Agenda** du rail liste les réunions de l'agenda de la machine (`CEREBRO_CALENDAR_ICS_URL`, voir Configuration) jour par jour : Aujourd'hui, même sans réunion, puis Demain et chaque jour suivant qui en a une.
-Il montre ce que la machine lit, soit les réunions qui commencent dans les 48 h qui suivent sa dernière lecture.
+Il montre les réunions qui commencent dans les 48 prochaines heures ; la machine en lit davantage (la semaine en cours depuis lundi, la suivante en entier, et le mois), avec leur lieu.
 Chaque ligne donne l'horaire, le titre et « en cours » ou le compte à rebours dans l'heure ; un clic la choisit, la première l'étant par défaut.
 L'inspecteur à droite donne le jour, l'horaire, la durée et le rappel prévu, 5 minutes avant le début comme la puce de la barre du haut ; une réunion commencée n'a plus de rappel.
 Une réunion n'appartient à aucun projet : la liste est la même pour « Tous » et pour chaque projet.

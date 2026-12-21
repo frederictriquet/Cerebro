@@ -62,13 +62,19 @@ export interface AgendaDay {
   events: CalendarEvent[];
 }
 
-/** « Aujourd'hui » panel: the meetings of the day, then those of the following days the machine serves. */
+/** « Aujourd'hui » panel: the meetings of the day, then those of the next 48 hours. */
 export interface AgendaPlan {
   today: CalendarEvent[];
   following: AgendaDay[];
 }
 
 const DAY_MS = 86_400_000;
+
+/**
+ * How far ahead the plan looks. The machine reads the calendar further ([SPEC-AG-1]); the panel and the list keep the
+ * former 48 hours until the Agenda screen and the panel are rebuilt ([SPEC-AG-6]).
+ */
+export const PLAN_AHEAD_MS = 48 * 3_600_000;
 
 export function startOfDay(at: number): number {
   const day = new Date(at);
@@ -84,15 +90,15 @@ function dayLabel(day: number, today: number): string {
 }
 
 /**
- * Events not ended yet, sorted by start. A meeting in progress belongs to today, even when it started the day before.
- * The machine's window reaches 48 hours ahead, so the following days are at most two.
+ * Events not ended yet that start within `PLAN_AHEAD_MS`, sorted by start. A meeting in progress belongs to today, even
+ * when it started the day before. The following days are at most two.
  */
 export function agendaPlan(events: readonly CalendarEvent[], now: number): AgendaPlan {
   const today = startOfDay(now);
   const days = new Map<number, CalendarEvent[]>();
   const sorted = [...events].sort((a, b) => a.start - b.start || a.end - b.end);
   for (const event of sorted) {
-    if (event.end <= now) continue;
+    if (event.end <= now || event.start >= now + PLAN_AHEAD_MS) continue;
     const day = event.start <= now ? today : startOfDay(event.start);
     days.set(day, [...(days.get(day) ?? []), event]);
   }

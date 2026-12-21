@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { CalendarFeed, expandCalendar } from '../server/calendar.ts';
+import { calendarWindow } from '../shared/calendar-window.ts';
+import { parseCalendarStatus } from '../shared/machine.ts';
 import {
   acknowledgeEvent,
   agendaView,
@@ -9,9 +11,14 @@ import {
   chipSummary,
   countdown,
   dueAlerts,
+  eventHours,
   parseAgendaSeen,
   trackNewEvents,
 } from '../web/src/calendar.ts';
+
+// The window of a read is made of local days ([SPEC-AG-1]): the zone is pinned so that its edges are known. The test
+// of the zones of the process runs its own processes with their own `TZ`.
+process.env.TZ = 'Europe/Paris';
 
 // [SPEC: Calendrier Outlook] Synthetic feed in Outlook's shape: Windows zone names with their VTIMEZONE.
 const ROMANCE = [
@@ -194,9 +201,18 @@ test('lecture : événements non terminés, puis erreurs sans le lien et derniè
   assert.equal(ok.enabled, true);
   assert.equal(ok.error, null);
   assert.equal(ok.fetchedAt, at('2026-11-18T09:00:00Z'));
+  assert.equal(ok.windowEnd, at('2026-11-30T23:00:00Z'), 'the window of the read ends with the month');
   assert.deepEqual(
     ok.events.map((event) => event.title),
-    ['Occurrence isolée', 'Réunion New York', '(sans titre)', 'Point hebdo (déplacé)', 'Point hebdo (avancé)'],
+    [
+      'Occurrence isolée',
+      'Réunion New York',
+      '(sans titre)',
+      'Point hebdo (déplacé)',
+      'Point hebdo (avancé)',
+      'Point hebdo',
+    ],
+    'the Tuesday of the next week is read too, not only the next 48 hours',
   );
 
   await calendar.refresh();
@@ -207,6 +223,7 @@ test('lecture : événements non terminés, puis erreurs sans le lien et derniè
   assert.match(calendar.status().error, /^Calendrier illisible : /);
   assert.deepEqual(calendar.status().events, ok.events);
   assert.equal(calendar.status().fetchedAt, ok.fetchedAt);
+  assert.equal(calendar.status().windowEnd, ok.windowEnd, 'a failed read keeps the window of the last good one');
   for (const message of errors) assert.equal(message.includes('secret-token'), false, message);
   assert.equal(JSON.stringify(calendar.status()).includes('secret-token'), false);
 });
@@ -218,7 +235,7 @@ test('sans lien : désactivé, aucune lecture', async () => {
     },
   });
   await calendar.refresh();
-  assert.deepEqual(calendar.status(), { enabled: false, events: [], fetchedAt: null, error: null });
+  assert.deepEqual(calendar.status(), { enabled: false, events: [], fetchedAt: null, windowEnd: null, error: null });
 });
 
 test('widget : en cours, prochains simultanés et alerte 5 minutes avant le début', () => {
@@ -329,4 +346,156 @@ test('puce de la barre du haut : prochain rendez-vous, décompte dans l’heure,
   assert.equal(inProgress?.title, 'En cours');
   assert.match(inProgress?.when ?? '', /^jusqu'à \d{2}:\d{2}$/);
   assert.equal(chipSummary(agendaView([], 0), 0), null);
+});
+
+test('[SPEC-AG-1] the process zone used by these tests is Paris, which has a clock change in the window below', () => {
+  assert.equal(new Date(2026, 11, 23, 12).getTimezoneOffset(), -60);
+  assert.equal(new Date(2027, 5, 23, 12).getTimezoneOffset(), -120);
+});
+
+test('[SPEC-AG-1] a read keeps the week and the next one, and the month: an event a week ahead is served, one past the window is not', async () => {
+  const now = new Date(2026, 11, 23, 10, 0).getTime();
+  const feedOf = (...events) =>
+    [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      ...events.flatMap(([uid, summary, start, end]) =>
+        vevent([`UID:${uid}`, `SUMMARY:${summary}`, `DTSTART:${start}`, `DTEND:${end}`]),
+      ),
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+  const ics = feedOf(
+    ['early', 'Passé du mois', '20261202T120000Z', '20261202T130000Z'],
+    ['today', 'Aujourd’hui', '20261223T150000Z', '20261223T160000Z'],
+    ['week', 'Dans une semaine', '20261230T120000Z', '20261230T130000Z'],
+    ['last', 'Dernier jour', '20270103T120000Z', '20270103T130000Z'],
+    ['after', 'Au-delà', '20270104T120000Z', '20270104T130000Z'],
+  );
+  const { calendar } = feed([{ status: 200, body: ics }], now);
+  await calendar.refresh();
+  const status = calendar.status();
+  assert.deepEqual(
+    status.events.map((event) => event.title),
+    ['Aujourd’hui', 'Dans une semaine', 'Dernier jour'],
+    'what ended before now is not served, nor what starts after the end of the next week',
+  );
+  assert.equal(status.windowEnd, new Date(2027, 0, 4).getTime(), 'the next week ends on Sunday 3 January at midnight');
+  assert.equal(status.windowEnd, calendarWindow(now).to);
+
+  assert.equal(feed([]).calendar.status().windowEnd, null, 'nothing read yet');
+});
+
+test('[SPEC-AG-1] the place of an event is its LOCATION, trimmed, and absent when there is none', () => {
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    ...vevent([
+      'UID:room',
+      'SUMMARY:Salle',
+      'DTSTART:20261118T080000Z',
+      'DTEND:20261118T090000Z',
+      'LOCATION:  salle Ada ',
+    ]),
+    ...vevent(['UID:none', 'SUMMARY:Sans lieu', 'DTSTART:20261118T100000Z', 'DTEND:20261118T110000Z']),
+    ...vevent(['UID:blank', 'SUMMARY:Lieu vide', 'DTSTART:20261118T120000Z', 'DTEND:20261118T130000Z', 'LOCATION:   ']),
+    ...vevent([
+      'UID:series',
+      'SUMMARY:Série',
+      'DTSTART:20261119T080000Z',
+      'DTEND:20261119T083000Z',
+      'RRULE:FREQ=DAILY;COUNT=2',
+      'LOCATION:Teams',
+    ]),
+    ...vevent([
+      'UID:series',
+      'RECURRENCE-ID:20261120T080000Z',
+      'SUMMARY:Série (déplacée)',
+      'DTSTART:20261120T140000Z',
+      'DTEND:20261120T143000Z',
+      'LOCATION:salle Turing',
+    ]),
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+  const events = expandCalendar(ics, Date.UTC(2026, 10, 18), Date.UTC(2026, 10, 22));
+  assert.deepEqual(
+    events.map((event) => [event.title, event.location]),
+    [
+      ['Salle', 'salle Ada'],
+      ['Sans lieu', undefined],
+      ['Lieu vide', undefined],
+      ['Série', 'Teams'],
+      ['Série (déplacée)', 'salle Turing'],
+    ],
+    'a series keeps its place on each occurrence, a moved occurrence has its own',
+  );
+  for (const event of events.filter((one) => one.location === undefined))
+    assert.equal('location' in event, false, `${event.title}: no empty key`);
+});
+
+test('[SPEC-AG-1] the status of a machine from before the window is read as it is: no place, no window end', () => {
+  const older = { enabled: true, events: [{ title: 'A', start: 1, end: 2 }], fetchedAt: 5, error: null };
+  const parsed = parseCalendarStatus(older);
+  assert.deepEqual(parsed, older);
+  assert.equal(parsed.windowEnd, undefined);
+  assert.equal('location' in parsed.events[0], false);
+
+  const current = {
+    enabled: true,
+    events: [{ title: 'A', start: 1, end: 2, location: 'salle Ada' }],
+    fetchedAt: 5,
+    windowEnd: 10,
+    error: null,
+  };
+  assert.deepEqual(parseCalendarStatus(current), current);
+  assert.equal(parseCalendarStatus({ ...current, windowEnd: null }).windowEnd, null, 'no read yet');
+  assert.equal(parseCalendarStatus({ ...current, windowEnd: '10' }), null);
+  assert.equal(parseCalendarStatus({ ...current, events: [{ title: 'A', start: 1, end: 2, location: 3 }] }), null);
+});
+
+test('[SPEC-AG-1] a new meeting is one that starts before the window end of the previous read, whatever its distance', () => {
+  const H = 3_600_000;
+  const D = 24 * H;
+  const near = { title: 'Proche', start: 2 * H, end: 3 * H };
+  const inWeek = { title: 'Dans la semaine', start: 5 * D, end: 5 * D + H };
+  const afterWindow = { title: 'Après la fenêtre', start: 12 * D, end: 12 * D + H };
+  const baseline = trackNewEvents(null, [near], 0, 10 * D);
+  assert.deepEqual(baseline, { horizon: 10 * D, seen: [alertKey(near)], fresh: [] });
+
+  const second = trackNewEvents(baseline, [near, inWeek, afterWindow], 5 * 60_000, 10 * D);
+  assert.deepEqual(second.fresh, [alertKey(inWeek)], 'five days ahead, inside the previous window: added, so new');
+  assert.deepEqual(second.seen, [alertKey(near), alertKey(afterWindow)], 'past the previous window: it only entered');
+  assert.equal(second.horizon, 10 * D);
+
+  // The window moves a week at a time, on Monday: the horizon follows it and never goes back.
+  const monday = trackNewEvents(second, [near, inWeek, afterWindow], 7 * D, 17 * D);
+  assert.equal(monday.horizon, 17 * D);
+  assert.equal(trackNewEvents(monday, [near], 7 * D + 1, 10 * D).horizon, 17 * D, 'a smaller end never lowers it');
+
+  // A machine that sends no window end keeps the 48 hours after the read.
+  assert.equal(trackNewEvents(null, [near], 0, undefined).horizon, 48 * H);
+  assert.equal(trackNewEvents(null, [near], 0, null).horizon, 48 * H);
+});
+
+test('[SPEC-AG-1] the hours of an event name its weekday within the week and its date from a week ahead', () => {
+  const now = new Date(2026, 11, 23, 10, 0).getTime(); // Wednesday 23 December
+  const on = (day, hour, minute) => new Date(2026, 11, day, hour, minute).getTime();
+  const hoursOn = (day) => eventHours({ title: 'R', start: on(day, 9, 30), end: on(day, 10, 0) }, now);
+  assert.equal(hoursOn(23), '09:30–10:00', 'today: the hours alone');
+  assert.match(hoursOn(24), /^jeu\.? 09:30–10:00$/);
+  assert.match(hoursOn(29), /^mar\.? 09:30–10:00$/, 'six days ahead: still the weekday');
+  assert.match(hoursOn(30), /^mer\.? 30 déc\.? 09:30–10:00$/, 'seven days ahead: the weekday alone would say today');
+  assert.match(hoursOn(31), /^jeu\.? 31 déc\.? 09:30–10:00$/);
+  // The clocks of Paris change on Sunday 28 March 2027: a week across it is 167 hours long, and still seven days.
+  const friday = new Date(2027, 2, 26, 10, 0).getTime();
+  const onApril = (day) => ({
+    title: 'R',
+    start: new Date(2027, 3, day, 9, 30).getTime(),
+    end: new Date(2027, 3, day, 10, 0).getTime(),
+  });
+  assert.match(eventHours(onApril(1), friday), /^jeu\.? 09:30–10:00$/, 'six days ahead across the change');
+  assert.match(eventHours(onApril(2), friday), /^ven\.? 2 avr\.? 09:30–10:00$/, 'seven days ahead across the change');
+  const started = { title: 'R', start: on(22, 23, 0), end: on(23, 11, 0) };
+  assert.match(eventHours(started, now), /^mar\.? 23:00–11:00$/, 'an event begun yesterday is named by its weekday');
 });

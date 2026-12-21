@@ -213,15 +213,20 @@ export interface AgentUsage {
   error: string | null;
 }
 
-/** [SPEC: Calendrier Outlook > Lecture] Each read keeps the events starting before fetch time + this. */
-export const CALENDAR_WINDOW_AFTER_MS = 48 * 3_600_000;
+/**
+ * [SPEC-AG-1] What the window of a read reached beyond its fetch time on a machine from before the agenda lot: 48 h.
+ * Such a machine sends no `windowEnd`: the interface takes this limit instead.
+ */
+export const LEGACY_CALENDAR_WINDOW_AFTER_MS = 48 * 3_600_000;
 
-/** [SPEC: Calendrier Outlook > Route] One occurrence of the published calendar: title and times only. */
+/** [SPEC: Calendrier Outlook > Route] One occurrence of the published calendar: title, times and place. */
 export interface CalendarEvent {
   title: string;
   /** Epoch milliseconds. */
   start: number;
   end: number;
+  /** [SPEC-AG-1] `LOCATION` of the event (« salle Ada », « Teams »); absent when it has none, and from an older machine. */
+  location?: string;
 }
 
 export interface CalendarStatus {
@@ -231,6 +236,11 @@ export interface CalendarStatus {
   events: CalendarEvent[];
   /** Last successful read (epoch ms). */
   fetchedAt: number | null;
+  /**
+   * [SPEC-AG-1] End of the window of that read (epoch ms, excluded). Null before the first successful read; absent from
+   * a machine that reads 48 h ahead (`LEGACY_CALENDAR_WINDOW_AFTER_MS`).
+   */
+  windowEnd?: number | null;
   /** Last read failed: events are those of the last successful read. */
   error: string | null;
 }
@@ -464,8 +474,9 @@ export const parseAgentUsages = parser(
 export const parseCalendarStatus = parser(
   object<CalendarStatus>({
     enabled: boolean,
-    events: array(object<CalendarEvent>({ title: string, start: number, end: number })),
+    events: array(object<CalendarEvent>({ title: string, start: number, end: number, location: optional(string) })),
     fetchedAt: nullable(number),
+    windowEnd: optional(nullable(number)),
     error: nullableString,
   }),
 );

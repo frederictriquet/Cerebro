@@ -12,6 +12,7 @@ import * as agendaModel from '../web/src/agenda/model.ts';
 import * as calendar from '../web/src/calendar.ts';
 import * as focusRequest from '../web/src/focus-request.ts';
 import * as format from '../web/src/format.ts';
+import * as homeModel from '../web/src/home/model.ts';
 import * as machine from '../shared/machine.ts';
 import * as slackModel from '../web/src/slack-watches-model.ts';
 
@@ -213,6 +214,7 @@ const { AgendaView } = await (
   '../calendar.ts': calendar,
   '../focus-request.ts': focusRequest,
   '../format.ts': format,
+  '../home/model.ts': homeModel,
   '../polling.tsx': { useNow: () => now },
   '../frame/space.css': {},
   './agenda.css': {},

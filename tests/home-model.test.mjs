@@ -77,7 +77,9 @@ test('the agenda gives today, then the following days, without what has ended', 
       event('Terminé', at(20, 8), at(20, 9, 30)),
       event('Point en cours', at(20, 9, 30), at(20, 10, 30)),
       event('Veille tardive', at(19, 23), at(20, 10, 15)),
-      event('Mardi', at(22, 11), at(22, 12)),
+      event('Mardi', at(22, 9), at(22, 10)),
+      event('Mardi, passé 48 h', at(22, 10), at(22, 11)),
+      event('Dans une semaine', at(27, 9), at(27, 10)),
     ],
     now,
   );
@@ -97,6 +99,12 @@ test('the agenda gives today, then the following days, without what has ended', 
     ],
   );
   assert.match(plan.following[1].label, /^mardi 22 décembre$/);
+  // [SPEC-AG-1] The machine reads the next two weeks; the plan keeps the 48 hours it showed before.
+  assert.equal(
+    plan.following.flatMap((day) => day.events).some((item) => item.title !== 'Demain tôt' && item.title !== 'Mardi'),
+    false,
+    'what starts 48 hours or more from now waits for the rebuilt screen',
+  );
   assert.deepEqual(agendaPlan([], now), { today: [], following: [] });
 });
 

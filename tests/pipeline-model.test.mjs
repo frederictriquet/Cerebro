@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { cardGestures, dropOrder, headFacts, isMovable, stepOrders, waitsText } =
+const { cardGestures, cardStatus, dropOrder, headFacts, isMovable, stepOrders, waitsText } =
   await import('../web/src/pipeline/pipeline-model.ts');
 
 // [SPEC-PL-10] The words and the gestures of the Pipeline screen, from the view the server computed.
@@ -241,4 +241,23 @@ test('another machine shows its sub-tasks at work, then those in its queue, with
     },
   ]);
   assert.deepEqual(remoteRows(view()), []);
+});
+
+test('a finished card says when it ended, never « Prête »; the others say what they wait for', () => {
+  const now = 10 * 3_600_000;
+  assert.deepEqual(
+    cardStatus(card({ column: 'done', waits: 'none', detail: 'Terminée', at: now - 3 * 3_600_000 }), now),
+    {
+      text: 'Terminée il y a 3 h',
+      detail: '',
+      tone: 'none',
+    },
+  );
+  assert.equal(cardStatus(card({ column: 'done', waits: 'none', at: now - 10_000 }), now).text, "Terminée à l'instant");
+  assert.deepEqual(cardStatus(card({ waits: 'place', detail: 'Plafond de sessions atteint (1/1)' }), now), {
+    text: 'Attend une place',
+    detail: 'Plafond de sessions atteint (1/1)',
+    tone: 'place',
+  });
+  assert.equal(cardStatus(card({ column: 'queue', waits: 'none' }), now).text, 'Prête');
 });

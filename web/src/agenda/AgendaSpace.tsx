@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CALENDAR_WINDOW_AFTER_MS, type CalendarEvent, type CalendarStatus } from '../../../shared/machine.ts';
+import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
 import { alertKey, clock } from '../calendar.ts';
 import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { plural } from '../format.ts';
+import { PLAN_AHEAD_MS } from '../home/model.ts';
 import { useNow } from '../polling.tsx';
 import '../frame/space.css';
 import './agenda.css';
 import { hasMeeting, meetingDays, meetingFacts, pickMeeting } from './model.ts';
 import { useCalendarReading } from './useCalendar.ts';
 
-const WINDOW_HOURS = CALENDAR_WINDOW_AFTER_MS / 3_600_000;
+const WINDOW_HOURS = PLAN_AHEAD_MS / 3_600_000;
 
 function Row({
   event,

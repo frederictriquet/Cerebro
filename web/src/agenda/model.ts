@@ -4,7 +4,7 @@ import { formatDuration } from '../format.ts';
 import { agendaPlan, eventPhase, startOfDay } from '../home/model.ts';
 
 // [SPEC-UI-7] [SPEC-AG-6] What the Agenda space shows before the planner of the lot 6: the meetings that the machine
-// reads from its calendar, over the window of the machine (`CALENDAR_WINDOW_AFTER_MS`), in read-only.
+// reads from its calendar, over the next 48 hours (`PLAN_AHEAD_MS`; the machine reads further), in read-only.
 
 const DAY_MS = 86_400_000;
 

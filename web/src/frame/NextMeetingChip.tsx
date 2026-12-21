@@ -70,7 +70,7 @@ function useAgenda(machine: string | null) {
       setStatus(value);
       setFailure(null);
       if (value.enabled && value.fetchedAt !== null) {
-        saveSeen(trackNewEvents(storedSeen(), value.events, value.fetchedAt));
+        saveSeen(trackNewEvents(storedSeen(), value.events, value.fetchedAt, value.windowEnd));
       }
     },
     onError: (cause) => setFailure(errorMessage(cause, 'erreur inconnue')),
@@ -117,7 +117,7 @@ export function NextMeetingChip({ machine }: { machine: string | null }) {
   const failed = failure !== null || Boolean(status?.error);
   const label =
     summary === null
-      ? 'Agenda : aucun rendez-vous d’ici 48 h'
+      ? 'Agenda : aucun rendez-vous à venir'
       : `Prochain rendez-vous : ${summary.title}, ${summary.when}`;
 
   return (
@@ -296,7 +296,7 @@ function AgendaPanel({ agenda, view }: { agenda: Agenda; view: AgendaView }) {
         </p>
       ) : null}
       {status === null ? null : view.current.length === 0 && view.next.length === 0 && view.later.length === 0 ? (
-        <p className="empty-hint">Aucun rendez-vous d'ici 48 h</p>
+        <p className="empty-hint">Aucun rendez-vous à venir</p>
       ) : (
         <ul className="agenda-list">
           {view.current.map((event) => (

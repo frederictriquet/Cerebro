@@ -74,6 +74,9 @@ export const OPEN_SUBTASKS_PROJECT_MESSAGE =
 
 type TodoRow = Omit<TodoItem, 'done'> & { done: number };
 const TODO_COLUMNS = 'id, text, done, created_at AS createdAt, updated_at AS updatedAt';
+
+/** [SPEC-AG-8] A meeting reminder is kept this long after it was sent, then purged at startup. */
+const REMINDER_KEPT_MS = 7 * 86_400_000;
 const todoFromRow = (row: TodoRow): TodoItem => ({ ...row, done: row.done === 1 });
 
 // Un autre agent ne doit pas recevoir le modèle ou l'effort mémorisé pour le précédent.
@@ -740,6 +743,7 @@ export class CerebroDatabase {
     this.addColumnIfMissing('projects', 'paused', 'INTEGER NOT NULL DEFAULT 0');
     this.migrateTaskAnalysis();
     this.migratePipeline();
+    this.migrateAgenda();
     this.connection.exec('CREATE TABLE IF NOT EXISTS automatic_commits (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     this.connection.exec(
       'CREATE TABLE IF NOT EXISTS automatic_commit_requests (id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, scope TEXT NOT NULL, push INTEGER NOT NULL)',
@@ -885,6 +889,63 @@ export class CerebroDatabase {
     this.addColumnIfMissing('sessions', 'subtask_id', 'TEXT REFERENCES task_subtasks(id) ON DELETE SET NULL');
     this.connection.exec('CREATE INDEX IF NOT EXISTS sessions_subtask_id ON sessions(subtask_id)');
     this.addColumnIfMissing('projects', 'planning_settings', 'TEXT');
+  }
+
+  /**
+   * [SPEC-AG-8] The planner of the agenda: the items to run at a time (a recurring template, a task, an epic), their
+   * runs, the meeting reminders already sent, and the time a to-do item holds in the grid. Every statement is
+   * idempotent. A run is unique per item and planned time (`original_due_at`, empty for « Lancer maintenant »: SQLite
+   * keeps several NULLs apart); a task and an epic are planned at most once at a time (their item moves).
+   */
+  private migrateAgenda(): void {
+    this.connection.exec(`
+      CREATE TABLE IF NOT EXISTS scheduled_items (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('template', 'task', 'epic')),
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+        epic_id TEXT REFERENCES epics(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT '',
+        instructions TEXT NOT NULL DEFAULT '',
+        recurrence TEXT NOT NULL,
+        max_minutes INTEGER,
+        execution TEXT NOT NULL,
+        guards TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK (kind <> 'task' OR task_id IS NOT NULL),
+        CHECK (kind <> 'epic' OR epic_id IS NOT NULL)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS scheduled_items_task ON scheduled_items(task_id) WHERE task_id IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS scheduled_items_epic ON scheduled_items(epic_id) WHERE epic_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS scheduled_runs (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES scheduled_items(id) ON DELETE CASCADE,
+        due_at INTEGER NOT NULL,
+        original_due_at INTEGER,
+        status TEXT NOT NULL CHECK (status IN (
+          'pending', 'waiting-confirm', 'waiting-place', 'launching', 'running',
+          'succeeded', 'failed', 'missed', 'skipped', 'cancelled'
+        )),
+        reason TEXT,
+        session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        task_run_id TEXT REFERENCES task_runs(id) ON DELETE SET NULL,
+        started_at INTEGER,
+        finished_at INTEGER,
+        summary TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS scheduled_runs_occurrence ON scheduled_runs(item_id, original_due_at);
+      CREATE INDEX IF NOT EXISTS scheduled_runs_due ON scheduled_runs(due_at);
+      CREATE TABLE IF NOT EXISTS calendar_reminders (
+        event_key TEXT PRIMARY KEY,
+        sent_at INTEGER NOT NULL
+      );
+    `);
+    this.addColumnIfMissing('todos', 'planned_at', 'INTEGER');
+    this.addColumnIfMissing('todos', 'planned_minutes', 'INTEGER');
+    // A reminder only has to outlive the meeting it announced.
+    this.connection.prepare('DELETE FROM calendar_reminders WHERE sent_at < ?').run(Date.now() - REMINDER_KEPT_MS);
   }
 
   private hasColumn(table: string, column: string): boolean {

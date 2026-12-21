@@ -9,6 +9,7 @@ import {
 import { setTasksView } from '../backlog/tasks-view.ts';
 import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
 import { errorMessage, formatDateTime, plural } from '../format.ts';
+import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { go, href, taskHash } from '../route.ts';
 import {
@@ -23,11 +24,11 @@ import {
 import { analyzeTask } from '../backlog/decision-api.ts';
 import {
   cardGestures,
+  cardStatus,
   dropOrder,
   headFacts,
   isMovable,
   stepOrders,
-  waitsText,
   type CardAction,
 } from './pipeline-model.ts';
 import { SplitPanel } from './SplitPanel.tsx';
@@ -105,6 +106,7 @@ function Card({
   const movable = isMovable(card);
   const steps = movable && card.taskId !== null ? stepOrders(queue, card.taskId) : { up: null, down: null };
   const gestures = cardGestures(card);
+  const status = cardStatus(card, useNow());
   return (
     <li
       className={`pipeline-card${picked ? ' picked' : ''}${movable ? ' movable' : ''}${card.optional ? ' optional' : ''}`}
@@ -146,8 +148,8 @@ function Card({
         </p>
       )}
       <p className="pipeline-detail">
-        <span className={`pipeline-wait ${card.waits}`}>{waitsText(card.waits)}</span>
-        {card.detail === '' ? null : ` · ${card.detail}`}
+        <span className={`pipeline-wait ${status.tone}`}>{status.text}</span>
+        {status.detail === '' ? null : ` · ${status.detail}`}
       </p>
       {gestures.length === 0 && !movable ? null : (
         <div className="row-actions pipeline-actions">

@@ -6,7 +6,7 @@ import {
   type PipelineView,
   type PipelineWaits,
 } from '../../../shared/pipeline.ts';
-import { plural } from '../format.ts';
+import { plural, relativeTime } from '../format.ts';
 
 // [SPEC-PL-10] What the Pipeline screen says about the view the server computed: the words of the header, what each
 // card waits for, the gestures a card offers, and where a dragged card lands. No state, no network.
@@ -26,6 +26,12 @@ const WAITS_TEXT: Record<PipelineWaits, string> = {
 
 export function waitsText(waits: PipelineWaits): string {
   return WAITS_TEXT[waits];
+}
+
+/** What a card says about its state: what it waits for, or, for a finished task, when it ended (never « Prête »). */
+export function cardStatus(card: PipelineCard, now: number): { text: string; detail: string; tone: PipelineWaits } {
+  if (card.column === 'done') return { text: `Terminée ${relativeTime(card.at, now)}`, detail: '', tone: 'none' };
+  return { text: waitsText(card.waits), detail: card.detail, tone: card.waits };
 }
 
 export interface HeadFact {
