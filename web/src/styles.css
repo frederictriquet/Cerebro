@@ -474,11 +474,6 @@ textarea {
   margin-left: auto;
 }
 
-.advisor-pill {
-  margin-left: 0;
-  color: var(--muted);
-}
-
 .count {
   background: var(--bg-2);
   color: var(--waiting);
@@ -675,12 +670,6 @@ textarea {
 
 .session-link.active {
   background: var(--bg-hover);
-}
-
-.session-link-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dot {
@@ -1063,10 +1052,6 @@ textarea {
 
 .view-tab-panel {
   min-width: 0;
-}
-
-.view-tab-panel .worktrees-panel {
-  margin-top: 0;
 }
 
 .new-session-note {
@@ -1483,15 +1468,6 @@ a.btn:hover {
   margin-top: 4px;
 }
 
-.project-jump {
-  overflow-wrap: anywhere;
-  text-decoration: none;
-}
-
-.project-jump:hover {
-  text-decoration: underline;
-}
-
 .nav-backdrop {
   display: none;
 }
@@ -1519,18 +1495,6 @@ a.btn:hover {
 
 .token-card .btn {
   margin-top: 4px;
-}
-
-.session-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 6px 0 0;
-}
-
-.project-crumb {
-  color: var(--muted);
 }
 
 .session-error {
@@ -2784,16 +2748,6 @@ a.btn:hover {
 .epic-start-reason {
   margin: 4px 0 0;
   color: var(--waiting);
-}
-
-/* Rattachement d'une tâche à une session : liste et boutons sur une ligne. */
-.claim-picker {
-  flex-wrap: nowrap;
-}
-.claim-picker select {
-  width: auto;
-  max-width: 170px;
-  min-width: 0;
 }
 
 /* Panneau « Backlog » de la vue session : tâches confiées, texte dépliable. */

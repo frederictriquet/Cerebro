@@ -415,11 +415,6 @@
   }
 }
 
-/* The task picker opens in place: the pills make room for it. */
-.sv-head:has(.sv-task .claim-picker) :is(.sv-p2, .sv-p3, .sv-p4) {
-  display: none !important;
-}
-
 .sv-details-task:empty::before {
   content: 'Aucune tâche du backlog à rattacher';
   color: var(--faint);
