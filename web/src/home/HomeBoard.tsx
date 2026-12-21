@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { AttentionPanel } from '../attention/AttentionPanel.tsx';
 import type { AttentionFilter } from '../attention-items.ts';
+import { decisionsToTake } from '../backlog/decision-signal.ts';
+import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
 import { usePipelineWatchList } from '../PipelineWatches.tsx';
@@ -33,8 +35,9 @@ function TodoPersoPanel() {
  * panel « Git et pipelines » read the copies and the pipelines once, here, so a number is the count of the rows below.
  */
 export function HomeBoard({ projectId }: { projectId: string | null }) {
-  const { sessions } = useStore();
+  const { sessions, questions, questionsError } = useStore();
   const now = useNow();
+  const toDecide = useMemo(() => decisionsToTake(questions, projectId), [questions, projectId]);
   const scoped = useMemo(
     () => (projectId === null ? sessions : sessions.filter((session) => session.projectId === projectId)),
     [sessions, projectId],
@@ -57,6 +60,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         indicators={indicators}
         copies={copies.copies.length}
         failing={failing.length}
+        toDecide={toDecide.length}
         onShowAttention={(next) => {
           setFilter(next);
           attention.current?.focus();
@@ -64,6 +68,18 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
       />
       <div className="home-grid">
         <div className="home-col">
+          {toDecide.length > 0 || questionsError !== null ? (
+            <ErrorBoundary zone="À trancher" resetKey={resetKey}>
+              <HomePanel title="À trancher" count={toDecide.length} className="home-decide">
+                {questionsError === null ? null : (
+                  <p className="form-error" role="alert">
+                    {questionsError}
+                  </p>
+                )}
+                <PendingQuestions pending={toDecide} />
+              </HomePanel>
+            </ErrorBoundary>
+          ) : null}
           <ErrorBoundary zone="À traiter" resetKey={resetKey}>
             <AttentionPanel
               variant="home"

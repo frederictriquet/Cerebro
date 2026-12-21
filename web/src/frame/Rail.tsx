@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
+import { decisionsLabel, decisionsToTake } from '../backlog/decision-signal.ts';
 import { plural } from '../format.ts';
 import { href, type Route } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { railHash, routeRailItem, scopeAttention, type RailItem } from './scope.ts';
 
-// [SPEC-UI-1] Vertical rail of spaces. Badges: the sessions to deal with on Sessions, the copies to integrate on Git;
-// Tâches and Topics get theirs with the lots that create their data.
+// [SPEC-UI-1] Vertical rail of spaces. Badges: the sessions to deal with on Sessions, the decisions to take on Tâches,
+// the copies to integrate on Git; Topics gets its own with the lot that creates its data.
 // `hint` is the shortcut of [SPEC-UI-11], shown in the tooltip.
 const ITEMS: readonly { id: RailItem; label: string; hint?: string }[] = [
   { id: 'home', label: 'Accueil' },
@@ -137,7 +138,7 @@ export function Rail({
   projectId: string | null;
   onNavigate: () => void;
 }) {
-  const { sessions } = useStore();
+  const { sessions, questions } = useStore();
   const current = routeRailItem(route);
   const { total, waiting } = scopeAttention(sessions, projectId);
   const { copies } = useCopiesToIntegrate(projectId);
@@ -151,6 +152,9 @@ export function Rail({
     tone: 'idle' as const,
     label: plural(copies.length, 'copie à intégrer', 'copies à intégrer'),
   };
+  // [SPEC-PL-3] Tâches: the decisions to take in the scope; nothing is drawn while there is none to take.
+  const toDecide = decisionsToTake(questions, projectId).length;
+  const tasksBadge = { count: toDecide, tone: 'waiting' as const, label: decisionsLabel(toDecide) };
   return (
     <nav className="rail" id="rail" aria-label="Espaces">
       {ITEMS.map((item) => (
@@ -159,7 +163,15 @@ export function Rail({
           item={item}
           projectId={projectId}
           current={current}
-          badge={item.id === 'sessions' ? sessionsBadge : item.id === 'git' ? gitBadge : undefined}
+          badge={
+            item.id === 'sessions'
+              ? sessionsBadge
+              : item.id === 'git'
+                ? gitBadge
+                : item.id === 'tasks'
+                  ? tasksBadge
+                  : undefined
+          }
           onNavigate={onNavigate}
         />
       ))}

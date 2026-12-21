@@ -61,6 +61,7 @@
   color: var(--running);
 }
 
+.home-kpi.decide b,
 .home-kpi.attention.active b {
   color: var(--waiting);
 }

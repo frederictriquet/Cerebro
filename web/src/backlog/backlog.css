@@ -966,3 +966,20 @@ li.task-line.selected {
 .decision-history li {
   padding: 2px 0;
 }
+
+.decision-context {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.decision-context a {
+  color: inherit;
+}
+
+.home-decide .decision-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}

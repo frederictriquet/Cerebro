@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { TaskQuestion, TaskSubtask } from '../../../shared/analysis.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from './decision-api.ts';
@@ -7,14 +7,24 @@ import './backlog.css';
 
 // [SPEC-PL-3] [SPEC-PL-10] The questions of the analysis still open: the text, what it holds, one button per option
 // (a click answers, with the precision typed above), and why an answer was refused.
-function QuestionItem({ question, subtasks }: { question: TaskQuestion; subtasks: readonly TaskSubtask[] }) {
+export function QuestionItem({
+  question,
+  holds,
+  context,
+}: {
+  question: TaskQuestion;
+  /** Names (`c2d8·2`) of the sub-tasks the answer is awaited by. */
+  holds: readonly string[];
+  /** The task it belongs to, when the question is read away from the task. */
+  context?: ReactNode;
+}) {
   const [note, setNote] = useState('');
   const { run, busy, error } = useAsyncAction((answer: string) => answerQuestion(question.id, answer, note.trim()), {
     fallback: 'Réponse impossible',
   });
-  const holds = blockedLabels(question, subtasks);
   return (
     <li className="decision-question" data-kind={question.kind}>
+      {context === undefined ? null : <p className="decision-context">{context}</p>}
       <p className="decision-question-text">
         <span className="pill task-status triage-human">{QUESTION_KIND_LABELS[question.kind]}</span> {question.text}
       </p>
@@ -68,7 +78,7 @@ export function DecisionQuestions({
       <h3>À trancher</h3>
       <ul className="decision-questions">
         {open.map((question) => (
-          <QuestionItem key={question.id} question={question} subtasks={subtasks} />
+          <QuestionItem key={question.id} question={question} holds={blockedLabels(question, subtasks)} />
         ))}
       </ul>
     </section>

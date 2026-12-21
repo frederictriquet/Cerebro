@@ -8,6 +8,7 @@ import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as calendar from '../web/src/calendar.ts';
 import * as format from '../web/src/format.ts';
 import * as gitCopies from '../web/src/git/copies.ts';
+import * as decisionSignal from '../web/src/backlog/decision-signal.ts';
 import * as homeModel from '../web/src/home/model.ts';
 import * as routeModule from '../web/src/route.ts';
 import * as sessionsModel from '../web/src/sessions/model.ts';
@@ -537,6 +538,8 @@ let boardWatchList = { list: null, error: null };
 let boardCopies = [];
 let boardCopiesError = null;
 const copiesScopes = [];
+let boardQuestions = [];
+let boardQuestionsError = null;
 const { HomeBoard } = await (
   await compile('home/HomeBoard')
 )({
@@ -552,7 +555,14 @@ const { HomeBoard } = await (
   '../frame/TodoPanel.tsx': { TodoPanel: part('todo-list') },
   '../PipelineWatches.tsx': { usePipelineWatchList: () => boardWatchList },
   '../polling.tsx': { useNow: () => now },
-  '../store.tsx': { useStore: () => ({ sessions: panelSessions }) },
+  '../backlog/decision-signal.ts': decisionSignal,
+  '../backlog/PendingQuestions.tsx': {
+    PendingQuestions: ({ pending }) =>
+      h('i', { 'data-part': 'pending', 'data-ids': pending.map((item) => item.question.id).join(',') }),
+  },
+  '../store.tsx': {
+    useStore: () => ({ sessions: panelSessions, questions: boardQuestions, questionsError: boardQuestionsError }),
+  },
   '../todos-state.tsx': { useTodos: () => ({ remaining: 3 }) },
   '../worktrees/CopiesToIntegrate.tsx': {
     useCopiesToIntegrate: (projectId) => {
@@ -681,5 +691,69 @@ test('the strip counts the copies and the pipelines that the panel lists, in the
     boardCopies = [];
     boardCopiesError = null;
     boardWatchList = { list: null, error: null };
+  }
+});
+
+test('the strip counts the decisions to take, and leads them to the Tâches space of the scope', () => {
+  const render = (props) =>
+    renderToStaticMarkup(
+      h(HomeIndicators, {
+        projectId: null,
+        indicators: { running: 0, attention: 0, questions: 0, inactive: 0 },
+        onShowAttention() {},
+        ...props,
+      }),
+    );
+  assert.doesNotMatch(render({ toDecide: 0 }), /à trancher/);
+  assert.match(
+    render({ toDecide: 3 }),
+    /<li class="home-kpi decide active"><a href="#\/tasks"[^>]*><b>3<\/b><span>à trancher<\/span><\/a><\/li>/,
+  );
+  assert.match(
+    render({ toDecide: 1, projectId: 'fournil' }),
+    /<a href="#\/p\/fournil\/tasks"[^>]*><b>1<\/b><span>à trancher<\/span>/,
+  );
+});
+
+test('the home lists the decisions to take in a panel of its own, for the scope of the screen, and says why it could not read them', () => {
+  const pending = (id, projectId, kind = 'question', status = 'open') => ({
+    question: { id, taskId: `t-${id}`, kind, status, text: id, options: [] },
+    projectId,
+    taskTitle: id,
+    blockedSubtasks: 0,
+    subtaskLabels: [],
+  });
+  panelSessions = sessions;
+  boardQuestions = [
+    pending('q1', 'fournil'),
+    pending('q2', 'potager', 'confirm'),
+    pending('q3', 'fournil', 'session'),
+    pending('q4', 'fournil', 'action', 'answered'),
+  ];
+  try {
+    const all = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
+    assert.match(
+      all,
+      /<div data-zone="À trancher"><section[^>]*><header[^>]*><h2 id="[^"]+">À trancher<span class="count">2<\/span>/,
+    );
+    assert.match(
+      all,
+      /data-part="pending" data-ids="q1,q2"/,
+      'a session question and an answered one are not to decide',
+    );
+    assert.match(all, /<b>2<\/b><span>à trancher<\/span>/);
+    const project = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
+    assert.match(project, /data-ids="q2"/);
+    assert.match(project, /<b>1<\/b><span>à trancher<\/span>/);
+    boardQuestions = [];
+    assert.doesNotMatch(renderToStaticMarkup(h(HomeBoard, { projectId: null })), /À trancher|à trancher/);
+    boardQuestionsError = 'Lecture des questions impossible';
+    assert.match(
+      renderToStaticMarkup(h(HomeBoard, { projectId: null })),
+      /<p class="form-error" role="alert">Lecture des questions impossible<\/p>/,
+    );
+  } finally {
+    boardQuestions = [];
+    boardQuestionsError = null;
   }
 });
