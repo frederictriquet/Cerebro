@@ -420,6 +420,37 @@ test('[SPEC-UI-5] en fenêtre étroite, l’en-tête ouvre la liste et l’inspe
   assert.match(css, /@media \(max-width: 800px\) \{[^@]*\.sv-head \.sv-inspector-btn \{\s*display: inline-flex/);
 });
 
+test('[SPEC-UI-5] Échap ferme la couche la plus interne : le tiroir laisse la touche à une fenêtre modale et à ce qui se ferme seul', async () => {
+  const { leavesEscapeToInnerLayer } = drawers;
+  // An element of the page: `closest` finds the ancestor that closes itself on Escape, if any.
+  const Element = (globalThis.Element = class Element {});
+  try {
+    const inside = Object.assign(new Element(), {
+      closest: (selector) => (selector === '[data-closes-on-escape]' ? {} : null),
+    });
+    const outside = Object.assign(new Element(), { closest: () => null });
+    assert.equal(leavesEscapeToInnerLayer(inside, false), true, 'the group of statuses closes first');
+    assert.equal(leavesEscapeToInnerLayer(outside, false), false, 'nothing inside: the drawer closes');
+    assert.equal(leavesEscapeToInnerLayer(outside, true), true, 'a modal window (the palette) is open over the drawer');
+    assert.equal(leavesEscapeToInnerLayer(null, false), false);
+    assert.equal(leavesEscapeToInnerLayer({}, false), false, 'a target that is no element (the document)');
+  } finally {
+    delete globalThis.Element;
+  }
+
+  // The drawer asks it before it takes the key, and the layers that close themselves say so, from their own file.
+  const read = (name) => readFile(new URL(`../web/src/${name}`, import.meta.url), 'utf8');
+  const [hook, tasks, popover] = await Promise.all(
+    ['session-view/drawers.ts', 'SessionTasks.tsx', 'frame/Popover.tsx'].map(read),
+  );
+  assert.match(
+    hook,
+    /if \(event\.key !== 'Escape'\) return;\s*if \(leavesEscapeToInnerLayer\(event\.target, document\.querySelector\('dialog\[open\]'\) !== null\)\) return;\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);/,
+  );
+  assert.match(tasks, /className="session-task-status-wrap"\s+data-closes-on-escape=\{open \? '' : undefined\}/);
+  assert.match(popover, /role="dialog"\s+aria-label=\{label\}\s+data-closes-on-escape=""/);
+});
+
 test('[SPEC-UI-5] les onglets de l’inspecteur passent à la ligne au lieu d’être coupés au bord', async () => {
   const css = await readFile(new URL('../web/src/session-view/session-view.css', import.meta.url), 'utf8');
   const rule = /\.inspector-tabs \{([^}]*)\}/.exec(css)?.[1] ?? '';

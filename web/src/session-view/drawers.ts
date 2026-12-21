@@ -14,6 +14,15 @@ export function visibleDrawer(asked: Drawer | null, narrow: Readonly<Record<Draw
   return asked !== null && narrow[asked] ? asked : null;
 }
 
+/**
+ * [SPEC-UI-5] Escape closes the innermost layer first: a drawer leaves the key to a modal window opened over it (the
+ * palette, a form) and to an element that closes itself on Escape and says so with `data-closes-on-escape` (the group of
+ * statuses of a subtask, a floating panel of the status bar). The next Escape, once that layer is gone, closes the drawer.
+ */
+export function leavesEscapeToInnerLayer(target: EventTarget | null, modalOpen: boolean): boolean {
+  return modalOpen || (target instanceof Element && target.closest('[data-closes-on-escape]') !== null);
+}
+
 function useMatches(query: string): boolean {
   return useSyncExternalStore(
     (notify) => {
@@ -31,7 +40,8 @@ const PANEL: Readonly<Record<Drawer, string>> = { list: '.session-list', inspect
 
 /**
  * [SPEC-UI-5] The state of the drawers of one session screen. Only one is open; it closes on Escape (before the
- * terminal sees the key: this Escape does not leave the session), on a click outside of it, when `resetKey` changes
+ * terminal sees the key: this Escape does not leave the session, and after the layers it holds, see
+ * `leavesEscapeToInnerLayer`), on a click outside of it, when `resetKey` changes
  * (another session was opened from the list) and when the window is wide enough for its panel to be in the grid again.
  * The focus moves into the drawer and comes back to its button.
  */
@@ -68,6 +78,7 @@ export function useDrawers(resetKey: string): {
     screen.current?.querySelector<HTMLElement>(`${PANEL[open]} :is(${FIRST_FOCUSABLE})`)?.focus();
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
+      if (leavesEscapeToInnerLayer(event.target, document.querySelector('dialog[open]') !== null)) return;
       event.preventDefault();
       event.stopPropagation();
       close();

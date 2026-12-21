@@ -31,8 +31,10 @@ const STATUS_CHOICES = SESSION_TASK_STATUSES.map((value) => ({ value, label: SES
 /**
  * Status of a subtask [SPEC-UI-15]: a button that says it, colored like the row, and, once clicked, the five statuses as
  * a group of buttons under the title, in the layout of the row (no drop-down list). Picking the status the subtask
- * already has only closes the group; so does Escape, from the button as well as from the group. Closing hands the
- * focus back to the button, the group it was in being gone.
+ * already has only closes the group; so does Escape, from the button as well as from the group, and while it is open the
+ * wrapper says that it closes itself on Escape, so that a drawer around it stays open for that key. Closing hands the
+ * focus back to the button, the group it was in being gone; a new status does it again once its save is over, the save
+ * having frozen the button (`disabled`) and lost the focus on the way.
  */
 export function TaskStatus({
   title,
@@ -47,14 +49,24 @@ export function TaskStatus({
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
   const close = (): void => {
     setOpen(false);
     wrap.current?.querySelector<HTMLElement>('.session-task-status')?.focus();
   };
+  useEffect(() => {
+    if (disabled || !refocus.current) return;
+    refocus.current = false;
+    const button = wrap.current?.querySelector<HTMLElement>('.session-task-status');
+    const focused = document.activeElement;
+    // Not when the focus went somewhere on purpose while the save ran.
+    if (focused === null || focused === document.body || focused === button) button?.focus();
+  }, [disabled]);
   return (
     <div
       ref={wrap}
       className="session-task-status-wrap"
+      data-closes-on-escape={open ? '' : undefined}
       onKeyDown={(event) => {
         if (!open || event.key !== 'Escape') return;
         event.stopPropagation();
@@ -81,7 +93,9 @@ export function TaskStatus({
             disabled={disabled}
             onChange={(next) => {
               close();
-              if (next !== status) onChange(next);
+              if (next === status) return;
+              refocus.current = true;
+              onChange(next);
             }}
           />
         </div>

@@ -452,7 +452,7 @@ backlog du projet : il ne lance aucune session et ne clôture aucune tâche du b
 Le bouton ▷ d'une sous-tâche à faire ou bloquée tape dans le terminal la consigne
 de la traiter maintenant ; il n'est actif qu'une fois le tour de l'agent terminé,
 et le statut reste à l'agent.
-Le bouton de statut de chaque ligne ouvre les cinq statuts sous le titre ; Échap les referme, et choisir le statut déjà actif ne change rien.
+Le bouton de statut de chaque ligne ouvre les cinq statuts sous le titre ; Échap les referme, et choisir le statut déjà actif ne change rien. Après un nouveau statut, le focus revient au bouton de la ligne dès que l'enregistrement est fini. Dans la vue session en fenêtre étroite, Échap referme d'abord ce groupe et laisse le tiroir de l'inspecteur ouvert ; un second Échap referme le tiroir. La palette ⌘K ouverte par-dessus un tiroir se referme de même la première.
 La poignée à six points en tête de ligne déplace une sous-tâche par glisser-déposer.
 L'ordre est conservé côté serveur et suivi par `cerebro-tasks list` ; une sous-tâche
 créée s'ajoute à la fin. Si l'agent a ajouté ou supprimé une sous-tâche entre-temps,

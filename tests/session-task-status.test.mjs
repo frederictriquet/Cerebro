@@ -117,6 +117,94 @@ test('Escape closes the open group without saving, from the button or from the g
   assert.equal(field(tree).props.onKeyDown, undefined);
 });
 
+// The render of one TaskStatus that keeps its refs between renders and hands out its effects, so that the focus that a
+// save gives back can be followed over three renders: the choice, the save under way, the save over.
+async function renders() {
+  const refs = [];
+  const shared = { effects: [] };
+  return async function render(open, props) {
+    const fake = fakeReact([open]);
+    let next = 0;
+    const react = {
+      ...fake.react,
+      useRef: (initial) => (refs[next++] ??= { current: initial }),
+      useEffect: (callback, deps) => shared.effects.push({ callback, deps }),
+    };
+    shared.effects.length = 0;
+    const { TaskStatus } = await createTree(stubs, react).load('SessionTasks.tsx');
+    const tree = TaskStatus({
+      title: 'Mesurer la levée',
+      status: 'in_progress',
+      disabled: false,
+      onChange() {},
+      ...props,
+    });
+    return { tree, effects: shared.effects.slice() };
+  };
+}
+
+test('a new status gives the focus back to the button once its save is over, which had frozen the button', async () => {
+  const focused = [];
+  const body = {};
+  globalThis.document = { activeElement: body, body };
+  try {
+    const render = await renders();
+    const picked = [];
+    const first = await render(true, { onChange: (next) => picked.push(next) });
+    const target = { focus: () => focused.push('button') };
+    first.tree.props.ref.current = { querySelector: () => target };
+    group(first.tree).props.onChange('done');
+    assert.deepEqual(picked, ['done']);
+    assert.deepEqual(focused, ['button'], 'closing the group gives it at once');
+    focused.length = 0;
+
+    // The save runs: the button is frozen, and the browser took its focus. Nothing to give back yet.
+    const saving = await render(false, { disabled: true });
+    assert.deepEqual(saving.effects[0].deps, [true]);
+    for (const effect of saving.effects) effect.callback();
+    assert.deepEqual(focused, []);
+
+    // The save is over: the focus comes back to the button of the row.
+    const over = await render(false, { disabled: false });
+    assert.deepEqual(over.effects[0].deps, [false]);
+    for (const effect of over.effects) effect.callback();
+    assert.deepEqual(focused, ['button']);
+    // And only once: the next time the panel is busy and idle again, the focus is left where it is.
+    focused.length = 0;
+    for (const effect of (await render(false, { disabled: false })).effects) effect.callback();
+    assert.deepEqual(focused, []);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test('the status the subtask already has asks for nothing, and a focus moved on purpose is not taken back', async () => {
+  const focused = [];
+  const body = {};
+  globalThis.document = { activeElement: body, body };
+  try {
+    const render = await renders();
+    const same = await render(true);
+    const target = { focus: () => focused.push('button') };
+    same.tree.props.ref.current = { querySelector: () => target };
+    group(same.tree).props.onChange('in_progress');
+    focused.length = 0;
+    for (const effect of (await render(false, { disabled: false })).effects) effect.callback();
+    assert.deepEqual(focused, [], 'no new status, no save: nothing to give back');
+
+    // A new status, but the focus went to another control while the save ran: it stays there.
+    const picked = await render(true);
+    picked.tree.props.ref.current = { querySelector: () => target };
+    group(picked.tree).props.onChange('done');
+    focused.length = 0;
+    globalThis.document.activeElement = { name: 'the field of another control' };
+    for (const effect of (await render(false, { disabled: false })).effects) effect.callback();
+    assert.deepEqual(focused, []);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
 test('closed, Escape is left to the page', async () => {
   const { tree, updates } = await status(false);
   const stopped = [];
