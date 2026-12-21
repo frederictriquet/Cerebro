@@ -31,6 +31,7 @@ import { assertLoopbackPortFree } from './ports.ts';
 import { registerRemoteGateway } from './remotes.ts';
 import { SessionManager } from './sessions.ts';
 import { registerSessionTaskRoutes } from './session-tasks.ts';
+import { notifyAnalysisQuestions } from './decision-notifications.ts';
 import { SlackNotifier } from './slack.ts';
 import { registerVscodeRelay, VscodeServer } from './vscode.ts';
 import type { Session, Task } from '../shared/types.ts';
@@ -356,6 +357,12 @@ export async function buildServer(
       ? null
       : new TaskAnalyzer(db, {
           onChange: () => broadcast({ type: 'pipeline' }),
+          onQuestions: notifyAnalysisQuestions(
+            db,
+            notifier,
+            () => broadcast({ type: 'pipeline' }),
+            (cause, message) => app.log.error(cause, message),
+          ),
           log: (cause, message) => app.log.error(cause, message),
           ...options.analyzer,
         });

@@ -1,4 +1,5 @@
-import type { Session } from '../shared/types.ts';
+import { taskExcerpt, type TaskQuestion } from '../shared/analysis.ts';
+import type { Session, Task } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { OperationResult, OperationResults } from './operation-results.ts';
 import type { PeerSync } from './peers.ts';
@@ -8,6 +9,7 @@ import type { SessionEvent, SessionManager } from './sessions.ts';
 import { SlackRateLimitError, SlackTransientError, type SlackClient, type SlackTransport } from './slack-api.ts';
 import {
   cerebroLink,
+  decisionMessage,
   escapeMrkdwn,
   safeCodeBlock,
   sessionHeader,
@@ -395,6 +397,36 @@ export class SlackAlerts {
       newThread({ channel: responseChannel, ts: response.ts, lastTs: response.ts, kind, questions }),
     );
     this.state.changed();
+  }
+
+  /**
+   * [SPEC-SL-3] One direct message for the open decisions of an analysis that nobody was told about yet. Returns the
+   * questions it told; none when the project asks for no confirmation message, another machine holds the project, or
+   * Slack is stopped. A failed post is thrown, the questions stay untold.
+   */
+  async sendDecisionMessage(task: Task, questions: readonly TaskQuestion[]): Promise<TaskQuestion[]> {
+    await this.peers.ready;
+    const project = this.db.getProject(task.projectId);
+    if (this.client.stopped || !project || !this.peers.owns(project.name) || !this.settings(project.id).waiting)
+      return [];
+    const untold = questions.filter(
+      (question) => question.status === 'open' && question.kind !== 'session' && question.notifiedAt === null,
+    );
+    if (untold.length === 0) return [];
+    const text = decisionMessage(project.name, taskExcerpt(task.text), project.id, task.id, untold);
+    let sent = false;
+    await this.client.serial(`decisions:${task.id}`, () =>
+      this.retrySlack(
+        `decisions:${task.id}`,
+        async () => {
+          if (this.client.stopped) return;
+          for (const chunk of splitMessage(text)) await this.client.postToDm(chunk);
+          sent = true;
+        },
+        () => {},
+      ),
+    );
+    return sent ? untold : [];
   }
 
   /**

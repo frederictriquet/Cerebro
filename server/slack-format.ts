@@ -137,3 +137,37 @@ export function sessionHeader(db: CerebroDatabase, session: Session): string {
 export function sessionLink(sessionId: string): string {
   return cerebroLink(`#/s/${encodeURIComponent(sessionId)}`, 'Ouvrir dans Cerebro');
 }
+
+const DECISION_WORDS: Record<string, string> = { question: 'Question', action: 'Action', confirm: 'Confirmation' };
+const MAX_DECISIONS_LISTED = 6;
+const MAX_DECISION_TEXT = 160;
+
+/**
+ * [SPEC-SL-3] The direct message for the decisions an analysis asks of the owner: the project and the task, one line per
+ * decision (the first ones when there are many), and the link to the task in Cerebro. One answers in Cerebro, not here.
+ */
+export function decisionMessage(
+  projectName: string,
+  taskTitle: string,
+  projectId: string,
+  taskId: string,
+  decisions: readonly { kind: string; text: string }[],
+): string {
+  const count = decisions.length;
+  const lines = decisions.slice(0, MAX_DECISIONS_LISTED).map((decision) => {
+    const text =
+      decision.text.length > MAX_DECISION_TEXT ? `${decision.text.slice(0, MAX_DECISION_TEXT - 1)}…` : decision.text;
+    return `• ${DECISION_WORDS[decision.kind] ?? 'Question'} : ${escapeMrkdwn(text)}`;
+  });
+  const more = count > MAX_DECISIONS_LISTED ? [`… et ${count - MAX_DECISIONS_LISTED} autres`] : [];
+  const link = cerebroLink(
+    `#/p/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+    'Ouvrir la tâche dans Cerebro',
+  );
+  return [
+    `:question: *${escapeMrkdwn(projectName)}* · ${escapeMrkdwn(taskTitle)} : ${count} ${count > 1 ? 'décisions à prendre' : 'décision à prendre'}`,
+    ...lines,
+    ...more,
+    link,
+  ].join('\n');
+}

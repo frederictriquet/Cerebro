@@ -1,4 +1,5 @@
-import type { ProjectSlackSettings, WatchEndedDelivery } from '../shared/types.ts';
+import type { TaskQuestion } from '../shared/analysis.ts';
+import type { ProjectSlackSettings, Task, WatchEndedDelivery } from '../shared/types.ts';
 import type { SlackStatus, SlackWatchList } from '../shared/machine.ts';
 import { SLACK_ENABLED, SLACK_WATCH_ENABLED, SLACK_WATCH_UNCONFIGURED } from './config.ts';
 import type { CerebroDatabase } from './db.ts';
@@ -199,6 +200,12 @@ export class SlackNotifier {
   async agentMessage(sessionId: string, kind: 'notify' | 'ask', text: string): Promise<'sent' | 'queued'> {
     if (!SLACK_ENABLED) throw new Error("Slack n'est pas configuré");
     return this.alerts.agentMessage(sessionId, kind, text);
+  }
+
+  /** [SPEC-SL-3] Tells the owner by direct message about the decisions an analysis asks; the questions told, if any. */
+  notifyDecisions(task: Task, questions: readonly TaskQuestion[]): Promise<TaskQuestion[]> {
+    if (!SLACK_ENABLED) return Promise.resolve([]);
+    return this.alerts.sendDecisionMessage(task, questions);
   }
 
   /** Queues an agent message without waiting for Slack (`POST /api/notify`): true when a 429 window delays it. */

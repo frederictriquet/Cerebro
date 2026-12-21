@@ -301,6 +301,12 @@ export class TaskAnalysisStore {
       .run(answer, note, Date.now(), id);
   }
 
+  /** [SPEC-SL-3] The questions a direct message told the owner about: they are not told again. */
+  markQuestionsNotified(ids: readonly string[], at: number): void {
+    const mark = this.sql.prepare('UPDATE task_questions SET notified_at = ? WHERE id = ? AND notified_at IS NULL');
+    for (const id of ids) mark.run(at, id);
+  }
+
   /** The confirmations still open on a task are answered by the owner's gesture (launch, take over). */
   resolveConfirmations(taskId: string, answer: string): void {
     this.sql
