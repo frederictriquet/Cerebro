@@ -912,7 +912,7 @@ Serveur : `scheduler.ts`, `scheduler-settings.ts`, `scheduler-routes.ts`, `task-
 
 Avertit l'utilisateur de ses rendez-vous Outlook dans la puce « prochaine réunion » de la barre du haut, 5 minutes avant leur début, et les liste dans l'espace Agenda du rail.
 
-Refonte : l'espace Agenda existe depuis le lot 2, en liste et inspecteur ; il garde les 48 prochaines heures de la fenêtre de lecture, que la machine élargit depuis le lot 6 (étape 1 faite : fenêtre, lieu, `windowEnd`). Les rappels par message direct Slack et le reste de l'écran Agenda arrivent au lot 6 ([SPEC-AG-4], [SPEC-AG-6], `docs/refonte/spec-agenda.md`).
+Refonte : l'espace Agenda existe depuis le lot 2, en liste et inspecteur ; il garde les 48 prochaines heures de la fenêtre de lecture, que la machine élargit depuis le lot 6 (étapes 1 et 2 faites : fenêtre, lieu, `windowEnd`, calcul des occurrences). Les rappels par message direct Slack et le reste de l'écran Agenda arrivent au lot 6 ([SPEC-AG-4], [SPEC-AG-6], `docs/refonte/spec-agenda.md`).
 
 ## Source
 
@@ -966,6 +966,19 @@ Tables créées par `CerebroDatabase.migrateAgenda` (`CREATE TABLE IF NOT EXISTS
 - Colonnes `todos.planned_at` et `todos.planned_minutes` : null tant que l'élément de la todo-list n'est pas posé dans la grille.
 - Migration : tout se crée à l'ouverture de la base sans toucher aux données existantes ; rouvrir la base ne change rien. Tests : `tests/agenda-schema.test.mjs` (gabarits `fresh`, lot 5 et `real`).
 - Fenêtre de lecture : `shared/calendar-window.ts`, tests `tests/calendar-window.test.mjs` (quatre fuseaux, semaines à changement d'heure).
+
+## Éléments planifiés : récurrence (lot 6)
+
+`shared/recurrence.ts` ([SPEC-AG-2], `docs/refonte/spec-agenda.md`) dit quand un élément part, dans le fuseau de la machine. Aucune route ni exécution ne l'utilise encore : le planificateur et l'éditeur s'en servent aux étapes suivantes du lot.
+- Colonne `scheduled_items.recurrence` : un objet JSON lu par `parseRecurrence`, qui refuse tout champ inconnu et dit pourquoi, en français. Types : `once` (`at`, instant en millisecondes), `daily` et `weekdays` (`time` « HH:MM »), `weekly` (`time` et `days`, 1 = lundi … 7 = dimanche), `cron` (`expression` à cinq champs). `end` : date « AAAA-MM-JJ » ou null, pour tous les types sauf `once`.
+- Fonctions : `occurrencesAfter` (générateur), `nextOccurrence`, `previousOccurrence` (dernière occurrence jusqu'à un instant, au-dessus d'un plancher, sans énumérer les précédentes), `occurrencesBetween` (les premières, avec un drapeau « tronqué ») et `countOccurrences` (compte plafonné). Les bornes sont `(après, jusqu'à]` : une occurrence à l'instant `après` n'en fait pas partie, une à l'instant `jusqu'à` en fait partie.
+- Le plancher d'un élément (ce qui est déjà examiné) se déduit de la base, création ou dernière modification et dernière exécution, jamais d'un état en mémoire : l'appelant le donne.
+- Heure d'été et d'hiver (choix de l'implémentation, la spec dit seulement « passage à l'heure d'hiver et d'été compris ») : une heure que l'horloge saute, 02:30 le jour du passage à l'heure d'été, part au même décalage écoulé, 03:30, de sorte qu'un élément quotidien ne perd jamais un jour. Une heure que l'horloge montre deux fois part une fois, la première. Chaque heure locale d'une expression part au plus une fois par jour : une expression horaire part 24 fois le jour du passage à l'heure d'hiver.
+- Cron (choix de l'implémentation) : cinq champs séparés par des espaces ; listes, plages et pas (`*/n`, `a-b/n`) ; noms anglais de trois lettres (`MON-FRI`, `JAN`) ; dimanche en 0 ou 7. Refusés : `a/n` (écrire `a-59/n`) et les raccourcis `@daily`. Quand le jour du mois et le jour de la semaine sont tous deux restreints, un jour qui correspond à l'un des deux part (règle classique) ; un champ qui commence par `*` ne restreint pas.
+- Une expression qu'aucun jour du calendrier ne satisfait (`0 0 31 2 *`) est refusée à l'écriture : un élément qui cesserait de partir sans le dire n'existe pas.
+- « Jours ouvrés » : du lundi au vendredi, jours fériés inconnus. La date de fin est incluse : un élément qui finit un jour part encore ce jour-là.
+- Une recherche s'arrête après neuf ans sans occurrence, soit la plus longue attente d'une expression réelle (le 29 février à travers l'an 2100) ; `nextOccurrence` rend alors null.
+- Tests : `tests/recurrence.test.mjs` (Paris, puis Los Angeles, Auckland, Troll, où l'horloge saute de deux heures, et UTC dans des processus de leur fuseau).
 
 # Comptes Claude
 
