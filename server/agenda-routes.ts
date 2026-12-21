@@ -264,6 +264,12 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
           409,
           `Cette exécution est ${RUN_STATUS_LABELS[run.status]} : elle ne peut plus être ${keys[0] === 'dueAt' ? 'déplacée' : 'sautée'}`,
         );
+      // A « Lancer maintenant » is not an occurrence: moved, it would still pass for a gesture of the owner.
+      if (keys[0] === 'dueAt' && run.originalDueAt === null)
+        throw new AgendaError(
+          409,
+          'Cette exécution n’a pas d’heure de récurrence : elle ne se déplace pas, elle se saute',
+        );
       const updated =
         keys[0] === 'dueAt'
           ? store.updateRun(run.id, { dueAt: moveTo as number, status: 'pending', reason: null })

@@ -662,6 +662,43 @@ test('[SPEC-AG-5] an occurrence is counted once the item has its present form, a
   assert.deepEqual(f.calls.logged, []);
 });
 
+test('[SPEC-AG-9] a « Lancer maintenant » nobody picked up before a restart is abandoned; an occurrence keeps waiting', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const template = f.item({ projectId: owner.id });
+  const old = f.clock.at - 3 * HOUR;
+  const request = f.store.insertRun({ itemId: template.id, dueAt: old, originalDueAt: null, status: 'pending' });
+  const waiting = f.store.insertRun({ itemId: template.id, dueAt: old, originalDueAt: null, status: 'waiting-place' });
+  const occurrence = f.store.insertRun({
+    itemId: template.id,
+    dueAt: f.clock.at + HOUR,
+    originalDueAt: f.clock.at + HOUR,
+    status: 'pending',
+  });
+  const waitingOccurrence = f.store.insertRun({
+    itemId: template.id,
+    dueAt: old,
+    originalDueAt: old,
+    status: 'waiting-place',
+    reason: 'Plafond de sessions atteint (1/1)',
+  });
+  const changes = f.calls.changes;
+  f.runner.recover();
+  assert.equal(f.calls.changes, changes + 1, 'the agenda is announced once');
+  for (const run of [request, waiting]) {
+    const abandoned = f.store.getRun(run.id);
+    assert.deepEqual(
+      [abandoned.status, abandoned.reason, abandoned.finishedAt],
+      ['cancelled', 'Demande abandonnée : le serveur a redémarré', f.clock.at],
+    );
+  }
+  assert.equal(f.store.getRun(occurrence.id).status, 'pending');
+  assert.equal(f.store.getRun(waitingOccurrence.id).status, 'waiting-place');
+  assert.deepEqual(f.calls.notify, [], 'nothing to tell: the owner restarted the server');
+  await f.tick();
+  assert.equal(f.calls.create.length, 1, 'only the occurrence that waited for a place starts');
+});
+
 test('[SPEC-AG-9] a launch that was under way when the server stopped has failed and is never started again', async () => {
   const f = fixture();
   const owner = f.project();

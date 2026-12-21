@@ -25,6 +25,7 @@ const MATCH_SLACK_MS = 1000;
 
 export const SUSPENDED_REASON = 'Planificateur suspendu';
 export const RESTART_REASON = 'Lancement interrompu par un redémarrage';
+export const ABANDONED_REASON = 'Demande abandonnée : le serveur a redémarré';
 export const CONFIRMED_REASON = 'Confirmée';
 
 type ReadyItem = Extract<ScheduledItem, { problem: null }>;
@@ -111,13 +112,22 @@ export class AgendaRunner {
     this.options = options;
   }
 
-  /** Once at start-up: a launch that was under way when the server stopped failed, and is never started again. */
+  /**
+   * Once at start-up: a launch that was under way when the server stopped failed, and is never started again. A
+   * « Lancer maintenant » nobody had picked up is an old request: it starts nothing after a restart, whatever holds the
+   * runs then (a gesture goes through a suspension, so nothing else would stop it).
+   */
   recover(): void {
     let changed = false;
     for (const run of this.store.runsWithStatus('launching')) {
       const item = this.store.getItem(run.itemId);
       if (item !== null && item.problem === null) this.fail(run, item, RESTART_REASON);
       else this.store.updateRun(run.id, { status: 'failed', reason: RESTART_REASON, finishedAt: this.options.now() });
+      changed = true;
+    }
+    for (const run of this.store.runsWithStatus('pending', 'waiting-place')) {
+      if (run.originalDueAt !== null) continue;
+      this.store.updateRun(run.id, { status: 'cancelled', reason: ABANDONED_REASON, finishedAt: this.options.now() });
       changed = true;
     }
     if (changed) this.options.onChange();

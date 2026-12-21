@@ -604,6 +604,19 @@ test('deleting an item takes its runs with it and leaves the sessions they start
   assert.equal(again.json().error, 'Élément planifié introuvable');
 });
 
+test('a « Lancer maintenant » is not moved to another hour, it is skipped', async (t) => {
+  const { call, store } = await serve(t);
+  const created = (await call('POST', '/api/scheduled-items', template())).json();
+  const run = (await call('POST', `/api/scheduled-items/${created.id}/run-now`)).json();
+  const moved = await call('PATCH', `/api/scheduled-runs/${run.id}`, { dueAt: clock.at + HOUR });
+  assert.equal(moved.statusCode, 409);
+  assert.match(moved.json().error, /pas d’heure de récurrence/);
+  assert.equal(store.getRun(run.id)?.dueAt, clock.at, 'the run is where it was');
+  const skipped = await call('PATCH', `/api/scheduled-runs/${run.id}`, { status: 'skipped' });
+  assert.equal(skipped.statusCode, 200);
+  assert.equal(store.getRun(run.id)?.status, 'skipped');
+});
+
 test('« Lancer maintenant » writes a run due now that has no hour of the recurrence', async (t) => {
   const { db, call, store } = await serve(t);
   const created = (await call('POST', '/api/scheduled-items', template({ enabled: false }))).json();
@@ -734,15 +747,12 @@ test('an occurrence is moved or skipped, and the first change writes its row', a
     }
     assert.equal(store.getRun(row.id).status, status, 'the run is left as it was');
   }
-  for (const status of ['waiting-confirm', 'waiting-place']) {
-    const row = store.insertRun({
-      itemId: created.id,
-      dueAt: local(14, 8),
-      originalDueAt: null,
-      status,
-      reason: 'attend',
-    });
-    const response = await patch(row.id, { dueAt: local(14, 10) });
+  for (const [status, hour] of [
+    ['waiting-confirm', local(14, 8)],
+    ['waiting-place', local(14, 9)],
+  ]) {
+    const row = store.insertRun({ itemId: created.id, dueAt: hour, originalDueAt: hour, status, reason: 'attend' });
+    const response = await patch(row.id, { dueAt: hour + 2 * HOUR });
     assert.equal(response.statusCode, 200, status);
     assert.deepEqual(
       [response.json().status, response.json().reason],

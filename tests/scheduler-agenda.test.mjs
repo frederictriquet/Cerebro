@@ -22,6 +22,7 @@ const { DEFAULT_PLANNING_SETTINGS, compareQueueEntries } = await import('../shar
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const local = (day, hour = 0, minute = 0, second = 0) => new Date(2027, 2, day, hour, minute, second).getTime();
 const ONCE_AT_830 = { kind: 'once', at: local(10, 8, 30) };
 
@@ -283,6 +284,47 @@ test('[SPEC-PL-11] the lock of the permanent instance: five kinds of items due, 
     before,
   );
   assert.deepEqual(f.calls.notify, [], 'the owner asked for the suspension: nothing to tell');
+});
+
+test('[SPEC-PL-11] « Lancer maintenant » is a gesture of the owner: it goes through the lock', async () => {
+  const f = fixture({ maxSessions: 0, suspended: true });
+  const { items } = fiveKindsDue(f);
+  // The occurrences of 08:30 are not the subject: only the gesture, made just now, is.
+  for (const kind of ['newSession', 'imposed', 'epic', 'command'])
+    f.store.insertRun({ itemId: items[kind].id, dueAt: f.clock.at, originalDueAt: null, status: 'pending' });
+  await f.tick();
+  assert.equal(f.calls.create.length, 1, 'the new session');
+  assert.deepEqual(
+    f.calls.type.map((call) => call[1]),
+    ['Lire les messages'],
+  );
+  assert.equal(f.calls.entrust.length, 1);
+  assert.equal(f.calls.command.length, 1);
+});
+
+test('[SPEC-PL-11] a request of « Lancer maintenant » left by a stopped server is not played after the restart, locked or not', async () => {
+  const f = fixture({ maxSessions: 0, suspended: true });
+  const { items } = fiveKindsDue(f);
+  const requests = Object.values(items).map((entry) =>
+    f.store.insertRun({ itemId: entry.id, dueAt: f.clock.at - 3 * HOUR, originalDueAt: null, status: 'pending' }),
+  );
+  f.scheduler.recover();
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(
+    [f.calls.create, f.calls.type, f.calls.resume, f.calls.entrust, f.calls.command],
+    [[], [], [], [], []],
+  );
+  for (const run of requests) {
+    const abandoned = f.store.getRun(run.id);
+    assert.deepEqual(
+      [abandoned.status, abandoned.reason],
+      ['cancelled', 'Demande abandonnée : le serveur a redémarré'],
+    );
+  }
+  f.settings.update({ suspended: false, maxSessions: 4 });
+  await f.tick();
+  assert.equal(f.store.getRun(requests[0].id).status, 'cancelled', 'lifting the lock does not bring it back');
 });
 
 test('[SPEC-PL-11] the same five items start when nothing holds them (the lock test can fail)', async () => {
