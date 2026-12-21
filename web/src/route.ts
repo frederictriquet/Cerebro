@@ -9,7 +9,7 @@ export type Space = (typeof SPACES)[number];
 
 export type Route =
   | { kind: 'home'; space?: Space }
-  | { kind: 'project'; projectId: string; space?: Space }
+  | { kind: 'project'; projectId: string; space?: Space; taskId?: string }
   | { kind: 'session'; sessionId: string; panel?: 'findings' }
   | { kind: 'council'; councilId: string };
 
@@ -22,6 +22,11 @@ export function scopeHash(projectId: string | null, space?: Space): string {
   if (projectId === null) return space === undefined ? '#/' : `#/${space}`;
   const base = `#/p/${encodeURIComponent(projectId)}`;
   return space === undefined ? base : `${base}/${space}`;
+}
+
+/** [SPEC-UI-15] A task of a project, selected in its Tâches space: `#/p/<projectId>/tasks/<taskId>`. */
+export function taskHash(projectId: string, taskId: string): string {
+  return `${scopeHash(projectId, 'tasks')}/${encodeURIComponent(taskId)}`;
 }
 
 const MACHINE_ID = /^[a-z0-9-]{1,32}$/;
@@ -49,10 +54,12 @@ export function parseHash(hash: string): Route {
   const routeParts = machine === null ? parts : parts.slice(2);
   if (routeParts[0] === 'p' && routeParts[1] !== undefined && routeParts[1].length > 0) {
     const space = routeParts[2];
+    const taskId = routeParts[3];
     return {
       kind: 'project',
       projectId: decodeURIComponent(routeParts[1]),
       ...(isSpace(space) ? { space } : {}),
+      ...(space === 'tasks' && taskId !== undefined ? { taskId: decodeURIComponent(taskId) } : {}),
     };
   }
   if (routeParts[0] === 's' && routeParts[1] !== undefined && routeParts[1].length > 0) {

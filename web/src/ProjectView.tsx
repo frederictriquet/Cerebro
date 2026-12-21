@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { AgendaSpace } from './agenda/AgendaSpace.tsx';
 import { Backlog } from './backlog/Backlog.tsx';
 import { GitSpace } from './git/GitSpace.tsx';
@@ -6,6 +7,7 @@ import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { SettingsSpace } from './settings/SettingsSpace.tsx';
 import { TopicsSpace } from './topics/TopicsSpace.tsx';
+import { requestFocus } from './focus-request.ts';
 import { href, type Space } from './route.ts';
 import { useNow } from './polling.tsx';
 import { useStore } from './store.tsx';
@@ -17,11 +19,15 @@ import { StatsSpace } from './stats/StatsSpace.tsx';
  * project) without a space, then the space picked in the rail. What the project header held lives in the Git space
  * ([SPEC-UI-8]) and in the Settings space ([SPEC-UI-9]).
  */
-export function ProjectView({ projectId, space }: { projectId: string; space?: Space }) {
+export function ProjectView({ projectId, space, taskId }: { projectId: string; space?: Space; taskId?: string }) {
   const { projects, sessions } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const projectSessions = sessions.filter((s) => s.projectId === projectId);
   const now = useNow();
+  // [SPEC-UI-15] `#/p/<projectId>/tasks/<taskId>`: the Tâches space picks the task, as « Open » does in the palette.
+  useEffect(() => {
+    if (space === 'tasks' && taskId !== undefined) requestFocus('tasks', taskId);
+  }, [space, taskId]);
 
   if (!project) {
     return (

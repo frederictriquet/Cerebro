@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { isSpace, parseHash, parseMachine, scopeHash, SPACES } = await import('../web/src/route.ts');
+const { isSpace, parseHash, parseMachine, scopeHash, SPACES, taskHash } = await import('../web/src/route.ts');
 const { INITIAL_REDIRECT_STATE, stepPinnedRedirect } = await import('../web/src/pinned-redirect-model.ts');
 
 // [SPEC-UI-15] Routes of the desktop interface: a scope (every project, or one) and a space of the rail.
@@ -38,6 +38,27 @@ test('the eight spaces are routed in the scope of every project and in the scope
   }
   assert.equal(scopeHash(null), '#/');
   assert.equal(scopeHash('proj'), '#/p/proj');
+});
+
+test('[SPEC-UI-15] a task of a project has its own route, on this machine and on another', () => {
+  assert.equal(taskHash('proj', 'c2d8'), '#/p/proj/tasks/c2d8');
+  assert.deepEqual(parseHash('#/p/proj/tasks/c2d8'), {
+    kind: 'project',
+    projectId: 'proj',
+    space: 'tasks',
+    taskId: 'c2d8',
+  });
+  assert.deepEqual(parseHash('#/m/box/p/proj/tasks/c2d8'), {
+    kind: 'project',
+    projectId: 'proj',
+    space: 'tasks',
+    taskId: 'c2d8',
+  });
+  // The task id only means something in the Tâches space; the other spaces ignore a fifth part.
+  assert.deepEqual(parseHash('#/p/proj/git/c2d8'), { kind: 'project', projectId: 'proj', space: 'git' });
+  assert.deepEqual(parseHash('#/p/proj/tasks/'), { kind: 'project', projectId: 'proj', space: 'tasks' });
+  const id = 'a b/ç';
+  assert.deepEqual(parseHash(taskHash(id, id)), { kind: 'project', projectId: id, space: 'tasks', taskId: id });
 });
 
 test('a hash that names no space opens the home of its scope', () => {

@@ -180,7 +180,7 @@ function Shell() {
             </ErrorBoundary>
             <ErrorBoundary zone="Vue principale" resetKey={routeKey}>
               {route.kind === 'project' ? (
-                <ProjectView projectId={route.projectId} space={space} />
+                <ProjectView projectId={route.projectId} space={space} taskId={route.taskId} />
               ) : route.kind === 'session' ? (
                 <SessionView sessionId={route.sessionId} />
               ) : route.kind === 'council' ? (
