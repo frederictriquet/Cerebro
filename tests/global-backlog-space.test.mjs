@@ -708,9 +708,9 @@ test('the space is « Tâches » with the number of ideas waiting and the target
   assert.equal(await count([gtask('a')]), '1 tâche en attente de dispatch');
   assert.equal(await count([]), '0 tâche en attente de dispatch');
   assert.equal(
-    textOf(findAll((await space()).tree, byClass('space-count'))[0]),
-    '0 tâche en attente de dispatch',
-    'before the first answer',
+    findAll((await space()).tree, byClass('space-count')).length,
+    0,
+    'no count before the first answer (nor after a failed read): zero would be a claim',
   );
   const [picker] = findAll(loaded.tree, byComponent('PickerField'));
   assert.deepEqual(

@@ -59,9 +59,11 @@ export function GlobalBacklog() {
       <section className="backlog-space" aria-label="Backlog global">
         <header className="space-head">
           <h1>Tâches</h1>
-          <span className="space-count">
-            {plural(list.total, 'tâche en attente de dispatch', 'tâches en attente de dispatch')}
-          </span>
+          {data !== null ? (
+            <span className="space-count">
+              {plural(list.total, 'tâche en attente de dispatch', 'tâches en attente de dispatch')}
+            </span>
+          ) : null}
           <PickerField
             label="Projet cible"
             value={projects.find((project) => project.id === target)?.name ?? 'Choisir un projet…'}
