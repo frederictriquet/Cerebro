@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { GlobalBacklog as GlobalBacklogData } from '../../../shared/backlog.ts';
 import { getGlobalBacklog } from '../api.ts';
+import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { errorMessage, plural } from '../format.ts';
 import { projectPickerItems } from '../picker.ts';
 import { PickerField } from '../PickerField.tsx';
@@ -11,7 +12,7 @@ import { GlobalBacklogContext, type GlobalScope } from './global-context.ts';
 import { GlobalComposer } from './GlobalComposer.tsx';
 import { GlobalEpicInspector, GlobalTaskInspector } from './GlobalInspectors.tsx';
 import { GlobalEpicGroup, GlobalTaskLine } from './GlobalLines.tsx';
-import { globalBacklogList, pickSelection, type Selection } from './list-model.ts';
+import { focusGlobalTask, globalBacklogList, pickSelection, type Selection } from './list-model.ts';
 import './backlog.css';
 
 const TARGET_KEY = 'cerebro.global-backlog-target';
@@ -53,6 +54,16 @@ export function GlobalBacklog() {
   const selectedGroup = selection?.kind === 'epic' ? list.groups.find((g) => g.epic.id === selection.id) : undefined;
   const selectedTask = selection?.kind === 'task' ? tasks.find((t) => t.id === selection.id) : undefined;
   const scope: GlobalScope = { epics, target, act, reload, reportError: setError };
+
+  // [SPEC-UI-11] « Open » on a task of the global backlog in the palette: the list picks it once it has read the
+  // backlog. A project task asked for while this space was still on screen is left for the project that holds it.
+  const focus = usePendingFocus('tasks');
+  useEffect(() => {
+    const target = focus === null ? null : focusGlobalTask(tasks, focus.key);
+    if (focus === null || target === null) return;
+    consumeFocus(focus.seq);
+    setPicked(target);
+  }, [focus, tasks]);
 
   return (
     <GlobalBacklogContext.Provider value={scope}>

@@ -2,7 +2,8 @@ import { scopeHash } from '../route.ts';
 import type { FocusSpace } from '../focus-request.ts';
 import type { PaletteEntry } from './palette-model.ts';
 
-// [SPEC-UI-11] What Enter does with an entry of the palette. Opening a session, a task or a meeting only navigates.
+// [SPEC-UI-11] What Enter does with an entry of the palette. Opening a session, a task (of a project or of the global
+// backlog) or a meeting only navigates.
 // « Nouvelle session avec ce texte… » opens the window and launches nothing. « Ajouter au backlog » is the one entry that
 // writes, and its title says so before it is chosen.
 
@@ -35,6 +36,11 @@ export async function runEntry(entry: PaletteEntry, env: PaletteEnv): Promise<Pa
       env.focus('tasks', target.taskId);
       env.close();
       env.go(scopeHash(target.projectId, 'tasks'));
+      return { kind: 'opened' };
+    case 'global-task':
+      env.focus('tasks', target.taskId);
+      env.close();
+      env.go(scopeHash(null, 'tasks'));
       return { kind: 'opened' };
     case 'meeting':
       env.focus('agenda', target.key);

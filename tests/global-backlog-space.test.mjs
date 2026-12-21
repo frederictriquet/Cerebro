@@ -20,6 +20,7 @@ const world = {
   calls: [],
   fail: null,
   polling: null,
+  focus: null,
 };
 const record =
   (name) =>
@@ -42,6 +43,11 @@ const stubs = {
     dispatchGlobalItem: record('dispatchGlobalItem'),
   },
   'store.tsx': { useStore: () => ({ projects: world.projects }) },
+  // The request of the palette that waits for this space ([SPEC-UI-11]).
+  'focus-request.ts': {
+    usePendingFocus: () => world.focus,
+    consumeFocus: (seq) => world.calls.push(['consumeFocus', seq]),
+  },
   'polling.tsx': {
     usePolling: (fetcher, interval, options) => {
       world.polling = { fetcher, interval, options };
@@ -108,6 +114,7 @@ function reset(over = {}) {
     fail: null,
     rawFailure: false,
     polling: null,
+    focus: null,
     ...over,
   });
 }
@@ -679,8 +686,11 @@ test('« Nouvel epic » opens and closes the epic form, which creates an epic of
 });
 
 const SSTATES = ['data', 'error', 'storedTarget', 'picked'];
-async function space(named = {}) {
-  const fake = fakeReact(SSTATES.map((name) => named[name]));
+async function space(named = {}, { effects = false } = {}) {
+  const fake = fakeReact(
+    SSTATES.map((name) => named[name]),
+    { effects },
+  );
   const fresh = createTree(stubs, fake.react);
   const { GlobalBacklog } = await fresh.load('backlog/GlobalBacklog.tsx');
   const tree = GlobalBacklog();
@@ -694,6 +704,43 @@ const backlog = () => ({
     gtask('c'),
     gtask('d', { dueDate: '2026-03-01' }),
   ],
+});
+
+test('an epic folded in this browser unfolds when the selection moves onto one of its tasks, and only then', async () => {
+  const group = { epic: gepic('e'), shown: [gtask('a', { epicId: 'e' })] };
+  const unfolded = async (selection) => {
+    reset({ collapsed: new Set(['cerebro.epicCollapsed.e']) });
+    const fresh = createTree(stubs, fakeReact([], { effects: true }).react);
+    const { GlobalEpicGroup: Group } = await fresh.load('backlog/GlobalLines.tsx');
+    Group({ group, selection, onSelect: () => {} });
+    return world.calls;
+  };
+  assert.deepEqual(await unfolded({ kind: 'task', id: 'a' }), [['collapse', 'cerebro.epicCollapsed.e', false]]);
+  assert.deepEqual(await unfolded({ kind: 'task', id: 'b' }), [], 'a task of another epic leaves this one folded');
+  assert.deepEqual(await unfolded({ kind: 'epic', id: 'e' }), [], 'selecting the epic itself does not unfold it');
+  assert.deepEqual(await unfolded(null), []);
+});
+
+test('a request of the palette for an idea of this backlog picks it and is taken; any other is left for its own space', async () => {
+  reset({ data: backlog() });
+  world.focus = { space: 'tasks', key: 'c', seq: 7 };
+  const picked = await space({ data: backlog() }, { effects: true });
+  assert.deepEqual(names(picked.updates, SSTATES), [['picked', { kind: 'task', id: 'c' }]]);
+  assert.deepEqual(world.calls, [['consumeFocus', 7]]);
+
+  reset({ data: backlog() });
+  world.focus = { space: 'tasks', key: 'task-of-a-project', seq: 8 };
+  const left = await space({ data: backlog() }, { effects: true });
+  assert.deepEqual([left.updates, world.calls], [[], []], 'a task of a project stays for the project that holds it');
+
+  reset({ data: null });
+  world.focus = { space: 'tasks', key: 'c', seq: 9 };
+  const waiting = await space({}, { effects: true });
+  assert.deepEqual([waiting.updates, world.calls], [[], []], 'before the first reading the request waits');
+
+  reset({ data: backlog() });
+  const idle = await space({ data: backlog() }, { effects: true });
+  assert.deepEqual([idle.updates, world.calls], [[], []], 'without a request nothing is picked');
 });
 
 test('the space is « Tâches » with the number of ideas waiting and the target project to dispatch to', async () => {

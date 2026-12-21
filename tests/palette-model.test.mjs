@@ -50,7 +50,29 @@ const task = (id, text, overrides = {}) => ({
   ...overrides,
 });
 const epics = [{ id: 'levain', projectId: 'fournil', title: 'Saison prochaine' }];
-const data = (overrides = {}) => ({ sessions: [], tasks: [], epics, projects, events: [], now, ...overrides });
+const data = (overrides = {}) => ({
+  sessions: [],
+  tasks: [],
+  epics,
+  projects,
+  globalTasks: [],
+  globalEpics: [],
+  events: [],
+  now,
+  ...overrides,
+});
+const globalTask = (id, text, overrides = {}) => ({
+  id,
+  text,
+  epicId: null,
+  dueDate: null,
+  createdAt: now - 120_000,
+  updatedAt: now - 60_000,
+  ...overrides,
+});
+const globalEpics = [
+  { id: 'tournees', title: 'Tournées de livraison', description: '', dueDate: null, createdAt: 0, updatedAt: 0 },
+];
 
 const sectionsFor = (input, query, filter = 'all', scope = { projectId: null, projectName: null }) =>
   paletteSections(paletteEntries(input), actionEntries(query, scope), query, filter);
@@ -96,6 +118,65 @@ test('une tâche se présente par sa première ligne, son projet, son epic et so
   );
   assert.deepEqual(entries[1].target, { kind: 'task', projectId: 'potager', taskId: 't2' });
   assert.deepEqual(entries[0].target, { kind: 'task', projectId: 'fournil', taskId: 't1' });
+});
+
+test('une tâche du backlog global se présente par sa première ligne, « Backlog global », son epic et « à dispatcher »', () => {
+  const globalTasks = [
+    globalTask('g1', 'Imaginer une tournée du dimanche\nDétail sur plusieurs lignes', { epicId: 'tournees' }),
+    globalTask('g2', 'Racheter des bannetons'),
+    globalTask('g3', 'Idée d’un epic disparu', { epicId: 'absent' }),
+  ];
+  const { tasks: entries } = paletteEntries(data({ globalTasks, globalEpics }));
+  assert.deepEqual(
+    entries.map(({ title, meta, tail, group }) => ({ title, meta, tail, group })),
+    [
+      {
+        title: 'Imaginer une tournée du dimanche',
+        meta: 'Backlog global · Tournées de livraison',
+        tail: 'à dispatcher',
+        group: 'tasks',
+      },
+      { title: 'Racheter des bannetons', meta: 'Backlog global · sans epic', tail: 'à dispatcher', group: 'tasks' },
+      { title: 'Idée d’un epic disparu', meta: 'Backlog global · sans epic', tail: 'à dispatcher', group: 'tasks' },
+    ],
+  );
+  assert.deepEqual(entries[0].target, { kind: 'global-task', taskId: 'g1' });
+  assert.equal(entries[0].id, 'global-task:g1', 'ni l’id ni la cible ne se confondent avec ceux d’une tâche de projet');
+});
+
+test('les tâches du backlog global se cherchent avec celles des projets : texte entier, epic, « backlog global »', () => {
+  const input = data({
+    tasks: [task('t1', 'Revoir la cuisson')],
+    globalTasks: [
+      globalTask('g1', 'Imaginer une tournée', { epicId: 'tournees' }),
+      globalTask('g2', 'Noter\nla farine de seigle à tester'),
+    ],
+    globalEpics,
+  });
+  const found = (query, filter = 'all') => sectionsFor(input, query, filter).flatMap((section) => titles(section));
+  assert.deepEqual(found('farine seigle', 'tasks'), ['Noter'], 'le texte entier, au-delà de la première ligne');
+  assert.deepEqual(found('tournées livraison', 'tasks'), ['Imaginer une tournée'], 'par le titre de son epic');
+  assert.deepEqual(
+    found('backlog global', 'tasks').sort(),
+    ['Imaginer une tournée', 'Noter'],
+    'par le nom du backlog, sans les tâches des projets',
+  );
+  assert.deepEqual(found('cuisson', 'tasks'), ['Revoir la cuisson'], 'les tâches des projets restent trouvées');
+  assert.deepEqual(found('noter', 'sessions'), [], 'le filtre Sessions n’en montre aucune');
+  const [section] = sectionsFor(input, '', 'tasks');
+  assert.equal(section.total, 3, 'sans texte, le filtre Tâches les propose toutes avec les autres');
+});
+
+test('une tâche du backlog global passe avant une tâche terminée à score égal, et les plus récentes d’abord', () => {
+  const input = data({
+    tasks: [task('t1', 'Farine à commander', { status: 'done', updatedAt: now - 10_000 })],
+    globalTasks: [
+      globalTask('g1', 'Farine ancienne', { updatedAt: now - 500_000 }),
+      globalTask('g2', 'Farine récente', { updatedAt: now - 5_000 }),
+    ],
+  });
+  const [section] = sectionsFor(input, 'farine', 'tasks');
+  assert.deepEqual(titles(section), ['Farine récente', 'Farine ancienne', 'Farine à commander']);
 });
 
 test('un rendez-vous se présente par le jour et les heures, et mène à l’Agenda', () => {

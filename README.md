@@ -1199,19 +1199,22 @@ Les topics eux-mêmes viennent avec un lot suivant.
 
 La palette s'ouvre par ⌘K (Ctrl+K hors du terminal) depuis tout écran du bureau, ou par le champ « Rechercher, lancer, aller à… » de la barre du haut.
 Elle cherche dans tous les projets les sessions (titre et début du prompt), les tâches (les ouvertes d'abord) et les réunions de l'agenda.
-Tous les mots tapés doivent s'y trouver, sans tenir compte des accents ni des majuscules ; le backlog global n'est pas parcouru.
+Les tâches du backlog global sont parcourues avec les autres : leur ligne dit « Backlog global », leur epic et « à dispatcher ».
+Tous les mots tapés doivent s'y trouver, sans tenir compte des accents ni des majuscules.
 Un groupe de boutons filtre les résultats : Tout, Sessions, Tâches, Agenda, Actions. Tab passe au filtre suivant, Maj+Tab au précédent.
 « Tout » montre cinq résultats par section, avec « N sur M » quand elle est coupée ; un filtre en montre jusqu'à cinquante.
 ↑ et ↓ choisissent une ligne et s'arrêtent aux extrémités, Entrée l'ouvre, Échap ferme la fenêtre, ⌘K aussi.
 Ouvrir une session va à son écran.
 Ouvrir une tâche va aux Tâches de son projet et la choisit ; une tâche terminée fait passer l'affichage sur « Avec les terminées ».
+Ouvrir une tâche du backlog global va aux Tâches de « Tous », quelle que soit la portée en cours, et la choisit.
+Quand la tâche est rangée dans un epic replié, l'epic se déplie : la ligne choisie se voit dans la liste.
 Ouvrir une réunion va à l'Agenda de la portée en cours et la choisit.
 Quand du texte est tapé, deux actions s'ajoutent, et leur libellé dit ce qu'elles font.
 « Nouvelle session avec ce texte… » (⌘+Entrée) ouvre la fenêtre « Nouvelle session » du projet de la portée avec le texte dans le champ du prompt : elle ne lance rien et ne touche pas au brouillon du projet.
 « Ajouter au backlog : « … » » crée une tâche sans epic dans le backlog du projet de la portée, ou dans le backlog global avec « Tous ».
 C'est la seule action qui écrit : la palette reste ouverte, dit où la tâche est allée et vide le champ.
 Un refus s'écrit dans la fenêtre avec le message du serveur, le texte reste pour réessayer, et la fenêtre ne se ferme pas pendant l'écriture.
-Une lecture d'agenda qui échoue s'écrit sous les résultats.
+Une lecture d'agenda ou du backlog global qui échoue s'écrit sous les résultats, sur sa ligne.
 Les topics et « Planifier une tâche récurrente… » viennent avec les lots qui les créent.
 
 Les raccourcis ne jouent ni dans un champ de saisie, ni dans le terminal, ni quand une fenêtre est ouverte ; ⌘K fait exception pour les champs de saisie.

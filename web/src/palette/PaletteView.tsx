@@ -67,8 +67,8 @@ export interface PaletteViewProps {
   active: number;
   busy: boolean;
   feedback: PaletteFeedback | null;
-  /** Something that keeps a group from showing, told under the results. */
-  note: string | null;
+  /** What keeps a group from showing, one line each, told under the results. */
+  notes: readonly string[];
   onQuery: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onFilter: (filter: PaletteFilter) => void;
@@ -92,7 +92,7 @@ export function PaletteView({
   active,
   busy,
   feedback,
-  note,
+  notes,
   onQuery,
   onKeyDown,
   onFilter,
@@ -227,11 +227,11 @@ export function PaletteView({
           {feedback.text}
         </p>
       ) : null}
-      {note !== null ? (
-        <p className="palette-note" role="status">
+      {notes.map((note) => (
+        <p key={note} className="palette-note" role="status">
           {note}
         </p>
-      ) : null}
+      ))}
       <div className="palette-foot">
         <span>
           <kbd className="palette-key">↑</kbd>

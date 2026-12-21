@@ -7,7 +7,7 @@ process.env.TZ = 'Europe/Paris';
 
 import { createTree } from './fixtures/component-harness.mjs';
 import { meetingDays, hasMeeting } from '../web/src/agenda/model.ts';
-import { focusTask } from '../web/src/backlog/list-model.ts';
+import { focusGlobalTask, focusTask } from '../web/src/backlog/list-model.ts';
 import { paletteKey } from '../web/src/palette/palette-keys.ts';
 import {
   actionEntries,
@@ -59,7 +59,26 @@ const task = (id, text, overrides = {}) => ({
   updatedAt: now - 60_000,
   ...overrides,
 });
-const data = (overrides = {}) => ({ sessions: [], tasks: [], epics: [], projects, events: [], now, ...overrides });
+const data = (overrides = {}) => ({
+  sessions: [],
+  tasks: [],
+  epics: [],
+  projects,
+  globalTasks: [],
+  globalEpics: [],
+  events: [],
+  now,
+  ...overrides,
+});
+const globalTask = (id, text, overrides = {}) => ({
+  id,
+  text,
+  epicId: null,
+  dueDate: null,
+  createdAt: now - 120_000,
+  updatedAt: now - 60_000,
+  ...overrides,
+});
 const noScope = { projectId: null, projectName: null };
 
 // ---- Keys of the field
@@ -149,6 +168,16 @@ test('ouvrir une tâche demande à son projet de la choisir, puis va à ses Tâc
   assert.deepEqual(calls, [['focus', 'tasks', 't1'], ['close'], ['go', '#/p/potager/tasks']]);
 });
 
+test('ouvrir une tâche du backlog global va aux Tâches de « Tous », de n’importe quelle portée, et demande de la choisir', async () => {
+  const input = data({ globalTasks: [globalTask('g1', 'Idée sans projet')] });
+  const everywhere = environment();
+  await runEntry(entryOf(input, 'global-task:g1'), everywhere.env);
+  assert.deepEqual(everywhere.calls, [['focus', 'tasks', 'g1'], ['close'], ['go', '#/tasks']]);
+  const inProject = environment({ scopeProjectId: 'fournil' });
+  await runEntry(entryOf(input, 'global-task:g1'), inProject.env);
+  assert.deepEqual(inProject.calls, [['focus', 'tasks', 'g1'], ['close'], ['go', '#/tasks']]);
+});
+
 test('ouvrir un rendez-vous va à l’Agenda de la portée courante et demande de le choisir', async () => {
   const input = data({ events: [{ title: 'Revue du soir', start: at(20, 18), end: at(20, 19) }] });
   const [meeting] = paletteEntries(input).agenda;
@@ -224,6 +253,13 @@ test('ouvrir une tâche : le projet qui la tient la choisit, et montre les termi
   assert.equal(focusTask(tasks, 'ailleurs'), null, 'un autre projet laisse la demande à celui qui la tient');
 });
 
+test('ouvrir une tâche du backlog global : la liste de « Tous » la choisit une fois lue, sinon elle laisse la demande', () => {
+  const tasks = [{ id: 'g1' }, { id: 'g2' }];
+  assert.deepEqual(focusGlobalTask(tasks, 'g2'), { kind: 'task', id: 'g2' });
+  assert.equal(focusGlobalTask(tasks, 'ailleurs'), null, 'une tâche de projet reste pour le projet qui la tient');
+  assert.equal(focusGlobalTask([], 'g1'), null, 'avant la première lecture, la demande attend');
+});
+
 test('ouvrir un rendez-vous : l’Agenda attend la lecture qui le liste', () => {
   const events = [{ title: 'Revue du soir', start: at(20, 18), end: at(20, 19) }];
   const days = meetingDays(events, now);
@@ -258,7 +294,7 @@ const view = (overrides = {}) => {
       active: 0,
       busy: false,
       feedback: null,
-      note: null,
+      notes: [],
       onQuery() {},
       onKeyDown() {},
       onFilter() {},
@@ -424,9 +460,36 @@ test('un refus d’écriture se lit avec role="alert", une réussite et une écr
   assert.match(busy, /<p class="palette-feedback" role="status">Ajout au backlog en cours…<\/p>/);
   assert.match(busy, /aria-disabled="true"/);
   assert.match(
-    view({ props: { note: 'Lecture de l’agenda impossible : hors ligne' } }),
+    view({ props: { notes: ['Lecture de l’agenda impossible : hors ligne'] } }),
     /<p class="palette-note" role="status">Lecture de l’agenda impossible : hors ligne<\/p>/,
   );
+});
+
+test('deux lectures impossibles se disent chacune sur sa ligne, sous les résultats', () => {
+  const html = view({
+    props: { notes: ['Lecture de l’agenda impossible : hors ligne', 'Lecture du backlog global impossible : 500'] },
+  });
+  const notes = [...html.matchAll(/<p class="palette-note" role="status">([^<]*)<\/p>/g)].map((match) => match[1]);
+  assert.deepEqual(notes, [
+    'Lecture de l’agenda impossible : hors ligne',
+    'Lecture du backlog global impossible : 500',
+  ]);
+  assert.doesNotMatch(view({}), /palette-note/);
+});
+
+test('une tâche du backlog global se lit comme les autres : son titre, « Backlog global », son epic, et « à dispatcher »', () => {
+  const html = view({
+    query: 'idée',
+    data: data({
+      globalTasks: [globalTask('g1', 'Idée de tournée\nLe détail', { epicId: 'ge' })],
+      globalEpics: [
+        { id: 'ge', title: 'Saison prochaine', description: '', dueDate: null, createdAt: 0, updatedAt: 0 },
+      ],
+    }),
+  });
+  assert.match(html, /<mark>Idée<\/mark> de tournée/);
+  assert.match(html, /<span class="palette-meta">Backlog global · Saison prochaine<\/span>/);
+  assert.match(html, /<span class="palette-tail">à dispatcher<\/span>/);
 });
 
 test('la fenêtre rappelle les touches : ↑ ↓ choisir, Entrée ouvrir, Tab filtrer, Échap fermer', () => {
@@ -451,7 +514,7 @@ test('cliquer une ligne l’ouvre, survoler une autre la choisit, et la souris n
     active: 0,
     busy: false,
     feedback: null,
-    note: null,
+    notes: [],
     onQuery() {},
     onKeyDown() {},
     onFilter() {},

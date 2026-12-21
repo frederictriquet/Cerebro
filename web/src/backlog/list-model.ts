@@ -84,6 +84,11 @@ export function focusTask(
   return { selection: { kind: 'task', id: task.id }, showDone: task.status === 'done' };
 }
 
+/** [SPEC-UI-11] « Open » on a task of the global backlog in the palette: the selection on that task, null when it is not listed. */
+export function focusGlobalTask(tasks: readonly Pick<GlobalTask, 'id'>[], taskId: string): Selection | null {
+  return tasks.some((task) => task.id === taskId) ? { kind: 'task', id: taskId } : null;
+}
+
 function isListed(list: Listed, selection: Selection): boolean {
   if (selection.kind === 'epic') return list.groups.some((group) => group.epic.id === selection.id);
   return (

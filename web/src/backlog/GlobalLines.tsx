@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { GlobalTask } from '../../../shared/backlog.ts';
 import { plural } from '../format.ts';
 import { useStoredFlag } from '../storage.ts';
@@ -45,6 +46,12 @@ export function GlobalEpicGroup({
   const { epic, shown } = group;
   // Collapsed state kept by this browser; without storage it still works, without persistence.
   const [collapsed, setCollapsed] = useStoredFlag(`cerebro.epicCollapsed.${epic.id}`, false);
+  // [SPEC-UI-11] The selection moved onto one of its tasks (the palette opened it): its lines show, whatever the epic was
+  // left at. Folding it again with the task still selected is the user's choice, and stays.
+  const holdsSelection = selection?.kind === 'task' && shown.some((task) => task.id === selection.id);
+  useEffect(() => {
+    if (holdsSelection) setCollapsed(false);
+  }, [holdsSelection, setCollapsed]);
   const selected = selection?.kind === 'epic' && selection.id === epic.id;
   return (
     <li className="epic-group">

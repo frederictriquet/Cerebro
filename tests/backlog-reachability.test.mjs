@@ -162,8 +162,8 @@ const scope = (over = {}) => ({
 const inScope = (element, over) => h(BacklogContext.Provider, { value: scope(over) }, element);
 // A component of the backlog run as a plain function, to read its tree and call its handlers: `states` feed its
 // useState calls in order, and the context of the backlog holds a scope.
-async function plain(path, states = [], over) {
-  const fake = fakeReact(states);
+async function plain(path, states = [], over, { effects = false } = {}) {
+  const fake = fakeReact(states, { effects });
   const fresh = createTree(stubs, fake.react);
   const { BacklogContext: Context } = await fresh.load('backlog/context.ts');
   provide(Context, scope(over));
@@ -362,6 +362,25 @@ test("an epic header shows its progress, the session working on it, « Traiter l
   assert.match(html, /<span class="task-index">1\.<\/span><span>Task b<\/span>/);
   assert.match(html, /<span class="task-index">2\.<\/span><span>Task c<\/span>/);
   assert.ok(!html.includes('Task a'), 'the finished task is hidden by the filter');
+});
+
+test('an epic folded in this browser unfolds when the selection moves onto one of its tasks, and only then', async () => {
+  const e = epic('e');
+  setWorld({
+    tasks: [task('a', { epicId: 'e' }), task('b')],
+    epics: [e],
+    collapsed: ['cerebro.epicCollapsed.e'],
+  });
+  const unfolded = async (selection) => {
+    state.calls.length = 0;
+    const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx', [], undefined, { effects: true });
+    Group({ group: group(e), selection, onSelect: noop });
+    return state.calls.filter(([name]) => name === 'stored');
+  };
+  assert.deepEqual(await unfolded({ kind: 'task', id: 'a' }), [['stored', 'cerebro.epicCollapsed.e', false]]);
+  assert.deepEqual(await unfolded({ kind: 'task', id: 'b' }), [], 'a task of another epic leaves this one folded');
+  assert.deepEqual(await unfolded({ kind: 'epic', id: 'e' }), [], 'selecting the epic itself does not unfold it');
+  assert.deepEqual(await unfolded(null), []);
 });
 
 test('an epic header links the live session working on it and shows its delegation', async () => {

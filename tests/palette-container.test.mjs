@@ -56,10 +56,11 @@ async function mount({
   states = state(),
   scope = 'fournil',
   calendar = { status: null, failure: null },
+  globalBacklog = { backlog: null, failure: null },
   store = {},
   api = {},
 } = {}) {
-  const calls = { go: [], focus: [], created: [], createdGlobal: [], closed: 0, newSession: [] };
+  const calls = { go: [], focus: [], created: [], createdGlobal: [], refreshed: 0, closed: 0, newSession: [] };
   const fake = fakeReact(states);
   const effects = [];
   const tree = createTree(
@@ -78,6 +79,14 @@ async function mount({
         }),
       },
       'agenda/useCalendar.ts': { useCalendarReading: () => calendar },
+      'backlog/useGlobalBacklog.ts': {
+        useGlobalBacklogReading: () => ({
+          ...globalBacklog,
+          refresh: async () => {
+            calls.refreshed += 1;
+          },
+        }),
+      },
       'api.ts': {
         createGlobalTask: async (...args) => {
           calls.createdGlobal.push(args);
@@ -297,6 +306,25 @@ test('avec « Tous », « Ajouter au backlog » écrit dans le backlog global', 
   assert.equal(lastUpdate(updates, 5).text, 'Tâche ajoutée au backlog global : « Une idée ».');
 });
 
+test('une idée ajoutée au backlog global se relit aussitôt pour être cherchée ; une tâche de projet ou un refus non', async () => {
+  const added = await mount({ states: state({ query: 'Une idée', active: 1 }), scope: null });
+  added.view.onKeyDown(press('Enter'));
+  await settle();
+  assert.equal(added.calls.refreshed, 1);
+  const project = await mount({ states: state({ query: 'Une idée', active: 1 }) });
+  project.view.onKeyDown(press('Enter'));
+  await settle();
+  assert.equal(project.calls.refreshed, 0, 'les tâches de projet arrivent par le magasin');
+  const refused = await mount({
+    states: state({ query: 'Une idée', active: 1 }),
+    scope: null,
+    api: { refuse: 'Lecture seule' },
+  });
+  refused.view.onKeyDown(press('Enter'));
+  await settle();
+  assert.equal(refused.calls.refreshed, 0, 'rien n’a été écrit');
+});
+
 test('un projet de la portée inconnu écrit aussi dans le backlog global, et la tâche coupée tient sur une ligne', async () => {
   const long = 'x'.repeat(200);
   const { view, calls, updates } = await mount({ states: state({ query: long, active: 1 }), scope: 'disparu' });
@@ -359,16 +387,69 @@ test('« Tout » compte les résultats de tous les groupes, même quand un filtr
 
 test('une lecture d’agenda qui échoue s’écrit sous les résultats de Tout et d’Agenda, pas ailleurs', async () => {
   const calendar = { status: { enabled: true, events: [], error: 'délai dépassé' }, failure: null };
-  assert.equal((await mount({ calendar })).view.note, 'Lecture de l’agenda impossible : délai dépassé');
-  assert.equal(
-    (await mount({ calendar, states: state({ filter: 'agenda' }) })).view.note,
-    'Lecture de l’agenda impossible : délai dépassé',
-  );
-  assert.equal((await mount({ calendar, states: state({ filter: 'sessions' }) })).view.note, null);
-  assert.equal((await mount({ calendar, states: state({ filter: 'tasks' }) })).view.note, null);
+  const lines = ['Lecture de l’agenda impossible : délai dépassé'];
+  assert.deepEqual((await mount({ calendar })).view.notes, lines);
+  assert.deepEqual((await mount({ calendar, states: state({ filter: 'agenda' }) })).view.notes, lines);
+  assert.deepEqual((await mount({ calendar, states: state({ filter: 'sessions' }) })).view.notes, []);
+  assert.deepEqual((await mount({ calendar, states: state({ filter: 'tasks' }) })).view.notes, []);
   const offline = { status: null, failure: 'hors ligne' };
-  assert.equal((await mount({ calendar: offline })).view.note, 'Lecture de l’agenda impossible : hors ligne');
-  assert.equal((await mount()).view.note, null);
+  assert.deepEqual((await mount({ calendar: offline })).view.notes, ['Lecture de l’agenda impossible : hors ligne']);
+  assert.deepEqual((await mount()).view.notes, []);
+});
+
+const globalIdea = (id, text, overrides = {}) => ({
+  id,
+  text,
+  epicId: null,
+  dueDate: null,
+  createdAt: now - 120_000,
+  updatedAt: now - 60_000,
+  ...overrides,
+});
+const readGlobal = (tasks = [], epics = []) => ({ backlog: { tasks, epics }, failure: null });
+
+test('une lecture du backlog global qui échoue s’écrit sous les résultats de Tout et de Tâches, pas ailleurs', async () => {
+  const broken = { backlog: null, failure: 'serveur indisponible' };
+  const line = 'Lecture du backlog global impossible : serveur indisponible';
+  assert.deepEqual((await mount({ globalBacklog: broken })).view.notes, [line]);
+  assert.deepEqual((await mount({ globalBacklog: broken, states: state({ filter: 'tasks' }) })).view.notes, [line]);
+  for (const filter of ['sessions', 'agenda', 'actions'])
+    assert.deepEqual((await mount({ globalBacklog: broken, states: state({ filter }) })).view.notes, []);
+  const stale = { backlog: { tasks: [globalIdea('g1', 'Idée')], epics: [] }, failure: 'hors ligne' };
+  const kept = await mount({ globalBacklog: stale, states: state({ query: 'idée' }) });
+  assert.deepEqual(kept.view.notes, ['Lecture du backlog global impossible : hors ligne']);
+  assert.deepEqual(titles(kept.view).slice(0, 1), ['Idée'], 'la dernière lecture qui a réussi reste cherchée');
+  assert.deepEqual((await mount({ globalBacklog: readGlobal() })).view.notes, []);
+});
+
+test('l’agenda et le backlog global illisibles se disent tous deux, l’agenda d’abord', async () => {
+  const { view } = await mount({
+    calendar: { status: null, failure: 'hors ligne' },
+    globalBacklog: { backlog: null, failure: '500' },
+  });
+  assert.deepEqual(view.notes, [
+    'Lecture de l’agenda impossible : hors ligne',
+    'Lecture du backlog global impossible : 500',
+  ]);
+});
+
+test('les tâches du backlog global se cherchent avec les autres, et Entrée ouvre les Tâches de « Tous » sur la tâche', async () => {
+  const globalBacklog = readGlobal(
+    [globalIdea('g1', 'Imaginer une tournée', { epicId: 'tournees' }), globalIdea('g2', 'Racheter des bannetons')],
+    [{ id: 'tournees', title: 'Tournées de livraison', description: '', dueDate: null, createdAt: 0, updatedAt: 0 }],
+  );
+  const { view, calls } = await mount({ globalBacklog, states: state({ query: 'tournée' }) });
+  const [tasks] = view.sections.filter((section) => section.group === 'tasks');
+  assert.deepEqual(
+    tasks.entries.map((entry) => [entry.title, entry.meta]),
+    [['Imaginer une tournée', 'Backlog global · Tournées de livraison']],
+  );
+  view.onKeyDown(press('Enter'));
+  await settle();
+  assert.deepEqual(calls.focus, [['tasks', 'g1']]);
+  assert.deepEqual(calls.go, ['#/tasks'], 'la portée de la palette n’y change rien : « Tous »');
+  assert.equal(calls.closed, 1);
+  assert.deepEqual([calls.created, calls.createdGlobal], [[], []], 'ouvrir n’écrit rien');
 });
 
 test('les réunions ne se cherchent que dans un agenda configuré', async () => {

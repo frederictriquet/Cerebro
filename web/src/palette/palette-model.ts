@@ -1,3 +1,4 @@
+import type { GlobalEpic, GlobalTask } from '../../../shared/backlog.ts';
 import type { CalendarEvent } from '../../../shared/machine.ts';
 import type { Epic, Project, Session, Task } from '../../../shared/types.ts';
 import { dayName, meetingDays } from '../agenda/model.ts';
@@ -13,8 +14,9 @@ import {
   truncate,
 } from '../format.ts';
 
-// [SPEC-UI-11] What the palette searches and offers: sessions, tasks and meetings of every project, then the actions
-// that take the typed text. Pure functions: the window (Palette.tsx) only shows what they return.
+// [SPEC-UI-11] What the palette searches and offers: sessions, tasks (the global backlog included) and meetings of
+// every project, then the actions that take the typed text. Pure functions: the window (Palette.tsx) only shows what
+// they return.
 // The Topics filter and the topics themselves join with the lot 7 ([SPEC-TP-1]); « Planifier une tâche récurrente… »
 // joins with the lot 6, which creates the editor that it opens.
 
@@ -29,6 +31,9 @@ export const FILTERS: readonly { id: PaletteFilter; label: string }[] = [
   { id: 'agenda', label: 'Agenda' },
   { id: 'actions', label: 'Actions' },
 ];
+
+/** What the line of a task of the global backlog says in place of a project name. */
+export const GLOBAL_BACKLOG_LABEL = 'Backlog global';
 
 const GROUP_LABEL: Record<PaletteGroup, string> = {
   sessions: 'Sessions',
@@ -45,6 +50,8 @@ export const FILTER_LIMIT = 50;
 export type PaletteTarget =
   | { kind: 'session'; sessionId: string }
   | { kind: 'task'; projectId: string; taskId: string }
+  /** A task of the global backlog: opens the Tâches space of « Tous » on it. */
+  | { kind: 'global-task'; taskId: string }
   | { kind: 'meeting'; key: string }
   /** Opens the window « Nouvelle session » with `prompt` in the field. Never launches. */
   | { kind: 'new-session'; prompt: string }
@@ -106,6 +113,9 @@ export interface PaletteData {
   tasks: readonly Task[];
   epics: readonly Epic[];
   projects: readonly Pick<Project, 'id' | 'name'>[];
+  /** The global backlog, as last read: its tasks are searched with the tasks of the projects. */
+  globalTasks: readonly GlobalTask[];
+  globalEpics: readonly GlobalEpic[];
   /** The meetings read from the calendar of the machine; none when it is not configured. */
   events: readonly CalendarEvent[];
   now: number;
@@ -116,6 +126,9 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
   const projectName = (id: string): string => data.projects.find((project) => project.id === id)?.name ?? '';
   const epicTitle = (id: string | null): string | undefined =>
     id === null ? undefined : data.epics.find((epic) => epic.id === id)?.title;
+
+  const globalEpicTitle = (id: string | null): string | undefined =>
+    id === null ? undefined : data.globalEpics.find((epic) => epic.id === id)?.title;
 
   const sessions = data.sessions.map((session) => {
     const attention = needsAttention(session);
@@ -149,6 +162,21 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
     });
   });
 
+  // An idea of the global backlog waits for a dispatch into a project: it has no status, its line says so.
+  const globalTasks = data.globalTasks.map((task) =>
+    entry({
+      id: `global-task:${task.id}`,
+      group: 'tasks',
+      title: taskTitle(task.text),
+      meta: `${GLOBAL_BACKLOG_LABEL} · ${globalEpicTitle(task.epicId) ?? 'sans epic'}`,
+      tail: 'à dispatcher',
+      priority: 1,
+      rank: task.updatedAt,
+      target: { kind: 'global-task', taskId: task.id },
+      extra: truncate(task.text, 400),
+    }),
+  );
+
   const agenda = meetingDays(data.events, data.now).flatMap((day) =>
     day.events.map((event) =>
       entry({
@@ -164,7 +192,7 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
     ),
   );
 
-  return { sessions, tasks, agenda };
+  return { sessions, tasks: [...tasks, ...globalTasks], agenda };
 }
 
 /** The scope of the top bar when the palette opens: a project, or every project. */
@@ -198,7 +226,7 @@ export function actionEntries(query: string, scope: PaletteScope): PaletteEntry[
       id: 'action:add-task',
       group: 'actions',
       title: `Ajouter au backlog : « ${truncate(text, 80)} »`,
-      meta: `${project?.projectName ?? 'Backlog global'} · tâche sans epic`,
+      meta: `${project?.projectName ?? GLOBAL_BACKLOG_LABEL} · tâche sans epic`,
       tail: 'action',
       priority: 0,
       rank: 0,
