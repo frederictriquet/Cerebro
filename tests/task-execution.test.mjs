@@ -31,6 +31,7 @@ function fixture() {
   const deleted = [];
   const alerts = [];
   const typed = [];
+  const changes = [];
   const behave = { typeOk: true, onType: null };
   const calls = [];
   const outcome = {
@@ -92,6 +93,7 @@ function fixture() {
     now: () => clock.at,
     pickAccount: async () => ({ account: 'second', load: 0 }),
     retryWaitMs: 1,
+    onChange: (taskId) => changes.push(taskId),
   });
   const project = (name = 'Alpha', planning = {}) => {
     const created = db.createProject(name, join(directory, name));
@@ -135,6 +137,7 @@ function fixture() {
     deleted,
     alerts,
     typed,
+    changes,
     behave,
     settings,
     analyses: scheduler.analyses,
@@ -541,6 +544,25 @@ test('[SPEC-PL-9] only a session at work on a sub-task of an active run can ask'
   assert.equal(f.runs.get(run.id).status, 'failed');
   assert.equal(f.execution.askQuestion(session.id, 'Question ?'), null, 'a failed run keeps no new question');
   assert.deepEqual(f.sql.prepare("SELECT id FROM task_questions WHERE kind = 'session'").all(), []);
+});
+
+test('[SPEC-PL-18] a Slack copy of a question that is not sent is noted in the history of its task', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const { task, session } = await start(f, owner, 1);
+  ask(f, session, 'Quel format ?');
+  f.changes.length = 0;
+  f.execution.noteSlackFailure(task.id, new Error('channel_not_found'));
+  assert.equal(
+    f.sql.prepare('SELECT text FROM task_events WHERE task_id = ?').all(task.id).at(-1).text,
+    'Le message Slack n’a pas pu être envoyé : channel_not_found',
+  );
+  assert.deepEqual(f.changes, [task.id], 'the interface reads the task again');
+  // A task deleted since: nothing to note, nothing thrown.
+  f.db.deleteTask(task.id);
+  f.changes.length = 0;
+  assert.doesNotThrow(() => f.execution.noteSlackFailure(task.id, new Error('canal archivé')));
+  assert.deepEqual(f.changes, []);
 });
 
 test('[SPEC-PL-9] the answer is typed into the session at the first free place, once, and the session works again', async () => {

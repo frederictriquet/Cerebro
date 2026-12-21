@@ -26,8 +26,9 @@ standard.
 Les arguments sont joints par des espaces ; le texte compte de 1 à 3 000
 caractères. L'envoi échoue si Slack n'est pas configuré ou si les messages des
 agents sont désactivés (réglages généraux ou du projet) ; avec --ask, la fin du
-tour s'affiche malgré tout comme une question dans Cerebro. Uniquement dans une
-session Cerebro.
+tour s'affiche malgré tout comme une question dans Cerebro. Dans une session de
+sous-tâche, --ask réussit toujours quand la question est enregistrée pour son
+propriétaire, avec ou sans Slack. Uniquement dans une session Cerebro.
 `;
 
 // One shell word shaped like an option: -x, --word, --word=value or a typo like ---word ("---", "->", "-3" or
@@ -80,6 +81,13 @@ await run('cerebro-notify', async () => {
   }
   // `pending`: queued, posted in the background. Servers answering once Slack took the message omit it, the oldest
   // omit `queued` too.
+  // The server kept the question of a sub-task session for its owner: nothing was said about Slack, the agent just stops.
+  if (ask && result?.registered === true) {
+    process.stdout.write(
+      'Question enregistrée dans Cerebro : termine ton tour, la réponse sera tapée dans cette session.\n',
+    );
+    return;
+  }
   const delivery =
     result?.queued === true
       ? 'en file (limite de débit Slack), envoi automatique dès la fin de la fenêtre'

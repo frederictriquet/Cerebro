@@ -8,6 +8,8 @@ const CLI = join(import.meta.dirname, '..', 'bin', 'cerebro-notify');
 
 // Faux serveur Cerebro : la commande ne doit jamais joindre le vrai serveur ni Slack.
 const received = [];
+// Ce que le faux serveur répond ; chaque test le remet à la réponse ordinaire.
+let answer = { ok: true, queued: false };
 const server = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
@@ -20,7 +22,7 @@ const server = createServer((request, response) => {
       body: JSON.parse(body),
     });
     response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ ok: true, queued: false }));
+    response.end(JSON.stringify(answer));
   });
 });
 let url;
@@ -33,6 +35,7 @@ after(() => new Promise((resolve) => server.close(resolve)));
 // Un test en échec ne laisse pas ses requêtes aux suivants.
 beforeEach(() => {
   received.length = 0;
+  answer = { ok: true, queued: false };
 });
 
 function runCli(args, { session = true, input } = {}) {
@@ -121,4 +124,18 @@ test('hors session, un envoi échoue toujours', async () => {
   assert.equal(stdout, '');
   assert.equal(stderr, 'cerebro-notify : uniquement dans une session Cerebro\n');
   assert.deepEqual(received, []);
+});
+
+test('[SPEC-PL-18] une question que le serveur a gardée pour son propriétaire : sortie 0, rien sur Slack', async () => {
+  answer = { ok: true, registered: true };
+  const ask = await runCli(['--ask', 'Quel', 'nom', '?']);
+  assert.equal(ask.code, 0, ask.stderr);
+  assert.equal(
+    ask.stdout,
+    'Question enregistrée dans Cerebro : termine ton tour, la réponse sera tapée dans cette session.\n',
+  );
+  assert.equal(ask.stderr, '');
+  // Without --ask the same answer is a plain message: the usual report.
+  const notify = await runCli(['Contexte']);
+  assert.equal(notify.stdout, 'Message envoyé sur Slack.\n');
 });

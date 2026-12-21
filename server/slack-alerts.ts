@@ -131,11 +131,17 @@ export class SlackAlerts {
    * Queues an agent message without waiting for Slack (`POST /api/notify`): true when a 429 window already delays it.
    * A message given up (permanent error, or transient errors past the retries) is logged.
    */
-  queueAgentMessage(sessionId: string, kind: 'notify' | 'ask', text: string): boolean {
+  queueAgentMessage(
+    sessionId: string,
+    kind: 'notify' | 'ask',
+    text: string,
+    onGivenUp?: (cause: unknown) => void,
+  ): boolean {
     const { delivery, rateLimited } = this.enqueueAgentMessage(sessionId, kind, text);
-    void delivery.catch((error: unknown) =>
-      this.client.logError(`Envoi abandonné (${kind}, session ${sessionId}) : ${errorMessage(error)}`),
-    );
+    void delivery.catch((error: unknown) => {
+      this.client.logError(`Envoi abandonné (${kind}, session ${sessionId}) : ${errorMessage(error)}`);
+      onGivenUp?.(error);
+    });
     return rateLimited;
   }
 

@@ -155,6 +155,17 @@ export class TaskExecution {
   }
 
   /**
+   * [SPEC-PL-18] The Slack copy of a question a sub-task asked is not sent: the question stays, and the history of the
+   * task says why, where its owner reads the decisions.
+   */
+  noteSlackFailure(taskId: string, cause: unknown): void {
+    const { db } = this.deps;
+    if (db.getTask(taskId) === null) return;
+    db.recordTaskEvent(taskId, 'note', `Le message Slack n’a pas pu être envoyé : ${errorMessage(cause)}`);
+    this.deps.onChange(taskId);
+  }
+
+  /**
    * [SPEC-PL-9] A prompt typed by hand in a session: its question is answered without a text and the answer that was
    * waiting is not typed afterwards. Typed by Cerebro, the prompt finds the question already taken.
    */

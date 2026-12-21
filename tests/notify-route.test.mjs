@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, mock, test } from 'node:test';
+import { working } from './fixtures/working-subtask.mjs';
 
 const root = mkdtempSync(join(os.tmpdir(), 'cerebro-notify-route-'));
 process.env.CEREBRO_DATA_DIR = join(root, 'data');
@@ -185,5 +186,87 @@ test("sans réponse du serveur à temps, la CLI dit que l'envoi est probablement
   assert.equal(
     notify.stderr,
     "cerebro-notify : le serveur Cerebro n'a pas répondu en 0.3 s. Le message est probablement en cours d'envoi : ne le renvoie pas sans vérifier (fil Slack de la session).\n",
+  );
+});
+
+// [SPEC-PL-18] The question a sub-task session asked is kept for its owner: Slack failing does not fail the command.
+test('une question de sous-tâche reste enregistrée quand Slack échoue : sortie 0, échec dans l’historique', async (t) => {
+  const project = db.listProjects()[0];
+  const asked = working(db, project);
+  const events = () =>
+    db.connection
+      .prepare("SELECT text FROM task_events WHERE task_id = ? AND text LIKE 'Le message Slack%'")
+      .all(asked.task.id)
+      .map((row) => row.text);
+  const askFrom = (sessionId, text) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/notify/${sessionId}`,
+      headers: { 'x-cerebro-token': 'token' },
+      payload: { kind: 'ask', text },
+    });
+  const ask = (text) => askFrom(asked.session.id, text);
+
+  // The enqueue itself refuses (Slack down at once).
+  const refuse = t.mock.method(SlackNotifier.prototype, 'queueAgentMessage', () => {
+    throw new Error('Slack hors service');
+  });
+  const refused = await ask('Quel format ?');
+  assert.equal(refused.statusCode, 200, refused.body);
+  assert.deepEqual(refused.json(), { ok: true, registered: true });
+  assert.deepEqual(events(), ['Le message Slack n’a pas pu être envoyé : Slack hors service']);
+  refuse.mock.restore();
+
+  // The delivery is given up later, after the retries.
+  t.mock.method(SlackNotifier.prototype, 'queueAgentMessage', (_session, _kind, _text, onGivenUp) => {
+    queueMicrotask(() => onGivenUp(new Error('channel_not_found')));
+    return false;
+  });
+  const given = await ask('Et le nom ?');
+  assert.equal(given.statusCode, 200, given.body);
+  assert.deepEqual(given.json(), { ok: true, queued: false, pending: true });
+  await until(() => events().length === 2, 'abandon noté dans l’historique');
+  assert.equal(events()[1], 'Le message Slack n’a pas pu être envoyé : channel_not_found');
+  const open = db.connection
+    .prepare("SELECT count(*) AS n FROM task_questions WHERE task_id = ? AND kind = 'session' AND status = 'open'")
+    .get(asked.task.id).n;
+  assert.equal(open, 1, 'one open question: the second ask of a session takes the first');
+
+  // Agent messages switched off in the Slack settings: the question is kept all the same, and a setting is no failure.
+  const switchedOff = t.mock.method(
+    SlackNotifier.prototype,
+    'agentMessagesRefusal',
+    () => 'Messages des agents désactivés pour ce projet dans ses réglages Slack',
+  );
+  const before = events().length;
+  const off = await ask('Et en dernier ?');
+  assert.equal(off.statusCode, 200, off.body);
+  assert.deepEqual(off.json(), { ok: true, registered: true });
+  assert.equal(events().length, before, 'a setting is not a failure: the history says nothing');
+  const offPlain = await askFrom(session.id, 'Question libre ?');
+  assert.equal(offPlain.statusCode, 503, offPlain.body);
+  assert.match(offPlain.json().error, /désactivés/);
+  switchedOff.mock.restore();
+
+  // A session outside any sub-task keeps the failure: nothing was registered for an owner.
+  t.mock.method(SlackNotifier.prototype, 'queueAgentMessage', () => {
+    throw new Error('Slack hors service');
+  });
+  const plain = await askFrom(session.id, 'Question libre ?');
+  assert.equal(plain.statusCode, 502, plain.body);
+
+  // The task is deleted before a delivery is given up: nothing to note, and no exception reaches the server.
+  let giveUp;
+  t.mock.method(SlackNotifier.prototype, 'queueAgentMessage', (_session, _kind, _text, onGivenUp) => {
+    giveUp = onGivenUp;
+    return false;
+  });
+  const orphan = working(db, project);
+  assert.equal((await askFrom(orphan.session.id, 'Encore ?')).statusCode, 200);
+  db.deleteTask(orphan.task.id);
+  assert.doesNotThrow(() => giveUp(new Error('channel_not_found')));
+  assert.equal(
+    db.connection.prepare('SELECT count(*) AS n FROM task_events WHERE task_id = ?').get(orphan.task.id).n,
+    0,
   );
 });

@@ -164,6 +164,20 @@ test("une erreur définitive de Slack n'est pas retentée", async () => {
   assert.equal(posts().length, 1);
 });
 
+test("[SPEC-PL-18] un message abandonné est signalé à qui l'a demandé, une seule fois, un message envoyé ne l'est pas", async () => {
+  session('signale');
+  const heard = [];
+  const hear = (cause) => heard.push(cause instanceof Error ? cause.message : String(cause));
+  failures.set('chat.postMessage', [() => json({ ok: false, error: 'not_in_channel' })]);
+  notifier.queueAgentMessage('signale', 'ask', 'Quel nom ?', hear);
+  await until(() => heard.length === 1, 'abandon signalé attendu');
+  assert.deepEqual(heard, ['not_in_channel']);
+  notifier.queueAgentMessage('signale', 'notify', 'Suite', hear);
+  await until(() => posts().some((call) => call.ok && /Suite/.test(call.body.text)), 'message suivant attendu');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(heard.length, 1, 'a message that went out is not reported');
+});
+
 test("pendant une fenêtre 429, la mise en file l'annonce et l'envoi part à la fin de la fenêtre", async () => {
   session('fenetre');
   notifier.transport.rateLimitedUntil = Date.now() + 100;

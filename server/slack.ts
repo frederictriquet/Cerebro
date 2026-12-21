@@ -208,10 +208,18 @@ export class SlackNotifier {
     return this.alerts.sendDecisionMessage(task, questions);
   }
 
-  /** Queues an agent message without waiting for Slack (`POST /api/notify`): true when a 429 window delays it. */
-  queueAgentMessage(sessionId: string, kind: 'notify' | 'ask', text: string): boolean {
+  /**
+   * Queues an agent message without waiting for Slack (`POST /api/notify`): true when a 429 window delays it.
+   * `onGivenUp` hears of a message that is finally not sent.
+   */
+  queueAgentMessage(
+    sessionId: string,
+    kind: 'notify' | 'ask',
+    text: string,
+    onGivenUp?: (cause: unknown) => void,
+  ): boolean {
     if (!SLACK_ENABLED) throw new Error("Slack n'est pas configuré");
-    return this.alerts.queueAgentMessage(sessionId, kind, text);
+    return this.alerts.queueAgentMessage(sessionId, kind, text, onGivenUp);
   }
 
   /** Watches of every session, for the web UI: an empty list without the user token. */

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, mock, test } from 'node:test';
 import { syncBuiltinESMExports } from 'node:module';
+import { working } from './fixtures/working-subtask.mjs';
 
 // [SPEC-PL-7] [SPEC-PL-12] The routes of a run: what a sub-task session reports with its token, and what the owner decides.
 const root = mkdtempSync(join(tmpdir(), 'cerebro-execution-routes-'));
@@ -31,42 +32,6 @@ after(() => {
   syncBuiltinESMExports();
   rmSync(root, { recursive: true, force: true });
 });
-
-/** A task with one sub-task in progress in a session, and its active run. */
-function working(db, project, { status = 'running', runStatus = 'active', subtaskStatus = 'in_progress' } = {}) {
-  const task = db.createTask(project.id, 'Faire le travail', null);
-  const subtaskId = randomUUID();
-  const session = db.createSession(
-    {
-      id: randomUUID(),
-      projectId: project.id,
-      agent: 'claude',
-      mode: 'auto',
-      model: null,
-      effort: null,
-      prompt: 'sous-tâche',
-      title: 'Sous-tâche',
-      status,
-      agentSessionId: 'fake',
-      subtaskId: null,
-    },
-    'token',
-  );
-  const sql = db.connection;
-  sql
-    .prepare(
-      `INSERT INTO task_subtasks (id, task_id, position, title, detail, done_criterion, confidence, status, session_id, created_at, updated_at)
-       VALUES (?, ?, 1, 'Étape 1', '', 'Fait', 0.95, ?, ?, 1, 1)`,
-    )
-    .run(subtaskId, task.id, subtaskStatus, session.id);
-  sql.prepare('UPDATE sessions SET subtask_id = ? WHERE id = ?').run(subtaskId, session.id);
-  const runId = randomUUID();
-  sql
-    .prepare(`INSERT INTO task_runs (id, task_id, status, review, started_at, updated_at) VALUES (?, ?, ?, 0, 1, 1)`)
-    .run(runId, task.id, runStatus);
-  db.updateTask(task.id, { status: 'started', sessionId: session.id });
-  return { task, session, subtaskId, runId };
-}
 
 test('a sub-task session closes or fails its sub-task with its token, and cannot use --done', async (t) => {
   const app = await buildServer();
@@ -202,8 +167,10 @@ test('[SPEC-PL-9] a sub-task session that asks keeps its question, the owner ans
   const questions = (taskId) =>
     db.connection.prepare("SELECT * FROM task_questions WHERE task_id = ? AND kind = 'session'").all(taskId);
 
-  // Slack is not configured in this test: the question is kept all the same.
-  await ask(asked.session, 'Quel format ?');
+  // Slack is not configured in this test: the question is kept, and [SPEC-PL-18] the agent is told it is registered.
+  const kept = await ask(asked.session, 'Quel format ?');
+  assert.equal(kept.statusCode, 200, kept.body);
+  assert.deepEqual(kept.json(), { ok: true, registered: true });
   const [question] = questions(asked.task.id);
   assert.equal(question.status, 'open');
   assert.equal(question.session_id, asked.session.id);
@@ -240,7 +207,16 @@ test('[SPEC-PL-9] a sub-task session that asks keeps its question, the owner ans
     },
     'token',
   );
-  await ask(plain, 'Autre question ?');
+  const refused = await ask(plain, 'Autre question ?');
+  assert.equal(refused.statusCode, 503, 'outside a sub-task, no Slack still fails');
+  assert.match(refused.json().error, /Slack n'est pas configuré/);
+  const plainNote = await send(
+    'POST',
+    `/api/notify/${asked.session.id}`,
+    { kind: 'notify', text: 'Contexte' },
+    { 'x-cerebro-token': 'token' },
+  );
+  assert.equal(plainNote.statusCode, 503, 'a plain message of a sub-task session still needs Slack');
   assert.equal(
     db.connection.prepare('SELECT count(*) AS n FROM task_questions WHERE session_id = ?').get(plain.id).n,
     0,

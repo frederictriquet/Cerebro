@@ -194,6 +194,11 @@ message abandonné est signalé par une ligne `[slack] Envoi abandonné` dans la
 sortie du serveur. Si le serveur Cerebro lui-même ne répond pas en 10 s, la
 commande l'indique : le message est probablement déjà en file, ne le renvoyez
 pas sans vérifier le fil Slack de la session.
+Dans une session de sous-tâche d'un pipeline, la question enregistrée suffit :
+sans Slack, avec les messages des agents désactivés ou si Slack refuse la mise
+en file, `--ask` répond « Question enregistrée dans Cerebro » suivi de la
+consigne de terminer le tour, et sort en 0. Un envoi abandonné ensuite
+s'écrit dans l'historique de la tâche.
 
 Quand Claude pose des questions à choix (outil AskUserQuestion, avec un ou
 plusieurs onglets), l'alerte Slack les reprend en entier : chaque question,

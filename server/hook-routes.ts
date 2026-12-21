@@ -4,6 +4,7 @@ import { handleHook, isHookPayload } from './hooks.ts';
 import { PipelineWatchError } from './pipeline-watches.ts';
 import { WatchError } from './slack.ts';
 import { watchRequestFrom } from './slack-state.ts';
+import type { TaskQuestion } from '../shared/analysis.ts';
 import { isAgent } from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error, routeErrors, statusCodeOf } from './routes-util.ts';
@@ -36,23 +37,35 @@ export function registerHookRoutes(ctx: RouteContext): void {
       payload: { kind: body.kind, text },
     });
     // Even without Slack, the end of the turn must show as a question in the UI.
+    let kept: TaskQuestion | null = null;
     if (body.kind === 'ask') {
       sessions.markAsked(session.id, text);
       // [SPEC-PL-9] A sub-task session that asks stops its task only: the question is kept for the owner.
-      if (session.subtaskId !== null) scheduler.execution.askQuestion(session.id, text);
+      if (session.subtaskId !== null) kept = scheduler.execution.askQuestion(session.id, text);
     }
-    if (!SLACK_ENABLED) return error(reply, 503, "Slack n'est pas configuré");
+    // [SPEC-PL-18] The question kept for the owner is enough: the agent is told so and ends its turn, whether Slack is
+    // missing, switched off for agent messages, or fails to send (the history of the task then says it).
+    const keptReply = { ok: true, registered: true };
+    if (!SLACK_ENABLED) return kept === null ? error(reply, 503, "Slack n'est pas configuré") : reply.send(keptReply);
     const refusal = notifier.agentMessagesRefusal(session.id);
-    if (refusal !== null) return error(reply, 503, refusal);
+    if (refusal !== null) return kept === null ? error(reply, 503, refusal) : reply.send(keptReply);
     // Answered once queued, without waiting for Slack: a slow call (DNS, network) outlasted the CLI's 10 s and the
     // agent took its registered question for lost. `pending`: posted in the background, retried on transient errors.
     // `queued`: a Slack 429 window delays it.
     try {
-      const queued = notifier.queueAgentMessage(session.id, body.kind, text);
+      const asked = kept;
+      const queued = notifier.queueAgentMessage(
+        session.id,
+        body.kind,
+        text,
+        asked === null ? undefined : (cause) => scheduler.execution.noteSlackFailure(asked.taskId, cause),
+      );
       return reply.send({ ok: true, queued, pending: true });
     } catch (caught) {
       console.error('[slack]', caught instanceof Error ? caught.message : caught);
-      return error(reply, 502, "Impossible d'envoyer le message Slack");
+      if (kept === null) return error(reply, 502, "Impossible d'envoyer le message Slack");
+      scheduler.execution.noteSlackFailure(kept.taskId, caught);
+      return reply.send(keptReply);
     }
   });
 
