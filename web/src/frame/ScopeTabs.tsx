@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { useAsyncAction } from '../async-action.ts';
 import { Modal } from '../Dialog.tsx';
+import { MODIFIER_HINT } from '../keys.ts';
 import { attentionCounts, plural } from '../format.ts';
 import { NewProjectForm } from '../NewProjectForm.tsx';
 import { go, href, type Route } from '../route.ts';
 import { useStore } from '../store.tsx';
-import { routeProjectId, scopeTabHash } from './scope.ts';
+import { routeProjectId, scopeTabHash, visibleProjects } from './scope.ts';
 
 function PauseGlyph() {
   return (
@@ -90,7 +91,7 @@ export function ScopeTabs({ route }: { route: Route }) {
   const activeProjectId = routeProjectId(route, sessions);
 
   const pausedProjects = projects.filter((project) => project.paused);
-  const visibleProjects = projects.filter((project) => !project.paused || project.id === activeProjectId);
+  const tabProjects = visibleProjects(projects, activeProjectId);
   const pausedIds = new Set(pausedProjects.map((project) => project.id));
   const pausedSessions = sessions.filter((session) => pausedIds.has(session.projectId));
   const { total: pausedAlerts, waiting: pausedQuestions } = attentionCounts(pausedSessions);
@@ -223,7 +224,7 @@ export function ScopeTabs({ route }: { route: Route }) {
             {sessions.length}
           </span>
         </a>
-        {visibleProjects.map((project) => {
+        {tabProjects.map((project, position) => {
           const active = project.id === activeProjectId;
           const projectSessions = sessions.filter((session) => session.projectId === project.id);
           const sessionCount = projectSessions.length;
@@ -244,7 +245,13 @@ export function ScopeTabs({ route }: { route: Route }) {
               style={project.color ? ({ '--project-color': project.color } as CSSProperties) : undefined}
               href={href(scopeTabHash(route, project.id))}
               aria-current={active ? 'page' : undefined}
-              title={[project.path, project.paused ? 'Projet en pause' : undefined, alertLabel, pullLabel]
+              title={[
+                project.path,
+                project.paused ? 'Projet en pause' : undefined,
+                alertLabel,
+                pullLabel,
+                position < 9 ? `Raccourci : ${MODIFIER_HINT}${position + 1}` : undefined,
+              ]
                 .filter(Boolean)
                 .join('\n')}
               draggable={false}

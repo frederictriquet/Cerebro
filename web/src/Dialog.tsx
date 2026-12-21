@@ -22,8 +22,21 @@ import { AttachmentStrip, removeToken, useAttachedField } from './attachments.ts
 import { errorMessage } from './format.ts';
 import { parseOptionalWorkspaceContext } from '../../shared/git.ts';
 
-// Modale native : Échap et un clic hors du contenu la ferment.
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+// Modale native : Échap et un clic hors du contenu la ferment. `className` ajoute une classe à la fenêtre, `hideTitle`
+// garde le titre pour les lecteurs d'écran seulement (la palette n'en montre pas).
+export function Modal({
+  title,
+  onClose,
+  className,
+  hideTitle = false,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  className?: string;
+  hideTitle?: boolean;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const onCloseRef = useLatest(onClose);
@@ -46,7 +59,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={className === undefined ? 'modal' : `modal ${className}`}
       aria-labelledby={titleId}
       onMouseDown={(e) => {
         // Le backdrop et la barre de défilement ont tous deux le <dialog> pour cible :
@@ -59,7 +72,9 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
       }}
     >
       <div className="modal-body">
-        <h2 id={titleId}>{title}</h2>
+        <h2 id={titleId} className={hideTitle ? 'sr-only' : undefined}>
+          {title}
+        </h2>
         {children}
       </div>
     </dialog>

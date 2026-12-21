@@ -92,6 +92,7 @@ const { ScopeTabs } = await (
   'react/jsx-runtime': jsx,
   '../Dialog.tsx': { Modal: stub },
   '../format.ts': format,
+  '../keys.ts': { MODIFIER_HINT: '⌘' },
   '../NewProjectForm.tsx': { NewProjectForm: stub },
   '../route.ts': { go() {}, href: (path) => path },
   '../store.tsx': { useStore: () => store },

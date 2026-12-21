@@ -541,6 +541,7 @@ test('PullDialog and mobile ProjectGit reflect repository state and pull results
     'react/jsx-runtime': jsx,
     '../Dialog.tsx': { Modal: stub },
     '../format.ts': format,
+    '../keys.ts': { MODIFIER_HINT: '⌘' },
     '../NewProjectForm.tsx': { NewProjectForm: stub },
     '../route.ts': { href: (path) => path },
     '../store.tsx': { useStore: () => tabStore },

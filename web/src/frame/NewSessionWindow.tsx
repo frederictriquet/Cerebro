@@ -9,9 +9,19 @@ import { WorkspaceModeControl } from '../WorkspaceModeControl.tsx';
 
 /**
  * [SPEC-UI-10] Window of « + Session »: the form of the scope's project; with the scope « Tous », it starts with a
- * search field over the projects.
+ * search field over the projects. `initialPrompt` is the text that the palette brings ([SPEC-UI-11], « Nouvelle session
+ * avec ce texte… »): it fills the field in place of the draft of the project, which stays as it is, and nothing is
+ * launched until the user launches.
  */
-export function NewSessionWindow({ projectId, onClose }: { projectId: string | null; onClose: () => void }) {
+export function NewSessionWindow({
+  projectId,
+  initialPrompt,
+  onClose,
+}: {
+  projectId: string | null;
+  initialPrompt?: string;
+  onClose: () => void;
+}) {
   const { projects, createSession } = useStore();
   const [chosen, setChosen] = useState(projectId);
   const project = projects.find((candidate) => candidate.id === chosen);
@@ -33,7 +43,7 @@ export function NewSessionWindow({ projectId, onClose }: { projectId: string | n
           key={project.id}
           className="bare"
           projectId={project.id}
-          draftKey={`project.${project.id}`}
+          {...(initialPrompt === undefined ? { draftKey: `project.${project.id}` } : { initialPrompt })}
           autoFocus
           extraChoices={
             <div className="tuning" key={`workspace-${project.id}`}>

@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CALENDAR_WINDOW_AFTER_MS, type CalendarEvent, type CalendarStatus } from '../../../shared/machine.ts';
 import { alertKey, clock } from '../calendar.ts';
+import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { plural } from '../format.ts';
 import { useNow } from '../polling.tsx';
 import '../frame/space.css';
 import './agenda.css';
-import { meetingDays, meetingFacts, pickMeeting } from './model.ts';
+import { hasMeeting, meetingDays, meetingFacts, pickMeeting } from './model.ts';
 import { useCalendarReading } from './useCalendar.ts';
 
 const WINDOW_HOURS = CALENDAR_WINDOW_AFTER_MS / 3_600_000;
@@ -91,6 +92,13 @@ export function AgendaView({
   const days = useMemo(() => meetingDays(events ?? [], now), [events, now]);
   const [picked, setPicked] = useState<string | null>(null);
   const meeting = pickMeeting(days, picked);
+  // [SPEC-UI-11] « Open » on a meeting of the palette: picked as soon as the reading of the calendar lists it.
+  const focus = usePendingFocus('agenda');
+  useEffect(() => {
+    if (focus === null || !hasMeeting(days, focus.key)) return;
+    consumeFocus(focus.seq);
+    setPicked(focus.key);
+  }, [focus, days]);
   const total = days.reduce((sum, day) => sum + day.events.length, 0);
   const readError = failure ?? status?.error ?? null;
 

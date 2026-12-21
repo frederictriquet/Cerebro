@@ -149,6 +149,76 @@
   font-size: 12px;
 }
 
+/* [SPEC-UI-11] The field of the palette: a button that looks like a search field. */
+.topbar-search {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--faint);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.topbar-search:hover {
+  background: var(--bg-hover);
+  color: var(--muted);
+}
+
+.topbar-search-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.topbar-search kbd,
+.shortcut-hint kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.topbar-search kbd {
+  margin-left: auto;
+}
+
+/* The field is as wide as its text, which the bar never cuts; under 1280 px it keeps its icon and its shortcut. */
+@media (max-width: 1279px) {
+  .topbar-search-text {
+    display: none;
+  }
+}
+
+/* [SPEC-UI-11] Shown while G waits for its letter. */
+.shortcut-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  z-index: 50;
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* Next meeting. */
 .meeting-chip {
   position: relative;

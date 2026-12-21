@@ -37,6 +37,17 @@ async function compile(name) {
 
 const h = react.createElement;
 const part = (name) => () => h('i', { 'data-part': name });
+// Nodes of a tree returned by a component run as a function.
+function findAllIn(node, predicate, found = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) findAllIn(child, predicate, found);
+    return found;
+  }
+  if (node === null || typeof node !== 'object' || !('props' in node)) return found;
+  if (predicate(node)) found.push(node);
+  findAllIn(node.props.children, predicate, found);
+  return found;
+}
 const sessions = [
   { id: 's1', projectId: 'A', status: 'waiting', attention: true, pendingFindings: 0 },
   { id: 's2', projectId: 'B', status: 'idle', attention: true, pendingFindings: 0 },
@@ -47,6 +58,22 @@ const projects = [
   { id: 'A', name: 'Alpha', path: '/work/alpha', color: '#3b82f6', paused: false },
   { id: 'B', name: 'Beta', path: '/work/gamma', color: null, paused: true },
 ];
+
+test('[SPEC-UI-11] les onglets de projet sont les projets actifs, plus le projet en pause dont la portée est ouverte', () => {
+  const list = [
+    { id: 'a', paused: false },
+    { id: 'b', paused: true },
+    { id: 'c', paused: false },
+    { id: 'd', paused: true },
+  ];
+  const ids = (active) => scope.visibleProjects(list, active).map((project) => project.id);
+  assert.deepEqual(ids(null), ['a', 'c']);
+  assert.deepEqual(ids('a'), ['a', 'c']);
+  assert.deepEqual(ids('d'), ['a', 'c', 'd'], 'le projet en pause qu’on regarde garde son onglet, à sa place');
+  assert.deepEqual(ids('b'), ['a', 'b', 'c']);
+  assert.deepEqual(ids('inconnu'), ['a', 'c']);
+  assert.deepEqual(scope.visibleProjects([], null), []);
+});
 
 test('la portée et l’élément du rail se déduisent de la route', () => {
   assert.equal(scope.routeProjectId({ kind: 'home' }, sessions), null);
@@ -150,11 +177,21 @@ test('le rail liste les espaces, Réglages en bas, et chaque lien garde la port�
   );
 });
 
+test('[SPEC-UI-11] les infobulles du rail donnent le raccourci « G puis » d’Agenda, de Tâches et de Git', () => {
+  const rail = renderToStaticMarkup(h(Rail, { route: { kind: 'home' }, projectId: null, onNavigate() {} }));
+  assert.match(rail, /href="#\/tasks"[^>]*title="Tâches \(G puis T\)"/);
+  assert.match(rail, /href="#\/agenda"[^>]*title="Agenda \(G puis A\)"/);
+  assert.match(rail, /href="#\/git"[^>]*title="Git \(G puis G\)"/);
+  assert.match(rail, /href="#\/sessions"[^>]*title="Sessions"/, 'un espace sans raccourci garde son nom seul');
+});
+
 test('le badge de Git compte les copies à intégrer de la portée et reste caché sans copie', () => {
   const render = (props = {}) =>
     renderToStaticMarkup(h(Rail, { route: { kind: 'home' }, projectId: null, onNavigate() {}, ...props }));
   const item = (markup, label) =>
-    markup.match(new RegExp(`<a class="rail-item[^"]*" href="[^"]*"[^>]*title="${label}".*?</a>`, 's'))[0];
+    markup.match(
+      new RegExp(`<a class="rail-item[^"]*" href="[^"]*"[^>]*title="${label}( \\([^"]*\\))?".*?</a>`, 's'),
+    )[0];
   railCopies = [];
   assert.doesNotMatch(render(), /copie/);
   assert.doesNotMatch(item(render(), 'Git'), /rail-badge/);
@@ -235,8 +272,8 @@ const { NewSessionWindow } = await (
   'react/jsx-runtime': jsx,
   '../Dialog.tsx': { Modal: ({ title, children }) => h('section', { 'data-title': title }, children) },
   '../NewSessionForm.tsx': {
-    NewSessionForm: ({ projectId, draftKey, extraChoices }) =>
-      h('form', { 'data-project': projectId, 'data-draft': draftKey }, extraChoices),
+    NewSessionForm: ({ projectId, draftKey, initialPrompt, extraChoices }) =>
+      h('form', { 'data-project': projectId, 'data-draft': draftKey, 'data-prompt': initialPrompt }, extraChoices),
   },
   '../picker.ts': picker,
   '../route.ts': { go() {} },
@@ -265,6 +302,23 @@ test('« + Session » ouvre le formulaire du projet de la portée, ou d’abord 
 
   const unknown = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'gone', onClose() {} }));
   assert.match(unknown, /data-picker/);
+});
+
+test('[SPEC-UI-11] le texte de la palette remplit le formulaire à la place du brouillon, sans rien lancer', () => {
+  const prefilled = renderToStaticMarkup(
+    h(NewSessionWindow, { projectId: 'A', initialPrompt: 'Revoir la cuisson', onClose() {} }),
+  );
+  assert.match(prefilled, /<form data-project="A" data-prompt="Revoir la cuisson">/);
+  assert.doesNotMatch(prefilled, /data-draft/, 'le brouillon du projet n’est ni lu ni écrasé');
+  // With the scope « Tous », the project is chosen first and the text waits for the form.
+  const everyProject = renderToStaticMarkup(
+    h(NewSessionWindow, { projectId: null, initialPrompt: 'Revoir la cuisson', onClose() {} }),
+  );
+  assert.match(everyProject, /data-picker="Projet de la session"/);
+  assert.doesNotMatch(everyProject, /<form/);
+  const plain = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'A', onClose() {} }));
+  assert.match(plain, /<form data-project="A" data-draft="project\.A">/);
+  assert.doesNotMatch(plain, /data-prompt/);
 });
 
 const { Popover } = await (await compile('frame/Popover'))({ react, 'react/jsx-runtime': jsx });
@@ -361,9 +415,9 @@ const topBarModules = {
   react,
   'react/jsx-runtime': jsx,
   '../MachineSwitcher.tsx': { MachineSwitcher: part('machines') },
+  '../keys.ts': { PALETTE_HINT: '⌘K' },
   '../route.ts': { href: (path) => path, useMachine: () => null },
   './BellButton.tsx': { BellButton: part('bell') },
-  './NewSessionWindow.tsx': { NewSessionWindow: part('new-session-window') },
   './NextMeetingChip.tsx': { NextMeetingChip: part('meeting') },
   './ScopeTabs.tsx': { ScopeTabs: part('scope') },
   './TodoButton.tsx': { TodoButton: part('todo') },
@@ -371,13 +425,43 @@ const topBarModules = {
 };
 const { Brand, TopBar } = await (await compile('frame/TopBar'))(topBarModules);
 
-test('la barre du haut range la machine, la portée, la puce d’agenda, la cloche, la Todo et « + Session »', () => {
-  const html = renderToStaticMarkup(h(TopBar, { route: { kind: 'home' }, projectId: null }));
-  const order = [...html.matchAll(/data-part="([a-z-]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(order, ['machines', 'scope', 'meeting', 'bell', 'todo']);
+const noop = () => {};
+
+test('la barre du haut range la machine, la portée, la puce d’agenda, la palette, la cloche, la Todo et « + Session »', () => {
+  const html = renderToStaticMarkup(
+    h(TopBar, { route: { kind: 'home' }, projectId: null, onNewSession: noop, onPalette: noop }),
+  );
+  const order = [...html.matchAll(/data-part="([a-z-]+)"|class="(topbar-search)"/g)].map(
+    (match) => match[1] ?? match[2],
+  );
+  assert.deepEqual(order, ['machines', 'scope', 'meeting', 'topbar-search', 'bell', 'todo']);
   assert.match(html, /<button type="button" class="btn primary topbar-new"[^>]*>\+ Session<\/button>/);
-  // No search field before the palette (« ⌘K ») has its screen.
-  assert.doesNotMatch(html, /type="search"|⌘K/);
+});
+
+test('[SPEC-UI-11] le champ de la palette est un bouton qui montre ⌘K et l’ouvre ; « + Session » ouvre la fenêtre du cadre', () => {
+  const html = renderToStaticMarkup(
+    h(TopBar, { route: { kind: 'home' }, projectId: null, onNewSession: noop, onPalette: noop }),
+  );
+  assert.match(html, /<button type="button" class="topbar-search"[^>]*aria-keyshortcuts="Meta\+K Control\+K"/);
+  assert.match(html, /Rechercher, lancer, aller à…<\/span><kbd>⌘K<\/kbd>/);
+  assert.match(html, /title="Palette : rechercher, lancer, aller à \(⌘K\)"/);
+  assert.doesNotMatch(html, /type="search"|<input/, 'la saisie se fait dans la palette, pas dans la barre');
+
+  const calls = [];
+  const tree = TopBar({
+    route: { kind: 'home' },
+    projectId: 'A',
+    onNewSession: () => calls.push('session'),
+    onPalette: () => calls.push('palette'),
+  });
+  // The field is a component of the file: expand it to reach its button.
+  const [field] = findAllIn(tree, (node) => typeof node.type === 'function' && node.type.name === 'PaletteButton');
+  field.type(field.props).props.onClick();
+  findAllIn(
+    tree,
+    (node) => node.type === 'button' && String(node.props.className).includes('topbar-new'),
+  )[0].props.onClick();
+  assert.deepEqual(calls, ['palette', 'session']);
 });
 
 test('le coin du logo ouvre l’accueil et, sous 800 px, le menu du rail', () => {

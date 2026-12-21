@@ -1,6 +1,6 @@
 import { attentionCounts } from '../format.ts';
 import { scopeHash, type Route, type Space } from '../route.ts';
-import type { Session } from '../../../shared/types.ts';
+import type { Project, Session } from '../../../shared/types.ts';
 
 // [SPEC-UI-1] [SPEC-UI-15] What the frame derives from a route: the scope (every project, or one) and the rail item.
 
@@ -25,6 +25,17 @@ export function routeRailItem(route: Route): RailItem {
   if (route.kind === 'session') return 'sessions';
   if (route.kind === 'council') return 'council';
   return route.space ?? 'home';
+}
+
+/**
+ * Projects that have a tab in the top bar, in the order shown: a paused project only while it is the open scope.
+ * ⌘1 to ⌘9 ([SPEC-UI-11]) count these tabs.
+ */
+export function visibleProjects<P extends Pick<Project, 'id' | 'paused'>>(
+  projects: readonly P[],
+  activeProjectId: string | null,
+): P[] {
+  return projects.filter((project) => !project.paused || project.id === activeProjectId);
 }
 
 /** Hash of a rail item in a scope. */

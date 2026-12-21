@@ -36,6 +36,11 @@ export function pickMeeting(days: readonly MeetingDay[], key: string | null): Ca
   return events.find((event) => alertKey(event) === key) ?? events[0] ?? null;
 }
 
+/** Whether the meeting `key` is listed: « open » on a meeting of the palette waits for the reading that lists it. */
+export function hasMeeting(days: readonly MeetingDay[], key: string): boolean {
+  return days.some((day) => day.events.some((event) => alertKey(event) === key));
+}
+
 /** « Aujourd’hui », « Demain », « Hier » or the long date of the day of `at`, seen from `now`. */
 export function dayName(at: number, now: number): string {
   // Rounded: a day is 23 or 25 hours long when the clock changes.

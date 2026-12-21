@@ -10,6 +10,7 @@ process.env.TZ = 'Europe/Paris';
 
 import * as agendaModel from '../web/src/agenda/model.ts';
 import * as calendar from '../web/src/calendar.ts';
+import * as focusRequest from '../web/src/focus-request.ts';
 import * as format from '../web/src/format.ts';
 import * as machine from '../shared/machine.ts';
 import * as slackModel from '../web/src/slack-watches-model.ts';
@@ -210,6 +211,7 @@ const { AgendaView } = await (
   'react/jsx-runtime': jsx,
   '../../../shared/machine.ts': machine,
   '../calendar.ts': calendar,
+  '../focus-request.ts': focusRequest,
   '../format.ts': format,
   '../polling.tsx': { useNow: () => now },
   '../frame/space.css': {},

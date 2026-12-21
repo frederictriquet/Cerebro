@@ -1,0 +1,64 @@
+import { useSyncExternalStore } from 'react';
+
+// [SPEC-UI-11] « Open » on a result of the palette: the space opens, and it picks the task or the meeting asked for. A
+// route carries no item (the routes of [SPEC-UI-15] stop at the space), so the palette leaves a one-shot request that
+// the space takes when it shows: the request is gone as soon as it is taken, and a later visit starts as usual. A space
+// that does not hold the item leaves the request for the one that does (the previous project is still on screen when
+// the request is made); a request nobody takes is dropped after EXPIRES_MS.
+
+/** The spaces that can be asked to pick an item. */
+export type FocusSpace = 'tasks' | 'agenda';
+
+export interface FocusRequest {
+  space: FocusSpace;
+  /** The id of the task, or the key of the meeting. */
+  key: string;
+  /** Distinguishes two requests for the same item. */
+  seq: number;
+}
+
+/** How long a request waits for its space. */
+export const EXPIRES_MS = 10_000;
+
+let pending: FocusRequest | null = null;
+let counter = 0;
+let expiry: ReturnType<typeof setTimeout> | undefined;
+const listeners = new Set<() => void>();
+
+function emit(): void {
+  for (const listener of listeners) listener();
+}
+
+export function requestFocus(space: FocusSpace, key: string): void {
+  counter += 1;
+  const seq = counter;
+  pending = { space, key, seq };
+  clearTimeout(expiry);
+  expiry = setTimeout(() => consumeFocus(seq), EXPIRES_MS);
+  emit();
+}
+
+/** Drops the request `seq`, once the space has picked its item. */
+export function consumeFocus(seq: number): void {
+  if (pending?.seq !== seq) return;
+  pending = null;
+  clearTimeout(expiry);
+  emit();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The request waiting for `space`, if any: the space picks the item, then calls `consumeFocus(request.seq)`. */
+export function usePendingFocus(space: FocusSpace): FocusRequest | null {
+  const request = useSyncExternalStore(
+    subscribe,
+    () => pending,
+    () => null,
+  );
+  return request !== null && request.space === space ? request : null;
+}

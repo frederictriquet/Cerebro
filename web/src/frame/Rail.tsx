@@ -7,13 +7,14 @@ import { railHash, routeRailItem, scopeAttention, type RailItem } from './scope.
 
 // [SPEC-UI-1] Vertical rail of spaces. Badges: the sessions to deal with on Sessions, the copies to integrate on Git;
 // Tâches and Topics get theirs with the lots that create their data.
-const ITEMS: readonly { id: RailItem; label: string }[] = [
+// `hint` is the shortcut of [SPEC-UI-11], shown in the tooltip.
+const ITEMS: readonly { id: RailItem; label: string; hint?: string }[] = [
   { id: 'home', label: 'Accueil' },
   { id: 'sessions', label: 'Sessions' },
-  { id: 'tasks', label: 'Tâches' },
-  { id: 'agenda', label: 'Agenda' },
+  { id: 'tasks', label: 'Tâches', hint: 'G puis T' },
+  { id: 'agenda', label: 'Agenda', hint: 'G puis A' },
   { id: 'topics', label: 'Topics' },
-  { id: 'git', label: 'Git' },
+  { id: 'git', label: 'Git', hint: 'G puis G' },
   { id: 'council', label: 'Council' },
   { id: 'stats', label: 'Stats' },
 ];
@@ -85,7 +86,7 @@ function RailLink({
   badge,
   onNavigate,
 }: {
-  item: { id: RailItem; label: string };
+  item: { id: RailItem; label: string; hint?: string };
   projectId: string | null;
   current: RailItem;
   badge?: { count: number; tone: 'waiting' | 'idle'; label: string };
@@ -97,7 +98,7 @@ function RailLink({
       className={`rail-item${active ? ' on' : ''}`}
       href={href(railHash(projectId, item.id))}
       aria-current={active ? 'page' : undefined}
-      title={item.label}
+      title={item.hint === undefined ? item.label : `${item.label} (${item.hint})`}
       onClick={onNavigate}
     >
       <svg

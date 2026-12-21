@@ -274,6 +274,7 @@ test('ScopeTabs masque les projets en pause, expose le compteur [⏸ N] avec ale
     'react/jsx-runtime': jsx,
     '../Dialog.tsx': { Modal: stub },
     '../format.ts': format,
+    '../keys.ts': { MODIFIER_HINT: '⌘' },
     '../NewProjectForm.tsx': { NewProjectForm: stub },
     '../route.ts': { href: (path) => path, go() {} },
     '../store.tsx': { useStore: () => store },

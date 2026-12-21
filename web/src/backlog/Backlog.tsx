@@ -1,14 +1,15 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Epic, SessionDefaults, Task } from '../../../shared/types.ts';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { LaunchSessionDialog } from '../Dialog.tsx';
+import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { errorMessage, plural } from '../format.ts';
 import { useStore } from '../store.tsx';
 import { BacklogContext, type BacklogScope } from './context.ts';
 import { EpicGroup } from './EpicGroup.tsx';
 import { EpicInspector } from './EpicInspector.tsx';
-import { backlogList, pickSelection, type Selection } from './list-model.ts';
+import { backlogList, focusTask, pickSelection, type Selection } from './list-model.ts';
 import { epicPrompt, taskLabel } from './tasks.ts';
 import { TaskComposer } from './TaskComposer.tsx';
 import { TaskInspector } from './TaskInspector.tsx';
@@ -34,6 +35,17 @@ export function Backlog({ projectId }: { projectId: string }) {
   const selection = pickSelection(list, picked);
   const selectedEpic = selection?.kind === 'epic' ? ownEpics.find((e) => e.id === selection.id) : undefined;
   const selectedTask = selection?.kind === 'task' ? projectTasks.find((t) => t.id === selection.id) : undefined;
+
+  // [SPEC-UI-11] « Open » on a task of the palette: the project that holds it picks it, with the finished ones shown if
+  // it is one. A project that does not hold it leaves the request for the right one.
+  const focus = usePendingFocus('tasks');
+  useEffect(() => {
+    const target = focus === null ? null : focusTask(projectTasks, focus.key);
+    if (focus === null || target === null) return;
+    consumeFocus(focus.seq);
+    if (target.showDone) setFilter('all');
+    setPicked(target.selection);
+  }, [focus, projectTasks]);
 
   // The dialog closes on validation; the backlog keeps track of the launch.
   const launch = async (id: string, action: () => Promise<unknown>): Promise<void> => {

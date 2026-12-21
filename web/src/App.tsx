@@ -4,9 +4,13 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeView } from './HomeView.tsx';
 import { Brand, TopBar } from './frame/TopBar.tsx';
 import { MachineSettingsProvider } from './frame/MachineSettings.tsx';
+import { NewSessionWindow } from './frame/NewSessionWindow.tsx';
 import { Rail } from './frame/Rail.tsx';
-import { routeProjectId, routeSpace } from './frame/scope.ts';
+import { railHash, routeProjectId, routeSpace, scopeTabHash, visibleProjects } from './frame/scope.ts';
+import { ShortcutHint } from './frame/ShortcutHint.tsx';
 import { StatusBar } from './frame/StatusBar.tsx';
+import { useShortcuts } from './frame/useShortcuts.ts';
+import { Palette, type NewSessionRequest } from './palette/Palette.tsx';
 import { ProjectView } from './ProjectView.tsx';
 import { usePinnedSessionRedirect } from './pinned-redirect.ts';
 import { SessionView } from './SessionView.tsx';
@@ -14,7 +18,7 @@ import { MachineCompatNotice, MachineWatchProvider } from './MachineSwitcher.tsx
 import { isMobilePath } from './mobile/redirect.ts';
 import { StoreProvider, useStore } from './store.tsx';
 import { TodosProvider } from './todos-state.tsx';
-import { useMachine, useRoute } from './route.ts';
+import { go, useMachine, useRoute } from './route.ts';
 import { NowProvider, usePolling } from './polling.tsx';
 import { CopiesToIntegrateProvider } from './worktrees/CopiesToIntegrate.tsx';
 import type { PeerNotice } from '../../shared/machine.ts';
@@ -107,10 +111,24 @@ function PeerNotices() {
 
 function Shell() {
   const route = useRoute();
-  const { sessions } = useStore();
+  const { sessions, projects } = useStore();
   const [navOpen, setNavOpen] = useState(false);
+  // [SPEC-UI-10] [SPEC-UI-11] The window « Nouvelle session » is opened by « + Session » and by the palette, which brings
+  // its text: the shell holds the one window.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [newSession, setNewSession] = useState<NewSessionRequest | null>(null);
   usePinnedSessionRedirect(route);
   const projectId = routeProjectId(route, sessions);
+  const { armed } = useShortcuts({
+    onPalette: () => setPaletteOpen(true),
+    onProject: (index) => {
+      const project = visibleProjects(projects, projectId)[index];
+      if (project === undefined) return false;
+      go(scopeTabHash(route, project.id));
+      return true;
+    },
+    onSpace: (space) => go(railHash(projectId, space)),
+  });
   const space = routeSpace(route);
   const routeKey =
     route.kind === 'home'
@@ -131,7 +149,12 @@ function Shell() {
         <div className={`frame${navOpen ? ' nav-open' : ''}`}>
           <Brand navOpen={navOpen} onToggleNav={() => setNavOpen((open) => !open)} />
           <ErrorBoundary zone="Barre du haut" className="error-boundary-topbar">
-            <TopBar route={route} projectId={projectId} />
+            <TopBar
+              route={route}
+              projectId={projectId}
+              onNewSession={() => setNewSession({ projectId })}
+              onPalette={() => setPaletteOpen(true)}
+            />
           </ErrorBoundary>
           {navOpen ? (
             <button
@@ -165,6 +188,19 @@ function Shell() {
             <StatusBar />
           </ErrorBoundary>
         </div>
+        <ErrorBoundary zone="Palette" className="error-boundary-palette">
+          {paletteOpen ? (
+            <Palette scopeProjectId={projectId} onClose={() => setPaletteOpen(false)} onNewSession={setNewSession} />
+          ) : null}
+          {newSession === null ? null : (
+            <NewSessionWindow
+              projectId={newSession.projectId}
+              {...(newSession.prompt === undefined ? {} : { initialPrompt: newSession.prompt })}
+              onClose={() => setNewSession(null)}
+            />
+          )}
+        </ErrorBoundary>
+        {armed ? <ShortcutHint /> : null}
       </CopiesToIntegrateProvider>
     </MachineSettingsProvider>
   );

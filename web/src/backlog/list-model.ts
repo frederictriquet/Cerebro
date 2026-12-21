@@ -71,6 +71,19 @@ export function firstSelection(list: Listed): Selection | null {
   return task === undefined ? null : { kind: 'task', id: task.id };
 }
 
+/**
+ * [SPEC-UI-11] What « open » on a task of the palette does in the project that holds it: the selection on that task,
+ * and the filter on « Toutes » when the task is finished and the default list would hide it. Null: another project's.
+ */
+export function focusTask(
+  tasks: readonly Pick<Task, 'id' | 'status'>[],
+  taskId: string,
+): { selection: Selection; showDone: boolean } | null {
+  const task = tasks.find((candidate) => candidate.id === taskId);
+  if (task === undefined) return null;
+  return { selection: { kind: 'task', id: task.id }, showDone: task.status === 'done' };
+}
+
 function isListed(list: Listed, selection: Selection): boolean {
   if (selection.kind === 'epic') return list.groups.some((group) => group.epic.id === selection.id);
   return (

@@ -83,6 +83,8 @@ const stubs = {
     TaskSessionLink: ({ session }) => h('a', { 'data-fn': 'session-link', href: `#/s/${session.id}` }, session.title),
   },
   'route.ts': { href: (hash) => hash },
+  // The request that the palette leaves for the space ([SPEC-UI-11]): none here.
+  'focus-request.ts': { usePendingFocus: () => null, consumeFocus() {} },
 };
 const tree = createTree(stubs);
 const { BacklogContext } = await tree.load('backlog/context.ts');
