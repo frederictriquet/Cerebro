@@ -36,7 +36,7 @@ import type { AgentQuestion } from './questions.ts';
 import { archiveSessionWorktree, restoreSessionWorktree } from './worktrees.ts';
 import { createWorkspace, createWorkspaceInContext, joinWorkspace, workspaceAt, workspaceFor } from './provenance.ts';
 import type { Services } from './services.ts';
-import { isDormant } from '../shared/sessions.ts';
+import { HEURISTIC_IDLE_REASON, UNCONFIRMED_IDLE_REASON, isDormant } from '../shared/sessions.ts';
 import { findProcessesByArgument, isAlive, processTree, signalProcesses, type ProcessInfo } from './proc.ts';
 import type {
   Agent,
@@ -163,14 +163,7 @@ export function nextDraftLength(length: number, data: string): number {
   }
   return next;
 }
-/** Reason of the fallback idle state: the screen went quiet, nothing reported an end of turn. */
-export const HEURISTIC_IDLE_REASON = 'Inactif (heuristique)';
-/**
- * Reason given to a fallback idle state once an epic step is flagged as possibly stuck. Like the fallback reason,
- * it is provisional: an end of turn reported afterwards replaces it.
- */
-export const UNCONFIRMED_IDLE_REASON =
-  'Session inactive sans fin de tour signalée (dialogue de l’agent non reconnu ?) : vérifiez son terminal.';
+export { HEURISTIC_IDLE_REASON, UNCONFIRMED_IDLE_REASON };
 const SCREEN_CHECK_DELAY_MS = 2_000;
 const CATCH_UP_DELAY_MS = 4_000;
 // Interactive dialogs that hooks do not report (folder trust, y/n confirmations, numbered menus...).

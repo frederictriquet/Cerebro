@@ -2,6 +2,7 @@ import type { CommandRun, EpicRun } from '../shared/backlog.ts';
 import { countOccurrences, nextOccurrence, previousOccurrence, type Recurrence } from '../shared/recurrence.ts';
 import { DEFAULT_GUARDS, type ScheduledGuards, type ScheduledItem, type ScheduledRun } from '../shared/scheduled.ts';
 import { isAtWork, type SchedulerSettings } from '../shared/scheduler.ts';
+import { reportsEndOfTurn } from '../shared/sessions.ts';
 import type { Agent, Project, Session, SessionDefaults, Task } from '../shared/types.ts';
 import { itemLabel } from './agenda.ts';
 import type { CerebroDatabase } from './db.ts';
@@ -565,8 +566,8 @@ export class AgendaRunner {
               : `Session sortie avec le code ${session.exitCode}`,
             excerpt(session),
           );
-    // The turn is over once the session is back at its prompt after what it was sent.
-    if (session.status === 'idle' && run.startedAt !== null && session.updatedAt > run.startedAt)
+    // The turn is over once its agent reported it, after what the session was sent: a quiet screen proves nothing.
+    if (reportsEndOfTurn(session) && run.startedAt !== null && session.updatedAt > run.startedAt)
       return this.succeed(run, excerpt(session));
     return false;
   }

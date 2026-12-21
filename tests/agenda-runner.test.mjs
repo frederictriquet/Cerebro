@@ -16,6 +16,7 @@ process.env.CODEX_HOME = join(root, 'codex');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { AgendaRunner, BUSY_WAIT_MS, MISSED_ROWS_MAX } = await import('../server/agenda-runner.ts');
 const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
+const { HEURISTIC_IDLE_REASON, UNCONFIRMED_IDLE_REASON } = await import('../shared/sessions.ts');
 const { TaskRunStore } = await import('../server/task-runs.ts');
 after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -143,9 +144,13 @@ function fixture({ maxSessions = 4, quota = 90, catchUpHours = 2, suspended = fa
       },
       'token',
     );
-  /** The session is at its prompt after a turn that ended `at`, with its last message. */
+  /** The session is at its prompt after a turn its agent reported ended `at`, with its last message. */
   const endTurn = (sessionId, message, at = clock.at + 1) => {
-    db.updateSession(sessionId, { status: 'idle', attentionDetail: { kind: 'turn', message } });
+    db.updateSession(sessionId, {
+      status: 'idle',
+      attentionReason: 'Tour terminé',
+      attentionDetail: { kind: 'turn', message },
+    });
     db.connection.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(at, sessionId);
   };
   const item = (input, created = local(9, 12)) =>
@@ -1148,6 +1153,23 @@ test('a session that is back at its prompt at the very instant the run began has
   f.endTurn(run.sessionId, 'Fait', run.startedAt + 1);
   await f.tick();
   assert.equal(f.only(template.id).status, 'succeeded');
+});
+
+test('[SPEC-AG-2] a screen gone quiet is not the end of a turn: only an end the agent reported counts', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const template = f.item({ projectId: owner.id });
+  await f.tick();
+  const run = f.only(template.id);
+  for (const reason of [HEURISTIC_IDLE_REASON, UNCONFIRMED_IDLE_REASON]) {
+    f.db.updateSession(run.sessionId, { status: 'idle', attentionReason: reason });
+    f.db.connection.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(run.startedAt + 5000, run.sessionId);
+    await f.tick();
+    assert.equal(f.only(template.id).status, 'running', `idle for the reason « ${reason} »`);
+  }
+  f.endTurn(run.sessionId, 'Fait', run.startedAt + 9000);
+  await f.tick();
+  assert.deepEqual([f.only(template.id).status, f.only(template.id).summary], ['succeeded', 'Fait']);
 });
 
 test('a run in a session ends with the session: exit code 0 succeeds, another code or none fails, a deleted session fails', async () => {
