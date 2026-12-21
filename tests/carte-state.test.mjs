@@ -67,6 +67,9 @@ test('a scale that is no level counts from the level nearest to it', () => {
   assert.equal(zoomStep(0.2, 1), 0.6, 'nearest level 0.5');
   assert.equal(zoomStep(0.2, -1), 0.5);
   assert.equal(zoomStep(7, -1), 1.25, 'nearest level 1.5');
+  // Halfway between 1.25 and 1.5 (exact in binary): counted from the lower level.
+  assert.equal(zoomStep(1.375, 1), 1.5);
+  assert.equal(zoomStep(1.375, -1), 1.1);
 });
 
 test('the scale is told as a whole percentage', () => {
