@@ -47,7 +47,8 @@ const USAGE =
   'Usage : node scripts/refonte-test-base.mjs [--yes] [--data-dir <dossier>] [--port <n>]\n' +
   '        node scripts/refonte-test-base.mjs --add-sessions [--data-dir <dossier>]';
 
-// Invented names only: no real project, person or channel. `after` lists the tasks to finish first (same project).
+// Invented names only: no real project, person or channel. `after` lists the tasks to finish first (same project);
+// `afterOther` lists tasks of another project of the machine, as { project, key } ([SPEC-DP-2]).
 export const SCENARIO = {
   projects: [
     {
@@ -150,7 +151,11 @@ export const SCENARIO = {
         },
         { key: 'semis-liste', epic: 'semis', text: 'Liste des semis par mois', after: ['semis-regions'] },
         { key: 'semis-rappels', epic: 'semis', text: 'Rappel hebdomadaire des semis', after: ['semis-liste'] },
-        { key: 'libre-arrosage', text: 'Rappel d’arrosage les jours de canicule' },
+        {
+          key: 'libre-arrosage',
+          text: 'Rappel d’arrosage les jours de canicule',
+          afterOther: [{ project: 'Cadran', key: 'cadran-alarme' }],
+        },
         { key: 'libre-icones', text: 'Icônes des légumes en SVG' },
       ],
     },
@@ -583,6 +588,7 @@ function lookup(map, key, owner) {
 /** Fills an open database with SCENARIO; returns what it created. */
 export function seed(db, reposDir) {
   const counts = { projects: 0, epics: 0, tasks: 0, dependencies: 0, todos: 0 };
+  const tasksByProject = new Map();
   for (const spec of SCENARIO.projects) {
     const path = join(reposDir, spec.slug);
     createRepository(path, spec.name);
@@ -601,15 +607,23 @@ export function seed(db, reposDir) {
       counts.tasks += 1;
       if (spec_.status !== undefined) db.updateTask(task.id, { status: spec_.status });
     }
-    for (const spec_ of spec.tasks) {
-      if (spec_.after === undefined) continue;
-      db.setTaskDependencies(
-        tasks.get(spec_.key).id,
-        spec_.after.map((key) => lookup(tasks, key, spec.name).id),
-      );
-      counts.dependencies += spec_.after.length;
-    }
+    tasksByProject.set(spec.name, tasks);
     if (spec.paused) db.setProjectPaused(project.id, true);
+  }
+  // Dependencies come last: one of them may point at a task of a project created after its own.
+  for (const spec of SCENARIO.projects) {
+    const tasks = tasksByProject.get(spec.name);
+    for (const spec_ of spec.tasks) {
+      const ids = [
+        ...(spec_.after ?? []).map((key) => lookup(tasks, key, spec.name).id),
+        ...(spec_.afterOther ?? []).map(
+          (other) => lookup(lookup(tasksByProject, other.project, spec.name), other.key, other.project).id,
+        ),
+      ];
+      if (ids.length === 0) continue;
+      db.setTaskDependencies(tasks.get(spec_.key).id, ids);
+      counts.dependencies += ids.length;
+    }
   }
   for (const text of SCENARIO.todos) {
     db.createTodo(text);

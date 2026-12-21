@@ -87,34 +87,55 @@ const expected = {
   epics: SCENARIO.projects.reduce((sum, project) => sum + project.epics.length, 0),
   tasks: SCENARIO.projects.reduce((sum, project) => sum + project.tasks.length, 0),
   dependencies: SCENARIO.projects.reduce(
-    (sum, project) => sum + project.tasks.reduce((inner, task) => inner + (task.after?.length ?? 0), 0),
+    (sum, project) =>
+      sum +
+      project.tasks.reduce((inner, task) => inner + (task.after?.length ?? 0) + (task.afterOther?.length ?? 0), 0),
     0,
   ),
   todos: SCENARIO.todos.length,
 };
 
-test('the scenario is consistent: unique keys, dependencies inside the project, no cycle', () => {
+test('the scenario is consistent: unique keys, known dependencies, no cycle across the machine', () => {
+  // [SPEC-DP-2] One graph for the whole machine, keyed « project/task », since a dependency may leave its project.
+  const graph = new Map();
+  const names = new Set(SCENARIO.projects.map((project) => project.name));
+  assert.equal(names.size, SCENARIO.projects.length, 'unique project names');
   for (const project of SCENARIO.projects) {
     const keys = project.tasks.map((task) => task.key);
     assert.equal(new Set(keys).size, keys.length, project.name);
+    for (const task of project.tasks) graph.set(`${project.name}/${task.key}`, []);
+  }
+  let crossProject = 0;
+  for (const project of SCENARIO.projects) {
     const epics = new Set(project.epics.map((epic) => epic.key));
-    const after = new Map(project.tasks.map((task) => [task.key, task.after ?? []]));
     for (const task of project.tasks) {
       if (task.epic !== undefined) assert.ok(epics.has(task.epic), `${project.name}: ${task.key} epic`);
-      for (const key of task.after ?? []) assert.ok(after.has(key), `${project.name}: ${task.key} after ${key}`);
+      const edges = graph.get(`${project.name}/${task.key}`);
+      for (const key of task.after ?? []) {
+        assert.ok(graph.has(`${project.name}/${key}`), `${project.name}: ${task.key} after ${key}`);
+        edges.push(`${project.name}/${key}`);
+      }
+      for (const other of task.afterOther ?? []) {
+        assert.ok(names.has(other.project), `${project.name}: ${task.key} afterOther project ${other.project}`);
+        assert.notEqual(other.project, project.name, `${task.key}: afterOther names another project`);
+        assert.ok(graph.has(`${other.project}/${other.key}`), `${task.key} afterOther ${other.key}`);
+        edges.push(`${other.project}/${other.key}`);
+        crossProject += 1;
+      }
     }
-    const visiting = new Set();
-    const done = new Set();
-    const visit = (key) => {
-      assert.ok(!visiting.has(key), `${project.name}: cycle through ${key}`);
-      if (done.has(key)) return;
-      visiting.add(key);
-      for (const next of after.get(key)) visit(next);
-      visiting.delete(key);
-      done.add(key);
-    };
-    for (const key of after.keys()) visit(key);
   }
+  assert.ok(crossProject >= 1, 'the base holds a dependency between two projects');
+  const visiting = new Set();
+  const done = new Set();
+  const visit = (key) => {
+    assert.ok(!visiting.has(key), `cycle through ${key}`);
+    if (done.has(key)) return;
+    visiting.add(key);
+    for (const next of graph.get(key)) visit(next);
+    visiting.delete(key);
+    done.add(key);
+  };
+  for (const key of graph.keys()) visit(key);
 });
 
 test('the base is built with fresh tables, test projects on throwaway repositories, and an env without secrets', () => {
@@ -148,6 +169,27 @@ test('the base is built with fresh tables, test projects on throwaway repositori
     }
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE status = 'done'").get().n > 0, true);
     assert.equal(db.prepare('SELECT paused FROM projects WHERE name = ?').get('Cadran').paused, 1);
+    // [SPEC-DP-2] The one dependency that leaves its project: a Potager task waits for a task of Cadran.
+    const links = db
+      .prepare(
+        `SELECT waiting.text AS waiting, waited.text AS waited, wp.name AS waiting_project, dp.name AS waited_project
+         FROM task_dependencies d
+         JOIN tasks waiting ON waiting.id = d.task_id JOIN projects wp ON wp.id = waiting.project_id
+         JOIN tasks waited ON waited.id = d.depends_on_id JOIN projects dp ON dp.id = waited.project_id
+         WHERE waiting.project_id != waited.project_id`,
+      )
+      .all();
+    assert.deepEqual(
+      links.map((row) => ({ ...row })),
+      [
+        {
+          waiting: 'Rappel d’arrosage les jours de canicule',
+          waited: 'Alarme qui sonne après une veille de l’ordinateur',
+          waiting_project: 'Potager',
+          waited_project: 'Cadran',
+        },
+      ],
+    );
   } finally {
     db.close();
   }
