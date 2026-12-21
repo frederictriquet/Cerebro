@@ -45,7 +45,8 @@ const stubs = {
   'store.tsx': { useStore: () => ({ projects: world.projects }) },
   // The request of the palette that waits for this space ([SPEC-UI-11]).
   'focus-request.ts': {
-    usePendingFocus: () => world.focus,
+    // Like the real one: only the request that names this space.
+    usePendingFocus: (space) => (world.focus !== null && world.focus.space === space ? world.focus : null),
     consumeFocus: (seq) => world.calls.push(['consumeFocus', seq]),
   },
   'polling.tsx': {

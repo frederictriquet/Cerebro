@@ -167,16 +167,19 @@ test('les tâches du backlog global se cherchent avec celles des projets : texte
   assert.equal(section.total, 3, 'sans texte, le filtre Tâches les propose toutes avec les autres');
 });
 
-test('une tâche du backlog global passe avant une tâche terminée à score égal, et les plus récentes d’abord', () => {
+test('une tâche du backlog global passe avant une tâche terminée, et se classe par date avec les tâches ouvertes', () => {
   const input = data({
-    tasks: [task('t1', 'Farine à commander', { status: 'done', updatedAt: now - 10_000 })],
+    tasks: [
+      task('t1', 'Farine à commander', { status: 'done', updatedAt: now - 10_000 }),
+      task('t2', 'Farine du jour', { updatedAt: now - 20_000 }),
+    ],
     globalTasks: [
       globalTask('g1', 'Farine ancienne', { updatedAt: now - 500_000 }),
       globalTask('g2', 'Farine récente', { updatedAt: now - 5_000 }),
     ],
   });
   const [section] = sectionsFor(input, 'farine', 'tasks');
-  assert.deepEqual(titles(section), ['Farine récente', 'Farine ancienne', 'Farine à commander']);
+  assert.deepEqual(titles(section), ['Farine récente', 'Farine du jour', 'Farine ancienne', 'Farine à commander']);
 });
 
 test('un rendez-vous se présente par le jour et les heures, et mène à l’Agenda', () => {
