@@ -97,6 +97,97 @@ export const DEFAULT_COMMIT_SETTINGS: Readonly<CommitSettings> = {
   strategy: 'single',
 };
 
+/**
+ * [SPEC-PL-11] What a project lets Cerebro do with its tasks: which events analyze a task, who splits it, the
+ * confidence from which a sub-task may start without the user, and whether a task starts by itself or after a click.
+ * The column is null for a project that follows the defaults.
+ */
+export type TaskLaunch = 'auto' | 'validated';
+export interface AutomationSettings {
+  analysis: {
+    /** A task is analyzed when it is created, whatever its origin. */
+    onCreate: boolean;
+    /** … when a task it depends on is finished. */
+    onDependencyDone: boolean;
+    /** … when its text changes (edit, note, answer to a question). */
+    onDescriptionChange: boolean;
+  };
+  /** Agent that reads the repository and splits a task. */
+  split: { agent: Agent; model: string | null; effort: Effort | null };
+  /** From 0 to 1. */
+  threshold: number;
+  launch: TaskLaunch;
+}
+export const DEFAULT_AUTOMATION_SETTINGS: Readonly<AutomationSettings> = {
+  analysis: { onCreate: true, onDependencyDone: true, onDescriptionChange: true },
+  split: { agent: 'claude', model: 'sonnet', effort: 'high' },
+  threshold: 0.9,
+  launch: 'auto',
+};
+
+/** Reads stored or received settings; a missing or invalid field takes its default. */
+export function parseAutomationSettings(v: unknown): AutomationSettings {
+  const defaults = DEFAULT_AUTOMATION_SETTINGS;
+  if (!isRecord(v)) return { ...defaults, analysis: { ...defaults.analysis }, split: { ...defaults.split } };
+  const analysis = isRecord(v.analysis) ? v.analysis : {};
+  const split = isRecord(v.split) ? v.split : {};
+  const agent = isAgent(split.agent) ? split.agent : defaults.split.agent;
+  const keepsDefaults = agent === defaults.split.agent;
+  return {
+    analysis: {
+      onCreate: typeof analysis.onCreate === 'boolean' ? analysis.onCreate : defaults.analysis.onCreate,
+      onDependencyDone:
+        typeof analysis.onDependencyDone === 'boolean' ? analysis.onDependencyDone : defaults.analysis.onDependencyDone,
+      onDescriptionChange:
+        typeof analysis.onDescriptionChange === 'boolean'
+          ? analysis.onDescriptionChange
+          : defaults.analysis.onDescriptionChange,
+    },
+    split: {
+      agent,
+      model:
+        typeof split.model === 'string'
+          ? split.model
+          : 'model' in split || !keepsDefaults
+            ? null
+            : defaults.split.model,
+      effort: isEffort(split.effort)
+        ? split.effort
+        : 'effort' in split || !keepsDefaults
+          ? null
+          : defaults.split.effort,
+    },
+    threshold:
+      typeof v.threshold === 'number' && v.threshold >= 0 && v.threshold <= 1 ? v.threshold : defaults.threshold,
+    launch: v.launch === 'validated' ? 'validated' : 'auto',
+  };
+}
+
+/** [SPEC-PL-4] Is the task started by Cerebro's queue (`auto`) or by its owner (`manual`)? */
+export type TaskAutomation = 'auto' | 'manual';
+
+/** [SPEC-PL-11] Execution settings of one task; a missing key follows the project. */
+export interface TaskRunSettings {
+  agent?: Agent;
+  model?: string | null;
+  effort?: Effort | null;
+  /** Claude account id; null: the main account; missing: the least loaded. */
+  account?: string | null;
+  /** The task is read by its owner before it is merged. */
+  review?: boolean;
+}
+
+export function parseTaskRunSettings(v: unknown): TaskRunSettings | null {
+  if (!isRecord(v)) return null;
+  const settings: TaskRunSettings = {};
+  if (isAgent(v.agent)) settings.agent = v.agent;
+  if (typeof v.model === 'string' || v.model === null) settings.model = v.model;
+  if (isEffort(v.effort) || v.effort === null) settings.effort = v.effort;
+  if (typeof v.account === 'string' || v.account === null) settings.account = v.account;
+  if (typeof v.review === 'boolean') settings.review = v.review;
+  return Object.keys(settings).length === 0 ? null : settings;
+}
+
 /** Session launched to separate the starting content of a copy from the conversation's work, file by file. */
 export type ResolutionSettings = Pick<SessionDefaults, 'agent' | 'mode' | 'model' | 'effort'>;
 export const DEFAULT_RESOLUTION_SETTINGS: Readonly<ResolutionSettings> = {
@@ -317,6 +408,8 @@ export interface Project {
   pinned: boolean;
   /** Projet mis en pause : masqué des onglets actifs et exclu du git fetch périodique. */
   paused: boolean;
+  /** [SPEC-PL-11] Analysis, splitting, threshold and launch of the tasks of the project. */
+  automationSettings: AutomationSettings;
   createdAt: number;
 }
 
@@ -503,6 +596,12 @@ export interface Task {
   originTaskId: string | null;
   // Échéance (date AAAA-MM-JJ) ou null : les tâches se présentent par échéance croissante, sans échéance en dernier.
   dueDate: string | null;
+  /** [SPEC-PL-4] `manual`: the owner takes the task over, Cerebro's queue leaves it alone. */
+  automation: TaskAutomation;
+  /** [SPEC-PL-4] When the owner accepted the task; kept through a later analysis. */
+  validatedAt: number | null;
+  /** [SPEC-PL-11] Execution settings of the task, or null for the project's. */
+  runSettings: TaskRunSettings | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -901,6 +1000,8 @@ export function parseProject(v: unknown): Project | null {
     pinned: v.pinned === true,
     // Absent des serveurs antérieurs à la mise en pause des projets.
     paused: v.paused === true,
+    // Absent des serveurs antérieurs à l'analyse des tâches : les défauts.
+    automationSettings: parseAutomationSettings(v.automationSettings),
     createdAt,
   };
 }
@@ -1168,6 +1269,10 @@ export function parseTask(v: unknown): Task | null {
     epicId,
     originTaskId,
     dueDate,
+    // Serveur antérieur à l'analyse des tâches ([SPEC-PL-15]) : `auto`, jamais validée, aucun réglage propre.
+    automation: v.automation === 'manual' ? 'manual' : 'auto',
+    validatedAt: typeof v.validatedAt === 'number' ? v.validatedAt : null,
+    runSettings: parseTaskRunSettings(v.runSettings),
     createdAt,
     updatedAt,
   };

@@ -753,6 +753,25 @@ Interface web (protégées par `CEREBRO_BIND_TOKEN` comme les autres) : `GET /ap
 - Accueil ([SPEC-UI-4]) : l'indicateur « pipelines en échec » compte les cibles dont la dernière surveillance s'est terminée en échec depuis moins de 48 h, comme la colonne CI de l'espace Git ; le panneau « Git et pipelines » les liste, chacune en lien vers la session qui la surveillait.
 - Pas de pastille dans la vue mobile (les fils Slack n'y en ont pas). Pas d'ajout depuis l'interface : la surveillance se crée par `cerebro-pipeline-watch add`.
 
+# Analyse des tâches
+
+Chaque tâche du backlog d'un projet est analysée : l'agent lit le dépôt, la découpe en sous-tâches, nomme leurs prérequis et pose toutes ses questions d'avance (`docs/refonte/spec-pipeline.md`, [SPEC-PL-1] à [SPEC-PL-4]). Rien ne part encore tout seul : le départ automatique des sous-tâches est le lot 5 de la refonte.
+
+## [SPEC-PL-13] Modèle de données
+
+Tables créées à l'ouverture de la base (`CerebroDatabase.migrateTaskAnalysis`, `CREATE TABLE IF NOT EXISTS`), toutes liées à `tasks` par une clé étrangère en cascade : une tâche supprimée emporte son analyse.
+- `task_analyses` : une ligne par analyse. `trigger` (`created`, `dependency-done`, `description-changed`, `manual`, `bulk`, `correction`), `status` (`queued`, `running`, `done`, `failed`, `interrupted`, `obsolete`), `task_version` (empreinte du texte analysé), agent, modèle et effort, `verdict` (`autonomous`, `human`, `prerequisite`), `confidence`, `result` (JSON de l'agent), `error`, dates. Un index unique partiel interdit deux analyses `queued` pour une même tâche : une tâche déjà en file n'y entre pas deux fois ; une analyse en cours n'empêche pas la suivante, utile quand la description change pendant l'analyse.
+- `task_subtasks` : sous-tâches d'une tâche, `position` unique par tâche, statuts `todo`, `in_progress`, `blocked`, `done`, `cancelled`, `done_criterion`, `confidence`, `summary`, `session_id` et `analysis_id` (`SET NULL`), `review_dismissed_at`.
+- `task_questions` : `kind` (`question`, `action`, `confirm`, `session`), `status` (`open`, `answered`, `dropped`), `options` (JSON), `answer`, `note`, `analysis_id`, `session_id`, `created_at`, `answered_at`, `delivered_at`, et `notified_at` (date du message direct Slack : une question n'est annoncée qu'une fois, même après un redémarrage).
+- `subtask_prerequisites` : `(subtask_id, kind, ref)`, `kind` valant `question` ou `subtask`, `ref` l'identifiant d'une question ou d'une sous-tâche de la même tâche (sans clé étrangère : le type varie).
+- `task_events` : historique de la tâche (`created`, `due-date`, `dependency-added`, `dependency-refused`, `dependency-removed`, `launched`, `validated`, `note`). Il commence avec ce lot : les tâches existantes n'ont pas d'événement `created`.
+
+Colonnes ajoutées (`addColumnIfMissing`) : `tasks.automation` (`auto` par défaut, ou `manual` quand son propriétaire la prend en charge), `tasks.validated_at`, `tasks.run_settings` (JSON, `TaskRunSettings` : agent, modèle, effort, compte, relecture ; null suit le projet), `projects.automation_settings` (JSON, `AutomationSettings`).
+
+`Project.automationSettings` est toujours complet côté API : `analysis` (`onCreate`, `onDependencyDone`, `onDescriptionChange`, tous vrais), `split` (agent, modèle, effort ; défaut `claude`, `sonnet`, `high`), `threshold` (0,90), `launch` (`auto` ou `validated`). La colonne vaut null pour un projet qui suit les défauts, et un réglage partiel se complète avec eux. `Task` gagne `automation`, `validatedAt` et `runSettings` ; une machine plus ancienne qui n'envoie pas ces champs se lit `auto`, jamais validée, sans réglage propre ([SPEC-PL-15]).
+
+Migration : à l'ouverture d'une base qui n'a pas encore la colonne, chaque projet existant reçoit `{"launch":"validated"}` (rien ne part sans le clic de son propriétaire) ; un projet créé ensuite garde la colonne à null, donc `auto`. Les tâches existantes sont `auto`, sans analyse. Rouvrir la base ne change rien. Tests : `tests/task-analysis-schema.test.mjs` sur les gabarits `fresh` et `real` ; répétition sur une copie de la base réelle par `scripts/refonte-rehearse.mjs` (invariants du lot).
+
 # Calendrier Outlook
 
 Avertit l'utilisateur de ses rendez-vous Outlook dans la puce « prochaine réunion » de la barre du haut, 5 minutes avant leur début, et les liste dans l'espace Agenda du rail.

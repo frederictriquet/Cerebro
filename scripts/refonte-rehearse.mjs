@@ -32,13 +32,35 @@ import { assertNotMainDatabase, Refusal } from './refonte-guard.mjs';
 const USAGE = 'Usage : node scripts/refonte-rehearse.mjs <copie de la base>';
 const SQLITE_HEADER = 'SQLite format 3\0';
 
+const count = (db, sql) => Number(db.prepare(sql).get().n);
+
 /**
  * Invariants of the lots, each `({ before, after, db }) => string[]` returning one line per violation, with `before`
  * and `after` the row counts per table and `db` a read-only handle on the migrated copy. A lot that changes the
  * data adds its own here (example: existing projects are « after my validation », no task is launched). None at lot 0:
  * the code is master's, which changes nothing.
  */
-export const LOT_INVARIANTS = [];
+export const LOT_INVARIANTS = [
+  // [SPEC-PL-11] [SPEC-PL-13] Lot 4: the projects of a copy written before the lot all existed before the migration
+  // and wait for their owner's click; no task is analyzed, split, questioned or validated by the migration alone.
+  ({ before, db }) => {
+    // A copy already migrated by this lot's code holds projects created since: only a database from before checks.
+    if (before.task_analyses !== undefined) return [];
+    const lines = [];
+    const notValidated = count(
+      db,
+      `SELECT COUNT(*) AS n FROM projects WHERE automation_settings IS NOT '{"launch":"validated"}'`,
+    );
+    if (notValidated > 0) lines.push(`${notValidated} projet(s) existant(s) hors de « launch: validated »`);
+    const notAuto = count(db, `SELECT COUNT(*) AS n FROM tasks WHERE automation != 'auto' OR validated_at IS NOT NULL`);
+    if (notAuto > 0) lines.push(`${notAuto} tâche(s) existante(s) hors de automation = 'auto' sans validation`);
+    for (const table of ['task_analyses', 'task_subtasks', 'task_questions', 'subtask_prerequisites', 'task_events']) {
+      const rows = count(db, `SELECT COUNT(*) AS n FROM ${table}`);
+      if (rows > 0) lines.push(`${table} contient ${rows} ligne(s) après la seule migration`);
+    }
+    return lines;
+  },
+];
 
 /** Tables whose rows a lot removes on purpose; any other table may only keep or gain rows. None at lot 0. */
 export const TABLES_ALLOWED_TO_SHRINK = new Set();
