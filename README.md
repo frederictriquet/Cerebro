@@ -452,6 +452,7 @@ backlog du projet : il ne lance aucune session et ne clôture aucune tâche du b
 Le bouton ▷ d'une sous-tâche à faire ou bloquée tape dans le terminal la consigne
 de la traiter maintenant ; il n'est actif qu'une fois le tour de l'agent terminé,
 et le statut reste à l'agent.
+Le bouton de statut de chaque ligne ouvre les cinq statuts sous le titre ; Échap les referme, et choisir le statut déjà actif ne change rien.
 La poignée à six points en tête de ligne déplace une sous-tâche par glisser-déposer.
 L'ordre est conservé côté serveur et suivi par `cerebro-tasks list` ; une sous-tâche
 créée s'ajoute à la fin. Si l'agent a ajouté ou supprimé une sous-tâche entre-temps,
@@ -517,7 +518,7 @@ mettre ses findings dans le backlog, puis les traiter séparément.
 
 - **Depuis le terminal** : sélectionnez du texte dans une session ; une barre
   propose « Nouvelle session » (prompt pré-rempli, agent et mode au choix) et
-  « Ajouter au backlog » (texte modifiable avant l'ajout).
+  « Ajouter au backlog » (texte modifiable avant l'ajout ; avec plusieurs projets, le backlog cible se cherche dans un champ de recherche).
 - **Depuis l'agent** : demandez-lui de « mettre les findings dans le backlog ».
   Il utilise `cerebro-backlog`, disponible dans le `PATH` des sessions comme
   `cerebro-notify` :
@@ -1054,8 +1055,7 @@ bureau selon vos préférences ; un rapport renvoyé à l'identique ne la répè
 
 Sélectionnez les findings, choisissez leur destination, puis cliquez **Ajouter
 la sélection à cet epic** ou **Enregistrer la sélection dans un nouvel epic**.
-Le sélecteur de destination et le bouton d'import sont regroupés au pied du
-rapport, côte à côte sur grand écran et l'un sous l'autre sur petit écran.
+Le choix de destination (deux boutons : à la suite de l'epic, ou nouvel epic) et le bouton d'import sont regroupés au pied du rapport, côte à côte sur grand écran et l'un sous l'autre sur petit écran.
 Pour une session liée à un epic, la destination proposée est la suite de cet
 epic ; sinon, un nouvel epic est créé. La destination est conservée après le
 premier import, y compris pour les sélections partielles suivantes.
@@ -1166,7 +1166,7 @@ Cartes de la machine :
 
 Les cartes Planification, Topics, Automatisation, Agenda Outlook et Planificateur arrivent avec leur lot. Les encadrés « Portée » (la machine fixe les plafonds, le projet les valeurs par défaut, une tâche ses valeurs, le lancement le compte et les options Claude, jamais mémorisés) et « Rassemble ici » (où est passé chaque ancien écran) complètent le menu : sous lui quand l'espace est large, sous les colonnes sinon.
 
-La barre d'état garde ses raccourcis (Slack, Son, Notif, Advisor, Trust, Extensions, jauges). Elle et les cartes de la machine lisent le même état : un réglage modifié dans une carte s'affiche aussitôt dans la barre d'état. Le modèle de l'advisor se choisit dans la carte parmi les modèles Claude du catalogue ou par un champ libre ; le panneau de la barre d'état garde son champ à suggestions.
+La barre d'état garde ses raccourcis (Slack, Son, Notif, Advisor, Trust, Extensions, jauges). Elle et les cartes de la machine lisent le même état : un réglage modifié dans une carte s'affiche aussitôt dans la barre d'état. Le modèle de l'advisor se choisit parmi les modèles Claude du catalogue ou par un champ libre, enregistré à la sortie du champ ; la fenêtre Advisor de la barre d'état et la carte montrent le même contrôle, sans liste déroulante.
 
 ## Espace Git
 
@@ -1483,8 +1483,8 @@ passerelle pas encore mise à jour) garde les compositions de la portée.
 Le formulaire demande la question, un contexte facultatif (contraintes, options
 envisagées…) et les participants : les personas cochées par défaut sont
 proposées, et l'agent, le modèle et l'effort de chacune peuvent être changés pour
-ce lancement seulement, sans modifier les réglages. Le sélecteur **Composition**
-coche les personas d'une composition des réglages ; la sélection reste modifiable
+ce lancement seulement, sans modifier les réglages. Les boutons **Composition**
+(un par composition des réglages) cochent les personas de la composition choisie ; la sélection reste modifiable
 et devient alors « Sélection personnalisée », et **Participants par défaut** revient
 aux personas cochées par défaut. Une persona supprimée du catalogue est ignorée. Le
 pied du formulaire rappelle le nombre de conseillers et d'appels LLM (2N + 1).
