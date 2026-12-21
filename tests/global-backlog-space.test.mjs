@@ -1131,9 +1131,16 @@ test('the zone of the projects shows the map of the machine instead of the lists
     findAll(picked.tree, byComponent('ProjectInspector')).map((node) => node.props.pick),
     [pick],
   );
+  const [facts] = findAll(picked.tree, byComponent('GraphFacts'));
+  assert.equal(facts.props.taskId, '3', '« Dans le graphe » follows the inspector of a task');
+  assert.equal(facts.props.graph.nodes.has('3'), true);
+  const epicPick = { projectId: 'c', selection: { kind: 'epic', id: 'x' } };
+  const onEpic = await space({ data: backlog(), projectPick: epicPick });
+  assert.equal(findAll(onEpic.tree, byComponent('GraphFacts')).length, 0, 'nothing of the graph for an epic');
   // The list put back: the lists, not the map, and nothing worked out for the map.
   reset({ data: backlog(), machineTasks: linked() });
-  const list = await space({ data: backlog() });
+  const list = await space({ data: backlog(), projectPick: pick });
+  assert.equal(findAll(list.tree, byComponent('GraphFacts')).length, 0, 'the list has no graph to tell of');
   assert.deepEqual(world.carteAsked, [[null, false]]);
   assert.equal(findAll(list.tree, byComponent('CarteView')).length, 0);
   assert.equal(findAll(list.tree, byComponent('ProjectSections')).length, 1);

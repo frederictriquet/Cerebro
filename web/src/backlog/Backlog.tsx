@@ -8,6 +8,7 @@ import { CarteView } from './CarteView.tsx';
 import { useCarteState } from './carte-state.ts';
 import { BacklogContext } from './context.ts';
 import { EpicInspector } from './EpicInspector.tsx';
+import { GraphFacts } from './GraphFacts.tsx';
 import { pickOnMap, type MapPick } from './graph.ts';
 import { useBacklogLaunch } from './launch.tsx';
 import { ListBody } from './ListBody.tsx';
@@ -126,6 +127,9 @@ export function Backlog({ projectId }: { projectId: string }) {
             {mapPick ? (
               <aside className="space-inspector" aria-label={mapPick.selection.kind === 'epic' ? 'Epic' : 'Tâche'}>
                 <ProjectInspector pick={mapPick} scopeFor={launch.scopeFor} />
+                {mapPick.selection.kind === 'task' ? (
+                  <GraphFacts graph={carte.graph} taskId={mapPick.selection.id} />
+                ) : null}
               </aside>
             ) : null}
           </div>

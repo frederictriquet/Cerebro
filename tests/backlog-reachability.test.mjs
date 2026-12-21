@@ -1550,6 +1550,15 @@ test('the head of the space offers the Liste and the Carte, the view of the mach
   assert.match(map, /aria-checked="true" class="choice checked" title="Les dépendances en carte[^"]*">Carte/);
 });
 
+test('the choice of the head sets the view of the machine', async () => {
+  setWorld({ tasks: [task('a')], epics: [] });
+  const { tree } = await spaceRun([OPEN_VIEW, null]);
+  const [toggle] = findAll(tree, byComponent('TasksViewToggle'));
+  assert.equal(toggle.props.view, 'list');
+  toggle.props.onChange('map');
+  assert.deepEqual(state.calls, [['tasksView', 'map']]);
+});
+
 test('on the map the space keeps its head, and drops the entry, the filters of the list and the deletion of the finished tasks', async () => {
   setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
   state.tasksView = 'map';
@@ -1589,6 +1598,22 @@ test('on the map the inspector opens the card picked, by default the first of th
   assert.match(picked, /<aside class="space-inspector" aria-label="Tâche">.*Details of b/s);
   state.mapPicked = { projectId: 'p', selection: { kind: 'task', id: 'gone' } };
   assert.match(spaceMarkup(), /data-pick="q:task:x"/, 'a pick that the map does not show gives way to the default');
+});
+
+test('on the map the inspector of a task is followed by « Dans le graphe », which an epic and the list do not have', async () => {
+  setWorld({ tasks: [task('a', { epicId: 'e' }), task('b', { epicId: 'e', dependsOn: ['a'] })], epics: [epic('e')] });
+  state.tasksView = 'map';
+  const onTask = await spaceRun([OPEN_VIEW, null]);
+  const [facts] = findAll(onTask.tree, byComponent('GraphFacts'));
+  assert.equal(facts.props.taskId, 'a', 'the first card of the critical path');
+  assert.deepEqual(facts.props.graph.criticalPath, ['a', 'b'], 'the graph of the map');
+  state.mapPicked = { projectId: 'p', selection: { kind: 'epic', id: 'e' } };
+  const onEpic = await spaceRun([OPEN_VIEW, null]);
+  assert.equal(findAll(onEpic.tree, byComponent('GraphFacts')).length, 0, 'the facts are those of a task');
+  assert.equal(findAll(onEpic.tree, byComponent('ProjectInspector')).length, 1);
+  state.mapPicked = null;
+  state.tasksView = 'list';
+  assert.equal(findAll((await spaceRun([OPEN_VIEW, null])).tree, byComponent('GraphFacts')).length, 0);
 });
 
 test('a pick of the list stays picked when the map shows, and a pick on the map of the project is the list’s too', async () => {

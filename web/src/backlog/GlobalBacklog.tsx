@@ -14,6 +14,7 @@ import { GlobalBacklogContext, type GlobalScope } from './global-context.ts';
 import { GlobalComposer } from './GlobalComposer.tsx';
 import { GlobalEpicInspector, GlobalTaskInspector } from './GlobalInspectors.tsx';
 import { GlobalEpicGroup, GlobalTaskLine } from './GlobalLines.tsx';
+import { GraphFacts } from './GraphFacts.tsx';
 import { shownPick, type MapPick } from './graph.ts';
 import { useBacklogLaunch } from './launch.tsx';
 import { ListFilters } from './ListFilters.tsx';
@@ -213,6 +214,9 @@ export function GlobalBacklog() {
               ) : null}
               {selectedTask ? <GlobalTaskInspector key={selectedTask.id} task={selectedTask} /> : null}
               {projectPick ? <ProjectInspector pick={projectPick} scopeFor={launch.scopeFor} /> : null}
+              {carte.graph !== null && projectPick?.selection.kind === 'task' ? (
+                <GraphFacts graph={carte.graph} taskId={projectPick.selection.id} />
+              ) : null}
             </aside>
           ) : null}
         </div>

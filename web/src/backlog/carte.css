@@ -558,3 +558,20 @@ button.carte-lane-head:hover {
   flex-shrink: 0;
   color: var(--faint);
 }
+
+/* « Dans le graphe » in the inspector. */
+.graph-facts-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 12px;
+  margin: 4px 0;
+  font-size: 12px;
+}
+
+.graph-facts-list dt {
+  color: var(--faint);
+}
+
+.graph-facts-list dd {
+  margin: 0;
+}
