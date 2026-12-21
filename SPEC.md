@@ -894,7 +894,7 @@ Migration : les tables et colonnes se créent à l'ouverture de la base, sans to
 | POST | `/api/epics/:id/entrust` | Confie un epic à une session |
 | POST | `/api/backlog/:sessionId/step` | `--step-done` et `--step-fail` |
 
-`PATCH /api/projects/:id` accepte `planningSettings` (null remet les défauts). Événements WebSocket : `{type:'pipeline'}` à chaque changement qui touche l'écran Pipeline (tâche, exécution, sous-tâche, session de sous-tâche, réglage) ; l'écran relit alors `GET /api/pipeline`. Une machine plus ancienne répond 404 à `GET /api/pipeline` et à `GET /api/scheduler` ([SPEC-PL-15]).
+`PATCH /api/projects/:id` accepte `planningSettings` (null remet les défauts). Événements WebSocket : `{type:'pipeline'}` après chaque geste de route qui change l'écran (réponse à une question, validation, lancement, déplacement dans la file, découpage, « Classer », epic confié, réglage du planificateur), à chaque changement de l'analyseur, à chaque changement d'une tâche annoncé par le planificateur (exécution, sous-tâche, session) et à chaque changement d'une exécution d'epic ; l'écran relit alors `GET /api/pipeline`. Une machine plus ancienne répond 404 à `GET /api/pipeline` et à `GET /api/scheduler` ([SPEC-PL-15]).
 
 ## Interface ([SPEC-PL-10], [SPEC-PL-11], [SPEC-PL-15])
 

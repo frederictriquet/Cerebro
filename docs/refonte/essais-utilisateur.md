@@ -202,7 +202,9 @@ Constaté sur une instance jetable avec douze modules modifiés d'un coup. À es
 
 Lever le verrou : `node --disable-warning=ExperimentalWarning scripts/refonte-test-base.mjs --add-caps` (plafond de machine 1, `parallel` 1 par projet). Les projets d'exemple restent en « après ma validation » : rien ne part avant un geste.
 
-1. Choisir une tâche d'un projet d'exemple dont l'analyse est faite, régler dans l'inspecteur (Exécution) le modèle le moins cher et l'effort le plus bas, puis « Valider ». Attendu : la carte passe de « En file » à « En cours », une session « Session au travail » s'ouvre, une copie de travail de la tâche apparaît dans Git › Copies de travail.
+Le bouton « Lancer » de l'inspecteur démarre la tâche tout de suite, hors plafonds : ce n'est pas le départ par la file, ne pas l'utiliser pour cet essai. La réponse « Lancer » à la question de confirmation de la tâche (« À trancher », sur l'accueil ou dans l'écran Pipeline) valide la tâche sans la démarrer : c'est le planificateur qui la prend ensuite dans la file.
+
+1. Régler pour le projet d'exemple Réglages › Projet › « Commit et push » sur le modèle le moins cher (le commit automatique de fin de tâche appelle un agent). Choisir une tâche dont l'analyse est faite et qui attend une confirmation, régler dans l'inspecteur (Exécution) le modèle le moins cher et l'effort le plus bas, puis répondre « Lancer » dans « À trancher ». Attendu : la carte passe de « Attend ta réponse » à « En file », puis à « En cours » au tour suivant du planificateur ; une session « Session au travail » s'ouvre, une copie de travail de la tâche apparaît dans Git › Copies de travail.
 2. À la fin de la sous-tâche. Attendu : la sous-tâche passe à terminée avec son résumé, la session se ferme sans apparaître dans « En sommeil », la copie est commitée puis intégrée dans le dépôt jetable (`git log` du dépôt sous `~/.cerebro-refonte/repos/`), la carte passe dans « Terminées 48 h ». La branche `cerebro/session-…` reste dans le dépôt.
 3. Contrôler le quota des comptes avant et après : l'essai jetable n'a pas fait bouger le pourcent affiché, mais une tâche réelle consomme davantage. Le commit automatique appelle aussi un agent (réglage « Commit » du projet, Sonnet par défaut).
 
@@ -210,7 +212,7 @@ Lever le verrou : `node --disable-warning=ExperimentalWarning scripts/refonte-te
 
 À faire avec des sous-tâches dont l'issue est connue d'avance :
 1. Une tâche dont la consigne demande d'appeler `cerebro-backlog --step-fail "raison"`. Attendu : la carte passe dans « Attend ta réponse » avec la raison, une alerte de session à traiter est émise ; « Relancer » ouvre une nouvelle session pour la même sous-tâche dans la même copie, « Annuler » ferme les sessions, garde la copie et sort la tâche de l'automatisation.
-2. Une tâche lancée par « Lancer, relecture à la fin ». Attendu : à la fin, la carte est « À valider », la session reste ouverte ; « Valider » refait le commit, intègre et ferme la session.
+2. Une tâche validée par la réponse « Lancer, relecture à la fin » dans « À trancher » (et non par le bouton de l'inspecteur, qui démarre hors file). Attendu : à la fin, la carte est « À valider », la session reste ouverte ; « Valider » refait le commit, intègre et ferme la session.
 3. Arrêter le serveur pendant un lancement (pendant l'état « Lancement en cours »). Attendu : au redémarrage l'exécution est « échouée » avec « Lancement interrompu par un redémarrage ».
 
 ### Question en cours de travail
