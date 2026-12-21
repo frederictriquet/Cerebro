@@ -476,16 +476,21 @@ export interface MapPick {
   selection: Selection;
 }
 
+/** [SPEC-DP-4] The pick while it is a card or a lane the map shows, else nothing. */
+export function shownPick(graph: TaskGraph, pick: MapPick | null): MapPick | null {
+  if (pick === null) return null;
+  const { selection } = pick;
+  if (selection.kind === 'task') return graph.nodes.has(selection.id) ? pick : null;
+  return graph.lanes.some((lane) => lane.epicId === selection.id) ? pick : null;
+}
+
 /**
- * [SPEC-DP-4] The pick while it is a card or a lane the map shows, else the first card of the critical path that the
- * map shows (the path may start with a prerequisite of a project that « Autres projets » hides), else the first card.
+ * [SPEC-DP-4] The pick while the map shows it, else the first card of the critical path that the map shows (the path may
+ * start with a prerequisite of a project that « Autres projets » hides), else the first card.
  */
 export function pickOnMap(graph: TaskGraph, pick: MapPick | null): MapPick | null {
-  if (pick !== null) {
-    const { selection } = pick;
-    if (selection.kind === 'task' && graph.nodes.has(selection.id)) return pick;
-    if (selection.kind === 'epic' && graph.lanes.some((lane) => lane.epicId === selection.id)) return pick;
-  }
+  const shown = shownPick(graph, pick);
+  if (shown !== null) return shown;
   const first =
     graph.criticalPath.find((id) => graph.nodes.has(id)) ??
     graph.lanes[0]?.nodes[0]?.task.id ??

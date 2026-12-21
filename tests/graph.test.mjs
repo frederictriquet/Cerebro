@@ -6,7 +6,7 @@ import { createTree } from './fixtures/component-harness.mjs';
 // are checked by hand: two projects with epics, a prerequisite and a delegation across them; the same machine under
 // the other views of the map; and a graph with cycles, which must end and put them after the others.
 
-const { analyse, graphAlerts, pickOnMap, taskGraph } = await createTree({}).load('backlog/graph.ts');
+const { analyse, graphAlerts, pickOnMap, shownPick, taskGraph } = await createTree({}).load('backlog/graph.ts');
 
 const project = (id, name) => ({ id, name });
 const epic = (id, projectId, title, dueDate = null) => ({ id, projectId, title, dueDate });
@@ -480,4 +480,17 @@ test('a lane tells its project, a card whether it waits for an open dependency, 
     y1: false,
     n1: false,
   });
+});
+
+test('a pick is shown while the map has its card or its lane, with no default taken in its place', () => {
+  const graph = taskGraph(data(), { projectId: 'a', ...OPEN });
+  const on = (kind, id, projectId = 'a') => ({ projectId, selection: { kind, id } });
+  assert.deepEqual(shownPick(graph, on('task', 'u2')), on('task', 'u2'));
+  assert.deepEqual(shownPick(graph, on('epic', 'e1')), on('epic', 'e1'));
+  assert.equal(shownPick(graph, null), null);
+  assert.equal(shownPick(graph, on('task', 't1')), null, 't1 is finished and hidden');
+  assert.equal(shownPick(graph, on('task', 'zz')), null);
+  assert.equal(shownPick(graph, on('epic', 'e3', 'l')), null, 'an epic of another project has no lane here');
+  assert.equal(shownPick(graph, on('epic', 'zz')), null);
+  assert.deepEqual(pickOnMap(graph, on('task', 't1')), on('task', 't2'), 'pickOnMap takes the default in its place');
 });

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTree, fakeReact } from './fixtures/component-harness.mjs';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTree, fakeReact, h } from './fixtures/component-harness.mjs';
 import { keyboardContext, resolveShortcut, SEQUENCE_MS } from '../web/src/frame/shortcuts.ts';
 
-// [SPEC-UI-11] Shortcuts of the frame: ⌘K, ⌘1 to ⌘9, G then A, T or G.
+// [SPEC-UI-11] Shortcuts of the frame: ⌘K, ⌘1 to ⌘9, G then A, T, C or G. [SPEC-DP-4] C opens the map.
 
 const key = (name, overrides = {}) => ({
   key: name,
@@ -63,23 +64,31 @@ test('⌘1 à ⌘9 restent au navigateur dans un champ de saisie, dans le termin
   assert.equal(resolveShortcut(digit(2), idle).shortcut, null, 'sans ⌘, un chiffre reste un chiffre');
 });
 
-test('G arme la séquence sans prendre la touche, puis A, T ou G ouvrent Agenda, Tâches ou Git', () => {
+test('G arme la séquence sans prendre la touche, puis A, T, C ou G ouvrent Agenda, Tâches, Carte ou Git', () => {
   assert.deepEqual(resolveShortcut(key('g'), idle), { shortcut: null, armed: true });
   assert.deepEqual(resolveShortcut(key('a'), armed), {
     shortcut: { kind: 'space', space: 'agenda' },
     armed: false,
   });
   assert.deepEqual(resolveShortcut(key('t'), armed).shortcut, { kind: 'space', space: 'tasks' });
+  assert.deepEqual(resolveShortcut(key('c'), armed), { shortcut: { kind: 'space', space: 'map' }, armed: false });
   assert.deepEqual(resolveShortcut(key('g'), armed).shortcut, { kind: 'space', space: 'git' });
   assert.deepEqual(
     resolveShortcut(key('A'), armed).shortcut,
     { kind: 'space', space: 'agenda' },
     'verrouillage majuscule',
   );
+  assert.deepEqual(
+    resolveShortcut(key('C'), armed).shortcut,
+    { kind: 'space', space: 'map' },
+    'verrouillage majuscule',
+  );
+  assert.equal(resolveShortcut(key('c', { shiftKey: true }), armed).shortcut, null, 'Maj+C n’est pas C');
+  assert.equal(resolveShortcut(key('c'), idle).shortcut, null, 'C seule ne fait rien');
 });
 
-test('une autre touche après G annule la séquence et n’est pas prise ; C (Carte) attend le lot 3', () => {
-  for (const other of ['x', 'c', 'Escape', 'Enter', 'ArrowDown']) {
+test('une autre touche après G annule la séquence et n’est pas prise', () => {
+  for (const other of ['x', 'b', 'Escape', 'Enter', 'ArrowDown']) {
     assert.deepEqual(resolveShortcut(key(other), armed), { shortcut: null, armed: false }, other);
   }
   assert.equal(resolveShortcut(key('t', { shiftKey: true }), armed).shortcut, null, 'Maj+T n’est pas T');
@@ -275,6 +284,20 @@ test('le hook arme G pendant SEQUENCE_MS, signale l’attente, puis ouvre l’es
   } finally {
     hook.restore();
   }
+});
+
+test('le hook ouvre la carte avec G puis C, et l’indication de la séquence liste la lettre', async () => {
+  const hook = await mountHook();
+  try {
+    hook.press(key('g'));
+    assert.equal(hook.press(key('c')), true);
+    assert.deepEqual(hook.calls, [['space', 'map']]);
+  } finally {
+    hook.restore();
+  }
+  const { ShortcutHint } = await createTree({}).load('frame/ShortcutHint.tsx');
+  const text = renderToStaticMarkup(h(ShortcutHint)).replace(/<[^>]*>/g, '');
+  assert.equal(text, 'G puis A Agenda · T Tâches · C Carte · G Git');
 });
 
 test('le hook retire son écoute de touches et son délai quand il est démonté', async () => {

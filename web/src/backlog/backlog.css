@@ -181,6 +181,19 @@ li.task-line.selected {
   text-transform: uppercase;
 }
 
+/* The title of a zone and, at its right, the choice of the view of what it holds. */
+.zone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+
+.zone-head .zone-title {
+  margin: 0;
+}
+
 .project-sections {
   display: contents;
 }

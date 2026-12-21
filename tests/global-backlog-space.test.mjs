@@ -23,6 +23,9 @@ const world = {
   fail: null,
   polling: null,
   focus: null,
+  // The view of the machine, and what the map of the scope « Tous » was asked.
+  tasksView: 'list',
+  carteAsked: [],
 };
 const record =
   (name) =>
@@ -54,6 +57,37 @@ const stubs = {
       scopeFor: (projectId) => ({ projectId }),
       dialogs: h('div', { 'data-fn': 'launch-dialogs' }),
     }),
+  },
+  // The view of the machine, and the state of the map: the graph is the real one, worked out from the tasks of the
+  // machine (tests/graph.test.mjs and tests/carte-view.test.mjs cover the graph and the map).
+  'backlog/tasks-view.ts': {
+    useTasksView: () => [world.tasksView, (view) => world.calls.push(['tasksView', view])],
+  },
+  'backlog/carte-state.ts': {
+    useCarteState: (projectId, active) => {
+      world.carteAsked.push([projectId, active]);
+      const tasks = world.machineTasks.map((task) => ({ originTaskId: null, ...task }));
+      const graph = active
+        ? taskGraph({ tasks, epics: [], projects: world.projects, analysis: analyse(tasks) }, MAP_VIEW)
+        : null;
+      return {
+        options: MAP_OPTIONS,
+        setOptions: (options) => world.calls.push(['options', options]),
+        picked: null,
+        setPicked: () => {},
+        graph,
+        layout: graph === null ? null : layoutGraph(graph),
+      };
+    },
+  },
+  'backlog/CarteView.tsx': {
+    CarteView: function CarteView(props) {
+      return h('div', {
+        'data-fn': 'carte',
+        'data-pick': props.pick === null ? '' : `${props.pick.projectId}:${props.pick.selection.id}`,
+        'data-all': String(props.allProjects),
+      });
+    },
   },
   'backlog/ProjectSections.tsx': {
     ProjectSections: function ProjectSections() {
@@ -138,6 +172,8 @@ function reset(over = {}) {
     rawFailure: false,
     polling: null,
     focus: null,
+    tasksView: 'list',
+    carteAsked: [],
     ...over,
   });
 }
@@ -160,6 +196,10 @@ const scope = (over = {}) => ({
 });
 
 const real = createTree(stubs);
+const { analyse, taskGraph } = await real.load('backlog/graph.ts');
+const { layoutGraph } = await real.load('backlog/graph-layout.ts');
+const MAP_OPTIONS = { critical: true, hideDone: true, showOthers: false, zoom: 1 };
+const MAP_VIEW = { projectId: null, hideDone: true, showOthers: false };
 const { GlobalBacklogContext: RealContext } = await real.load('backlog/global-context.ts');
 const { GlobalTaskLine, GlobalEpicGroup } = await real.load('backlog/GlobalLines.tsx');
 const { GlobalTaskInspector, GlobalEpicInspector } = await real.load('backlog/GlobalInspectors.tsx');
@@ -1040,10 +1080,81 @@ test('the tasks of the projects come after the global list, under « Projets » 
   const [lists] = findAll(loaded.tree, byClass('all-lists'));
   const [globalList, zone] = lists.props.children;
   assert.equal(globalList.props.className, 'backlog-list');
+  // The head of the zone, then the lists (one fragment: the map replaces it as a whole).
+  const [head, body] = zone.props.children;
+  assert.equal(head.type, 'div');
   assert.deepEqual(
-    zone.props.children.map((node) => (typeof node.type === 'string' ? node.type : node.type.name)),
-    ['h2', 'ListFilters', 'ProjectSections'],
+    body.props.children.map((node) => node.type.name),
+    ['ListFilters', 'ProjectSections'],
   );
+  // The head of the zone: its title, and the choice between the list and the map of the machine.
+  assert.equal(head.props.className, 'zone-head');
+  assert.deepEqual(
+    head.props.children.map((node) => (typeof node.type === 'string' ? node.type : node.type.name)),
+    ['h2', 'TasksViewToggle'],
+  );
+  assert.equal(head.props.children[1].props.view, 'list');
+  head.props.children[1].props.onChange('map');
+  assert.deepEqual(
+    world.calls.filter(([name]) => name === 'tasksView'),
+    [['tasksView', 'map']],
+  );
+});
+
+test('the zone of the projects shows the map of the machine instead of the lists, and a card picked there is the pick of a project', async () => {
+  const linked = () => [
+    mtask('1', 'a'),
+    mtask('2', 'a', { dependsOn: ['1'] }),
+    mtask('3', 'c', { dependsOn: ['2'] }),
+    mtask('4', 'c', { status: 'done' }),
+  ];
+  reset({ data: backlog(), machineTasks: linked(), tasksView: 'map' });
+  const loaded = await space({ data: backlog() });
+  assert.deepEqual(world.carteAsked, [[null, true]], 'the map of every project, asked once');
+  assert.equal(findAll(loaded.tree, byComponent('ListFilters')).length, 0, 'the filters are the list’s');
+  assert.equal(findAll(loaded.tree, byComponent('ProjectSections')).length, 0);
+  const [carte] = findAll(loaded.tree, byComponent('CarteView'));
+  assert.equal(carte.props.allProjects, true);
+  assert.deepEqual(carte.props.options, MAP_OPTIONS);
+  assert.equal(carte.props.pick, null, 'no card is picked before the first pick: the global list keeps the inspector');
+  assert.equal(findAll(loaded.tree, (node) => node.type === 'aside').length, 1, 'the first idea is still picked');
+  // A card of a project: the inspector of the space is the one of its project, and the global list lets go.
+  const pick = { projectId: 'c', selection: { kind: 'task', id: '3' } };
+  carte.props.onPick(pick);
+  assert.deepEqual(names(loaded.updates, SSTATES), [
+    ['picked', null],
+    ['projectPick', pick],
+  ]);
+  const picked = await space({ data: backlog(), projectPick: pick });
+  assert.equal(findAll(picked.tree, byComponent('CarteView'))[0].props.pick, pick);
+  assert.deepEqual(
+    findAll(picked.tree, byComponent('ProjectInspector')).map((node) => node.props.pick),
+    [pick],
+  );
+  // The list put back: the lists, not the map, and nothing worked out for the map.
+  reset({ data: backlog(), machineTasks: linked() });
+  const list = await space({ data: backlog() });
+  assert.deepEqual(world.carteAsked, [[null, false]]);
+  assert.equal(findAll(list.tree, byComponent('CarteView')).length, 0);
+  assert.equal(findAll(list.tree, byComponent('ProjectSections')).length, 1);
+});
+
+test('a pick that the map does not show is not marked on it, and the inspector keeps what was picked', async () => {
+  reset({
+    data: backlog(),
+    machineTasks: [mtask('1', 'a'), mtask('2', 'a', { dependsOn: ['1'] }), mtask('9', 'c', { status: 'done' })],
+    tasksView: 'map',
+  });
+  const hidden = { projectId: 'c', selection: { kind: 'task', id: '9' } };
+  const loaded = await space({ data: backlog(), projectPick: hidden });
+  assert.equal(findAll(loaded.tree, byComponent('CarteView'))[0].props.pick, null, 'a finished task is not on the map');
+  assert.deepEqual(
+    findAll(loaded.tree, byComponent('ProjectInspector')).map((node) => node.props.pick),
+    [hidden],
+  );
+  const shown = { projectId: 'a', selection: { kind: 'task', id: '2' } };
+  const visible = await space({ data: backlog(), projectPick: shown });
+  assert.equal(findAll(visible.tree, byComponent('CarteView'))[0].props.pick, shown);
 });
 
 test('no task in any project: no zone for the projects, and the global list keeps its hint', async () => {

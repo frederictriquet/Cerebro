@@ -1,9 +1,9 @@
 // [SPEC-UI-11] Keyboard shortcuts of the desktop frame: ⌘K opens the palette, ⌘1 to ⌘9 open the project tabs in the order
-// shown, G then A, T or G opens Agenda, Tâches or Git in the current scope. The existing shortcuts (⌘+Entrée, Ctrl+V,
-// Échap in the terminal) are not handled here. G then C (Carte) joins with the lot 3, which creates the Carte.
+// shown, G then A, T, C or G opens Agenda, Tâches as a list, Tâches as a map (Carte) or Git in the current scope. The
+// existing shortcuts (⌘+Entrée, Ctrl+V, Échap in the terminal) are not handled here.
 
-/** A space that « G then a letter » reaches. */
-export type ShortcutSpace = 'agenda' | 'tasks' | 'git';
+/** A space that « G then a letter » reaches: `tasks` and `map` are the two views of the Tâches space. */
+export type ShortcutSpace = 'agenda' | 'tasks' | 'map' | 'git';
 
 /** A shortcut takes its key: the browser must not run its own (⌘1 would switch the browser tab). */
 export type Shortcut =
@@ -49,7 +49,7 @@ export const SEQUENCE_MS = 1500;
 
 const NOTHING = (armed: boolean): ShortcutResult => ({ shortcut: null, armed });
 
-const SEQUENCE_SPACES: Readonly<Record<string, ShortcutSpace>> = { a: 'agenda', t: 'tasks', g: 'git' };
+const SEQUENCE_SPACES: Readonly<Record<string, ShortcutSpace>> = { a: 'agenda', t: 'tasks', c: 'map', g: 'git' };
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph']);
 

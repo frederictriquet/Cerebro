@@ -8,10 +8,13 @@ import { PickerField } from '../PickerField.tsx';
 import { usePolling } from '../polling.tsx';
 import { readStored, writeStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
+import { CarteView } from './CarteView.tsx';
+import { useCarteState } from './carte-state.ts';
 import { GlobalBacklogContext, type GlobalScope } from './global-context.ts';
 import { GlobalComposer } from './GlobalComposer.tsx';
 import { GlobalEpicInspector, GlobalTaskInspector } from './GlobalInspectors.tsx';
 import { GlobalEpicGroup, GlobalTaskLine } from './GlobalLines.tsx';
+import { shownPick, type MapPick } from './graph.ts';
 import { useBacklogLaunch } from './launch.tsx';
 import { ListFilters } from './ListFilters.tsx';
 import {
@@ -24,6 +27,8 @@ import {
   type TaskStatus,
 } from './list-model.ts';
 import { ProjectInspector, ProjectSections, type ProjectPick } from './ProjectSections.tsx';
+import { useTasksView } from './tasks-view.ts';
+import { TasksViewToggle } from './TasksViewToggle.tsx';
 import './backlog.css';
 
 const TARGET_KEY = 'cerebro.global-backlog-target';
@@ -43,6 +48,8 @@ export function GlobalBacklog() {
   // in the global list and the one picked in a section are never both: one inspector.
   const [view, setView] = useState<ListView>(OPEN_VIEW);
   const [projectPick, setProjectPick] = useState<ProjectPick | null>(null);
+  const [tasksView, setTasksView] = useTasksView();
+  const carte = useCarteState(null, tasksView === 'map');
   const launch = useBacklogLaunch();
 
   const fetchBacklog = useCallback(() => getGlobalBacklog(), []);
@@ -79,6 +86,12 @@ export function GlobalBacklog() {
   const pickGlobal = (next: Selection): void => {
     setProjectPick(null);
     setPicked(next);
+  };
+  // A line of a section of the list, or a card or a lane head of the map: both read the same pick, so that the two views
+  // agree when the choice of view changes.
+  const pickInProject = (pick: MapPick): void => {
+    setPicked(null);
+    setProjectPick(pick);
   };
 
   // [SPEC-UI-11] « Open » on a task of the global backlog in the palette: the list picks it once it has read the
@@ -157,18 +170,32 @@ export function GlobalBacklog() {
             )}
             {machineTasks.length > 0 ? (
               <>
-                <h2 className="zone-title">Projets</h2>
-                <ListFilters view={view} counts={counts} epics={[]} onChange={setView} />
-                <ProjectSections
-                  view={view}
-                  scopeFor={launch.scopeFor}
-                  picked={projectPick}
-                  onPick={(pick) => {
-                    setPicked(null);
-                    setProjectPick(pick);
-                  }}
-                  onReset={() => setView(OPEN_VIEW)}
-                />
+                <div className="zone-head">
+                  <h2 className="zone-title">Projets</h2>
+                  <TasksViewToggle view={tasksView} onChange={setTasksView} />
+                </div>
+                {tasksView === 'list' ? (
+                  <>
+                    <ListFilters view={view} counts={counts} epics={[]} onChange={setView} />
+                    <ProjectSections
+                      view={view}
+                      scopeFor={launch.scopeFor}
+                      picked={projectPick}
+                      onPick={pickInProject}
+                      onReset={() => setView(OPEN_VIEW)}
+                    />
+                  </>
+                ) : carte.graph !== null && carte.layout !== null ? (
+                  <CarteView
+                    graph={carte.graph}
+                    layout={carte.layout}
+                    options={carte.options}
+                    onOptions={carte.setOptions}
+                    pick={shownPick(carte.graph, projectPick)}
+                    onPick={pickInProject}
+                    allProjects
+                  />
+                ) : null}
               </>
             ) : null}
           </div>

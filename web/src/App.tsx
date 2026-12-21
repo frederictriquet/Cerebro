@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { dismissPeerNotice, getPeerNotices, subscribeUnauthorized } from './api.ts';
+import { setTasksView } from './backlog/tasks-view.ts';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeView } from './HomeView.tsx';
 import { Brand, TopBar } from './frame/TopBar.tsx';
@@ -127,7 +128,12 @@ function Shell() {
       go(scopeTabHash(route, project.id));
       return true;
     },
-    onSpace: (space) => go(railHash(projectId, space)),
+    // [SPEC-UI-11] « G puis T » opens the Tâches as a list and « G puis C » as a map: the view is the one of the machine,
+    // which also answers when the space is already open (the address does not change then).
+    onSpace: (space) => {
+      if (space === 'tasks' || space === 'map') setTasksView(space === 'map' ? 'map' : 'list');
+      go(railHash(projectId, space === 'map' ? 'tasks' : space));
+    },
   });
   const space = routeSpace(route);
   const routeKey =

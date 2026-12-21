@@ -18,6 +18,10 @@ const state = {
   run: null,
   focus: null,
   collapsed: new Set(),
+  // The view of the space, and what the map keeps ([SPEC-DP-4]): the pick that was made on it.
+  tasksView: 'list',
+  mapPicked: null,
+  carteAsked: [],
   asked: [],
   // What the components asked of the store and of the backlog, and the message the store fails with, if any.
   calls: [],
@@ -76,6 +80,39 @@ const stubs = {
     LaunchSessionDialog: (props) => h('div', { 'data-fn': 'launch-dialog', 'data-title': props.title }, props.children),
   },
   'backlog/TaskComposer.tsx': { TaskComposer: () => h('div', { 'data-fn': 'composer' }) },
+  // The view of the machine and the state of the map: the graph is the real one, worked out from the world.
+  'backlog/tasks-view.ts': {
+    useTasksView: () => [state.tasksView, (view) => state.calls.push(['tasksView', view])],
+  },
+  'backlog/carte-state.ts': {
+    useCarteState: (projectId, active) => {
+      state.carteAsked.push([projectId, active]);
+      const graph = active
+        ? taskGraph(
+            { tasks: state.tasks, epics: state.epics, projects: state.projects, analysis: analyse(state.tasks) },
+            { projectId, hideDone: true, showOthers: true },
+          )
+        : null;
+      return {
+        options: MAP_OPTIONS,
+        setOptions: (options) => state.calls.push(['options', options]),
+        picked: state.mapPicked,
+        setPicked: (pick) => state.calls.push(['mapPick', pick]),
+        graph,
+        layout: graph === null ? null : layoutGraph(graph),
+      };
+    },
+  },
+  'backlog/CarteView.tsx': {
+    CarteView: (props) =>
+      h('div', {
+        'data-fn': 'carte',
+        'data-pick':
+          props.pick === null ? '' : `${props.pick.projectId}:${props.pick.selection.kind}:${props.pick.selection.id}`,
+        'data-all': String(props.allProjects),
+        'data-cards': props.layout.cards.size,
+      }),
+  },
   'backlog/Delegation.tsx': {
     DelegateButton: ({ kind }) => marker(`delegate-${kind}`, 'Traiter dans un autre projet…'),
     TaskDelegation: () => h('span', { 'data-fn': 'task-delegation' }),
@@ -114,6 +151,9 @@ const stubs = {
   },
 };
 const tree = createTree(stubs);
+const { analyse, taskGraph } = await tree.load('backlog/graph.ts');
+const { layoutGraph } = await tree.load('backlog/graph-layout.ts');
+const MAP_OPTIONS = { critical: true, hideDone: true, showOthers: true, zoom: 1 };
 const { BacklogContext } = await tree.load('backlog/context.ts');
 const { TaskLine } = await tree.load('backlog/TaskLine.tsx');
 const { EpicGroup } = await tree.load('backlog/EpicGroup.tsx');
@@ -163,6 +203,9 @@ function setWorld({ tasks = [], epics = [], sessions = [], run = null, collapsed
     run,
     focus: null,
     collapsed: new Set(collapsed),
+    tasksView: 'list',
+    mapPicked: null,
+    carteAsked: [],
     asked: [],
     calls: [],
     fail: null,
@@ -662,7 +705,9 @@ test('the space puts the entry above the list and the inspector of the first lin
 test('the space offers the status buttons with their counts, and the deletion of the finished tasks once they show', async () => {
   setWorld({ tasks: [task('a'), task('b', { status: 'started' }), task('c', { status: 'done' })], epics: [] });
   const open = spaceMarkup();
-  assert.deepEqual(buttons(open).slice(0, 3), ['À faire (1)', 'En cours (1)', 'Terminées (1)']);
+  // The first two buttons are the choice of the view of the space.
+  assert.deepEqual(buttons(open).slice(0, 2), ['Liste', 'Carte']);
+  assert.deepEqual(buttons(open).slice(2, 5), ['À faire (1)', 'En cours (1)', 'Terminées (1)']);
   assert.match(open, /role="group" aria-label="Statut"/);
   assert.match(open, /aria-pressed="true" class="choice checked">À faire \(1\)/);
   assert.match(open, /aria-pressed="false" class="choice">Terminées \(1\)/);
@@ -674,7 +719,7 @@ test('the space offers the status buttons with their counts, and the deletion of
   );
   assert.ok(labels.includes('Supprimer toutes les terminées'));
   setWorld({ tasks: [task('a')], epics: [] });
-  assert.deepEqual(buttons(spaceMarkup()).slice(0, 3), ['À faire (1)', 'En cours (0)', 'Terminées (0)']);
+  assert.deepEqual(buttons(spaceMarkup()).slice(2, 5), ['À faire (1)', 'En cours (0)', 'Terminées (0)']);
 });
 
 test('an empty project says so, with no inspector', () => {
@@ -1490,6 +1535,102 @@ test('the space hands the view, the runs of its epics and the list to its body, 
   }
   const { tree } = await spaceRun([{ ...OPEN_VIEW, grouping: 'status' }]);
   assert.equal(findAll(tree, byComponent('ListBody'))[0].props.list.sections.length, 1);
+});
+
+test('the head of the space offers the Liste and the Carte, the view of the machine being the one that is checked', () => {
+  setWorld({ tasks: [task('a')], epics: [] });
+  const list = spaceMarkup();
+  assert.match(list, /role="radiogroup" aria-label="Vue"/);
+  assert.match(list, /aria-checked="true" class="choice checked" title="Les tâches en liste \(G puis T\)">Liste/);
+  assert.match(list, /aria-checked="false" class="choice" title="Les dépendances en carte \(G puis C\)">Carte/);
+  assert.deepEqual(state.carteAsked, [['p', false]], 'nothing is worked out for the map while the list shows');
+  state.tasksView = 'map';
+  const map = spaceMarkup();
+  assert.match(map, /aria-checked="false" class="choice" title="Les tâches en liste[^"]*">Liste/);
+  assert.match(map, /aria-checked="true" class="choice checked" title="Les dépendances en carte[^"]*">Carte/);
+});
+
+test('on the map the space keeps its head, and drops the entry, the filters of the list and the deletion of the finished tasks', async () => {
+  setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
+  state.tasksView = 'map';
+  const html = spaceMarkup();
+  assert.ok(markers(html).includes('carte'));
+  assert.ok(!markers(html).includes('composer'), 'the one-line entry is the list’s');
+  assert.ok(!html.includes('aria-label="Statut"'), 'the filters of the list do not apply to the map');
+  // The deletion would show with the finished tasks listed: it is the list's, so it does not show on the map.
+  const listed = await spaceRun([WITH_DONE]);
+  const labels = findAll(listed.tree, (node) => node.props?.onAction).map((node) => textOf(node.props.children));
+  assert.ok(!labels.includes('Supprimer toutes les terminées'));
+  assert.match(html, /<h1>Tâches<\/h1><span class="space-count">1 tâche ouverte<\/span>/);
+  assert.match(html, /data-all="false"/, 'the map of a project, not the scope « Tous »');
+  assert.ok(!html.includes('<table'), 'no table: the list is not drawn');
+  setWorld({ tasks: [], epics: [] });
+  state.tasksView = 'map';
+  assert.match(spaceMarkup(), /Aucune tâche\. Sélectionnez du texte/, 'a project without task says so in either view');
+});
+
+test('on the map the inspector opens the card picked, by default the first of the critical path, with its own project', () => {
+  const other = (id, over = {}) => task(id, { projectId: 'q', ...over });
+  setWorld({
+    tasks: [task('a', { dependsOn: ['x'] }), task('b', { dependsOn: ['a'] }), other('x')],
+    epics: [],
+  });
+  state.projects = [
+    { id: 'p', name: 'Atelier', workspaceMode: 'isolated' },
+    { id: 'q', name: 'Labo', workspaceMode: 'isolated' },
+  ];
+  state.tasksView = 'map';
+  const byDefault = spaceMarkup();
+  assert.match(byDefault, /data-pick="q:task:x"/, 'the path x, a, b starts with a task of another project');
+  assert.match(byDefault, /<aside class="space-inspector" aria-label="Tâche">.*Details of x/s);
+  state.mapPicked = { projectId: 'p', selection: { kind: 'task', id: 'b' } };
+  const picked = spaceMarkup();
+  assert.match(picked, /data-pick="p:task:b"/);
+  assert.match(picked, /<aside class="space-inspector" aria-label="Tâche">.*Details of b/s);
+  state.mapPicked = { projectId: 'p', selection: { kind: 'task', id: 'gone' } };
+  assert.match(spaceMarkup(), /data-pick="q:task:x"/, 'a pick that the map does not show gives way to the default');
+});
+
+test('a pick of the list stays picked when the map shows, and a pick on the map of the project is the list’s too', async () => {
+  setWorld({ tasks: [task('a'), task('b', { dependsOn: ['a'] }), task('c')], epics: [] });
+  state.tasksView = 'map';
+  const pickOf = (rendered) => findAll(rendered, byComponent('CarteView'))[0].props.pick;
+  const first = await spaceRun([OPEN_VIEW, null]);
+  assert.deepEqual(pickOf(first.tree), { projectId: 'p', selection: { kind: 'task', id: 'a' } }, 'the critical path');
+  const kept = await spaceRun([OPEN_VIEW, { kind: 'task', id: 'c' }]);
+  assert.deepEqual(
+    pickOf(kept.tree),
+    { projectId: 'p', selection: { kind: 'task', id: 'c' } },
+    'what the list had picked',
+  );
+  state.mapPicked = { projectId: 'p', selection: { kind: 'task', id: 'b' } };
+  const mapped = await spaceRun([OPEN_VIEW, { kind: 'task', id: 'c' }]);
+  assert.deepEqual(pickOf(mapped.tree).selection, { kind: 'task', id: 'b' }, 'a card picked on the map comes first');
+  const [carte] = findAll(mapped.tree, byComponent('CarteView'));
+  state.calls.length = 0;
+  carte.props.onPick({ projectId: 'p', selection: { kind: 'task', id: 'a' } });
+  assert.deepEqual(state.calls, [['mapPick', { projectId: 'p', selection: { kind: 'task', id: 'a' } }]]);
+  assert.deepEqual(changes(mapped.updates), [[1, { kind: 'task', id: 'a' }]], 'the list picks it too');
+  carte.props.onPick({ projectId: 'q', selection: { kind: 'task', id: 'x' } });
+  assert.deepEqual(
+    changes(mapped.updates),
+    [[1, { kind: 'task', id: 'a' }]],
+    'a task of another project is not in the list',
+  );
+});
+
+test('a task opened from the palette while the map shows brings the list back, where the filters let go of it', async () => {
+  setWorld({ tasks: [task('a')], epics: [] });
+  state.tasksView = 'map';
+  state.focus = { key: 'a', seq: 3 };
+  await spaceRun([OPEN_VIEW, null], { effects: true });
+  assert.deepEqual(
+    state.calls.filter(([name]) => name === 'tasksView' || name === 'consumeFocus'),
+    [
+      ['consumeFocus', 3],
+      ['tasksView', 'list'],
+    ],
+  );
 });
 
 test('a task opened from the palette picks its line, and the filters that hid it let go', async () => {
