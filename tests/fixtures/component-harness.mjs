@@ -16,7 +16,12 @@ export async function compile(relativePath) {
   const { code } = await transformWithOxc(source, url.pathname, { jsx: { runtime: 'automatic' } });
   const transformed = await moduleRunnerTransform(code, null, url.pathname, source);
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const execute = new AsyncFunction('__vite_ssr_import__', '__vite_ssr_exportName__', transformed.code);
+  const execute = new AsyncFunction(
+    '__vite_ssr_import__',
+    '__vite_ssr_exportName__',
+    '__vite_ssr_import_meta__',
+    transformed.code,
+  );
   const run = async (modules) => {
     const exports = {};
     await execute(
@@ -25,6 +30,8 @@ export async function compile(relativePath) {
         return modules[id];
       },
       (exported, get) => Object.defineProperty(exports, exported, { enumerable: true, get }),
+      // `import.meta` of a file: its address, and no hot reload.
+      { url: url.href, env: {} },
     );
     return exports;
   };
@@ -130,6 +137,17 @@ export function textOf(node) {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (node === null || typeof node !== 'object' || !('props' in node)) return '';
   return typeof node.type === 'function' ? '' : textOf(node.props.children);
+}
+
+/**
+ * The tree that a component returns with every component in it run as a function too (its hooks under `fakeReact`), so
+ * that only host nodes are left. `keep` lists components to leave as they are.
+ */
+export function expand(node, keep = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((child) => expand(child, keep));
+  if (typeof node.type === 'function' && !keep.includes(node.type)) return expand(node.type(node.props), keep);
+  return { ...node, props: { ...node.props, children: expand(node.props?.children, keep) } };
 }
 
 /** Lets the promises a handler started settle before the test reads what it did. */

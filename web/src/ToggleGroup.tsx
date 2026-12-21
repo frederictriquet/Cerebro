@@ -4,6 +4,7 @@ export interface Toggle<T extends string> {
   value: T;
   label: ReactNode;
   title?: string;
+  disabled?: boolean;
 }
 
 /**
@@ -34,6 +35,7 @@ export function ToggleGroup<T extends string>({
             aria-pressed={on}
             className={`choice${on ? ' checked' : ''}`}
             title={option.title}
+            disabled={option.disabled}
             onClick={() => onToggle(option.value)}
           >
             {option.label}

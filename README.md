@@ -1199,12 +1199,12 @@ Le cadre lit l'inventaire de toutes les copies toutes les 30 secondes tant que l
 
 ## Espaces Agenda et Topics
 
-L'espace **Agenda** du rail liste les réunions de l'agenda de la machine (`CEREBRO_CALENDAR_ICS_URL`, voir Configuration) jour par jour : Aujourd'hui, même sans réunion, puis Demain et chaque jour suivant qui en a une.
-Il montre les réunions qui commencent dans les 48 prochaines heures ; la machine en lit davantage (la semaine en cours depuis lundi, la suivante en entier, et le mois), avec leur lieu.
-Chaque ligne donne l'horaire, le titre et « en cours » ou le compte à rebours dans l'heure ; un clic la choisit, la première l'étant par défaut.
-L'inspecteur à droite donne le jour, l'horaire, la durée et le rappel prévu, avant le début comme la puce de la barre du haut (5 minutes par défaut, réglable) ; une réunion commencée n'a plus de rappel.
-Une réunion n'appartient à aucun projet : la liste est la même pour « Tous » et pour chaque projet.
-Une lecture qui échoue s'écrit en haut de l'espace, avec les réunions de la dernière lecture réussie ; sans agenda configuré, l'espace le dit.
+L'espace **Agenda** du rail montre la semaine (du lundi au dimanche) ou le jour de l'agenda de la machine : les réunions de son calendrier (`CEREBRO_CALENDAR_ICS_URL`, voir Configuration) et les exécutions de ses éléments planifiés, une colonne par jour, de 9 h à 20 h.
+La nuit et la soirée sont deux bandes resserrées qui listent en puces ce qui tombe hors de ces heures ; une exécution qui chevauche une réunion partage sa colonne.
+La barre porte « Aujourd'hui », les flèches, le titre (« 14 – 20 décembre 2026, semaine 51 »), le choix Jour | Semaine et les rappels : Bip et Notif pour ce navigateur, Slack pour la machine.
+Un clic sur un bloc l'ouvre dans l'inspecteur à droite : pour une réunion le jour, l'horaire, la durée, le lieu et le rappel prévu (5 minutes avant par défaut, réglable, tant qu'elle n'a pas commencé) ; pour une exécution son élément, son projet, son heure prévue, son déroulement et le lien de sa session.
+Une réunion n'appartient à aucun projet : l'écran est le même pour « Tous » et pour chaque projet.
+Une lecture qui échoue s'écrit sous la barre, la grille gardant la dernière lecture réussie ; sans agenda configuré, ou pour une période hors de la fenêtre que la machine lit, l'écran le dit.
 
 L'espace **Topics** du rail réunit les surveillances qui existent déjà : les fils Slack surveillés par les sessions de la portée (la carte « Fils Slack surveillés », qui se trouvait sous la liste des sessions d'un projet), puis les pipelines surveillés (le tableau de l'espace Git).
 Quand la carte Slack n'a rien à montrer, la section en donne la raison : lecture en cours, Slack non connecté (jeton utilisateur absent) ou aucun fil surveillé.

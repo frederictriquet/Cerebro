@@ -9,15 +9,12 @@ import { moduleRunnerTransform, transformWithOxc } from 'vite';
 process.env.TZ = 'Europe/Paris';
 
 import * as agendaModel from '../web/src/agenda/model.ts';
-import * as calendar from '../web/src/calendar.ts';
-import * as focusRequest from '../web/src/focus-request.ts';
 import * as format from '../web/src/format.ts';
-import * as homeModel from '../web/src/home/model.ts';
-import * as machine from '../shared/machine.ts';
 import * as slackModel from '../web/src/slack-watches-model.ts';
 
-// [SPEC-UI-7] The Agenda and Topics spaces before the planner and the topics, rendered in memory with the Vite
-// transformer: no DOM, no server. What they read is given to them.
+// [SPEC-UI-7] What the Agenda and the Topics spaces read, and the Topics space before the topics, rendered in memory
+// with the Vite transformer: no DOM, no server. What they read is given to them. The Agenda screen is in
+// `agenda-grid.test.mjs` and `agenda-screen.test.mjs`.
 async function compile(name, extension = 'tsx') {
   const url = new URL(`../web/src/${name}.${extension}`, import.meta.url);
   const source = await readFile(url, 'utf8');
@@ -85,20 +82,6 @@ test('the days start with today, even without a meeting, then each following day
   assert.deepEqual(agendaModel.meetingDays([], now), [{ key: 'today', label: 'Aujourd’hui', events: [] }]);
 });
 
-test('the meeting of the inspector is the one picked, else the first of the list', () => {
-  const first = event('Premier', at(20, 11), at(20, 12));
-  const second = event('Second', at(21, 9), at(21, 10));
-  const days = agendaModel.meetingDays([second, first], now);
-  assert.equal(agendaModel.pickMeeting(days, null), first);
-  assert.equal(agendaModel.pickMeeting(days, calendar.alertKey(second)), second);
-  // A meeting that left the window (the reading moved on) gives way to the first one.
-  assert.equal(agendaModel.pickMeeting(days, 'gone|Parti'), first);
-  // With nothing today the first meeting is the next day's.
-  assert.equal(agendaModel.pickMeeting(agendaModel.meetingDays([second], now), null), second);
-  assert.equal(agendaModel.pickMeeting(agendaModel.meetingDays([], now), null), null);
-  assert.equal(agendaModel.pickMeeting(agendaModel.meetingDays([], now), calendar.alertKey(first)), null);
-});
-
 test('a day is named from today: Aujourd’hui, Demain, Hier, then the long date', () => {
   assert.equal(agendaModel.dayName(at(20, 23, 59), now), 'Aujourd’hui');
   assert.equal(agendaModel.dayName(at(21, 0, 1), now), 'Demain');
@@ -124,9 +107,19 @@ test('the facts of a meeting: day, hours, duration, phase and the reminder of th
     day: 'Aujourd’hui',
     hours: '15:00–16:30',
     duration: '1 h 30',
+    place: null,
     phase: null,
     reminder: '14:55 (5 min avant)',
   });
+  // [SPEC-AG-6] The place is the `LOCATION` of the event; an empty one is no place.
+  assert.equal(
+    agendaModel.meetingFacts({ ...event('Atelier', at(20, 15), at(20, 16)), location: 'salle Ada' }, now).place,
+    'salle Ada',
+  );
+  assert.equal(
+    agendaModel.meetingFacts({ ...event('Atelier', at(20, 15), at(20, 16)), location: '' }, now).place,
+    null,
+  );
 
   // Within the hour the phase counts down; the reminder is still the one planned.
   const soon = agendaModel.meetingFacts(event('Point', at(20, 10, 12), at(20, 10, 42)), now);
@@ -201,134 +194,6 @@ test('the calendar is read every minute; a failed reading keeps the last good on
   const next = readable([]);
   polled.options.onData(next);
   assert.deepEqual(reading(), { status: next, failure: null });
-});
-
-// ---- The Agenda space
-
-const { AgendaView } = await (
-  await compile('agenda/AgendaSpace')
-)({
-  react,
-  'react/jsx-runtime': jsx,
-  '../../../shared/machine.ts': machine,
-  '../calendar.ts': calendar,
-  '../focus-request.ts': focusRequest,
-  '../format.ts': format,
-  '../home/model.ts': homeModel,
-  '../polling.tsx': { useNow: () => now },
-  '../frame/space.css': {},
-  './agenda.css': {},
-  './model.ts': agendaModel,
-  './useCalendar.ts': { useCalendarReading: () => ({ status: null, failure: null }) },
-});
-const renderAgenda = (status, failure = null) => renderToStaticMarkup(h(AgendaView, { status, failure, now }));
-
-test('the Agenda lists the meetings day by day and shows the first one in the inspector', () => {
-  const html = renderAgenda(
-    readable([
-      event('Point en cours', at(20, 9, 30), at(20, 10, 30)),
-      event('Revue proche', at(20, 10, 12), at(20, 10, 40)),
-      event('Atelier de l’après-midi', at(20, 15), at(20, 16)),
-      event('Rendez-vous de demain', at(21, 9), at(21, 9, 30)),
-    ]),
-  );
-  assert.match(
-    html,
-    /<h1>Agenda<\/h1><span class="space-count">4 rendez-vous<\/span><span class="space-count">lu à 09:58<\/span>/,
-  );
-  const days = [...html.matchAll(/<section class="agenda-day" aria-label="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(days, ['Aujourd’hui', 'Demain']);
-  const titles = [...html.matchAll(/<span class="agenda-title">([^<]+)</g)].map((match) => match[1]);
-  assert.deepEqual(titles, ['Point en cours', 'Revue proche', 'Atelier de l’après-midi', 'Rendez-vous de demain']);
-  assert.match(html, /<time class="agenda-hours" dateTime="[^"]+">09:30–10:30<\/time>/);
-  assert.match(html, /<span class="pill status running">en cours<\/span>/);
-  assert.match(
-    html,
-    /<li><button type="button" class="agenda-row soon"[^>]*>.*?<span class="pill status waiting">dans 12 min<\/span>/,
-  );
-  // A long title is cut by the row: the full text stays in its tooltip.
-  assert.match(
-    html,
-    /<button type="button" class="agenda-row current selected" aria-current="true" title="Point en cours"/,
-  );
-
-  // The first meeting is picked until another one is: one row is current, and the inspector says what it is.
-  assert.equal([...html.matchAll(/aria-current="true"/g)].length, 1);
-  assert.match(
-    html,
-    /<button type="button" class="agenda-row current selected" aria-current="true"[^>]*>.*?Point en cours/,
-  );
-  assert.match(
-    html,
-    /<aside class="space-inspector" aria-label="Rendez-vous"><div class="space-inspector-head"><strong>Point en cours<\/strong>/,
-  );
-  // The inspector carries the phase of the meeting, like its row.
-  assert.match(html, /<strong>Point en cours<\/strong><span class="pill status running">en cours<\/span>/);
-  assert.match(
-    html,
-    /<dt>Jour<\/dt><dd>Aujourd’hui<\/dd><dt>Horaire<\/dt><dd>09:30–10:30<\/dd><dt>Durée<\/dt><dd>1 h 00<\/dd>/,
-  );
-  // Started: no reminder. The place and the notes arrive with their lots.
-  assert.doesNotMatch(html, /Rappel|Lieu|Notes/);
-  assert.doesNotMatch(html, /form-error|Chargement|Aucun/);
-});
-
-test('the inspector gives the reminder of a meeting that has not started, at the lead of the machine', () => {
-  const html = renderAgenda(readable([event('Atelier', at(20, 15), at(20, 16))]));
-  assert.match(html, /<dt>Rappel<\/dt><dd>14:55 \(5 min avant\)<\/dd>/);
-  assert.doesNotMatch(html, /pill status/);
-  const longer = renderAgenda(readable([event('Atelier', at(20, 15), at(20, 16))], { reminderMinutes: 15 }));
-  assert.match(longer, /<dt>Rappel<\/dt><dd>14:45 \(15 min avant\)<\/dd>/);
-});
-
-test('the Agenda says when nothing is left today, when nothing is planned, loads, or has no calendar', () => {
-  const tomorrow = renderAgenda(readable([event('Rendez-vous de demain', at(21, 9), at(21, 9, 30))]));
-  assert.match(tomorrow, /<h2>Aujourd’hui<\/h2><p class="empty-hint">Aucun rendez-vous aujourd’hui\.<\/p>/);
-  assert.match(tomorrow, /<h2>Demain<\/h2>/);
-  // The first meeting of the list is on the next day: the inspector shows it.
-  assert.match(tomorrow, /<strong>Rendez-vous de demain<\/strong>/);
-
-  const free = renderAgenda(readable([]));
-  assert.match(free, /Aucun rendez-vous dans les 48 prochaines heures\./);
-  assert.doesNotMatch(free, /agenda-day|space-inspector|<h2>/);
-
-  assert.match(renderAgenda(null), /<p class="empty-hint" role="status">Chargement…<\/p>/);
-  const off = renderAgenda({ enabled: false, events: [], fetchedAt: null, error: null });
-  assert.match(off, /Aucun agenda n’est configuré sur cette machine/);
-  assert.doesNotMatch(off, /Aucun rendez-vous|space-count|space-split/);
-});
-
-test('a failed reading is written in the space, with the last good reading when there is one', () => {
-  const known = readable([event('Atelier', at(20, 15), at(20, 16))]);
-  const kept = renderAgenda(known, 'Délai dépassé');
-  assert.match(
-    kept,
-    /class="form-error space-error" role="alert">Lecture de l’agenda impossible : Délai dépassé<span class="space-error-note">Les rendez-vous affichés sont ceux de la dernière lecture réussie\.<\/span><\/p>/,
-  );
-  assert.match(kept, /Atelier/);
-
-  // Without a previous reading there is nothing to say about what is shown.
-  const first = renderAgenda(null, 'Connexion refusée');
-  assert.match(first, /role="alert">Lecture de l’agenda impossible : Connexion refusée<\/p>/);
-  assert.doesNotMatch(first, /Chargement|agenda-day|Aucun rendez-vous|space-error-note|space-count/);
-
-  // The machine reports its own failure to read the feed: the events it kept are shown with it.
-  const server = renderAgenda(readable([event('Atelier', at(20, 15), at(20, 16))], { error: 'Flux illisible' }));
-  assert.match(server, /Lecture de l’agenda impossible : Flux illisible/);
-  assert.match(server, /Atelier/);
-
-  // The reading that failed after the machine reported its own error is the one to say.
-  const both = renderAgenda(
-    readable([event('Atelier', at(20, 15), at(20, 16))], { error: 'Flux illisible' }),
-    'Délai dépassé',
-  );
-  assert.match(both, /Lecture de l’agenda impossible : Délai dépassé/);
-  assert.doesNotMatch(both, /Flux illisible/);
-
-  // An error with no meeting to keep does not claim that some are shown.
-  const empty = renderAgenda(readable([], { error: 'Flux illisible' }));
-  assert.match(empty, /role="alert">Lecture de l’agenda impossible : Flux illisible<\/p>/);
-  assert.doesNotMatch(empty, /space-error-note/);
 });
 
 // ---- The Slack watches in the Topics space

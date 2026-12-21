@@ -94,6 +94,9 @@ export interface Store {
   questionsError: string | null;
   // Incrémenté quand un remote ou un pull/push fait bouger l'état Git distant d'un projet.
   gitSyncVersion: number;
+  // [SPEC-AG-7] Incrémenté à chaque changement d'un élément planifié ou d'une exécution, et quand une tâche, un epic ou
+  // un projet change : leurs éléments planifiés partent avec eux ou changent de nom.
+  agendaVersion: number;
   // Commits distants absents localement (`behind`) par identifiant de projet.
   projectBehind: Record<string, number>;
   reportProjectBehind: (projectId: string, behind: number) => void;
@@ -250,6 +253,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [questions, setQuestions] = useState<PendingQuestion[]>([]);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
   const [gitSyncVersion, setGitSyncVersion] = useState(0);
+  const [agendaVersion, setAgendaVersion] = useState(0);
   const [projectBehind, setProjectBehind] = useState<Record<string, number>>({});
   const reportProjectBehind = useCallback((projectId: string, behind: number) => {
     setProjectBehind((prev) => ((prev[projectId] ?? 0) === behind ? prev : { ...prev, [projectId]: behind }));
@@ -363,15 +367,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             break;
           case 'task-deleted':
             setTasks((list) => list.filter((t) => t.id !== msg.id));
+            setAgendaVersion((n) => n + 1);
             break;
           case 'epic':
             setEpics((list) => upsertById(list, msg.epic));
             break;
           case 'epic-deleted':
             setEpics((list) => list.filter((e) => e.id !== msg.id));
+            setAgendaVersion((n) => n + 1);
             break;
           case 'projects':
             setProjects(msg.projects);
+            setAgendaVersion((n) => n + 1);
+            break;
+          case 'agenda':
+            setAgendaVersion((n) => n + 1);
             break;
           case 'extensions':
             setExtensions(msg.extensions);
@@ -869,6 +879,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       questions,
       questionsError,
       gitSyncVersion,
+      agendaVersion,
       projectBehind,
       reportProjectBehind,
       muted,
@@ -936,6 +947,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       questions,
       questionsError,
       gitSyncVersion,
+      agendaVersion,
       projectBehind,
       reportProjectBehind,
       muted,

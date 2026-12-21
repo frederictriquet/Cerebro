@@ -1,3 +1,4 @@
+import { parseAgenda, type AgendaView } from '../../shared/agenda.ts';
 import {
   parseAdvisorSettings,
   parseAgentUpdate,
@@ -308,6 +309,17 @@ export async function getClaudeAccounts(): Promise<ClaudeAccountInfo[]> {
 
 export function getUsage(): Promise<AgentUsage[]> {
   return apiParsed('/api/usage', parseAgentUsages);
+}
+
+// [SPEC-AG-9] The meetings, the scheduled items and their runs of a period. A machine running an earlier version has no
+// such route: null, and the screen then shows the meetings of `GET /api/calendar` alone.
+export async function getAgenda(from: number, to: number): Promise<AgendaView | null> {
+  try {
+    return await apiParsed(`/api/agenda?from=${from}&to=${to}`, parseAgenda);
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return null;
+    throw cause;
+  }
 }
 
 // [SPEC: Calendrier Outlook > Route] A machine running an earlier version has no such route: no widget there.

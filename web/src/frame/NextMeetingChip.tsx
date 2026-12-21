@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useReminderChannels } from '../agenda/reminder-channels.ts';
 import { getCalendar } from '../api.ts';
 import {
@@ -25,8 +25,8 @@ import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
 import { Popover } from './Popover.tsx';
 
 // [SPEC-UI-1] [SPEC-AG-4] Chip « next meeting » of the top bar: the reminder before a meeting, at the lead of the machine
-// (beep and system notification), the new events to acknowledge, the two switches. The channels are those of the
-// Settings card « Agenda Outlook » (`useReminderChannels`). [SPEC: Calendrier Outlook > Widget]
+// (beep and system notification), the new events to acknowledge. The channels are chosen in « Rappels » of the Agenda
+// screen and in the Settings card « Agenda Outlook » (`useReminderChannels`). [SPEC: Calendrier Outlook > Widget]
 const REFRESH_MS = 60_000;
 const CLOCK_MS = 10_000;
 
@@ -102,12 +102,6 @@ function useAgenda(machine: string | null) {
     acknowledge,
     now,
     lead,
-    notify,
-    toggleNotify: (): void => channels.setNotification(!notify),
-    beep,
-    setBeep: channels.setBeep,
-    permission: channels.permission,
-    channelError: channels.storeError,
   };
 }
 
@@ -173,51 +167,6 @@ export function NextMeetingChip({ machine }: { machine: string | null }) {
   );
 }
 
-function SignalIcon({ off, children }: { off: boolean; children: ReactNode }) {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {children}
-      {off ? <path d="M3 3l18 18" /> : null}
-    </svg>
-  );
-}
-
-function SignalToggle({
-  on,
-  label,
-  onToggle,
-  children,
-}: {
-  on: boolean;
-  label: string;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  const title = `${label} : ${on ? 'activé' : 'désactivé'}`;
-  return (
-    <button
-      type="button"
-      className={`agenda-toggle${on ? '' : ' off'}`}
-      aria-pressed={on}
-      aria-label={label}
-      title={title}
-      onClick={onToggle}
-    >
-      <SignalIcon off={!on}>{children}</SignalIcon>
-    </button>
-  );
-}
-
 function EventLine({
   event,
   now,
@@ -267,45 +216,10 @@ function EventLine({
 }
 
 function AgendaPanel({ agenda, view }: { agenda: Agenda; view: AgendaView }) {
-  const {
-    status,
-    failure,
-    storeError,
-    channelError,
-    fresh,
-    acknowledge,
-    now,
-    notify,
-    toggleNotify,
-    beep,
-    setBeep,
-    permission,
-  } = agenda;
+  const { status, failure, storeError, fresh, acknowledge, now } = agenda;
   return (
     <section className="popover-section agenda-panel" aria-live="polite">
-      <h2>
-        Agenda
-        <span className="agenda-toggles">
-          <SignalToggle on={notify} label="Notification système à l'approche d'un rendez-vous" onToggle={toggleNotify}>
-            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-          </SignalToggle>
-          <SignalToggle on={beep} label="Bip à l'approche d'un rendez-vous" onToggle={() => setBeep(!beep)}>
-            <path d="M11 5 6 9H2v6h4l5 4V5z" />
-            <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
-          </SignalToggle>
-        </span>
-      </h2>
-      {notify && (permission === 'denied' || permission === 'unsupported') ? (
-        <p className="form-error">
-          {permission === 'denied'
-            ? 'Notifications bloquées par le navigateur'
-            : 'Notifications système non prises en charge par ce navigateur'}
-        </p>
-      ) : null}
-      {channelError !== null ? (
-        <p className="form-error">Réglage des rappels non gardé par ce navigateur : {channelError}</p>
-      ) : null}
+      <h2>Agenda</h2>
       {failure !== null ? <p className="form-error">Agenda indisponible : {failure}</p> : null}
       {storeError !== null ? (
         <p className="form-error">Rendez-vous vus non enregistrés dans ce navigateur : {storeError}</p>

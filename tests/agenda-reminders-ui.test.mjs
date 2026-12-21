@@ -197,8 +197,7 @@ test('the card shows the lead, the two channels of the browser and the direct me
 
 test('what the direct message depends on is said under its setting', async () => {
   reset();
-  const { exports } = await render('settings/AgendaCard.tsx', 'AgendaCard', [view()]);
-  const { slackHint, slackFailure } = exports;
+  const { slackHint, slackFailure, notificationProblem } = await createTree(stubs).load('agenda/reminder-texts.ts');
   assert.match(
     slackHint(view({ slackConfigured: false, slackOn: false })),
     /Slack n’est pas configuré sur cette machine/,
@@ -225,6 +224,19 @@ test('what the direct message depends on is said under its setting', async () =>
     slackFailure(view({ slackError: { message: 'channel_not_found', at: new Date(2027, 2, 10, 14, 30).getTime() } })),
     /^Dernier message refusé à 14:30 : channel_not_found$/,
   );
+  // The notification complains only when it is on.
+  assert.equal(notificationProblem({ notification: false, permission: 'denied' }), null);
+  assert.equal(notificationProblem({ notification: false, permission: 'unsupported' }), null);
+  assert.equal(
+    notificationProblem({ notification: true, permission: 'denied' }),
+    'Notifications bloquées par le navigateur',
+  );
+  assert.equal(
+    notificationProblem({ notification: true, permission: 'unsupported' }),
+    'Notifications système non prises en charge par ce navigateur',
+  );
+  assert.equal(notificationProblem({ notification: true, permission: 'granted' }), null);
+  assert.equal(notificationProblem({ notification: true, permission: 'default' }), null);
 
   const unset = await render('settings/AgendaCard.tsx', 'AgendaCard', [
     view({ slackConfigured: false, slackOn: false }),
@@ -621,34 +633,27 @@ test('each reading of the calendar tells the silence which meetings there are, a
   assert.equal(polls.at(-1).intervalMs, 60_000);
 });
 
-test('the chip turns to the colour of waiting at the lead of the machine, and its two buttons are the channels', async () => {
+test('the chip turns to the colour of waiting at the lead of the machine, and its panel holds no switch of the channels', async () => {
   const className = (popover) => popover.trigger({ open: false, toggle() {}, panelId: 'panneau' }).props.className;
   await chip(readStatus());
   assert.doesNotMatch(className(popovers.at(-1)), /alert/, 'ten minutes ahead, five minutes of lead');
   await chip(readStatus({ reminderMinutes: 10 }));
   assert.match(className(popovers.at(-1)), /alert/);
 
-  const NOTIFICATION = "Notification système à l'approche d'un rendez-vous";
-  const BEEP = "Bip à l'approche d'un rendez-vous";
-  const toggle = (panel, label) =>
-    findAll(panel, (node) => node.type === 'button' && node.props['aria-label'] === label)[0];
-  await chip(readStatus({ reminderMinutes: 10 }), { beep: false, notification: true });
-  let panel = expand(popovers.at(-1).children());
-  assert.equal(toggle(panel, NOTIFICATION).props['aria-pressed'], true);
-  assert.equal(toggle(panel, BEEP).props['aria-pressed'], false);
-  assert.doesNotMatch(text(panel), /non gardé/);
-  toggle(panel, NOTIFICATION).props.onClick();
-  toggle(panel, BEEP).props.onClick();
+  // [SPEC-AG-6] The beep and the notification are chosen in « Rappels » of the Agenda screen, with what stops them.
+  await chip(readStatus({ reminderMinutes: 10 }), {
+    beep: false,
+    notification: true,
+    storeError: 'quota dépassé',
+    permission: 'denied',
+  });
+  const panel = expand(popovers.at(-1).children());
+  assert.equal(findAll(panel, (node) => node.type === 'button' && node.props['aria-pressed'] !== undefined).length, 0);
+  assert.doesNotMatch(text(panel), /non gardé|bloquées|Bip|Notification système/);
+  assert.match(text(panel), /Revue hebdomadaire/);
   assert.deepEqual(
     calls.filter(([name]) => name === 'beep' || name === 'notification'),
-    [
-      ['notification', false],
-      ['beep', true],
-    ],
-    'each button asks for the opposite of what it shows',
+    [],
+    'the panel changes no channel',
   );
-
-  await chip(readStatus({ reminderMinutes: 10 }), { storeError: 'quota dépassé' });
-  panel = expand(popovers.at(-1).children());
-  assert.match(text(panel), /Réglage des rappels non gardé par ce navigateur : quota dépassé/);
 });

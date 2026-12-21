@@ -3038,31 +3038,3 @@ a.btn:hover {
     box-shadow: none;
   }
 }
-
-.agenda-toggles {
-  margin-left: auto;
-  display: flex;
-  gap: 2px;
-}
-
-.agenda-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--accent);
-  cursor: pointer;
-}
-
-.agenda-toggle:hover {
-  background: var(--bg-hover);
-}
-
-.agenda-toggle.off {
-  color: var(--faint);
-}

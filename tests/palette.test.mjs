@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 process.env.TZ = 'Europe/Paris';
 
 import { createTree } from './fixtures/component-harness.mjs';
-import { meetingDays, hasMeeting } from '../web/src/agenda/model.ts';
+import { meetingKey, meetingKeyOf, meetingStart } from '../web/src/agenda/grid-model.ts';
 import { focusGlobalTask, focusTask } from '../web/src/backlog/list-model.ts';
 import { paletteKey } from '../web/src/palette/palette-keys.ts';
 import {
@@ -260,13 +260,12 @@ test('ouvrir une tâche du backlog global : la liste de « Tous » la choisit un
   assert.equal(focusGlobalTask([], 'g1'), null, 'avant la première lecture, la demande attend');
 });
 
-test('ouvrir un rendez-vous : l’Agenda attend la lecture qui le liste', () => {
-  const events = [{ title: 'Revue du soir', start: at(20, 18), end: at(20, 19) }];
-  const days = meetingDays(events, now);
+test('ouvrir un rendez-vous : l’Agenda va à son jour et le choisit, avec la clé que la grille lui donne', () => {
+  const events = [{ title: 'Revue | du soir', start: at(20, 18), end: at(20, 19) }];
   const [{ target }] = paletteEntries(data({ events })).agenda;
-  assert.equal(hasMeeting(days, target.key), true);
-  assert.equal(hasMeeting(days, 'absent'), false);
-  assert.equal(hasMeeting(meetingDays([], now), target.key), false, 'avant la première lecture');
+  assert.equal(meetingStart(target.key), events[0].start);
+  assert.equal(meetingKeyOf(target.key), meetingKey(events[0]));
+  assert.equal(meetingStart('absent'), null, 'une clé qui n’est pas celle d’un rendez-vous ne mène nulle part');
 });
 
 // ---- The window

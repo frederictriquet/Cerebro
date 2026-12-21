@@ -1,10 +1,10 @@
 import type { CalendarEvent } from '../../../shared/machine.ts';
-import { ALERT_BEFORE_MS, alertKey, clock } from '../calendar.ts';
+import { ALERT_BEFORE_MS, clock } from '../calendar.ts';
 import { formatDuration } from '../format.ts';
 import { agendaPlan, eventPhase, startOfDay } from '../home/model.ts';
 
-// [SPEC-UI-7] [SPEC-AG-6] What the Agenda space shows before the planner of the lot 6: the meetings that the machine
-// reads from its calendar, over the next 48 hours (`PLAN_AHEAD_MS`; the machine reads further), in read-only.
+// [SPEC-UI-7] [SPEC-AG-6] What the palette and the inspector of the Agenda screen say of a meeting: the day it is on
+// (« Aujourd’hui », « Demain »), its hours, its reminder, and the meetings of the next 48 hours for the palette.
 
 const DAY_MS = 86_400_000;
 
@@ -30,17 +30,6 @@ export function meetingDays(events: readonly CalendarEvent[], now: number): Meet
   ];
 }
 
-/** The meeting that the inspector shows: the one picked if it is still listed, else the first one. */
-export function pickMeeting(days: readonly MeetingDay[], key: string | null): CalendarEvent | null {
-  const events = days.flatMap((day) => day.events);
-  return events.find((event) => alertKey(event) === key) ?? events[0] ?? null;
-}
-
-/** Whether the meeting `key` is listed: « open » on a meeting of the palette waits for the reading that lists it. */
-export function hasMeeting(days: readonly MeetingDay[], key: string): boolean {
-  return days.some((day) => day.events.some((event) => alertKey(event) === key));
-}
-
 /** « Aujourd’hui », « Demain », « Hier » or the long date of the day of `at`, seen from `now`. */
 export function dayName(at: number, now: number): string {
   // Rounded: a day is 23 or 25 hours long when the clock changes.
@@ -57,6 +46,8 @@ export interface MeetingFacts {
   /** « 15:00–16:00 ». */
   hours: string;
   duration: string;
+  /** [SPEC-AG-6] `LOCATION` of the meeting; null when it has none. */
+  place: string | null;
   /** « en cours », or the countdown within the hour. */
   phase: ReturnType<typeof eventPhase>;
   /** « 14:55 (5 min avant) », the lead being the one of the machine, for a meeting that has not started; null once it has. */
@@ -70,6 +61,7 @@ export function meetingFacts(event: CalendarEvent, now: number, leadMs: number =
     day: dayName(event.start, now),
     hours: `${clock(event.start)}–${clock(event.end)}`,
     duration: formatDuration(event.end - event.start),
+    place: event.location === undefined || event.location === '' ? null : event.location,
     phase: eventPhase(event, now),
     reminder: event.start > now ? `${clock(event.start - leadMs)} (${leadMs / 60_000} min avant)` : null,
   };

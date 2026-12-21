@@ -1,73 +1,318 @@
-/* [SPEC-UI-7] Agenda space before the planner: the meetings day by day, the inspector of the one picked at their right. */
+/* [SPEC-AG-6] Agenda screen: the bar, the grid of the week or of the day, and the inspector of what is picked at its
+   right (below the grid when the window is narrow, see `space.css`). */
 
-.agenda-days {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.agenda-space {
   min-width: 0;
 }
 
-.agenda-day h2 {
-  margin: 0 0 6px;
-  color: var(--faint);
-  font-size: 11px;
+/* The grid is tall: below it, the inspector of what is picked would be out of sight. Down to 1100px it stays at the
+   side, narrower than the 400px of the other spaces. */
+@media (max-width: 1360px) and (min-width: 1101px) {
+  .agenda-space .space-split {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+}
+
+.agenda-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+}
+
+.agenda-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agenda-nav .icon-btn {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.agenda-period {
+  margin: 0;
+  font-size: 14px;
   font-weight: 650;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
+}
+
+.agenda-week {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.agenda-reminders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-left: auto;
+}
+
+.agenda-reminders-label {
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 
-.agenda-events {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* What a reminder cannot do is written under the group, whole lines, beside the setting it is about. */
+.agenda-reminders-problem {
+  flex-basis: 100%;
+  max-width: 44em;
 }
 
-.agenda-row {
+.agenda-hint {
+  margin: 0 0 8px;
+}
+
+/* The grid: a gutter for the hours, then a column a day (`gridColumns` gives the widths: week-ends are narrower). An hour
+   is as tall as the window leaves room for (the head, the night, the evening and the margins take about 25rem), from
+   3.6rem to 6rem. */
+.agenda-grid {
+  --hour: clamp(3.6rem, calc((100vh - 25rem) / var(--hours)), 6rem);
   display: grid;
-  grid-template-columns: 6.5em minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 10px;
+  align-content: start;
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--bg-2);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  font-size: 12px;
+}
+
+.ag-head,
+.ag-band,
+.ag-col {
+  min-width: 0;
+  border-left: 1px solid var(--line);
+}
+
+.ag-head {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ag-day {
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.ag-head.today .ag-day {
+  color: var(--accent);
+}
+
+.ag-counts {
+  min-height: 1.3em;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-label {
+  padding: 5px 6px;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Night and evening: narrow bands that list what falls outside the hours of the grid, in chips. */
+.ag-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 3px;
+  min-height: 1.9rem;
+  max-height: 6.5rem;
+  padding: 3px;
+  overflow-y: auto;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.ag-label + .ag-band,
+.ag-band + .ag-band {
+  border-top: 0;
+}
+
+.ag-hours,
+.ag-col {
+  position: relative;
+  height: calc(var(--hour) * var(--hours));
+}
+
+.ag-hour {
+  position: absolute;
+  right: 6px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  transform: translateY(-50%);
+}
+
+.ag-hour:first-child {
+  transform: none;
+}
+
+.ag-col {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(var(--hour) - 1px),
+    var(--line) calc(var(--hour) - 1px),
+    var(--line) var(--hour)
+  );
+}
+
+.ag-col.today,
+.ag-head.today {
+  background-color: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.ag-now {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  height: 0;
+  border-top: 2px solid var(--danger);
+  pointer-events: none;
+}
+
+.ag-now::before {
+  position: absolute;
+  top: -5px;
+  left: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  content: '';
+}
+
+/* One look for what the grid draws: a block in a column, a chip in a band. The tone gives its colour. */
+.ag-ev,
+.ag-chip {
+  --tone: var(--faint);
+  border: 1px solid color-mix(in srgb, var(--tone) 38%, var(--line));
+  border-left: 3px solid var(--tone);
+  background: color-mix(in srgb, var(--tone) 15%, var(--bg-2));
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.agenda-row:hover {
-  background: var(--bg-hover);
+.ag-ev:hover,
+.ag-chip:hover {
+  background: color-mix(in srgb, var(--tone) 24%, var(--bg-2));
 }
 
-.agenda-row.current {
-  border-left-color: var(--running);
+.ag-ev:focus-visible,
+.ag-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-.agenda-row.soon {
-  border-left-color: var(--waiting);
+.ag-ev.sel,
+.ag-chip.sel {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  opacity: 1;
 }
 
-.agenda-row.selected {
-  border-color: var(--accent-ring);
-  background: var(--accent-soft);
+.ag-ev.past,
+.ag-chip.past {
+  opacity: 0.62;
 }
 
-.agenda-hours {
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.ag-ev.planned,
+.ag-chip.planned {
+  --tone: var(--accent);
 }
 
-.agenda-title {
-  min-width: 0;
+.ag-ev.running,
+.ag-chip.running,
+.ag-ev.done,
+.ag-chip.done {
+  --tone: var(--running);
+}
+
+.ag-ev.validate,
+.ag-chip.validate {
+  --tone: var(--waiting);
+}
+
+.ag-ev.failed,
+.ag-chip.failed {
+  --tone: var(--danger);
+}
+
+.ag-ev.missed,
+.ag-chip.missed {
+  --tone: var(--waiting);
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.ag-ev.muted .ag-ev-title,
+.ag-chip.muted {
+  text-decoration: line-through;
+}
+
+.ag-ev {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 6px;
   overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+.ag-ev.xs {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.ag-ev-title {
+  overflow: hidden;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ag-ev-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-chip {
+  max-width: 100%;
+  padding: 1px 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-chip-hour {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
