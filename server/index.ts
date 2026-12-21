@@ -39,6 +39,7 @@ import { error } from './routes-util.ts';
 import { createRouteContext, sendSocket } from './route-context.ts';
 import { registerProjectRoutes } from './project-routes.ts';
 import { registerSessionRoutes } from './session-routes.ts';
+import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
 import { registerTaskRoutes } from './task-routes.ts';
 import { registerEpicRoutes } from './epic-routes.ts';
 import { registerBacklogRoutes } from './backlog-routes.ts';
@@ -90,9 +91,11 @@ function requestQueryToken(query: unknown): string | undefined {
 /**
  * `catalog`: model lists to start from (fallback lists by default).
  * `refreshCatalog`: discover the installed CLIs' models now and hourly, until the server closes.
+ * `analyzer`: analyze the tasks as they are created or changed ([SPEC-PL-2]), with these dependencies (`{}`: the real
+ * ones). Absent, nothing listens to the tasks and no analysis starts: the tests build the server that way.
  */
 export async function buildServer(
-  options: { catalog?: Catalog; refreshCatalog?: boolean; autoFetch?: boolean } = {},
+  options: { catalog?: Catalog; refreshCatalog?: boolean; autoFetch?: boolean; analyzer?: AnalyzerOptions } = {},
 ): Promise<FastifyInstance> {
   ensureDataDirs();
   const app = Fastify({ logger: LOGGER_OPTIONS, forceCloseConnections: true });
@@ -191,6 +194,7 @@ export async function buildServer(
   let detachDevRestart: () => void = () => {};
   app.addHook('onClose', async () => {
     detachDevRestart();
+    await analyzer?.stop();
     clearInterval(purgeTimer);
     eventHeartbeat.stop();
     peers.stop();
@@ -342,6 +346,15 @@ export async function buildServer(
   const autoFetch = new AutoFetch(db, pulls, pushes, () => broadcast({ type: 'git-sync' }));
   autoFetch.start({ immediate: options.autoFetch ?? options.refreshCatalog ?? false });
   epicRunner.initialize();
+  const analyzer =
+    options.analyzer === undefined
+      ? null
+      : new TaskAnalyzer(db, {
+          onChange: () => broadcast({ type: 'pipeline' }),
+          log: (cause, message) => app.log.error(cause, message),
+          ...options.analyzer,
+        });
+  analyzer?.start();
   sessions.onSessionReleased = (id, root) => {
     void worktrees.releaseSession(id, root);
   };
@@ -458,7 +471,7 @@ export async function buildServer(
 
 export async function startServer(): Promise<FastifyInstance> {
   await assertLoopbackPortFree(HOST, PORT, 'Serveur Cerebro');
-  const app = await buildServer({ refreshCatalog: true });
+  const app = await buildServer({ refreshCatalog: true, analyzer: {} });
   await app.listen({ host: HOST, port: PORT });
   return app;
 }

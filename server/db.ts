@@ -54,6 +54,13 @@ import { isRecord } from './util.ts';
 
 export class SessionProtectionError extends Error {}
 
+/** What happened to a task that a listener of `CerebroDatabase.onTaskChange` hears about. */
+export type TaskChange =
+  | { kind: 'created'; task: Task }
+  | { kind: 'text'; task: Task; previous: Task }
+  | { kind: 'done'; task: Task; dependents: string[] };
+export type TaskChangeListener = (change: TaskChange) => void;
+
 export function openSubtasksMessage(count: number): string {
   const plural = count > 1 ? 's' : '';
   const pronoun = count > 1 ? 'les' : 'la';
@@ -508,6 +515,7 @@ function readClaudeOptions(value: string | null): ClaudeOptions | null {
 export class CerebroDatabase {
   readonly connection: DatabaseSync;
   private savepoints = 0;
+  private readonly taskListeners = new Set<TaskChangeListener>();
 
   constructor(path = join(DATA_DIR, 'cerebro.db')) {
     this.connection = new DatabaseSync(path);
@@ -1774,6 +1782,7 @@ export class CerebroDatabase {
         'created',
         originTaskId === null ? '' : 'Copie d’une tâche confiée par un autre projet.',
       );
+      this.emitTaskChange({ kind: 'created', task });
     });
     return task;
   }
@@ -1837,6 +1846,10 @@ export class CerebroDatabase {
             `Ne dépend plus de ${this.taskLabel(removed, current.projectId)}.`,
           );
       }
+      if (changes.text !== undefined && next.text !== current.text)
+        this.emitTaskChange({ kind: 'text', task: next, previous: current });
+      if (changes.status === 'done' && current.status !== 'done')
+        this.emitTaskChange({ kind: 'done', task: next, dependents: this.listDependents(id) });
       return next;
     });
   }
@@ -1846,6 +1859,21 @@ export class CerebroDatabase {
       this.noteDeletedDependencies('SELECT id FROM tasks WHERE id = ?', [id], '');
       return Number(this.connection.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes) > 0;
     });
+  }
+
+  /**
+   * Registers a listener of the tasks created, of their text changed and of their completion, whatever the code that
+   * writes them. It runs inside the write: its own database writes join it, and an error it throws undoes the whole
+   * write for the caller to see. Nothing is registered by the constructor: a script that writes through the database
+   * alone (the test base) triggers nothing. Returns the function that removes it.
+   */
+  onTaskChange(listener: TaskChangeListener): () => void {
+    this.taskListeners.add(listener);
+    return () => this.taskListeners.delete(listener);
+  }
+
+  private emitTaskChange(change: TaskChange): void {
+    for (const listener of this.taskListeners) listener(change);
   }
 
   /** `« first line »`, followed by `(projet X)` when the task is not in `fromProjectId`; the id when it is gone. */

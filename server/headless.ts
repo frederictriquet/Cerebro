@@ -33,6 +33,11 @@ export interface HeadlessOptions {
   signal: AbortSignal;
   /** Absolute paths of images attached to the prompt itself, so the agent sees them without any tool. */
   images?: readonly string[];
+  /**
+   * Claude only: the account to run on (null: the main one). Absent, the least loaded account is chosen here;
+   * a caller that has already chosen one, to check its load, passes it so that both agree.
+   */
+  claudeAccount?: string | null;
   messages?: Partial<HeadlessMessages>;
 }
 
@@ -362,7 +367,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<unknown> {
     delete env.CLAUDECODE;
     // [SPEC Comptes Claude › Session] Headless Claude calls draw on the least loaded account too.
     if (agent === 'claude') {
-      Object.assign(env, claudeAccountEnv(requireClaudeAccount(await chooseClaudeAccount())));
+      const account = options.claudeAccount === undefined ? await chooseClaudeAccount() : options.claudeAccount;
+      Object.assign(env, claudeAccountEnv(requireClaudeAccount(account)));
       // A `--resume` of a conversation started under another account carries on instead of stopping.
       env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '1';
     }
