@@ -530,7 +530,9 @@ mettre ses findings dans le backlog, puis les traiter séparément.
 
   Sur l'entrée standard, les tâches sont séparées par une ligne `---`. Une
   tâche peut commencer par `after: 1 <id>` pour dépendre d'une tâche
-  précédente du même envoi (numéro) ou d'une tâche existante (identifiant).
+  précédente du même envoi (numéro) ou d'une tâche existante (identifiant),
+  du même projet ou d'un autre projet de la machine ; un identifiant inconnu
+  ou une dépendance qui ferait un cycle est refusé.
   La commande affiche les identifiants créés ; `--list`, `--depends` et
   `--delete` (tâches créées par la session) agissent avec le seul jeton de
   session. `cerebro-backlog --note <id> "texte"` ajoute à la fin du texte d'une

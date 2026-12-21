@@ -12,7 +12,8 @@ Ajouter des tâches au backlog du projet de la session :
 
   Sur l'entrée standard, une tâche peut commencer par des lignes d'en-tête :
     after: 1 3 <id>      dépendances : un nombre désigne une tâche précédente du
-                         même envoi (à partir de 1), <id> une tâche existante
+                         même envoi (à partir de 1), <id> une tâche existante,
+                         de ce projet ou d'un autre projet de cette machine
     epic: <epic-id>      range la tâche dans cet epic (« epic: none » : aucun)
   La commande affiche l'identifiant de chaque tâche créée.
 
@@ -52,7 +53,8 @@ Rattacher à cette session des tâches qui existent déjà (travail commencé ho
 
 Autres commandes :
   --list                       tâches du projet : identifiant, statut, epic, dépendances
-  --depends <id> [<id>...]     remplace les dépendances de la tâche <id>
+  --depends <id> [<id>...]     remplace les dépendances de la tâche <id> ; les tâches à attendre
+                               peuvent être d'un autre projet de la machine
                                (sans autre identifiant : les retire toutes)
   --note <id> "texte"          ajoute au texte d'une tâche du projet un paragraphe
                                « Note du AAAA-MM-JJ : texte » ; une session déjà
