@@ -1,4 +1,4 @@
-import { taskExcerpt, type TaskSubtask } from '../shared/analysis.ts';
+import { taskExcerpt, type TaskQuestion, type TaskSubtask } from '../shared/analysis.ts';
 import type { TaskRun } from '../shared/scheduler.ts';
 import type { Task } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
@@ -27,6 +27,8 @@ export interface ExecutionDeps {
   deleteSession: (sessionId: string) => Promise<unknown>;
   /** Starts the sub-task of `taskId` that is ready, outside the caps. */
   relaunch: (taskId: string) => Promise<{ started: boolean; reason: string | null }>;
+  /** Types a line into a session and presses Enter (`typeIntoSession`); false when the session cannot take it. */
+  type: (sessionId: string, text: string) => Promise<boolean>;
   /** Raises the alert of a session « to deal with » (`SessionManager.alertAttention`). */
   alert: (sessionId: string, reason: string) => void;
   onChange: (taskId: string) => void;
@@ -127,6 +129,62 @@ export class TaskExecution {
     this.deps.onChange(task.id);
     if (alertSessionId !== null && this.deps.db.getProject(task.projectId)?.planningSettings.notifyOnFailure !== false)
       this.deps.alert(alertSessionId, `Sous-tâche en échec : ${reason}`);
+  }
+
+  /**
+   * [SPEC-PL-9] `cerebro-notify --ask` in a sub-task session: the question is kept for its owner. The run stays active,
+   * the session keeps its context and, waiting, takes no place.
+   */
+  askQuestion(sessionId: string, text: string): TaskQuestion | null {
+    const { db, runs, analyses } = this.deps;
+    const session = db.getSession(sessionId);
+    const subtask = session?.subtaskId == null ? null : runs.subtask(session.subtaskId);
+    const task = subtask === null ? null : db.getTask(subtask.taskId);
+    if (subtask === null || task === null || subtask.sessionId !== sessionId) return null;
+    const run = runs.open(task.id);
+    if (run === null || run.status !== 'active') return null;
+    const question = analyses.openSessionQuestion(task.id, sessionId, text);
+    db.recordTaskEvent(task.id, 'note', `Question de la sous-tâche ${subtask.position} : ${taskExcerpt(text)}`);
+    this.deps.onChange(task.id);
+    return question;
+  }
+
+  /**
+   * [SPEC-PL-9] A prompt typed by hand in a session: its question is answered without a text and the answer that was
+   * waiting is not typed afterwards. Typed by Cerebro, the prompt finds the question already taken.
+   */
+  answeredByHand(sessionId: string): void {
+    for (const taskId of this.deps.analyses.settleByHand(sessionId)) this.deps.onChange(taskId);
+  }
+
+  /**
+   * Types the answer of the owner into the session that asked. A session that cannot take it fails its run: the answer
+   * stays in the question, and « Relancer » starts a session for the sub-task again.
+   */
+  async deliver(question: TaskQuestion): Promise<boolean> {
+    const { db, runs, analyses } = this.deps;
+    if (question.sessionId === null || question.answer === null) return false;
+    if (!analyses.claimDelivery(question.id)) return false;
+    const task = db.getTask(question.taskId);
+    const run = task === null ? null : runs.open(task.id);
+    let typed = false;
+    try {
+      typed = await this.deps.type(
+        question.sessionId,
+        `[Réponse de l’utilisateur à ta question] ${question.answer.replace(/\s*\n+\s*/g, ' ')}`,
+      );
+    } catch (cause) {
+      this.deps.log(cause, 'Réponse à une question de sous-tâche non tapée');
+    }
+    if (typed) {
+      if (task !== null) db.recordTaskEvent(task.id, 'note', 'Réponse tapée dans la session.');
+      if (task !== null) this.deps.onChange(task.id);
+      return true;
+    }
+    analyses.releaseDelivery(question.id);
+    if (task !== null && run !== null && run.status === 'active')
+      this.fail(run, task, 'La réponse n’a pas pu être tapée dans la session : elle est gardée avec la question.');
+    return false;
   }
 
   /** « Marquer terminée » ([SPEC-PL-7]): the owner closes a sub-task whose turn ended without `--step-done`. */

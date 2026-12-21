@@ -44,6 +44,7 @@ import { registerAnalysisRoutes } from './analysis-routes.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { registerExecutionRoutes } from './execution-routes.ts';
+import { typeIntoSession } from './session-input.ts';
 import { Scheduler, type SchedulerOptions } from './scheduler.ts';
 import { TaskWorkspaces } from './task-workspaces.ts';
 import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
@@ -389,6 +390,7 @@ export async function buildServer(
       createSession: (project, overrides, createOptions) => sessions.create(project, overrides, createOptions),
       kill: (sessionId) => sessions.kill(sessionId),
       alert: (sessionId, reason) => sessions.alertAttention(sessionId, reason),
+      type: (sessionId, text) => typeIntoSession(sessions, sessionId, text),
       deleteSession: (sessionId) => sessions.delete(sessionId),
       onChange: (taskId) => {
         const task = db.getTask(taskId);
@@ -401,6 +403,7 @@ export async function buildServer(
   );
   scheduler.recover();
   if (options.scheduler !== undefined) scheduler.start();
+  sessions.onPromptTyped = (id) => scheduler.execution.answeredByHand(id);
   sessions.onSessionReleased = (id, root) => {
     void worktrees.releaseSession(id, root);
   };

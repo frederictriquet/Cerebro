@@ -71,7 +71,15 @@ export class TaskDecisions {
     const note = limited(record.note, 'note', false);
     const task = this.task(question.taskId);
 
-    if (question.kind === 'session') throw new DecisionError(400, 'Une question de session se répond dans sa session');
+    if (question.kind === 'session') {
+      // [SPEC-PL-9] The answer is typed into the session by the scheduler, at the first free place.
+      const typed = limited(record.answer, 'answer', true) as string;
+      this.db.transaction(() => {
+        this.store.markAnswered(question.id, typed, note);
+        this.db.recordTaskEvent(task.id, 'note', `Réponse à « ${taskExcerpt(question.text)} » : ${taskExcerpt(typed)}`);
+      });
+      return { task: this.task(task.id), question: this.store.getQuestion(question.id) as TaskQuestion };
+    }
     if (question.kind === 'action') {
       const done = limited(record.answer, 'answer', false) ?? question.options[0]?.label ?? 'Fait';
       this.db.transaction(() => this.store.markAnswered(question.id, done, note));

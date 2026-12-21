@@ -30,6 +30,8 @@ function fixture() {
   const killed = [];
   const deleted = [];
   const alerts = [];
+  const typed = [];
+  const behave = { typeOk: true, onType: null };
   const calls = [];
   const outcome = {
     commit: { ok: true, detail: 'abc' },
@@ -80,6 +82,13 @@ function fixture() {
       deleted.push(id);
     },
     alert: (id, reason) => alerts.push({ id, reason }),
+    type: async (id, text) => {
+      typed.push({ id, text });
+      behave.onType?.(id);
+      if (!behave.typeOk) return false;
+      db.updateSession(id, { status: 'running' });
+      return true;
+    },
     now: () => clock.at,
     pickAccount: async () => ({ account: 'second', load: 0 }),
     retryWaitMs: 1,
@@ -125,6 +134,10 @@ function fixture() {
     killed,
     deleted,
     alerts,
+    typed,
+    behave,
+    settings,
+    analyses: scheduler.analyses,
     calls,
     outcome,
     clock,
@@ -467,4 +480,174 @@ test('the closed sessions of a task that ended long ago are deleted, the others 
   f.sql.prepare('UPDATE task_runs SET finished_at = ? WHERE id = ?').run(f.clock.at - 31 * 86_400_000, old.run.id);
   await f.scheduler.tick();
   assert.deepEqual(f.deleted, [old.session.id]);
+});
+
+/** The agent asks with `cerebro-notify --ask` and its turn ends: the session waits. */
+function ask(f, session, text = 'Quel format ?') {
+  const question = f.execution.askQuestion(session.id, text);
+  f.db.updateSession(session.id, { status: 'waiting', attention: true });
+  return question;
+}
+
+test('[SPEC-PL-9] a question of a sub-task session is kept, stops its task only and frees its place', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const first = await start(f, owner, 1);
+  const other = await start(f, owner, 1);
+  const question = ask(f, first.session, 'Quel format ?');
+  assert.equal(question.kind, 'session');
+  assert.equal(question.status, 'open');
+  assert.equal(question.sessionId, first.session.id);
+  assert.equal(question.taskId, first.task.id);
+  assert.match(
+    f.sql.prepare('SELECT text FROM task_events WHERE task_id = ?').all(first.task.id).at(-1).text,
+    /Question de la sous-tâche 1 : Quel format/,
+  );
+  assert.equal(f.runs.get(first.run.id).status, 'active', 'the run goes on');
+  assert.equal(f.subtask(first.task.subtasks[0]).status, 'in_progress');
+  assert.equal((await f.scheduler.plan()).sessionsAtWork, 1, 'only the other session works');
+  assert.equal(f.runs.get(other.run.id).status, 'active', 'the other task is not touched');
+  await f.scheduler.tick();
+  assert.equal(f.runs.get(first.run.id).status, 'active', 'a waiting session does not fail its run');
+  assert.equal(f.typed.length, 0, 'nothing is typed before the owner answers');
+  // A second question of the same session replaces the first.
+  const next = f.execution.askQuestion(first.session.id, 'Et le nom ?');
+  assert.equal(f.analyses.getQuestion(question.id).status, 'dropped');
+  assert.equal(f.analyses.getQuestion(next.id).status, 'open');
+});
+
+test('[SPEC-PL-9] only a session at work on a sub-task of an active run can ask', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const { session, run } = await start(f, owner, 1);
+  const plain = f.db.createSession(
+    {
+      id: randomUUID(),
+      projectId: owner.id,
+      agent: 'claude',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: 'À la main',
+      status: 'running',
+      agentSessionId: null,
+    },
+    'token',
+  );
+  assert.equal(f.execution.askQuestion(plain.id, 'Question ?'), null);
+  assert.equal(f.execution.askQuestion('inconnue', 'Question ?'), null);
+  f.execution.stepFail(session.id, 'Bloqué');
+  assert.equal(f.runs.get(run.id).status, 'failed');
+  assert.equal(f.execution.askQuestion(session.id, 'Question ?'), null, 'a failed run keeps no new question');
+  assert.deepEqual(f.sql.prepare("SELECT id FROM task_questions WHERE kind = 'session'").all(), []);
+});
+
+test('[SPEC-PL-9] the answer is typed into the session at the first free place, once, and the session works again', async () => {
+  const f = fixture();
+  const { task, session } = await start(f, f.project(), 1);
+  const question = ask(f, session);
+  f.analyses.markAnswered(question.id, 'CSV\nsans en-tête', null);
+  assert.equal(f.analyses.getQuestion(question.id).deliveredAt, null, 'answered, not typed yet');
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 1);
+  assert.equal(f.typed[0].id, session.id);
+  assert.match(f.typed[0].text, /^\[Réponse de l’utilisateur à ta question\] CSV sans en-tête$/);
+  const typed = f.analyses.getQuestion(question.id);
+  assert.notEqual(typed.deliveredAt, null);
+  assert.equal(typed.answer, 'CSV\nsans en-tête', 'the answer is kept');
+  assert.equal(f.db.getSession(session.id).status, 'running');
+  assert.match(
+    f.sql.prepare('SELECT text FROM task_events WHERE task_id = ?').all(task.id).at(-1).text,
+    /Réponse tapée dans la session/,
+  );
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 1, 'typed once');
+});
+
+test('[SPEC-PL-9] answers come before launches and wait for a free place or the end of a suspension', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 3 });
+  const { session } = await start(f, owner, 1);
+  const question = ask(f, session);
+  f.analyses.markAnswered(question.id, 'Oui', null);
+  const waiting = f.task(owner, 1);
+  // One place for the machine, taken by a session working by hand: neither the answer nor the launch goes.
+  f.settings.update({ maxSessions: 1 });
+  const busy = f.db.createSession(
+    {
+      id: randomUUID(),
+      projectId: owner.id,
+      agent: 'claude',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: 'À la main',
+      status: 'running',
+      agentSessionId: null,
+    },
+    'token',
+  );
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 0, 'no place');
+  assert.equal(f.launched.length, 1, 'no launch either');
+  f.db.updateSession(busy.id, { status: 'idle' });
+  f.settings.update({ suspended: true });
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 0, 'suspended');
+  f.settings.update({ suspended: false });
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 1, 'the answer takes the only place');
+  assert.equal(f.runs.open(waiting.id), null, 'the launch that was waiting finds no place left');
+});
+
+test('[SPEC-PL-9] a prompt typed by hand answers the question without a text and cancels the answer waiting to be typed', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const open = await start(f, owner, 1);
+  const handQuestion = ask(f, open.session);
+  f.execution.answeredByHand(open.session.id);
+  const byHand = f.analyses.getQuestion(handQuestion.id);
+  assert.equal(byHand.status, 'answered');
+  assert.equal(byHand.answer, null, 'no text: a hand-typed answer is never kept');
+  assert.notEqual(byHand.deliveredAt, null);
+
+  const late = await start(f, owner, 1);
+  const lateQuestion = ask(f, late.session);
+  f.analyses.markAnswered(lateQuestion.id, 'Oui', null);
+  f.execution.answeredByHand(late.session.id);
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 0, 'the answer typed by the owner meanwhile is not typed again');
+  assert.equal(f.analyses.getQuestion(lateQuestion.id).answer, 'Oui');
+  f.execution.answeredByHand('inconnue');
+});
+
+test('[SPEC-PL-9] the prompt Cerebro types is not taken for a hand-typed one', async () => {
+  const f = fixture();
+  const { session } = await start(f, f.project(), 1);
+  const question = ask(f, session);
+  f.analyses.markAnswered(question.id, 'Oui', null);
+  f.behave.onType = (id) => f.execution.answeredByHand(id);
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 1);
+  assert.equal(f.analyses.getQuestion(question.id).answer, 'Oui');
+});
+
+test('[SPEC-PL-9] an answer that cannot be typed fails the run and is kept with its question', async () => {
+  const f = fixture();
+  const { run, session } = await start(f, f.project(), 1);
+  const question = ask(f, session);
+  f.analyses.markAnswered(question.id, 'Oui', null);
+  f.behave.typeOk = false;
+  await f.scheduler.tick();
+  const failed = f.runs.get(run.id);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.reason, /n’a pas pu être tapée/);
+  const kept = f.analyses.getQuestion(question.id);
+  assert.equal(kept.answer, 'Oui');
+  assert.equal(kept.deliveredAt, null);
+  f.behave.typeOk = true;
+  await f.scheduler.tick();
+  assert.equal(f.typed.length, 2, 'it is typed again once the run is retried or the session takes it');
 });

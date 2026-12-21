@@ -307,6 +307,74 @@ export class TaskAnalysisStore {
     for (const id of ids) mark.run(at, id);
   }
 
+  /**
+   * [SPEC-PL-9] A question a sub-task session asked with `cerebro-notify --ask`. A session asks one at a time: the one it
+   * asked before is dropped.
+   */
+  openSessionQuestion(taskId: string, sessionId: string, text: string): TaskQuestion {
+    const id = randomUUID();
+    this.db.transaction(() => {
+      this.sql
+        .prepare(
+          `UPDATE task_questions SET status = 'dropped' WHERE kind = 'session' AND status = 'open' AND session_id = ?`,
+        )
+        .run(sessionId);
+      this.sql
+        .prepare(
+          `INSERT INTO task_questions (id, task_id, kind, text, options, status, session_id, created_at)
+           VALUES (?, ?, 'session', ?, '[]', 'open', ?, ?)`,
+        )
+        .run(id, taskId, text, sessionId, Date.now());
+    });
+    return this.question(id) as TaskQuestion;
+  }
+
+  /** The answers the owner gave that nobody typed into their session yet, the oldest first. */
+  answersToType(): TaskQuestion[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT id FROM task_questions
+         WHERE kind = 'session' AND status = 'answered' AND answer IS NOT NULL AND delivered_at IS NULL
+         ORDER BY answered_at ASC, rowid ASC`,
+      )
+      .all() as unknown as { id: string }[];
+    return rows.map((row) => this.question(row.id) as TaskQuestion);
+  }
+
+  /** Taken before the answer is typed, so that the prompt it causes is not taken for a hand-typed one. */
+  claimDelivery(id: string): boolean {
+    return (
+      Number(
+        this.sql
+          .prepare(`UPDATE task_questions SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL`)
+          .run(Date.now(), id).changes,
+      ) > 0
+    );
+  }
+
+  releaseDelivery(id: string): void {
+    this.sql.prepare(`UPDATE task_questions SET delivered_at = NULL WHERE id = ?`).run(id);
+  }
+
+  /**
+   * [SPEC-PL-9] A prompt typed by hand in the session answers its open question, without a text, and cancels the answer
+   * that was waiting to be typed. Returns the tasks it touched.
+   */
+  settleByHand(sessionId: string): string[] {
+    const now = Date.now();
+    const rows = this.sql
+      .prepare(
+        `SELECT id, task_id FROM task_questions
+         WHERE kind = 'session' AND session_id = ? AND (status = 'open' OR (status = 'answered' AND delivered_at IS NULL))`,
+      )
+      .all(sessionId) as unknown as { id: string; task_id: string }[];
+    const settle = this.sql.prepare(
+      `UPDATE task_questions SET status = 'answered', answered_at = COALESCE(answered_at, ?), delivered_at = ? WHERE id = ?`,
+    );
+    for (const row of rows) settle.run(now, now, row.id);
+    return [...new Set(rows.map((row) => row.task_id))];
+  }
+
   /** The confirmations still open on a task are answered by the owner's gesture (launch, take over). */
   resolveConfirmations(taskId: string, answer: string): void {
     this.sql

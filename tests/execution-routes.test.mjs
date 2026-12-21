@@ -188,3 +188,76 @@ test('deleting a task deletes the closed sessions of its sub-tasks and leaves th
   assert.equal((await send('DELETE', `/api/projects/${project.id}/backlog/completed`)).statusCode, 200);
   assert.equal(db.getSession(completed.session.id), null);
 });
+
+test('[SPEC-PL-9] a sub-task session that asks keeps its question, the owner answers it, a hand-typed prompt settles it', async (t) => {
+  const app = await buildServer();
+  t.after(() => app.close());
+  const db = new CerebroDatabase();
+  t.after(() => db.close());
+  const project = db.createProject('Alpha', root);
+  const asked = working(db, project, { status: 'running' });
+  const send = (method, url, payload, headers = {}) => app.inject({ method, url, payload, headers });
+  const ask = (session, text) =>
+    send('POST', `/api/notify/${session.id}`, { kind: 'ask', text }, { 'x-cerebro-token': 'token' });
+  const questions = (taskId) =>
+    db.connection.prepare("SELECT * FROM task_questions WHERE task_id = ? AND kind = 'session'").all(taskId);
+
+  // Slack is not configured in this test: the question is kept all the same.
+  await ask(asked.session, 'Quel format ?');
+  const [question] = questions(asked.task.id);
+  assert.equal(question.status, 'open');
+  assert.equal(question.session_id, asked.session.id);
+  assert.equal(question.text, 'Quel format ?');
+  assert.equal(db.connection.prepare('SELECT status FROM task_runs WHERE id = ?').get(asked.runId).status, 'active');
+  const listed = (await send('GET', '/api/task-questions?status=open')).json();
+  assert.ok(
+    listed.some((entry) => entry.question.id === question.id),
+    'the question is in the open ones',
+  );
+
+  const blank = await send('POST', `/api/task-questions/${question.id}/answer`, { answer: '  ' });
+  assert.equal(blank.statusCode, 400);
+  const answered = await send('POST', `/api/task-questions/${question.id}/answer`, { answer: 'CSV' });
+  assert.equal(answered.statusCode, 200);
+  assert.equal(answered.json().question.status, 'answered');
+  assert.equal(answered.json().question.answer, 'CSV');
+  assert.equal(answered.json().question.deliveredAt, null, 'not typed by the route: the scheduler does it');
+  assert.equal((await send('POST', `/api/task-questions/${question.id}/answer`, { answer: 'JSON' })).statusCode, 409);
+
+  // A session that works on no sub-task keeps no question.
+  const plain = db.createSession(
+    {
+      id: randomUUID(),
+      projectId: project.id,
+      agent: 'claude',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: 'À la main',
+      status: 'running',
+      agentSessionId: 'fake',
+    },
+    'token',
+  );
+  await ask(plain, 'Autre question ?');
+  assert.equal(
+    db.connection.prepare('SELECT count(*) AS n FROM task_questions WHERE session_id = ?').get(plain.id).n,
+    0,
+  );
+
+  // The prompt typed by hand in the session (UserPromptSubmit) settles an open question, text-less.
+  const second = working(db, project, { status: 'running' });
+  await ask(second.session, 'Un nom ?');
+  const hook = await send(
+    'POST',
+    `/api/hook/${second.session.id}`,
+    { agent: 'claude', event: 'UserPromptSubmit', payload: {} },
+    { 'x-cerebro-token': 'token' },
+  );
+  assert.equal(hook.statusCode, 204);
+  const [settled] = questions(second.task.id);
+  assert.equal(settled.status, 'answered');
+  assert.equal(settled.answer, null);
+  assert.notEqual(settled.delivered_at, null);
+});

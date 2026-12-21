@@ -14,7 +14,7 @@ const { orError: pipelineOrError } = routeErrors(statusCodeOf(PipelineWatchError
 
 // Routes appelées par les agents (hooks, cerebro-notify), authentifiées par le jeton de la session.
 export function registerHookRoutes(ctx: RouteContext): void {
-  const { app, sessions, notifier, pipelines, requireSession, sessionTokenValid, tokenSession } = ctx;
+  const { app, sessions, scheduler, notifier, pipelines, requireSession, sessionTokenValid, tokenSession } = ctx;
 
   app.post<{ Params: { id: string } }>('/api/notify/:id', async (request, reply) => {
     const checked = tokenSession(request, reply);
@@ -36,7 +36,11 @@ export function registerHookRoutes(ctx: RouteContext): void {
       payload: { kind: body.kind, text },
     });
     // Even without Slack, the end of the turn must show as a question in the UI.
-    if (body.kind === 'ask') sessions.markAsked(session.id, text);
+    if (body.kind === 'ask') {
+      sessions.markAsked(session.id, text);
+      // [SPEC-PL-9] A sub-task session that asks stops its task only: the question is kept for the owner.
+      if (session.subtaskId !== null) scheduler.execution.askQuestion(session.id, text);
+    }
     if (!SLACK_ENABLED) return error(reply, 503, "Slack n'est pas configuré");
     const refusal = notifier.agentMessagesRefusal(session.id);
     if (refusal !== null) return error(reply, 503, refusal);

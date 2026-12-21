@@ -10,7 +10,6 @@ import {
 } from '../shared/scheduler.ts';
 import type { Agent, Project, Session, SessionDefaults, Task } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
-import { sessionBusy } from './repository-activity.ts';
 import type { SchedulerSettingsStore } from './scheduler-settings.ts';
 import type { CreateSessionOptions } from './sessions.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
@@ -30,6 +29,8 @@ export interface SchedulerOptions {
   ) => Promise<Session>;
   /** Closes a session (`SessionManager.kill`). */
   kill: (sessionId: string) => boolean;
+  /** Types a line into a session (`typeIntoSession`): the answers of the owner reach the session that asked. */
+  type: (sessionId: string, text: string) => Promise<boolean>;
   /** Raises the alert of a session to deal with (`SessionManager.alertAttention`). */
   alert: (sessionId: string, reason: string) => void;
   /** Deletes a session and its files (`SessionManager.delete`). */
@@ -44,6 +45,12 @@ export interface SchedulerOptions {
   onChange?: (taskId: string) => void;
   log?: (cause: unknown, message: string) => void;
 }
+
+/**
+ * [SPEC-PL-5] [SPEC-PL-9] A session takes a place while it works. One that waits for an answer keeps its context and
+ * takes no place; the answer typed into it, by hand or by Cerebro, puts it back to work.
+ */
+export const isAtWork = (status: string): boolean => status === 'starting' || status === 'running';
 
 /** A sub-task ready to start, with what a launch needs. */
 interface Candidate {
@@ -134,6 +141,7 @@ export class Scheduler {
       kill: options.kill,
       deleteSession: options.deleteSession,
       relaunch: (taskId) => this.launch(taskId, true),
+      type: options.type,
       alert: options.alert,
       onChange: (taskId) => options.onChange?.(taskId),
       log: options.log ?? (() => {}),
@@ -181,12 +189,30 @@ export class Scheduler {
       if (this.closed) return;
       // The sessions at work are looked after whatever the caps say, a suspension included.
       await this.execution.supervise();
+      await this.deliverAnswers();
       const plan = await this.plan();
       for (const candidate of plan.startable) {
         if (this.closed) return;
         await this.begin(candidate);
       }
     });
+  }
+
+  /**
+   * [SPEC-PL-9] The answers the owner gave to the questions of sub-task sessions come before any launch: each is typed
+   * into its session at the first free place of the machine. A suspension holds them like any automatic start.
+   */
+  private async deliverAnswers(): Promise<void> {
+    const state = this.settings.read();
+    if (state.settings.suspended) return;
+    let atWork = this.db.listSessions().filter((session) => isAtWork(session.status)).length;
+    for (const question of this.analyses.answersToType()) {
+      if (this.closed || atWork >= state.settings.maxSessions) return;
+      const session = question.sessionId === null ? null : this.db.getSession(question.sessionId);
+      // A session that is gone fails its run in the next pass: the answer has nowhere to go.
+      if (session === null || session.status === 'exited') continue;
+      if (await this.execution.deliver(question)) atWork++;
+    }
   }
 
   /** « Lancer » ([SPEC-PL-4]): the first sub-task of the task that is ready starts at once, outside the caps. */
@@ -340,7 +366,7 @@ export class Scheduler {
     }
     candidates.sort((a, b) => compareQueueEntries(a.entry, b.entry));
 
-    const sessionsAtWork = this.db.listSessions().filter((session) => sessionBusy(session.status)).length;
+    const sessionsAtWork = this.db.listSessions().filter((session) => isAtWork(session.status)).length;
     const runsOf = new Map<string, number>();
     for (const run of pass.runs.values()) {
       if (run.status !== 'launching' && run.status !== 'active') continue;

@@ -88,6 +88,8 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void, 
     decide(reply, () => {
       const { task, question } = decisions.answer(request.params.id, request.body);
       announce(task.id);
+      // [SPEC-PL-9] The answer to a session's question is typed into it by the next pass.
+      if (question.kind === 'session') scheduler.poke();
       return { task: db.withTriage([task])[0], question };
     }),
   );

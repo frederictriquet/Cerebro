@@ -297,6 +297,8 @@ export class SessionManager {
   private shuttingDown = false;
   /** The session's process really stopped, or the session was deleted: its isolated copy may now be unused. */
   onSessionReleased: (id: string, workspaceRoot: string | null) => void = () => {};
+  /** A prompt was submitted in a session, by hand or typed by Cerebro ([SPEC-PL-9]: an answer to a question). */
+  onPromptTyped: ((id: string) => void) | null = null;
   /** A paused project was automatically resumed because a session started on it. */
   onProjectResumed: (projectId: string) => void = () => {};
   /** Stop project-scoped background work and prevent new starts until removal finishes. */
@@ -1123,6 +1125,7 @@ export class SessionManager {
   /** The user answered (prompt submitted): the next end of turn is a plain one again. */
   clearAsked(id: string): void {
     this.askedQuestions.delete(id);
+    this.onPromptTyped?.(id);
   }
 
   /** Hook PermissionRequest : l'outil est retenu jusqu'à la notification qui met la session en attente. */
