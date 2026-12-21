@@ -249,7 +249,7 @@ export class AutomaticCommits {
         operation.needsProjectScope = mode === 'unknown' || mode === 'shared';
         throw new CommitBlocked(
           operation.needsProjectScope
-            ? 'Cette ancienne conversation ne permet pas d’attribuer les changements. Pour traiter le dépôt entier, utilisez les boutons de commit dans l’en-tête du projet.'
+            ? 'Cette ancienne conversation ne permet pas d’attribuer les changements. Pour traiter le dépôt entier, utilisez « Commit… » sur la ligne du projet dans l’espace Git.'
             : snapshot.files.every((file) => file.warnings.includes(INHERITED_WARNING))
               ? 'Rien de nouveau à commiter : ces fichiers ont encore le contenu copié du projet à la création de la copie. Ils ne sont pas le travail de cette conversation.'
               : 'Tous les fichiers demandent une vérification : aucun commit automatique ne peut être créé.',

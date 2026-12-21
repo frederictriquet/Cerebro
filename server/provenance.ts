@@ -230,7 +230,7 @@ async function sharedWorkspace(sessionId: string, project: Project): Promise<Wor
     initialDirty: [],
     baseline: {},
     reason:
-      'Dossier du projet choisi dans l’en-tête du projet : les conversations utilisent la branche courante, sans création de copie ni attribution individuelle des changements.',
+      'Dossier du projet choisi dans les réglages du projet (« Travail des conversations ») : les conversations utilisent la branche courante, sans création de copie ni attribution individuelle des changements.',
     createdAt: Date.now(),
   };
 }

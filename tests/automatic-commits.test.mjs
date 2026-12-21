@@ -494,7 +494,7 @@ test('unknown session attribution requires intervention and never calls the mode
     };
     const result = await f.finish(await f.manager.start(context, randomUUID(), true));
     assert.equal(result.status, 'blocked');
-    assert.match(result.error, /en-tête du projet/);
+    assert.match(result.error, /« Commit… » sur la ligne du projet dans l’espace Git/);
     assert.equal(f.calls, 0);
     assert.equal(git(f.repo, 'rev-list', '--count', 'HEAD'), '1');
   }));
