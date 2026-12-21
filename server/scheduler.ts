@@ -4,11 +4,14 @@ import { launchMessage } from '../shared/launch-message.ts';
 import {
   compareQueueEntries,
   inPlanningWindow,
+  isAtWork,
   type QueueEntry,
   type SchedulerSettings,
   type TaskRun,
 } from '../shared/scheduler.ts';
 import type { Agent, Project, Session, SessionDefaults, Task } from '../shared/types.ts';
+import { AgendaRunner, type CommandRunInfo, type EpicRunInfo, type TaskStanding } from './agenda-runner.ts';
+import type { ScheduledRun } from '../shared/scheduled.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { SchedulerSettingsStore } from './scheduler-settings.ts';
 import type { CreateSessionOptions } from './sessions.ts';
@@ -43,14 +46,21 @@ export interface SchedulerOptions {
   retryWaitMs?: number;
   /** A task, its sub-tasks or its run changed: the interface reads again. */
   onChange?: (taskId: string) => void;
+  /** [SPEC-AG-3] Reopens a session that has exited (`SessionManager.resume`). */
+  resume?: (sessionId: string) => Promise<unknown>;
+  /** [SPEC-PL-8] Gives an epic to a session (`entrustEpic`). */
+  entrust?: (epicId: string, sessionId: string) => Promise<unknown>;
+  /** [SPEC-AG-2] Starts the command of a command task (`CommandExecutor.start`). */
+  startCommand?: (taskId: string) => Promise<unknown>;
+  /** The runs of an epic and of a command task, to tell how the ones the agenda started ended. */
+  epicRuns?: (epicId: string) => EpicRunInfo[];
+  commandRuns?: (taskId: string) => CommandRunInfo[];
+  /** Tells the owner that a run of the agenda failed, did not start or waits for a confirmation. */
+  notify?: (text: string) => void;
+  /** A run of the agenda changed: the interface reads the agenda again. */
+  onAgendaChange?: () => void;
   log?: (cause: unknown, message: string) => void;
 }
-
-/**
- * [SPEC-PL-5] [SPEC-PL-9] A session takes a place while it works. One that waits for an answer keeps its context and
- * takes no place; the answer typed into it, by hand or by Cerebro, puts it back to work.
- */
-export const isAtWork = (status: string): boolean => status === 'starting' || status === 'running';
 
 /** A sub-task ready to start, with what a launch needs. */
 interface Candidate {
@@ -61,6 +71,8 @@ interface Candidate {
   subtasks: TaskSubtask[];
   run: TaskRun | null;
   agent: Agent;
+  /** [SPEC-AG-2] The hour posed in the agenda when it is still to come: `plan` holds the sub-task back until then. */
+  waitsUntil: number | null;
 }
 
 /** What `examine` knows once per pass. */
@@ -71,6 +83,9 @@ interface Pass {
   runs: Map<string, TaskRun>;
   /** Tasks an epic run in progress takes care of. */
   epicMembers: Set<string>;
+  now: number;
+  /** [SPEC-AG-2] The hour posed in the agenda on a task, until its run starts: held until then, first in line after. */
+  posted: Map<string, number>;
 }
 
 export interface QueueItem {
@@ -86,7 +101,7 @@ export interface QueueItem {
   holdKind: HoldKind | null;
 }
 
-export type HoldKind = 'suspended' | 'window' | 'project' | 'machine' | 'quota';
+export type HoldKind = 'suspended' | 'hour' | 'window' | 'project' | 'machine' | 'quota';
 
 export interface QueuePlan {
   settings: SchedulerSettings;
@@ -95,6 +110,8 @@ export interface QueuePlan {
   sessionsAtWork: number;
   items: QueueItem[];
   startable: Candidate[];
+  /** What keeps back a task whose posed hour is reached and that is not in the queue ([SPEC-AG-2]). */
+  postedHolds: Map<string, string>;
 }
 
 export interface LaunchResult {
@@ -103,6 +120,31 @@ export interface LaunchResult {
   reason: string | null;
   runId: string | null;
   sessionId: string | null;
+}
+
+/** « 11/03 à 09:00 »: the hour of a plan, in the time zone of the machine. */
+const hourLabel = (at: number): string => {
+  const date = new Date(at);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${two(date.getDate())}/${two(date.getMonth() + 1)} à ${two(date.getHours())}:${two(date.getMinutes())}`;
+};
+
+/** [SPEC-AG-2] What the queue says of a task: why it does not start, and whether it waits for a place. */
+function standingIn(plan: QueuePlan): (taskId: string) => TaskStanding {
+  const head = new Map<string, QueueItem>();
+  for (const item of plan.items) if (!head.has(item.taskId)) head.set(item.taskId, item);
+  return (taskId) => {
+    const item = head.get(taskId);
+    if (item !== undefined)
+      return item.hold === null
+        ? null
+        : {
+            reason: item.hold,
+            place: item.holdKind === 'machine' || item.holdKind === 'project' || item.holdKind === 'quota',
+          };
+    const reason = plan.postedHolds.get(taskId);
+    return reason === undefined ? null : { reason, place: false };
+  };
 }
 
 const minutesOf = (at: number): number => {
@@ -120,6 +162,8 @@ export class Scheduler {
   readonly runs: TaskRunStore;
   /** What becomes of a run once its sessions work: closing, failing, committing, merging, the owner's decisions. */
   readonly execution: TaskExecution;
+  /** [SPEC-AG-2] The items of the agenda: what is due, what runs, how it ends. */
+  readonly agenda: AgendaRunner;
   private timer: NodeJS.Timeout | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private poked = false;
@@ -151,11 +195,27 @@ export class Scheduler {
       log: options.log ?? (() => {}),
       now: options.now ?? Date.now,
     });
+    this.agenda = new AgendaRunner(db, settings, this.runs, {
+      now: options.now ?? Date.now,
+      createSession: options.createSession,
+      type: options.type,
+      kill: options.kill,
+      pickAccount: options.pickAccount ?? defaultPickAccount,
+      ...(options.resume === undefined ? {} : { resume: options.resume }),
+      ...(options.entrust === undefined ? {} : { entrust: options.entrust }),
+      ...(options.startCommand === undefined ? {} : { startCommand: options.startCommand }),
+      ...(options.epicRuns === undefined ? {} : { epicRuns: options.epicRuns }),
+      ...(options.commandRuns === undefined ? {} : { commandRuns: options.commandRuns }),
+      ...(options.notify === undefined ? {} : { notify: options.notify }),
+      onChange: () => options.onAgendaChange?.(),
+      log: options.log ?? (() => {}),
+    });
   }
 
   /** Once at start-up, whether or not the timer runs: a launch that was under way when the server stopped has failed. */
   recover(): void {
     this.execution.recover();
+    this.agenda.recover();
   }
 
   /** Looks at the queue every second. Never called by the tests that build the server. */
@@ -194,7 +254,14 @@ export class Scheduler {
       // The sessions at work are looked after whatever the caps say, a suspension included.
       await this.execution.supervise();
       await this.deliverAnswers();
+      // The runs of the agenda come before the queue: one that waited for a place takes the first one that frees.
+      await this.agenda
+        .tick()
+        .catch((cause) =>
+          (this.options.log ?? (() => {}))(cause, 'Planificateur : exécutions de l’agenda interrompues.'),
+        );
       const plan = await this.plan();
+      this.agenda.syncTasks(standingIn(plan));
       for (const candidate of plan.startable) {
         if (this.closed) return;
         await this.begin(candidate);
@@ -217,6 +284,11 @@ export class Scheduler {
       if (session === null || session.status === 'exited') continue;
       if (await this.execution.deliver(question)) atWork++;
     }
+  }
+
+  /** [SPEC-AG-3] The owner confirms a run that asked for it; it starts at the next pass. Null when it no longer waits. */
+  confirmRun(runId: string): Promise<ScheduledRun | null> {
+    return this.exclusive(async () => this.agenda.confirm(runId));
   }
 
   /** « Lancer » ([SPEC-PL-4]): the first sub-task of the task that is ready starts at once, outside the caps. */
@@ -268,7 +340,7 @@ export class Scheduler {
     return next;
   }
 
-  private pass(tasks: Task[]): Pass {
+  private pass(tasks: Task[], posted = this.agenda.postedHours()): Pass {
     const ids = tasks.map((task) => task.id);
     const epicMembers = new Set<string>();
     for (const row of this.db.connection.prepare('SELECT data FROM epic_runs').all() as { data: string }[]) {
@@ -281,6 +353,8 @@ export class Scheduler {
       triage: loadTriageInputs(this.db.connection, ids),
       runs: new Map(this.runs.listOpen().map((run) => [run.taskId, run])),
       epicMembers,
+      now: (this.options.now ?? Date.now)(),
+      posted,
     };
   }
 
@@ -305,6 +379,11 @@ export class Scheduler {
     if (input.analyses.some((analysis) => analysis.status === 'queued' || analysis.status === 'running'))
       return { reason: 'Analyse en cours' };
     const run = pass.runs.get(task.id) ?? null;
+    // [SPEC-AG-2] An hour posed in the agenda holds the task until it comes and puts it ahead of the queue (the route
+    // that poses it validated the task). A task that already went is not held: the hour only says when it was to begin.
+    const posted = pass.posted.get(task.id);
+    const postedReached = posted !== undefined && posted <= pass.now;
+    const waitsUntil = run === null && posted !== undefined && !postedReached ? posted : null;
     if (run?.status === 'failed') return { reason: 'Une exécution a échoué : relancez-la ou annulez-la' };
     if (run?.status === 'to-validate') return { reason: 'La tâche attend sa validation' };
     if (run?.status === 'launching') return { reason: 'Lancement en cours' };
@@ -343,6 +422,7 @@ export class Scheduler {
           unblocks: this.unblocks(subtask.id, task, input, pass),
           taskCreatedAt: task.createdAt,
           position: subtask.position,
+          postedAt: postedReached ? posted : null,
         },
         task,
         project,
@@ -350,6 +430,7 @@ export class Scheduler {
         subtasks,
         run,
         agent,
+        waitsUntil,
       },
     };
   }
@@ -390,14 +471,22 @@ export class Scheduler {
   async plan(): Promise<QueuePlan> {
     const state = this.settings.read();
     const now = (this.options.now ?? Date.now)();
+    const posted = this.agenda.postedHours();
     const tasks = this.db
       .listTasks()
-      .filter((task) => task.status !== 'done' && task.execution.type === 'llm' && task.automation === 'auto');
-    const pass = this.pass(tasks);
+      .filter(
+        (task) =>
+          task.status !== 'done' &&
+          task.execution.type === 'llm' &&
+          (task.automation === 'auto' || posted.has(task.id)),
+      );
+    const pass = this.pass(tasks, posted);
     const candidates: Candidate[] = [];
+    const postedHolds = new Map<string, string>();
     for (const task of tasks) {
       const found = this.examine(task, pass);
       if ('candidate' in found) candidates.push(found.candidate);
+      else if ((pass.posted.get(task.id) ?? Infinity) <= pass.now) postedHolds.set(task.id, found.reason);
     }
     candidates.sort((a, b) => compareQueueEntries(a.entry, b.entry));
 
@@ -421,6 +510,7 @@ export class Scheduler {
             state.error === null ? 'Planificateur suspendu' : 'Planificateur suspendu : scheduler.json illisible',
             'suspended',
           ];
+        if (candidate.waitsUntil !== null) return [`Heure posée : ${hourLabel(candidate.waitsUntil)}`, 'hour'];
         if (!inPlanningWindow(planning.window, minutesOf(now)))
           return [`Hors de la fenêtre de planification (${planning.window?.start}–${planning.window?.end})`, 'window'];
         if (!entry.continuing && (runsOf.get(project.id) ?? 0) >= planning.parallel)
@@ -453,7 +543,7 @@ export class Scheduler {
         if (!entry.continuing) runsOf.set(project.id, (runsOf.get(project.id) ?? 0) + 1);
       }
     }
-    return { settings: state.settings, settingsError: state.error, sessionsAtWork, items, startable };
+    return { settings: state.settings, settingsError: state.error, sessionsAtWork, items, startable, postedHolds };
   }
 
   /** Starts the session of a sub-task in the copy of its task, and records the run. */

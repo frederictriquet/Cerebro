@@ -1,11 +1,26 @@
 import { OCCURRENCES_PER_ITEM, virtualOccurrenceId, type AgendaOccurrence, type AgendaView } from '../shared/agenda.ts';
+import { taskExcerpt } from '../shared/analysis.ts';
 import { occurrencesBetween } from '../shared/recurrence.ts';
 import type { LabelledItem, ScheduledItem, ScheduledRun } from '../shared/scheduled.ts';
 import { DEFAULT_PLANNED_MINUTES, type TodoItem } from '../shared/todos.ts';
 import type { CalendarPeriod } from './calendar.ts';
+import type { CerebroDatabase } from './db.ts';
 
 // [SPEC-AG-7] The agenda of a period, computed at each read from the items, their stored runs, the meetings and the
 // to-do items that are placed in the grid.
+
+/** What the screens call an item: the title of a template, the excerpt of its task, the title of its epic. */
+export function itemLabel(db: CerebroDatabase, item: ScheduledItem): string {
+  if (item.kind === 'task') {
+    const task = item.taskId === null ? null : db.getTask(item.taskId);
+    return task === null ? '(tâche supprimée)' : taskExcerpt(task.text);
+  }
+  if (item.kind === 'epic') {
+    const epic = item.epicId === null ? null : db.getEpic(item.epicId);
+    return epic === null ? '(epic supprimé)' : epic.title;
+  }
+  return item.title;
+}
 
 /**
  * The times `item` runs in [from, to): those its recurrence gives that are after its last change. An item exists in

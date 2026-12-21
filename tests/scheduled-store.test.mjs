@@ -387,6 +387,112 @@ test('a run is updated key by key, and says when it does not exist', () => {
   }
 });
 
+test('[SPEC-AG-5] the last occurrence looked at is the latest one that has a run, whatever became of it', () => {
+  const { store } = planner();
+  const item = store.createItem(template(), 1);
+  assert.equal(store.lastOccurrence(item.id), null);
+  store.insertRun({ itemId: item.id, dueAt: 100, originalDueAt: 100, status: 'missed', finishedAt: 500 });
+  store.insertRun({ itemId: item.id, dueAt: 300, originalDueAt: 300, status: 'pending' });
+  store.insertRun({ itemId: item.id, dueAt: 900, originalDueAt: 200, status: 'cancelled' });
+  store.insertRun({ itemId: item.id, dueAt: 50, originalDueAt: null, status: 'pending' });
+  assert.equal(store.lastOccurrence(item.id), 300, 'the hour of the recurrence, not where the run was moved');
+  const other = store.createItem(template({ title: 'Autre' }), 1);
+  assert.equal(store.lastOccurrence(other.id), null, 'each item has its own');
+});
+
+test('[SPEC-AG-9] a run written already over keeps its end, and one that waits has none', () => {
+  const { store } = planner();
+  const item = store.createItem(template(), 1);
+  const over = store.insertRun({
+    itemId: item.id,
+    dueAt: 100,
+    originalDueAt: 100,
+    status: 'missed',
+    reason: 'Machine en veille',
+    finishedAt: 777,
+  });
+  const waiting = store.insertRun({ itemId: item.id, dueAt: 200, originalDueAt: 200, status: 'pending' });
+  assert.deepEqual([store.getRun(over.id).finishedAt, store.getRun(over.id).reason], [777, 'Machine en veille']);
+  assert.equal(store.getRun(waiting.id).finishedAt, null);
+});
+
+test('the runs due are those that wait for their hour or a place, oldest first, and the others are read by status', () => {
+  const { store } = planner();
+  const item = store.createItem(template(), 1);
+  const run = (dueAt, status) => store.insertRun({ itemId: item.id, dueAt, originalDueAt: null, status }).id;
+  const later = run(300, 'pending');
+  const first = run(100, 'waiting-place');
+  const second = run(200, 'pending');
+  const future = run(900, 'pending');
+  const held = run(100, 'waiting-confirm');
+  const going = run(50, 'running');
+  assert.deepEqual(
+    store.dueRuns(300).map((entry) => entry.id),
+    [first, second, later],
+  );
+  assert.deepEqual(store.dueRuns(99), [], 'nothing before the hour');
+  assert.equal(store.dueRuns(900).at(-1).id, future);
+  assert.deepEqual(
+    store.runsWithStatus('running', 'waiting-confirm').map((entry) => entry.id),
+    [going, held],
+  );
+  assert.deepEqual(store.runsWithStatus('failed'), []);
+});
+
+test('[SPEC-AG-3] a session has a run on it only while that run is launching or going', () => {
+  const { db, store, project } = planner();
+  const item = store.createItem(template(), 1);
+  for (const id of ['s-1', 's-2'])
+    db.createSession(
+      {
+        id,
+        projectId: project.id,
+        agent: 'claude',
+        mode: 'auto',
+        model: null,
+        effort: null,
+        prompt: '',
+        title: id,
+        status: 'idle',
+        agentSessionId: null,
+      },
+      `token-${id}`,
+    );
+  const onSession = (status) => {
+    const run = store.insertRun({ itemId: item.id, dueAt: 1, originalDueAt: null, status });
+    store.updateRun(run.id, { sessionId: 's-1' });
+    return run;
+  };
+  onSession('succeeded');
+  assert.equal(store.sessionHasRun('s-1'), false, 'a run that ended no longer holds the session');
+  const going = onSession('running');
+  assert.equal(store.sessionHasRun('s-1'), true);
+  assert.equal(store.sessionHasRun('s-2'), false, 'another session is free');
+  const launching = onSession('launching');
+  store.updateRun(going.id, { status: 'cancelled' });
+  assert.equal(store.sessionHasRun('s-1'), true, 'a launching run holds it too');
+  store.updateRun(launching.id, { status: 'failed' });
+  assert.equal(store.sessionHasRun('s-1'), false);
+});
+
+test('[SPEC-PL-5] the runs going in a project are those of its « new session » templates, launching or running', () => {
+  const { db, store, project } = planner();
+  const other = db.createProject('Autre', root);
+  const open = store.createItem(template({ projectId: project.id }), 1);
+  const imposed = store.createItem(template({ projectId: project.id, title: 'Imposée', execution: entrusted }), 1);
+  const elsewhere = store.createItem(template({ projectId: other.id, title: 'Ailleurs' }), 1);
+  const run = (item, status) => store.insertRun({ itemId: item.id, dueAt: 1, originalDueAt: null, status });
+  run(open, 'running');
+  run(open, 'launching');
+  run(open, 'succeeded');
+  run(open, 'waiting-place');
+  run(imposed, 'running');
+  run(elsewhere, 'running');
+  assert.equal(store.runsGoingInProject(project.id), 2, 'a session typed into is not a place of its own');
+  assert.equal(store.runsGoingInProject(other.id), 1);
+  assert.equal(store.runsGoingInProject('nope'), 0);
+});
+
 test('a to-do item is placed in the grid with a length, keeps its place through other changes, and leaves it with its length', () => {
   const { db } = planner();
   try {

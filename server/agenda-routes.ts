@@ -16,11 +16,11 @@ import {
   type ScheduledItem,
   type ScheduledRun,
 } from '../shared/scheduled.ts';
-import { taskExcerpt } from '../shared/analysis.ts';
-import { buildAgenda, givesOccurrence } from './agenda.ts';
+import { buildAgenda, givesOccurrence, itemLabel } from './agenda.ts';
 import type { RouteContext } from './route-context.ts';
 import { error } from './routes-util.ts';
 import { ScheduledStore } from './scheduled-store.ts';
+import { DecisionError, TaskDecisions } from './task-decisions.ts';
 import { asRecord } from './util.ts';
 
 /** A refusal with the HTTP status that goes with it. */
@@ -47,17 +47,7 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
   const store = new ScheduledStore(db);
   const changed = (): void => broadcast({ type: 'agenda' });
 
-  const labelOf = (item: ScheduledItem): string => {
-    if (item.kind === 'task') {
-      const task = item.taskId === null ? null : db.getTask(item.taskId);
-      return task === null ? '(tâche supprimée)' : taskExcerpt(task.text);
-    }
-    if (item.kind === 'epic') {
-      const epic = item.epicId === null ? null : db.getEpic(item.epicId);
-      return epic === null ? '(epic supprimé)' : epic.title;
-    }
-    return item.title;
-  };
+  const labelOf = (item: ScheduledItem): string => itemLabel(db, item);
   const labelled = (item: ScheduledItem): LabelledItem => ({ ...item, label: labelOf(item) });
   const stored = (run: ScheduledRun): AgendaOccurrence => ({ ...run, stored: true });
 
@@ -137,9 +127,16 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
       if ('error' in input) throw new AgendaError(400, input.error);
       assertFuture(input.recurrence);
       assertProject(input.projectId);
+      const task = input.taskId === null ? null : db.getTask(input.taskId);
       if (input.taskId !== null) {
-        if (db.getTask(input.taskId) === null) throw new AgendaError(404, 'Tâche introuvable');
+        if (task === null) throw new AgendaError(404, 'Tâche introuvable');
         if (store.itemOfTask(input.taskId) !== null) throw new AgendaError(409, 'Cette tâche est déjà planifiée');
+        // A task the owner took over stays theirs: the queue would not start it at the hour.
+        if (task.execution.type === 'llm' && task.automation !== 'auto')
+          throw new AgendaError(
+            409,
+            'Cette tâche est hors de l’automatisation : la file ne la lancera pas à l’heure posée',
+          );
       }
       if (input.epicId !== null) {
         if (db.getEpic(input.epicId) === null) throw new AgendaError(404, 'Epic introuvable');
@@ -150,6 +147,15 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
       // project is what replaces the session when it is deleted ([SPEC-AG-3]).
       const projectId = input.projectId ?? (input.kind === 'template' ? sessionProject : null);
       assertProjectForNewSession(input.execution, projectId);
+      // [SPEC-PL-4] Posing an hour validates the task, whatever its score: the queue starts it at that hour. Done last,
+      // so that a refused item leaves the task as it was. A command takes no validation.
+      if (task?.execution.type === 'llm')
+        try {
+          new TaskDecisions(db, context.scheduler.analyses).validate(task.id, false);
+        } catch (cause) {
+          if (cause instanceof DecisionError) throw new AgendaError(cause.status, cause.message);
+          throw cause;
+        }
       const item = store.createItem({ ...input, projectId }, now());
       changed();
       return reply.code(201).send(labelled(item));
@@ -220,6 +226,23 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
       status: 'pending',
     });
   };
+
+  // [SPEC-AG-3] « Demander confirmation avant de lancer » : the owner answers in « À traiter », the run starts.
+  app.post<{ Params: { id: string } }>('/api/scheduled-runs/:id/confirm', async (request, reply) =>
+    guarded(reply, async () => {
+      const run = store.getRun(request.params.id);
+      if (run === null) throw new AgendaError(404, 'Exécution introuvable');
+      const confirmed = await context.scheduler.confirmRun(run.id);
+      if (confirmed === null) {
+        const state = store.getRun(run.id) ?? run;
+        throw new AgendaError(
+          409,
+          `Cette exécution est ${RUN_STATUS_LABELS[state.status]} : elle n’attend pas de confirmation`,
+        );
+      }
+      return reply.code(202).send(confirmed);
+    }),
+  );
 
   app.patch<{ Params: { id: string } }>('/api/scheduled-runs/:id', async (request, reply) =>
     guarded(reply, () => {

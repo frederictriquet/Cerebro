@@ -15,6 +15,7 @@ import { pendingQuestions } from './task-questions.ts';
 
 const HOLD_WAITS: Record<HoldKind, PipelineWaits> = {
   suspended: 'suspended',
+  hour: 'window',
   window: 'window',
   project: 'place',
   machine: 'place',

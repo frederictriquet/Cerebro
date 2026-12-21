@@ -108,6 +108,8 @@ export interface NewRun {
   originalDueAt: number | null;
   status: ScheduledRunStatus;
   reason?: string | null;
+  /** A run that is written already over (an occurrence that did not run). */
+  finishedAt?: number | null;
 }
 
 export type RunPatch = Partial<
@@ -234,6 +236,57 @@ export class ScheduledStore {
     return row === undefined ? null : runFromRow(row);
   }
 
+  /**
+   * The last occurrence of the item's recurrence that has a run, whatever became of it: what the recurrence gave up to
+   * then has been looked at. Null when none was.
+   */
+  lastOccurrence(itemId: string): number | null {
+    const row = this.sql
+      .prepare('SELECT MAX(original_due_at) AS last FROM scheduled_runs WHERE item_id = ?')
+      .get(itemId) as unknown as { last: number | null };
+    return row.last;
+  }
+
+  /** The runs that wait for their hour or for a place and are due at `now`, oldest first. */
+  dueRuns(now: number): ScheduledRun[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT * FROM scheduled_runs WHERE status IN ('pending', 'waiting-place') AND due_at <= ? ORDER BY due_at, rowid`,
+      )
+      .all(now) as unknown as RunRow[];
+    return rows.map(runFromRow);
+  }
+
+  /** The runs in one of `statuses`, oldest first. */
+  runsWithStatus(...statuses: ScheduledRunStatus[]): ScheduledRun[] {
+    const marks = statuses.map(() => '?').join(', ');
+    const rows = this.sql
+      .prepare(`SELECT * FROM scheduled_runs WHERE status IN (${marks}) ORDER BY due_at, rowid`)
+      .all(...statuses) as unknown as RunRow[];
+    return rows.map(runFromRow);
+  }
+
+  /** Whether a run is on `sessionId` right now. */
+  sessionHasRun(sessionId: string): boolean {
+    return (
+      this.sql
+        .prepare(`SELECT 1 FROM scheduled_runs WHERE session_id = ? AND status IN ('launching', 'running') LIMIT 1`)
+        .get(sessionId) !== undefined
+    );
+  }
+
+  /** How many runs of « new session » templates of the project are going: each one has a session of its own. */
+  runsGoingInProject(projectId: string): number {
+    const row = this.sql
+      .prepare(
+        `SELECT COUNT(*) AS n FROM scheduled_runs r JOIN scheduled_items i ON i.id = r.item_id
+        WHERE i.project_id = ? AND json_extract(i.execution, '$.type') = 'new-session'
+          AND r.status IN ('launching', 'running')`,
+      )
+      .get(projectId) as unknown as { n: number };
+    return Number(row.n);
+  }
+
   /** The runs due in `[from, to)`. */
   runsDueBetween(from: number, to: number): ScheduledRun[] {
     const rows = this.sql
@@ -270,9 +323,18 @@ export class ScheduledStore {
     const id = randomUUID();
     this.sql
       .prepare(
-        'INSERT INTO scheduled_runs (id, item_id, due_at, original_due_at, status, reason) VALUES (?, ?, ?, ?, ?, ?)',
+        `INSERT INTO scheduled_runs (id, item_id, due_at, original_due_at, status, reason, finished_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, input.itemId, input.dueAt, input.originalDueAt, input.status, input.reason ?? null);
+      .run(
+        id,
+        input.itemId,
+        input.dueAt,
+        input.originalDueAt,
+        input.status,
+        input.reason ?? null,
+        input.finishedAt ?? null,
+      );
     const created = this.getRun(id);
     if (created === null) throw new Error(`Exécution ${id} introuvable après sa création`);
     return created;

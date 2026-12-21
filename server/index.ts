@@ -9,6 +9,7 @@ import type WebSocket from 'ws';
 import { AutoPush } from './auto-push.ts';
 import { attachDevRestartChannel } from './dev-restart.ts';
 import { AutoFetch } from './git-fetch.ts';
+import { entrustEpic } from './epic-entrust.ts';
 import { EpicRunner } from './epic-runner.ts';
 import { CommandExecutor } from './commands.ts';
 import { registerWorktreeRoutes } from './worktree-routes.ts';
@@ -405,6 +406,12 @@ export async function buildServer(
         if (task !== null) broadcast({ type: 'task', task: db.withTriage([task])[0]! });
         broadcast({ type: 'pipeline' });
       },
+      resume: (sessionId) => sessions.resume(sessionId),
+      entrust: (epicId, sessionId) => entrustEpic(context, epicId, sessionId),
+      startCommand: (taskId) => commands.start(taskId),
+      epicRuns: (epicId) => epicRunner.list(epicId),
+      commandRuns: (taskId) => commands.listRuns(taskId),
+      onAgendaChange: () => broadcast({ type: 'agenda' }),
       log: (cause, message) => app.log.error(cause, message),
       ...options.scheduler,
     },

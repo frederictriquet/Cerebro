@@ -355,6 +355,94 @@ test('an item is created with what its kind needs, and the refusals say what is 
   for (const item of listed) assert.notEqual(parseLabelledItem(item), null, item.kind);
 });
 
+test('[SPEC-PL-4] posing an hour on a task validates it, and a task the queue cannot take is refused', async (t) => {
+  const { db, project, call, store } = await serve(t);
+  const post = (taskId) =>
+    call('POST', '/api/scheduled-items', { kind: 'task', taskId, recurrence: once(clock.at + HOUR) });
+  const validations = (id) => db.listTaskEvents(id).filter((event) => event.kind === 'validated');
+
+  const plain = db.createTask(project.id, 'Huiler les gonds', null);
+  assert.equal(db.getTask(plain.id).validatedAt, null);
+  assert.equal((await post(plain.id)).statusCode, 201);
+  assert.notEqual(db.getTask(plain.id).validatedAt, null, 'the hour validates the task, whatever its score');
+  assert.equal(validations(plain.id).length, 1);
+
+  const known = db.createTask(project.id, 'Déjà validée', null);
+  db.updateTask(known.id, { validatedAt: 5 });
+  assert.equal((await post(known.id)).statusCode, 201);
+  assert.equal(db.getTask(known.id).validatedAt, 5, 'its validation stays as it was');
+  assert.equal(validations(known.id).length, 0, 'and is not written twice');
+
+  const finished = db.createTask(project.id, 'Finie', null);
+  db.updateTask(finished.id, { status: 'done' });
+  const mine = db.createTask(project.id, 'Je m’en charge', null);
+  db.updateTask(mine.id, { automation: 'manual' });
+  for (const [task, message] of [
+    [finished, 'Tâche déjà terminée'],
+    [mine, 'Cette tâche est hors de l’automatisation : la file ne la lancera pas à l’heure posée'],
+  ]) {
+    const response = await post(task.id);
+    assert.deepEqual([response.statusCode, response.json().error], [409, message]);
+    assert.equal(store.itemOfTask(task.id), null, 'nothing is planned');
+    assert.equal(db.getTask(task.id).validatedAt, null, 'and nothing is validated');
+  }
+
+  const command = db.createTask(project.id, 'Sauvegarder', null);
+  db.connection
+    .prepare('UPDATE tasks SET execution = ? WHERE id = ?')
+    .run(JSON.stringify({ type: 'command', commandId: 'c1', completion: 'manual' }), command.id);
+  assert.equal((await post(command.id)).statusCode, 201);
+  assert.equal(db.getTask(command.id).validatedAt, null, 'a command takes no validation');
+
+  const refused = db.createTask(project.id, 'Heure passée', null);
+  const past = await call('POST', '/api/scheduled-items', {
+    kind: 'task',
+    taskId: refused.id,
+    recurrence: once(clock.at - 1),
+  });
+  assert.equal(past.statusCode, 400);
+  assert.equal(db.getTask(refused.id).validatedAt, null, 'an item refused for its hour leaves the task as it was');
+});
+
+test('[SPEC-AG-3] a run that waits for a confirmation is confirmed by the owner, and only such a run', async (t) => {
+  const { call, store } = await serve(t);
+  const created = (await call('POST', '/api/scheduled-items', template({ guards: { confirmBefore: true } }))).json();
+  const confirm = (id) => call('POST', `/api/scheduled-runs/${id}/confirm`);
+  const waiting = store.insertRun({
+    itemId: created.id,
+    dueAt: local(10, 8, 30),
+    originalDueAt: local(10, 8, 30),
+    status: 'waiting-confirm',
+    reason: 'Attend une confirmation',
+  });
+
+  const unknown = await confirm('nope');
+  assert.deepEqual([unknown.statusCode, unknown.json().error], [404, 'Exécution introuvable']);
+  const virtual = await confirm(virtualOccurrenceId(created.id, local(11, 8, 30)));
+  assert.equal(virtual.statusCode, 404, 'an occurrence that was not written waits for nothing');
+
+  const accepted = await confirm(waiting.id);
+  assert.equal(accepted.statusCode, 202);
+  assert.deepEqual(
+    [accepted.json().id, accepted.json().status, accepted.json().reason],
+    [waiting.id, 'pending', 'Confirmée'],
+  );
+  assert.deepEqual([store.getRun(waiting.id).status, store.getRun(waiting.id).reason], ['pending', 'Confirmée']);
+
+  const again = await confirm(waiting.id);
+  assert.deepEqual(
+    [again.statusCode, again.json().error],
+    [409, 'Cette exécution est en attente : elle n’attend pas de confirmation'],
+  );
+  for (const status of ['waiting-place', 'running', 'succeeded', 'failed', 'missed', 'skipped', 'cancelled']) {
+    const row = store.insertRun({ itemId: created.id, dueAt: local(12, 8), originalDueAt: null, status });
+    const response = await confirm(row.id);
+    assert.equal(response.statusCode, 409, status);
+    assert.match(response.json().error, /^Cette exécution est .* : elle n’attend pas de confirmation$/);
+    assert.equal(store.getRun(row.id).status, status, 'the run is left as it was');
+  }
+});
+
 test('an item is changed key by key, and what was moved for its old hours stops waiting', async (t) => {
   const { db, project, call, store } = await serve(t);
   const task = db.createTask(project.id, 'Huiler les gonds', null);

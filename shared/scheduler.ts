@@ -163,6 +163,12 @@ export function inPlanningWindow(window: PlanningSettings['window'], minutes: nu
 
 /** [SPEC-PL-13] Where a run of a task stands. The first four are open: a task has at most one open run. */
 export type TaskRunStatus = 'launching' | 'active' | 'failed' | 'to-validate' | 'done' | 'cancelled';
+/**
+ * [SPEC-PL-5] [SPEC-PL-9] A session takes a place while it works. One that waits for an answer keeps its context and
+ * takes no place; the answer typed into it, by hand or by Cerebro, puts it back to work.
+ */
+export const isAtWork = (status: string): boolean => status === 'starting' || status === 'running';
+
 export const OPEN_RUN_STATUSES: readonly TaskRunStatus[] = ['launching', 'active', 'failed', 'to-validate'];
 export const isOpenRun = (status: TaskRunStatus): boolean => OPEN_RUN_STATUSES.includes(status);
 
@@ -198,14 +204,21 @@ export interface QueueEntry {
   taskCreatedAt: number;
   /** Rank of the sub-task in its task. */
   position: number;
+  /** [SPEC-AG-2] The hour posed in the agenda on its task, once reached: such a sub-task comes before the manual ranks. */
+  postedAt?: number | null;
 }
 
 /**
- * [SPEC-PL-6] Order of the queue: the task that goes on with its next sub-task, then the manual ranks (lowest first),
- * then the sub-tasks that unblock the most, then the oldest task, then the rank in the task.
+ * [SPEC-PL-6] Order of the queue: the task that goes on with its next sub-task, then the sub-tasks whose posed hour is
+ * reached (the earliest hour first), then the manual ranks (lowest first), then the sub-tasks that unblock the most,
+ * then the oldest task, then the rank in the task.
  */
 export function compareQueueEntries(a: QueueEntry, b: QueueEntry): number {
   if (a.continuing !== b.continuing) return a.continuing ? -1 : 1;
+  const postedA = a.postedAt ?? null;
+  const postedB = b.postedAt ?? null;
+  if ((postedA === null) !== (postedB === null)) return postedA === null ? 1 : -1;
+  if (postedA !== null && postedB !== null && postedA !== postedB) return postedA - postedB;
   if ((a.manualRank === null) !== (b.manualRank === null)) return a.manualRank === null ? 1 : -1;
   if (a.manualRank !== null && b.manualRank !== null && a.manualRank !== b.manualRank)
     return a.manualRank - b.manualRank;
