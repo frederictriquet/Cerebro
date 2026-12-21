@@ -82,6 +82,7 @@ async function serve(t, calendar = new CalendarFeed(undefined)) {
   db.connection.exec('DELETE FROM scheduled_items; DELETE FROM todos;');
   await calendar.refresh();
   const project = db.createProject('Atelier', root);
+  current.projectId = project.id;
   const call = (method, url, payload) => app.inject({ method, url, payload });
   return { app, db, project, store: new ScheduledStore(db), call };
 }
@@ -105,12 +106,15 @@ function session(db, projectId, id = `s-${Math.random().toString(16).slice(2, 8)
 }
 
 const DAILY = { kind: 'daily', time: '08:30' };
+/** The project of the latest `serve`: a template that opens a new session names one ([SPEC-AG-3]). */
+const current = { projectId: null };
 const template = (over = {}) => ({
   kind: 'template',
   title: 'Revue du matin',
   instructions: 'Lire les messages',
   recurrence: DAILY,
   execution: { type: 'new-session' },
+  projectId: current.projectId,
   ...over,
 });
 const once = (at) => ({ kind: 'once', at });
@@ -258,6 +262,7 @@ test('an item is created with what its kind needs, and the refusals say what is 
     [[], 400, 'un objet est attendu'],
     [template({ title: '' }), 400, 'Titre : un texte est attendu'],
     [template({ projectId: 'nope' }), 404, 'Projet introuvable'],
+    [template({ projectId: null }), 400, 'Une nouvelle session s’ouvre dans un projet : choisir un projet'],
     [template({ execution: { type: 'imposed-session', sessionId: 'nope' } }), 404, 'Session introuvable'],
     [{ kind: 'task', taskId: 'nope', recurrence: once(local(11, 9)) }, 404, 'Tâche introuvable'],
     [
@@ -309,6 +314,7 @@ test('an item is created with what its kind needs, and the refusals say what is 
     execution: { type: 'imposed-session', sessionId: own.id },
   });
   assert.equal(entrusted.statusCode, 201);
+  assert.equal(entrusted.json().projectId, null, 'an epic is in the project of its epic, the item names none');
   assert.equal(
     (
       await post({
@@ -321,6 +327,19 @@ test('an item is created with what its kind needs, and the refusals say what is 
     'Cet epic est déjà planifié',
   );
   assert.equal((await post(template({ projectId: project.id }))).statusCode, 201);
+  const typed = await post(
+    template({ title: 'Dans sa session', projectId: null, execution: { type: 'imposed-session', sessionId: own.id } }),
+  );
+  assert.equal(typed.statusCode, 201);
+  assert.equal(
+    typed.json().projectId,
+    project.id,
+    'a template that types into a session takes the project of the session',
+  );
+  const named = await post(
+    template({ title: 'Ailleurs', projectId: other.id, execution: { type: 'imposed-session', sessionId: own.id } }),
+  );
+  assert.equal(named.json().projectId, other.id, 'a project the template names is kept');
 
   const listed = (await call('GET', '/api/scheduled-items')).json();
   assert.deepEqual(
@@ -329,6 +348,8 @@ test('an item is created with what its kind needs, and the refusals say what is 
       ['task', 'Graisser les rails'],
       ['epic', 'Poser les étagères'],
       ['template', 'Revue du matin'],
+      ['template', 'Dans sa session'],
+      ['template', 'Ailleurs'],
     ],
   );
   for (const item of listed) assert.notEqual(parseLabelledItem(item), null, item.kind);
@@ -394,6 +415,7 @@ test('an item is changed key by key, and what was moved for its old hours stops 
     [created.id, { kind: 'task' }, 400, '« kind » ne change pas'],
     [created.id, { title: '' }, 400, 'Titre : un texte est attendu'],
     [created.id, { projectId: 'nope' }, 404, 'Projet introuvable'],
+    [created.id, { projectId: null }, 400, 'Une nouvelle session s’ouvre dans un projet'],
     [created.id, { execution: { type: 'imposed-session', sessionId: 'nope' } }, 404, 'Session introuvable'],
     [created.id, { recurrence: once(clock.at - 1) }, 400, 'déjà passée'],
     [created.id, { execution: { type: 'backlog' } }, 400, 'un modèle se lance'],
@@ -403,6 +425,56 @@ test('an item is changed key by key, and what was moved for its old hours stops 
     assert.equal(response.statusCode, status, JSON.stringify(payload));
     assert.ok(response.json().error.includes(fragment), `${response.json().error} sans « ${fragment} »`);
   }
+
+  // A row written without a project (by another version) that types into a session takes the project of the session
+  // when its execution is written again, and cannot become a new session before a project is named.
+  const typing = session(db, project.id);
+  const legacy = (
+    await call(
+      'POST',
+      '/api/scheduled-items',
+      template({ title: 'Ancien', execution: { type: 'imposed-session', sessionId: typing.id } }),
+    )
+  ).json();
+  db.connection.prepare('UPDATE scheduled_items SET project_id = NULL WHERE id = ?').run(legacy.id);
+  assert.equal((await patch(legacy.id, { title: 'Ancien renommé' })).statusCode, 200, 'the project is not asked again');
+  assert.equal(store.getItem(legacy.id).projectId, null);
+  const asNew = await patch(legacy.id, { execution: { type: 'new-session' } });
+  assert.equal(asNew.statusCode, 400);
+  assert.ok(asNew.json().error.includes('Une nouvelle session s’ouvre dans un projet'));
+  assert.equal(store.getItem(legacy.id).projectId, null, 'a refused change writes nothing');
+  const retyped = await patch(legacy.id, { execution: { type: 'imposed-session', sessionId: typing.id } });
+  assert.equal(retyped.statusCode, 200);
+  assert.equal(retyped.json().projectId, project.id);
+  const cleared = await patch(legacy.id, {
+    projectId: null,
+    execution: { type: 'imposed-session', sessionId: typing.id },
+  });
+  assert.equal(
+    cleared.json().projectId,
+    project.id,
+    'no project named: the one of the session, as when the item is created',
+  );
+  const withProject = await patch(legacy.id, { projectId: null, execution: { type: 'new-session' } });
+  assert.equal(withProject.statusCode, 400, 'naming no project and a new session in the same change is refused');
+  const named = await patch(legacy.id, { projectId: project.id, execution: { type: 'new-session' } });
+  assert.equal(named.statusCode, 200);
+  assert.deepEqual([named.json().projectId, named.json().execution], [project.id, { type: 'new-session' }]);
+
+  const epic = db.createEpic(project.id, 'Poser les étagères', '', null);
+  const entrusted = (
+    await call('POST', '/api/scheduled-items', {
+      kind: 'epic',
+      epicId: epic.id,
+      recurrence: once(local(12, 9)),
+      execution: { type: 'imposed-session', sessionId: typing.id },
+    })
+  ).json();
+  const handedOver = await patch(entrusted.id, {
+    execution: { type: 'imposed-session', sessionId: session(db, project.id).id },
+  });
+  assert.equal(handedOver.statusCode, 200);
+  assert.equal(handedOver.json().projectId, null, 'only a template takes the project of its session');
 
   const planned = (
     await call('POST', '/api/scheduled-items', { kind: 'task', taskId: task.id, recurrence: once(local(12, 9)) })

@@ -86,14 +86,24 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
     if (projectId !== null && db.getProject(projectId) === null) throw new AgendaError(404, 'Projet introuvable');
   };
 
-  /** The session an item types into exists; for an epic, it belongs to the project of the epic ([SPEC-PL-8]). */
-  const assertSession = (execution: ScheduledExecution | undefined, epicId: string | null): void => {
-    if (execution?.type !== 'imposed-session') return;
+  /**
+   * The session an item types into exists; for an epic, it belongs to the project of the epic ([SPEC-PL-8]). Gives the
+   * project of that session, null when the item does not type into one.
+   */
+  const assertSession = (execution: ScheduledExecution | undefined, epicId: string | null): string | null => {
+    if (execution?.type !== 'imposed-session') return null;
     const session = db.getSession(execution.sessionId);
     if (session === null) throw new AgendaError(404, 'Session introuvable');
     const epic = epicId === null ? null : db.getEpic(epicId);
     if (epic !== null && session.projectId !== epic.projectId)
       throw new AgendaError(409, 'Cette session appartient à un autre projet que l’epic.');
+    return session.projectId;
+  };
+
+  /** A session always belongs to a project (`sessions.project_id`): a template that opens one needs to name it. */
+  const assertProjectForNewSession = (execution: ScheduledExecution | null, projectId: string | null): void => {
+    if (execution?.type === 'new-session' && projectId === null)
+      throw new AgendaError(400, 'Une nouvelle session s’ouvre dans un projet : choisir un projet');
   };
 
   app.get<{ Querystring: { from?: string; to?: string } }>('/api/agenda', async (request, reply) =>
@@ -135,8 +145,12 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
         if (db.getEpic(input.epicId) === null) throw new AgendaError(404, 'Epic introuvable');
         if (store.itemOfEpic(input.epicId) !== null) throw new AgendaError(409, 'Cet epic est déjà planifié');
       }
-      assertSession(input.execution, input.epicId);
-      const item = store.createItem(input, now());
+      const sessionProject = assertSession(input.execution, input.epicId);
+      // A template that types into a session works in the project of that session unless it names another: the
+      // project is what replaces the session when it is deleted ([SPEC-AG-3]).
+      const projectId = input.projectId ?? (input.kind === 'template' ? sessionProject : null);
+      assertProjectForNewSession(input.execution, projectId);
+      const item = store.createItem({ ...input, projectId }, now());
       changed();
       return reply.code(201).send(labelled(item));
     }),
@@ -149,8 +163,12 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
       if ('error' in patch) throw new AgendaError(400, patch.error);
       if (patch.recurrence !== undefined) assertFuture(patch.recurrence);
       if (patch.projectId !== undefined) assertProject(patch.projectId);
-      assertSession(patch.execution, item.epicId);
-      const updated = store.updateItem(item.id, patch, now());
+      const sessionProject = assertSession(patch.execution, item.epicId);
+      const named = patch.projectId === undefined ? item.projectId : patch.projectId;
+      const projectId = named ?? (item.kind === 'template' ? sessionProject : null);
+      assertProjectForNewSession(patch.execution ?? item.execution, projectId);
+      const next = patch.projectId === undefined && projectId === item.projectId ? patch : { ...patch, projectId };
+      const updated = store.updateItem(item.id, next, now());
       if (updated === null) throw new AgendaError(404, 'Élément planifié introuvable');
       // What was moved or held for the item as it was does not hold for the item as it is now.
       if (patch.recurrence !== undefined) store.cancelWaitingRuns(item.id, 'Récurrence modifiée', now());

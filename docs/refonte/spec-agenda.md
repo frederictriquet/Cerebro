@@ -26,7 +26,7 @@ Lot 6 du plan (`docs/refonte/PLAN.md`), après le planificateur du lot 5. Un poi
 - Récurrence d'un modèle : Une fois, Quotidienne, Jours ouvrés, Hebdomadaire (jours cochés L M M J V S D), Cron (expression à 5 champs) ; heure ; fin (« jamais » ou date). Calcul des occurrences dans le fuseau de la machine, passage à l'heure d'hiver et d'été compris.
 - Machine : un modèle appartient à la machine qui l'exécute et vit dans sa base ; le champ « Machine » de l'éditeur choisit cette machine, et la grille montre les réunions du flux ICS de la machine affichée.
 - Durée maximale d'un modèle (défaut 30 min ; une tâche du backlog planifiée n'en a pas, ses sous-tâches suivent la file) : à son terme, Cerebro arrête la session créée pour l'exécution et note « durée maximale dépassée » ; une session imposée n'est jamais arrêtée, seule la note est posée (choix de cette spec : la session imposée appartient à l'utilisateur).
-- Projet : un modèle peut viser un projet (dossier, réglages par défaut) ou aucun (session dans le dossier personnel, comme les sessions hors projet).
+- Projet : un modèle « Nouvelle session » vise un projet (dossier, réglages par défaut), obligatoire : une session appartient toujours à un projet (`sessions.project_id`) et le code n'a pas de session hors projet ; création et édition répondent 400 sans projet (décision du lot 6). Un modèle « Session imposée » peut n'en nommer aucun : il prend alors le projet de sa session, qui sert à en rouvrir une si la sienne est supprimée ([SPEC-AG-3]).
 
 ## [SPEC-AG-3] Exécution et session imposée
 
@@ -73,12 +73,13 @@ Lot 6 du plan (`docs/refonte/PLAN.md`), après le planificateur du lot 5. Un poi
 |---|---|---|
 | GET | /api/agenda?from=&to= | réunions, éléments planifiés, exécutions et todos planifiées de la période |
 | GET, POST | /api/scheduled-items | liste, création d'un élément (modèle, tâche, epic) |
-| PATCH, DELETE | /api/scheduled-items/:id | édition, suppression (les exécutions passées restent dans l'historique) |
+| PATCH, DELETE | /api/scheduled-items/:id | édition, suppression (les exécutions de l'élément partent avec lui, voir ci-dessous) |
 | POST | /api/scheduled-items/:id/run-now | « Lancer maintenant » |
 | PATCH | /api/scheduled-runs/:id | `{dueAt}` : déplacer une occurrence ; `{status: 'skipped'}` : la sauter |
 | PATCH | /api/todos/:id | accepte `plannedAt` et `plannedMinutes` |
 
 - `/ws/events` diffuse `{type:'agenda'}` à chaque changement d'élément ou d'exécution.
+- Suppression d'un élément (décision du lot 6) : ses exécutions partent avec lui, parce que `scheduled_runs.item_id` est en cascade ([SPEC-AG-8], schéma accepté) ; les sessions qu'elles ont ouvertes restent. Garder l'historique d'un élément supprimé demanderait un `item_id` nul et le titre copié dans chaque exécution, ce que le schéma ne prévoit pas ; l'historique d'un élément (« 3 sur 4 réussies », [SPEC-AG-6]) se lit sur l'élément qui existe.
 
 ## [SPEC-AG-8] Schéma
 
