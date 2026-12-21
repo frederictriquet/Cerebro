@@ -278,8 +278,12 @@ export class EpicRunner {
     const workspace = this.cachedWorkspace(run.epicId);
     const current = withWorkspace(run, workspace);
     const content = (r: EpicRunView): string => JSON.stringify({ ...r, updatedAt: 0 });
-    if (!previous || content(withWorkspace(previous, workspace)) !== content(current))
+    if (!previous || content(withWorkspace(previous, workspace)) !== content(current)) {
       this.broadcast({ type: 'epic-run', run: current });
+      // [SPEC-PL-12] The Pipeline shows the sub-tasks of an entrusted run and holds the tasks of an active run out of its
+      // queue: it reads its view again when a run changes.
+      this.broadcast({ type: 'pipeline' });
+    }
     const notable =
       ['failed', 'succeeded', 'blocked'].includes(run.status) ||
       (run.status === 'waiting-validation' && UNCONFIRMED_STEP_REASONS.includes(run.error ?? ''));

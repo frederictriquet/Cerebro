@@ -62,7 +62,8 @@ async function fixture(run) {
       return db.updateSession(id, { status, attention: true, attentionReason });
     },
   };
-  const runner = new EpicRunner(db, sessions, commands, () => {}, workspaces);
+  const events = [];
+  const runner = new EpicRunner(db, sessions, commands, (event) => events.push(event), workspaces);
   runner.inputDelayMs = 0;
   const store = new TaskAnalysisStore(db);
   const sql = db.connection;
@@ -136,6 +137,7 @@ async function fixture(run) {
       settle,
       sent,
       endTurn,
+      events,
       inputs,
       killed,
       renamed,
@@ -357,4 +359,29 @@ test('a long message goes to a file the session is told to read', async () =>
     assert.match(readFileSync(path, 'utf8'), /Critère de fin : Critère/);
     assert.match(pointer, /--step-done/);
     assert.ok(Buffer.byteLength(pointer) < 600);
+  }));
+
+test('the Pipeline is told when an entrusted run changes, and not when a tick changes nothing', async () =>
+  fixture(async (f) => {
+    f.task('Première tâche', ['todo', 'todo']);
+    const mine = f.session();
+    const run = await entrust(f, mine);
+    await f.until(() => f.sent().length === 1);
+    const pipeline = () => f.events.filter((event) => event.type === 'pipeline').length;
+    const runs = () => f.events.filter((event) => event.type === 'epic-run').length;
+    // The run settles: five ticks in a row announce nothing more.
+    let quiet = 0;
+    let seen = pipeline();
+    for (let i = 0; i < 400 && quiet < 5; i++) {
+      f.runner.poke();
+      await new Promise((r) => setTimeout(r, 10));
+      if (pipeline() === seen) quiet += 1;
+      else [quiet, seen] = [0, pipeline()];
+    }
+    assert.equal(quiet, 5, 'the run never settled');
+    assert.ok(pipeline() >= 3, 'the start of the run, its first step and its session were announced');
+    assert.equal(pipeline(), runs(), 'every announced change of the run is also announced to the Pipeline');
+    await f.runner.stop(run.id);
+    assert.ok(pipeline() > seen, 'stopping the run is announced');
+    assert.equal(pipeline(), runs());
   }));
