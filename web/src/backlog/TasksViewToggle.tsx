@@ -9,6 +9,7 @@ export function TasksViewToggle({ view, onChange }: { view: TasksView; onChange:
       compact
       value={view}
       options={[
+        { value: 'pipeline', label: 'Pipeline', title: 'Les tâches dans les colonnes où elles attendent' },
         { value: 'list', label: 'Liste', title: 'Les tâches en liste (G puis T)' },
         { value: 'map', label: 'Carte', title: 'Les dépendances en carte (G puis C)' },
       ]}

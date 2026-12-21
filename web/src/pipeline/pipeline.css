@@ -1,0 +1,237 @@
+/* [SPEC-PL-10] The Pipeline screen: columns of cards, the header with the state of the launch, the panels below. */
+
+.pipeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pipeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.pipeline-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.pipeline-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pipeline-fact {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bg-1);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pipeline-fact.warn {
+  border-color: var(--waiting-border);
+  color: var(--waiting);
+}
+
+.pipeline-board {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(196px, 1fr));
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.pipeline-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.pipeline-column h3,
+.pipeline-panel h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pipeline-count {
+  color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.pipeline-empty {
+  margin: 0;
+}
+
+.pipeline-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pipeline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  background: var(--bg-2);
+}
+
+.pipeline-card.movable {
+  cursor: grab;
+}
+
+.pipeline-card.picked {
+  border-color: var(--accent-ring);
+}
+
+.pipeline-card.optional {
+  border-style: dashed;
+}
+
+.pipeline-card[data-wait='you'] {
+  border-left-color: var(--waiting);
+}
+
+.pipeline-card[data-wait='session'] {
+  border-left-color: var(--running);
+}
+
+.pipeline-card[data-wait='none'] {
+  border-left-color: var(--accent);
+}
+
+.pipeline-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.pipeline-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.pipeline-rank {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  text-align: center;
+}
+
+.pipeline-at {
+  margin-left: auto;
+}
+
+.pipeline-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.pipeline-detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.pipeline-wait {
+  color: var(--text);
+}
+
+.pipeline-wait.you {
+  color: var(--waiting);
+}
+
+.pipeline-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pipeline-actions .btn {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.pipeline-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+}
+
+.pipeline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.subtasks-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.subtasks-editor-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.subtasks-editor-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pipeline-title .link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pipeline-title .link-button:hover {
+  text-decoration: underline;
+}

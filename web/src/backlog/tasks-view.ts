@@ -3,9 +3,11 @@ import { readStored, writeStored } from '../storage.ts';
 
 // [SPEC-UI-6] [SPEC-UI-11] How the Tâches space shows its tasks: as a list or as a map. One choice for the whole machine
 // (the browser keeps it under the address of the machine): the shortcut « G puis C », the buttons of the space and the
-// palette all read and write it here. « Pipeline » joins the two with the lot 5.
+// palette all read and write it here. « Pipeline » ([SPEC-PL-10]) joins the two with the lot 5.
 
-export type TasksView = 'list' | 'map';
+export type TasksView = 'pipeline' | 'list' | 'map';
+
+const VIEWS: readonly TasksView[] = ['pipeline', 'list', 'map'];
 
 export const TASKS_VIEW_KEY = 'cerebro.tasksView';
 
@@ -15,7 +17,8 @@ let current: TasksView | null = null;
 const listeners = new Set<() => void>();
 
 function read(): TasksView {
-  current ??= readStored(TASKS_VIEW_KEY) === 'map' ? 'map' : 'list';
+  const stored = readStored(TASKS_VIEW_KEY);
+  current ??= VIEWS.find((view) => view === stored) ?? 'list';
   return current;
 }
 

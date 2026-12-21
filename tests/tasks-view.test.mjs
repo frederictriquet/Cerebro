@@ -42,12 +42,13 @@ async function fresh(stored = null) {
   return createTree(stubs, withStore).load('backlog/tasks-view.ts');
 }
 
-test('the view is the list unless the browser holds the map, and anything else it holds is the list', async () => {
+test('the view is the list unless the browser holds the map or the pipeline, and anything else it holds is the list', async () => {
   const empty = await fresh(null);
   assert.equal(empty.useTasksView()[0], 'list');
   const map = await fresh('map');
   assert.equal(map.useTasksView()[0], 'map');
-  for (const other of ['list', 'Carte', '', 'MAP', 'pipeline']) {
+  assert.equal((await fresh('pipeline')).useTasksView()[0], 'pipeline');
+  for (const other of ['list', 'Carte', '', 'MAP', 'Pipeline']) {
     assert.equal((await fresh(other)).useTasksView()[0], 'list', `« ${other} »`);
   }
   assert.equal(map.TASKS_VIEW_KEY, KEY);
@@ -119,7 +120,7 @@ test('a server render shows the list, whatever the browser holds', async () => {
   assert.deepEqual(browser.servers, ['list']);
 });
 
-test('the toggle names the two views, checks the current one and says the keys of each', async () => {
+test('the toggle names the three views, checks the current one and says the keys of each', async () => {
   const { TasksViewToggle } = await createTree({}).load('backlog/TasksViewToggle.tsx');
   const html = renderToStaticMarkup(h(TasksViewToggle, { view: 'list', onChange: () => {} }));
   assert.match(html, /role="radiogroup" aria-label="Vue"/);
@@ -133,6 +134,7 @@ test('the toggle names the two views, checks the current one and says the keys o
   assert.deepEqual(
     group.props.options.map((option) => [option.value, option.label]),
     [
+      ['pipeline', 'Pipeline'],
       ['list', 'Liste'],
       ['map', 'Carte'],
     ],

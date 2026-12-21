@@ -10,6 +10,7 @@ import { BacklogContext } from './context.ts';
 import { EpicInspector } from './EpicInspector.tsx';
 import { GraphFacts } from './GraphFacts.tsx';
 import { pickOnMap, type MapPick } from './graph.ts';
+import { Pipeline } from '../pipeline/Pipeline.tsx';
 import { useBacklogLaunch } from './launch.tsx';
 import { ListBody } from './ListBody.tsx';
 import { ListFilters } from './ListFilters.tsx';
@@ -83,6 +84,7 @@ export function Backlog({ projectId }: { projectId: string }) {
   // What the button deletes is the finished tasks of the project: it shows when they are all in the list.
   const deletesWhatShows = view.statuses.has('done') && epicFilter(view, ownEpics) === ALL_EPICS && list.done > 0;
   const asList = tasksView === 'list';
+  const asPipeline = tasksView === 'pipeline';
   // A pick on the map: the list keeps the pick of its own project, so that the two views agree when one comes back.
   const onMapPick = (pick: MapPick): void => {
     carte.setPicked(pick);
@@ -108,7 +110,9 @@ export function Backlog({ projectId }: { projectId: string }) {
             {launch.error}
           </p>
         ) : null}
-        {empty && projectTasks.length === 0 ? (
+        {asPipeline ? (
+          <Pipeline projectId={projectId} />
+        ) : empty && projectTasks.length === 0 ? (
           <p className="empty-hint">
             Aucune tâche. Sélectionnez du texte dans un terminal, ou demandez à l'agent de mettre ses findings dans le
             backlog.

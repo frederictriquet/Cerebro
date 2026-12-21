@@ -28,6 +28,7 @@ import {
   type TaskStatus,
 } from './list-model.ts';
 import { ProjectInspector, ProjectSections, type ProjectPick } from './ProjectSections.tsx';
+import { Pipeline } from '../pipeline/Pipeline.tsx';
 import { useTasksView } from './tasks-view.ts';
 import { TasksViewToggle } from './TasksViewToggle.tsx';
 import './backlog.css';
@@ -178,7 +179,9 @@ export function GlobalBacklog() {
                   <h2 className="zone-title">Projets</h2>
                   <TasksViewToggle view={tasksView} onChange={setTasksView} />
                 </div>
-                {tasksView === 'list' ? (
+                {tasksView === 'pipeline' ? (
+                  <Pipeline projectId={null} />
+                ) : tasksView === 'list' ? (
                   <>
                     <ListFilters view={view} counts={counts} epics={[]} onChange={setView} />
                     <ProjectSections
