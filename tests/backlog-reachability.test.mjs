@@ -15,6 +15,7 @@ const state = {
   tasks: [],
   epics: [],
   run: null,
+  focus: null,
   collapsed: new Set(),
   asked: [],
   // What the components asked of the store and of the backlog, and the message the store fails with, if any.
@@ -44,7 +45,17 @@ const store = () => ({
 const marker = (fn, text, extra = {}) => h('button', { type: 'button', 'data-fn': fn, ...extra }, text);
 const stubs = {
   'store.tsx': { useStore: store, useRunEvents: () => {} },
-  'epic-runs.ts': { useEpicRun: () => ({ run: state.run, refresh: async () => {} }), RUN_ACTIVE: [] },
+  'epic-runs.ts': {
+    useEpicRun: () => ({ run: state.run, refresh: async () => {} }),
+    // Every epic of the fixture has the run of the world.
+    useEpicRuns: (ids) => ({
+      runs: new Map(state.run === null ? [] : ids.map((id) => [id, state.run])),
+      error: null,
+      loaded: true,
+      refresh: async () => {},
+    }),
+    RUN_ACTIVE: [],
+  },
   'storage.ts': {
     useStoredFlag: (key, fallback) => {
       state.asked.push(key);
@@ -90,8 +101,8 @@ const stubs = {
   // The request that the palette leaves for the space ([SPEC-UI-11]): none here. A task opened from the inspector
   // leaves one ([SPEC-DP-3]).
   'focus-request.ts': {
-    usePendingFocus: () => null,
-    consumeFocus() {},
+    usePendingFocus: () => state.focus,
+    consumeFocus: (seq) => state.calls.push(['consumeFocus', seq]),
     requestFocus: (space, key) => state.calls.push(['requestFocus', space, key]),
   },
 };
@@ -143,6 +154,7 @@ function setWorld({ tasks = [], epics = [], sessions = [], run = null, collapsed
     tasks,
     epics,
     run,
+    focus: null,
     collapsed: new Set(collapsed),
     asked: [],
     calls: [],
@@ -363,7 +375,7 @@ const group = (e, over = {}) => {
   return list.groups.find((candidate) => candidate.epic.id === e.id);
 };
 const header = (e, selection = null, over) =>
-  render(h(EpicGroup, { group: group(e), selection, onSelect: noop }), over);
+  render(h(EpicGroup, { group: group(e), run: state.run, selection, onSelect: noop }), over);
 
 test("an epic header shows its progress, the session working on it, « Traiter l'epic » and « Déléguer »", () => {
   const e = epic('e', { dueDate: '2000-01-01' });
@@ -397,7 +409,7 @@ test('an epic folded in this browser unfolds when the selection moves onto one o
   const unfolded = async (selection) => {
     state.calls.length = 0;
     const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx', [], undefined, { effects: true });
-    Group({ group: group(e), selection, onSelect: noop });
+    Group({ group: group(e), run: state.run, selection, onSelect: noop });
     return state.calls.filter(([name]) => name === 'stored');
   };
   assert.deepEqual(await unfolded({ kind: 'task', id: 'a' }), [['stored', 'cerebro.epicCollapsed.e', false]]);
@@ -412,7 +424,7 @@ test('an epic header links the live session working on it and shows its delegati
   setWorld({ tasks: [working], epics: [e], sessions: [session('w', 'running')] });
   // As a function: the line of the task, which links its session too, stays unexpanded.
   const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx');
-  const view = Group({ group: group(e), selection: null, onSelect: noop });
+  const view = Group({ group: group(e), run: state.run, selection: null, onSelect: noop });
   assert.deepEqual(
     findAll(view, byComponent('TaskSessionLink')).map((link) => link.props.session.id),
     ['w'],
@@ -431,16 +443,20 @@ test("an epic header writes why « Traiter l'epic » is disabled, and names wher
   setWorld({
     tasks: [task('a', { epicId: 'e' })],
     epics: [e],
-    run: { status: 'stopped', workspace: { mode: 'isolated', path: '/copy' } },
+    run: { status: 'stopped', order: [], workspace: { mode: 'isolated', path: '/copy' } },
   });
   assert.ok(buttons(header(e)).includes('Poursuivre l’epic dans son worktree'));
   setWorld({
     tasks: [task('a', { epicId: 'e' })],
     epics: [e],
-    run: { status: 'stopped', workspace: { mode: 'shared', path: '/project' } },
+    run: { status: 'stopped', order: [], workspace: { mode: 'shared', path: '/project' } },
   });
   assert.ok(buttons(header(e)).includes('Poursuivre l’epic dans son dossier d’origine'));
-  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e], run: { status: 'waiting-validation', workspace: null } });
+  setWorld({
+    tasks: [task('a', { epicId: 'e' })],
+    epics: [e],
+    run: { status: 'waiting-validation', order: [], workspace: null },
+  });
   const held = header(e);
   assert.ok(
     !buttons(held).some((label) => label.includes("l'epic") || label.includes('l’epic')),
@@ -463,6 +479,7 @@ test('an epic header folds its tasks, remembers it per epic, and says when it is
   const finished = render(
     h(EpicGroup, {
       group: backlogList(state.tasks, state.epics, OPEN_VIEW).groups[0],
+      run: null,
       selection: null,
       onSelect: noop,
     }),
@@ -478,6 +495,7 @@ test('selecting an epic header or a line is told to the list, and the selected o
   const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx');
   const rendered = Group({
     group: group(e),
+    run: null,
     selection: { kind: 'epic', id: 'e' },
     onSelect: (selection) => picks.push(selection),
   });
@@ -492,7 +510,7 @@ test('selecting an epic header or a line is told to the list, and the selected o
     { kind: 'epic', id: 'e' },
     { kind: 'task', id: 'a' },
   ]);
-  const other = Group({ group: group(e), selection: { kind: 'task', id: 'a' }, onSelect: () => {} });
+  const other = Group({ group: group(e), run: null, selection: { kind: 'task', id: 'a' }, onSelect: () => {} });
   assert.equal(findAll(other, (node) => node.props?.className === 'epic-line').length, 1, 'the header is not selected');
   const [selectedRow] = findAll(other, (node) => typeof node.type === 'function' && node.props?.task?.id === 'a');
   assert.equal(selectedRow.props.selected, true);
@@ -516,7 +534,11 @@ test('the inspector of an epic offers review, edition, deletion, due date, descr
   assert.match(html, /<p class="epic-description">Common context<\/p>/);
   assert.match(html, /aria-label="Échéance"/);
   assert.ok(!markers(html).includes('epic-run-panel'));
-  setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e], run: { id: 'r', status: 'blocked', workspace: null } });
+  setWorld({
+    tasks: [task('a', { epicId: 'e' })],
+    epics: [e],
+    run: { id: 'r', status: 'blocked', order: [], workspace: null },
+  });
   assert.match(inspectEpic(e), /data-fn="epic-run-panel" data-status="blocked"/);
 });
 
@@ -549,29 +571,28 @@ test('the space puts the entry above the list and the inspector of the first lin
   assert.ok(html.indexOf('<h1>Tâches</h1>') < html.indexOf('data-fn="composer"'));
   assert.ok(html.indexOf('data-fn="composer"') < html.indexOf('class="space-split"'));
   assert.match(html, /<h1>Tâches<\/h1><span class="space-count">2 tâches ouvertes<\/span>/);
-  assert.match(html, /<h2>Sans epic<\/h2>/);
+  assert.match(html, /<tr class="group-head"><th[^>]*>Sans epic<\/th><\/tr>/);
   assert.match(html, /<aside class="space-inspector" aria-label="Epic">.*Supprimer l&#x27;epic/s);
   setWorld({ tasks: [task('only')], epics: [] });
   assert.match(spaceMarkup(), /<aside class="space-inspector" aria-label="Tâche">.*Marquer terminée/s);
 });
 
-test('the space offers the filter with the finished tasks and deleting them all once they are shown', async () => {
-  setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
+test('the space offers the status buttons with their counts, and the deletion of the finished tasks once they show', async () => {
+  setWorld({ tasks: [task('a'), task('b', { status: 'started' }), task('c', { status: 'done' })], epics: [] });
   const open = spaceMarkup();
-  assert.deepEqual(buttons(open).slice(0, 2), ['Ouvertes', 'Avec les terminées (1)']);
-  assert.match(open, /role="radio" aria-checked="true" class="choice checked"[^>]*>Ouvertes/);
+  assert.deepEqual(buttons(open).slice(0, 3), ['À faire (1)', 'En cours (1)', 'Terminées (1)']);
+  assert.match(open, /role="group" aria-label="Statut"/);
+  assert.match(open, /aria-pressed="true" class="choice checked">À faire \(1\)/);
+  assert.match(open, /aria-pressed="false" class="choice">Terminées \(1\)/);
   assert.ok(!buttons(open).includes('Supprimer toutes les terminées'));
-  assert.ok(!open.includes('Task b'));
-  const all = await space({}, ['all']);
+  assert.ok(!open.includes('Task c'));
+  const all = await space({}, [WITH_DONE]);
   const labels = findAll(all, (node) => node.type === 'button' || node.props?.onAction).map((node) =>
     textOf(node.props.children),
   );
   assert.ok(labels.includes('Supprimer toutes les terminées'));
   setWorld({ tasks: [task('a')], epics: [] });
-  assert.ok(
-    !buttons(spaceMarkup()).some((label) => label.startsWith('Avec les terminées')),
-    'no filter without finished tasks',
-  );
+  assert.deepEqual(buttons(spaceMarkup()).slice(0, 3), ['À faire (1)', 'En cours (0)', 'Terminées (0)']);
 });
 
 test('an empty project says so, with no inspector', () => {
@@ -585,7 +606,7 @@ test('an empty project says so, with no inspector', () => {
 test('an epic is started from a dialog with the single-session choice, a task of an agent from the session dialog', async () => {
   const e = epic('e');
   setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
-  const withEpic = await space({}, ['open', null, null, null, { epic: e, prompt: 'Treat the epic' }]);
+  const withEpic = await space({}, [OPEN_VIEW, null, null, null, { epic: e, prompt: 'Treat the epic' }]);
   const dialogs = findAll(withEpic, (node) => typeof node.type === 'function' && node.type.name === 'StartEpicDialog');
   assert.equal(dialogs.length, 1);
   assert.equal(dialogs[0].props.initialPrompt, 'Treat the epic');
@@ -594,7 +615,7 @@ test('an epic is started from a dialog with the single-session choice, a task of
   const checkbox = findAll(expanded, (node) => node.type === 'input' && node.props.type === 'checkbox');
   assert.equal(checkbox.length, 1);
   assert.match(textOf(expanded.props.children), /Même session LLM pour tout l’epic/);
-  const withTask = await space({}, ['open', null, null, task('a')]);
+  const withTask = await space({}, [OPEN_VIEW, null, null, task('a')]);
   const launch = findAll(withTask, (node) => node.props?.title === 'Traiter : Task a');
   assert.equal(launch.length, 1);
   assert.equal(launch[0].props.initialPrompt, task('a').text);
@@ -733,7 +754,7 @@ test('the header of an epic starts it with its prompt, delegates it and folds it
   const e = epic('e', { description: 'Common context' });
   setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
   const { EpicGroup: Group } = await plain('backlog/EpicGroup.tsx');
-  const view = Group({ group: group(e), selection: null, onSelect: () => {} });
+  const view = Group({ group: group(e), run: null, selection: null, onSelect: () => {} });
   click(view, byLabel("Traiter l'epic dans un worktree"));
   click(view, (node) => node.props?.className === 'epic-line-caret');
   const [delegate] = findAll(view, byComponent('DelegateButton'));
@@ -775,17 +796,19 @@ test('the inspector of an epic opens its form, deletes it, changes its due date 
 });
 
 // The space run as a function: the tree and the updates of its state, in the order of its useState calls.
-const spaceRun = async (states) => {
-  const loaded = await plain('backlog/Backlog.tsx', states);
+const spaceRun = async (states, options) => {
+  const loaded = await plain('backlog/Backlog.tsx', states, undefined, options);
   return { tree: loaded.Backlog({ projectId: 'p' }), updates: loaded.updates };
 };
 
-test('the filter of the space and its deletion of the finished tasks act on the project, and a refusal is shown', async () => {
+test('the filter bar sets the view of the space, and the deletion of the finished tasks acts on the project; a refusal is shown', async () => {
   setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
-  const { tree, updates } = await spaceRun(['all']);
-  const [filter] = findAll(tree, byComponent('ChoiceGroup', 'Tâches affichées'));
-  filter.props.onChange('open');
-  assert.deepEqual(changes(updates), [[0, 'open']]);
+  const { tree, updates } = await spaceRun([WITH_DONE]);
+  const [filters] = findAll(tree, byComponent('ListFilters'));
+  assert.deepEqual([...filters.props.view.statuses], ['todo', 'started', 'done']);
+  assert.deepEqual(filters.props.counts, { todo: 1, started: 0, done: 1 });
+  filters.props.onChange(OPEN_VIEW);
+  assert.deepEqual(changes(updates), [[0, OPEN_VIEW]]);
   click(tree, byComponent('DelayedActionButton'));
   await settle();
   assert.deepEqual(state.calls, [['deleteCompletedBacklog', 'p']]);
@@ -802,7 +825,7 @@ test('the filter of the space and its deletion of the finished tasks act on the 
 test('the dialog of a task launches it and keeps its « Lancement… » until the server answers; a refusal is shown', async () => {
   const todo = task('a');
   setWorld({ tasks: [todo], epics: [] });
-  const { tree, updates } = await spaceRun(['open', null, null, todo]);
+  const { tree, updates } = await spaceRun([OPEN_VIEW, null, null, todo]);
   const [dialog] = findAll(tree, (node) => node.props?.title === 'Traiter : Task a');
   assert.deepEqual([dialog.props.projectId, dialog.props.epicId, dialog.props.initialPrompt], ['p', null, todo.text]);
   await dialog.props.onLaunch({ model: 'cheap' });
@@ -832,7 +855,7 @@ test('the scope of the space opens the dialog of a task, runs a command at once,
   const todo = task('a');
   const cmd = task('m', { execution: command });
   setWorld({ tasks: [todo, cmd], epics: [] });
-  const { tree, updates } = await spaceRun(['open']);
+  const { tree, updates } = await spaceRun([OPEN_VIEW]);
   const scoped = tree.props.value;
   scoped.startTask(todo);
   assert.deepEqual(changes(updates), [[3, todo]]);
@@ -847,7 +870,7 @@ test('the scope of the space opens the dialog of a task, runs a command at once,
     [5, []],
   ]);
   state.calls.length = 0;
-  const busy = await spaceRun(['open', null, null, null, null, new Set(['m'])]);
+  const busy = await spaceRun([OPEN_VIEW, null, null, null, null, new Set(['m'])]);
   busy.tree.props.value.startTask(cmd);
   await settle();
   assert.deepEqual(state.calls, [], 'already launching');
@@ -863,11 +886,11 @@ test('an epic starts from its dialog, or at once when it holds only commands; it
   const e = epic('e', { description: 'Context' });
   const agent = task('a', { epicId: 'e' });
   setWorld({ tasks: [agent], epics: [e] });
-  const { tree, updates } = await spaceRun(['open']);
+  const { tree, updates } = await spaceRun([OPEN_VIEW]);
   tree.props.value.startEpic(e, 'Prompt');
   assert.deepEqual(changes(updates), [[4, { epic: e, prompt: 'Prompt' }]]);
   assert.deepEqual(state.calls, []);
-  const dialog = await spaceRun(['open', null, null, null, { epic: e, prompt: 'Prompt' }]);
+  const dialog = await spaceRun([OPEN_VIEW, null, null, null, { epic: e, prompt: 'Prompt' }]);
   const [shown] = findAll(dialog.tree, byComponent('StartEpicDialog'));
   assert.deepEqual([shown.props.projectId, shown.props.initialPrompt], ['p', 'Prompt']);
   await shown.props.onLaunch({ model: 'cheap' });
@@ -880,7 +903,16 @@ test('an epic starts from its dialog, or at once when it holds only commands; it
   ]);
   // « Même session LLM pour tout l'epic » changes the prompt the dialog proposes and is sent with the launch.
   state.calls.length = 0;
-  const single = await spaceRun(['open', null, null, null, { epic: e, prompt: 'Prompt' }, new Set(), new Set(), true]);
+  const single = await spaceRun([
+    OPEN_VIEW,
+    null,
+    null,
+    null,
+    { epic: e, prompt: 'Prompt' },
+    new Set(),
+    new Set(),
+    true,
+  ]);
   const [singleDialog] = findAll(single.tree, byComponent('StartEpicDialog'));
   const expanded = singleDialog.type(singleDialog.props);
   assert.equal(expanded.props.promptFor(), epicPrompt(e, true));
@@ -889,7 +921,7 @@ test('an epic starts from its dialog, or at once when it holds only commands; it
   await expanded.props.onLaunch({ model: 'cheap' });
   assert.deepEqual(state.calls, [['startEpic', 'e', { model: 'cheap', singleSession: true }]]);
   setWorld({ tasks: [task('m', { epicId: 'e', execution: command })], epics: [e] });
-  const commands = await spaceRun(['open']);
+  const commands = await spaceRun([OPEN_VIEW]);
   commands.tree.props.value.startEpic(e, 'Prompt');
   await settle();
   assert.deepEqual(state.calls, [['startEpic', 'e']], 'no dialog: nothing to choose for commands');
@@ -942,11 +974,11 @@ test('the button of a line starts its task, and the tracker of a command tells t
 
 test('an error of the backlog is shown above the list as an alert, and nothing when there is none', async () => {
   setWorld({ tasks: [task('a')], epics: [] });
-  const failed = await spaceRun(['open', null, 'Refused by the server']);
+  const failed = await spaceRun([OPEN_VIEW, null, 'Refused by the server']);
   const [alert] = findAll(failed.tree, (node) => node.props?.role === 'alert');
   assert.equal(textOf(alert), 'Refused by the server');
   assert.match(alert.props.className, /form-error/);
-  const quiet = await spaceRun(['open', null, null]);
+  const quiet = await spaceRun([OPEN_VIEW, null, null]);
   assert.equal(findAll(quiet.tree, (node) => node.props?.role === 'alert').length, 0);
 });
 
@@ -955,18 +987,335 @@ test('an epic is not started twice, counts only its open tasks to choose, and it
   const finishedAgent = task('d', { epicId: 'e', status: 'done' });
   const openCommand = task('m', { epicId: 'e', execution: command });
   setWorld({ tasks: [finishedAgent, openCommand], epics: [e] });
-  const direct = await spaceRun(['open']);
+  const direct = await spaceRun([OPEN_VIEW]);
   direct.tree.props.value.startEpic(e, 'Prompt');
   await settle();
   assert.deepEqual(state.calls, [['startEpic', 'e']], 'a finished agent task does not ask for a dialog');
   state.calls.length = 0;
-  const guarded = await spaceRun(['open', null, null, null, null, new Set(['e'])]);
+  const guarded = await spaceRun([OPEN_VIEW, null, null, null, null, new Set(['e'])]);
   guarded.tree.props.value.startEpic(e, 'Prompt');
   await settle();
   assert.deepEqual(state.calls, [], 'its launch is under way');
-  const single = await spaceRun(['open', null, null, null, { epic: e, prompt: 'Prompt' }, new Set(), new Set(), true]);
+  const single = await spaceRun([
+    OPEN_VIEW,
+    null,
+    null,
+    null,
+    { epic: e, prompt: 'Prompt' },
+    new Set(),
+    new Set(),
+    true,
+  ]);
   const [shown] = findAll(single.tree, byComponent('StartEpicDialog'));
   const [box] = findAll(shown.type(shown.props), (node) => node.props?.type === 'checkbox');
   box.props.onChange({ target: { checked: false } });
   assert.deepEqual(changes(single.updates).at(-1), [7, false]);
+});
+
+// ---- [SPEC-DP-3] The Liste is a table
+
+const cells = (html) =>
+  [...html.matchAll(/<td class="([a-z-]+)"[^>]*>(.*?)<\/td>/g)].map(([, name, body]) => [name, body]);
+const plainText = (html) => html.replace(/<[^>]*>/g, '').replaceAll('&#x27;', "'");
+
+test('a task is a row: its code, title, status, due date without the word, how it runs, and its button', () => {
+  const todo = task('a1b2c3d4', { dueDate: '2000-01-01' });
+  setWorld({ tasks: [todo] });
+  const html = line(todo);
+  assert.match(html, /^<tr class="task-line todo" data-id="a1b2c3d4">/);
+  const row = cells(html);
+  assert.deepEqual(
+    row.map(([name]) => name),
+    ['task-code', 'task-cell', 'task-state', 'task-due', 'task-execution', 'task-actions'],
+  );
+  const text = Object.fromEntries(row.map(([name, body]) => [name, plainText(body)]));
+  assert.equal(text['task-code'], 'a1b2');
+  assert.match(text['task-cell'], /^Task a1b2c3d4/);
+  assert.equal(text['task-state'], 'À faire');
+  assert.match(text['task-due'], /en retard/);
+  assert.ok(!text['task-due'].includes('Échéance'), 'the column carries the word');
+  assert.equal(text['task-execution'], 'nouvelle session');
+  assert.equal(text['task-actions'], 'Traiter');
+  const done = task('d1', { status: 'done' });
+  setWorld({ tasks: [done] });
+  assert.equal(plainText(cells(line(done)).find(([name]) => name === 'task-execution')[1]), 'terminée');
+  assert.equal(plainText(cells(line(done)).find(([name]) => name === 'task-due')[1]), '', 'no due date: an empty cell');
+});
+
+test('a row says how its task runs from the run of its epic: step and state', () => {
+  const e = epic('e');
+  const current = task('a', { epicId: 'e', status: 'started', sessionId: 'w' });
+  const next = task('b', { epicId: 'e', dependsOn: ['a'] });
+  const run = { id: 'r', status: 'waiting-validation', order: ['a', 'b'], currentTaskId: 'a', workspace: null };
+  setWorld({ tasks: [current, next], epics: [e], sessions: [session('w', 'waiting')], run });
+  const rows = header(e).split('<tr class="task-line').slice(1);
+  assert.equal(rows.length, 2);
+  const executions = rows.map((row) =>
+    plainText(cells(`<tr class="task-line${row}`).find(([n]) => n === 'task-execution')[1]),
+  );
+  assert.deepEqual(executions, ['étape 1 · à valider', 'étape 2']);
+  setWorld({
+    tasks: [current, next],
+    epics: [e],
+    sessions: [session('w', 'waiting')],
+    run: { ...run, singleSession: true },
+  });
+  assert.match(header(e), /étape 2 · session de l&#x27;epic/);
+});
+
+test('the space lists a project as one table: six columns, a tbody per epic, the loose tasks under their title', () => {
+  const e = epic('e');
+  setWorld({ tasks: [task('a', { epicId: 'e' }), task('loose')], epics: [e] });
+  const html = spaceMarkup();
+  assert.match(html, /<div class="task-table-wrap"><table class="task-table">/);
+  const heads = [...html.match(/<thead>.*?<\/thead>/)[0].matchAll(/<th scope="col">(.*?)<\/th>/g)].map(([, text]) =>
+    plainText(text),
+  );
+  assert.deepEqual(heads, ['#', 'Tâche', 'État', 'Échéance', 'Exécution', 'Actions']);
+  assert.equal(html.match(/<col /g).length, 6);
+  const bodies = [...html.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name);
+  assert.deepEqual(bodies, ['epic-group', 'loose-group']);
+  assert.match(html, /<tr class="epic-line selected" data-id="e"><td colSpan="6">/);
+  assert.equal(html.match(/<tr class="task-line/g).length, 2);
+  assert.ok(!html.includes('<li class="task-line'), 'no list left');
+});
+
+test('without an epic, the loose tasks have no title row', () => {
+  setWorld({ tasks: [task('loose')], epics: [] });
+  const html = spaceMarkup();
+  assert.ok(!html.includes('Sans epic'));
+  assert.match(html, /<tbody class="loose-group"><tr class="task-line todo selected" data-id="loose">/);
+});
+
+// ---- [SPEC-DP-3] The filters and the grouping of the Liste
+
+const { ListBody } = await tree.load('backlog/ListBody.tsx');
+const listOf = (view) =>
+  backlogList(
+    state.tasks.filter((t) => t.projectId === 'p'),
+    state.epics,
+    view,
+  );
+const body = (view, runs = new Map(), selection = null) =>
+  render(
+    h(ListBody, {
+      list: listOf(view),
+      grouping: view.grouping,
+      epics: state.epics,
+      runs,
+      selection,
+      onSelect: noop,
+    }),
+  );
+const executions = (html) =>
+  [...html.matchAll(/<td class="task-execution">(.*?)<\/td>/g)].map(([, text]) => plainText(text));
+
+test('the filter bar toggles a status, picks an epic and a grouping, each from its own group of buttons', async () => {
+  const seen = [];
+  const { ListFilters } = await plain('backlog/ListFilters.tsx');
+  const epics = [epic('e'), epic('f', { title: 'An epic whose title is much too long for a button' })];
+  const bar = (view) =>
+    ListFilters({ view, counts: { todo: 2, started: 1, done: 3 }, epics, onChange: (next) => seen.push(next) });
+  const tree = bar(OPEN_VIEW);
+  const [statuses] = findAll(tree, byComponent('ToggleGroup', 'Statut'));
+  assert.deepEqual([...statuses.props.pressed], ['todo', 'started']);
+  assert.deepEqual(
+    statuses.props.options.map((option) => option.label),
+    ['À faire (2)', 'En cours (1)', 'Terminées (3)'],
+  );
+  statuses.props.onToggle('done');
+  statuses.props.onToggle('todo');
+  const [choice] = findAll(tree, byComponent('ChoiceGroup', 'Epic'));
+  assert.deepEqual(
+    choice.props.options.map((option) => option.value),
+    ['*', 'e', 'f', '-'],
+  );
+  assert.deepEqual(
+    choice.props.options.map((option) => option.label),
+    ['Toutes', 'Epic e', 'An epic whose title is much…', 'Sans epic'],
+  );
+  assert.equal(choice.props.options[2].title, 'An epic whose title is much too long for a button');
+  choice.props.onChange('e');
+  const [grouping] = findAll(tree, byComponent('ChoiceGroup', 'Grouper'));
+  assert.deepEqual(
+    grouping.props.options.map((option) => [option.value, option.label]),
+    [
+      ['epic', 'Epic'],
+      ['status', 'Statut'],
+      ['none', 'Aucun'],
+    ],
+  );
+  grouping.props.onChange('status');
+  assert.deepEqual(
+    seen.map((view) => [[...view.statuses], view.epic, view.grouping]),
+    [
+      [['todo', 'started', 'done'], '*', 'epic'],
+      [['started'], '*', 'epic'],
+      [['todo', 'started'], 'e', 'epic'],
+      [['todo', 'started'], '*', 'status'],
+    ],
+  );
+  const stale = findAll(bar({ ...OPEN_VIEW, epic: 'gone' }), byComponent('ChoiceGroup', 'Epic'))[0];
+  assert.equal(stale.props.value, '*', 'an epic that is gone lists every task: « Toutes »');
+  assert.equal(findAll(bar({ ...OPEN_VIEW, epic: '-' }), byComponent('ChoiceGroup', 'Epic'))[0].props.value, '-');
+  const without = ListFilters({ view: OPEN_VIEW, counts: { todo: 0, started: 0, done: 0 }, epics: [], onChange: noop });
+  assert.equal(findAll(without, byComponent('ChoiceGroup', 'Epic')).length, 0, 'no epic, nothing to choose');
+  assert.equal(findAll(without, byComponent('ChoiceGroup', 'Grouper')).length, 1);
+});
+
+test('the space shows the filter bar once the project has a task, and none before', () => {
+  setWorld({ tasks: [], epics: [epic('e')] });
+  assert.ok(!spaceMarkup().includes('aria-label="Statut"'));
+  setWorld({ tasks: [task('a')], epics: [] });
+  assert.match(spaceMarkup(), /<div class="list-filters">/);
+});
+
+test('« Supprimer toutes les terminées » shows once the finished tasks of the whole project are in the list', async () => {
+  const e = epic('e');
+  setWorld({ tasks: [task('a'), task('b', { status: 'done', epicId: 'e' })], epics: [e] });
+  const shows = async (view) => findAll((await spaceRun([view])).tree, byComponent('DelayedActionButton')).length === 1;
+  assert.equal(await shows(OPEN_VIEW), false, 'finished tasks hidden');
+  assert.equal(await shows(WITH_DONE), true);
+  assert.equal(await shows({ ...WITH_DONE, grouping: 'none' }), true);
+  assert.equal(await shows({ ...WITH_DONE, epic: 'e' }), false, 'the list holds the finished tasks of one epic only');
+  assert.equal(await shows({ ...WITH_DONE, epic: '-' }), false, 'the list holds the tasks of no epic only');
+  assert.equal(await shows({ ...WITH_DONE, epic: 'gone' }), true, 'an epic that is gone lists every task');
+  setWorld({ tasks: [task('a')], epics: [] });
+  assert.equal(await shows(WITH_DONE), false, 'no finished task to delete');
+});
+
+test('a project whose tasks the filters all hide says so and offers to put the filters back', async () => {
+  setWorld({ tasks: [task('a')], epics: [] });
+  const finishedOnly = { ...OPEN_VIEW, statuses: new Set(['done']), grouping: 'none' };
+  const { tree, updates } = await spaceRun([finishedOnly]);
+  const hints = findAll(tree, (node) => node.props?.className === 'empty-hint').map((node) => textOf(node));
+  assert.equal(hints.length, 1);
+  assert.match(hints[0], /^Aucune tâche ne correspond à ces filtres\./);
+  assert.ok(!hints[0].includes('Sélectionnez du texte'));
+  click(tree, byLabel('Remettre les filtres'));
+  assert.deepEqual(changes(updates), [[0, OPEN_VIEW]]);
+  const nothing = await spaceRun([{ ...WITH_DONE, statuses: new Set() }]);
+  assert.equal(findAll(nothing.tree, byLabel('Remettre les filtres')).length, 1, 'no status pressed: the same hint');
+  setWorld({ tasks: [], epics: [] });
+  const empty = await spaceRun([OPEN_VIEW]);
+  assert.equal(findAll(empty.tree, byLabel('Remettre les filtres')).length, 0, 'a project without task has no filter');
+});
+
+test('the space hands the view, the runs of its epics and the list to its body, and shows no hint over tasks', async () => {
+  const e = epic('e');
+  const run = { id: 'r', status: 'running', order: ['a'], currentTaskId: 'a', workspace: null };
+  setWorld({ tasks: [task('a', { epicId: 'e' }), task('b')], epics: [e], run });
+  for (const grouping of ['epic', 'status', 'none']) {
+    const { tree } = await spaceRun([{ ...OPEN_VIEW, grouping }]);
+    const [listBody] = findAll(tree, byComponent('ListBody'));
+    assert.equal(listBody.props.grouping, grouping);
+    assert.deepEqual([...listBody.props.runs.keys()], ['e']);
+    assert.equal(listBody.props.runs.get('e'), run);
+    assert.deepEqual(
+      findAll(tree, (node) => node.props?.className === 'empty-hint'),
+      [],
+      `tasks are listed under « ${grouping} »: no hint`,
+    );
+  }
+  const { tree } = await spaceRun([{ ...OPEN_VIEW, grouping: 'status' }]);
+  assert.equal(findAll(tree, byComponent('ListBody'))[0].props.list.sections.length, 1);
+});
+
+test('a task opened from the palette picks its line, and the filters that hid it let go', async () => {
+  const hidden = task('b', { epicId: 'f', status: 'done' });
+  setWorld({ tasks: [task('a', { epicId: 'e' }), hidden], epics: [epic('e'), epic('f')] });
+  state.focus = { key: 'b', seq: 7 };
+  const { updates } = await spaceRun([{ ...OPEN_VIEW, epic: 'e' }], { effects: true });
+  assert.deepEqual(
+    state.calls.filter(([name]) => name === 'consumeFocus'),
+    [['consumeFocus', 7]],
+  );
+  assert.deepEqual(changes(updates), [
+    [0, { ...WITH_DONE, epic: '*' }],
+    [1, { kind: 'task', id: 'b' }],
+  ]);
+  state.calls.length = 0;
+  state.focus = { key: 'elsewhere', seq: 8 };
+  const other = await spaceRun([OPEN_VIEW], { effects: true });
+  assert.deepEqual(state.calls, [], 'a task of another project is left for its own project');
+  assert.deepEqual(changes(other.updates), []);
+});
+
+test('« Grouper : Statut » lists the tasks under one header per status, each line naming its epic', () => {
+  const e = epic('e');
+  setWorld({
+    tasks: [task('a', { epicId: 'e' }), task('b', { status: 'started' }), task('c', { status: 'done', epicId: 'e' })],
+    epics: [e],
+  });
+  const html = body({ ...WITH_DONE, grouping: 'status' });
+  const heads = [...html.matchAll(/<tr class="group-head"><th[^>]*>(.*?)<\/th><\/tr>/g)].map(([, text]) =>
+    plainText(text),
+  );
+  assert.deepEqual(heads, ['À faire · 1', 'En cours · 1', 'Terminées · 1']);
+  assert.deepEqual(
+    [...html.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name),
+    ['status-group', 'status-group', 'status-group'],
+  );
+  assert.equal(html.match(/<span class="pill task-status epic-tag" title="Epic">Epic e<\/span>/g).length, 2);
+  assert.equal(html.match(/epic-tag/g).length, 2, 'the task without epic names none');
+  assert.ok(!html.includes('task-index'), 'no rank outside an epic');
+  assert.ok(!html.includes('epic-line'), 'no epic header');
+  const open = body({ ...OPEN_VIEW, grouping: 'status' });
+  assert.ok(!open.includes('Terminées'), 'a status with no listed task has no header');
+});
+
+test('« Grouper : Aucun » lists the tasks in one flat body by due date; « Grouper : Epic » names no epic on a line', () => {
+  const e = epic('e');
+  setWorld({
+    tasks: [task('a', { epicId: 'e' }), task('b', { dueDate: '2031-01-01' }), task('c', { dueDate: '2030-01-01' })],
+    epics: [e],
+  });
+  const flat = body({ ...OPEN_VIEW, grouping: 'none' });
+  assert.deepEqual(
+    [...flat.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name),
+    ['flat-group'],
+  );
+  assert.deepEqual(
+    [...flat.matchAll(/<tr class="task-line todo[^"]*" data-id="([a-z]+)"/g)].map(([, id]) => id),
+    ['c', 'b', 'a'],
+  );
+  assert.ok(!flat.includes('group-head'));
+  assert.equal(flat.match(/epic-tag/g).length, 1);
+  assert.ok(!body(OPEN_VIEW).includes('epic-tag'), 'under its epic a task does not repeat it');
+});
+
+test('the « Exécution » column follows the run of the epic under every grouping', () => {
+  const e = epic('e');
+  const a = task('a', { epicId: 'e', status: 'started', sessionId: 'w' });
+  const b = task('b', { epicId: 'e', dependsOn: ['a'] });
+  setWorld({ tasks: [a, b, task('c')], epics: [e], sessions: [session('w', 'running')] });
+  const run = { id: 'r', status: 'running', order: ['a', 'b'], currentTaskId: 'a', workspace: null };
+  const runs = new Map([['e', run]]);
+  assert.deepEqual(executions(body(OPEN_VIEW, runs)), ['étape 1 · en cours', 'étape 2', 'nouvelle session']);
+  assert.deepEqual(executions(body({ ...OPEN_VIEW, grouping: 'none' }, runs)), [
+    'étape 1 · en cours',
+    'étape 2',
+    'nouvelle session',
+  ]);
+  assert.deepEqual(executions(body({ ...OPEN_VIEW, grouping: 'status' }, runs)), [
+    'étape 2',
+    'nouvelle session',
+    'étape 1 · en cours',
+  ]);
+  assert.deepEqual(executions(body({ ...OPEN_VIEW, grouping: 'none' })), [
+    'session lancée',
+    'nouvelle session',
+    'nouvelle session',
+  ]);
+});
+
+test('the epic filter keeps one epic or the tasks of none, under the three groupings', () => {
+  const e = epic('e');
+  setWorld({ tasks: [task('a', { epicId: 'e' }), task('b')], epics: [e] });
+  const ids = (html) => [...html.matchAll(/<tr class="task-line[^"]*" data-id="([a-z]+)"/g)].map(([, id]) => id);
+  for (const grouping of ['epic', 'status', 'none']) {
+    assert.deepEqual(ids(body({ ...OPEN_VIEW, grouping, epic: 'e' })), ['a'], grouping);
+    assert.deepEqual(ids(body({ ...OPEN_VIEW, grouping, epic: '-' })), ['b'], grouping);
+    assert.deepEqual(ids(body({ ...OPEN_VIEW, grouping })).sort(), ['a', 'b'], grouping);
+  }
 });

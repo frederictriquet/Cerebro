@@ -37,6 +37,11 @@ export const OPEN_VIEW: ListView = {
   grouping: 'epic',
 };
 
+/** The « Epic » filter in force: an id that is not an epic of the project lists every task. */
+export function epicFilter(view: ListView, epics: readonly { id: string }[]): string {
+  return view.epic === NO_EPIC || epics.some((epic) => epic.id === view.epic) ? view.epic : ALL_EPICS;
+}
+
 /** `view` with `status` listed or not. */
 export function toggleStatus(view: ListView, status: TaskStatus): ListView {
   const statuses = new Set(view.statuses);
@@ -79,6 +84,8 @@ export interface BacklogList {
   /** Open and finished tasks of the whole project, whatever the filters. */
   open: number;
   done: number;
+  /** Tasks of the whole project per status, whatever the filters: the counts of the « Statut » buttons. */
+  byStatus: Record<TaskStatus, number>;
 }
 
 /**
@@ -88,12 +95,13 @@ export interface BacklogList {
 export function backlogList(tasks: readonly Task[], epics: readonly Epic[], view: ListView = OPEN_VIEW): BacklogList {
   const epicIds = new Set(epics.map((epic) => epic.id));
   const known = (task: Task): boolean => task.epicId !== null && epicIds.has(task.epicId);
-  const epicFilter = view.epic === NO_EPIC || epicIds.has(view.epic) ? view.epic : ALL_EPICS;
+  const chosen = epicFilter(view, epics);
   const wanted = (task: Task): boolean =>
     view.statuses.has(task.status) &&
-    (epicFilter === ALL_EPICS || (epicFilter === NO_EPIC ? !known(task) : task.epicId === epicFilter));
-  const done = tasks.filter((task) => task.status === 'done').length;
-  const counts = { open: tasks.length - done, done };
+    (chosen === ALL_EPICS || (chosen === NO_EPIC ? !known(task) : task.epicId === chosen));
+  const byStatus: Record<TaskStatus, number> = { todo: 0, started: 0, done: 0 };
+  for (const task of tasks) byStatus[task.status] += 1;
+  const counts = { open: byStatus.todo + byStatus.started, done: byStatus.done, byStatus };
   if (view.grouping === 'status') {
     const sections = TASK_STATUSES.map((status) => ({
       status,
@@ -105,7 +113,7 @@ export function backlogList(tasks: readonly Task[], epics: readonly Epic[], view
     return { groups: [], loose: tasks.filter(wanted).sort(byDueDate), sections: [], ...counts };
   }
   const groups = epics
-    .filter((epic) => epicFilter === ALL_EPICS || epicFilter === epic.id)
+    .filter((epic) => chosen === ALL_EPICS || chosen === epic.id)
     .map((epic): EpicGroup => {
       const members = tasks.filter((task) => task.epicId === epic.id);
       const ordered = dependencyOrder(members);

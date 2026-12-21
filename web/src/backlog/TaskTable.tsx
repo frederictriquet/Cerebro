@@ -1,0 +1,36 @@
+import type { ReactNode } from 'react';
+import './backlog.css';
+
+/** Columns of the table: the header row of an epic and the note under it span all of them. */
+export const TASK_TABLE_COLUMNS = 6;
+
+// [SPEC-DP-3] The table of the Liste: the code of a task, its title, its status, its due date, how it runs and the
+// button that starts it. « État » is where « Triage » comes with the analysis of the tasks ([SPEC-PL-1]); the « Dép. »
+// gutter of the dependencies is the first column of the step that draws it. `children`: one `tbody` per group.
+export function TaskTable({ children }: { children: ReactNode }) {
+  return (
+    <table className="task-table">
+      <colgroup>
+        <col className="col-code" />
+        <col className="col-task" />
+        <col className="col-state" />
+        <col className="col-due" />
+        <col className="col-execution" />
+        <col className="col-actions" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th scope="col">#</th>
+          <th scope="col">Tâche</th>
+          <th scope="col">État</th>
+          <th scope="col">Échéance</th>
+          <th scope="col">Exécution</th>
+          <th scope="col">
+            <span className="sr-only">Actions</span>
+          </th>
+        </tr>
+      </thead>
+      {children}
+    </table>
+  );
+}

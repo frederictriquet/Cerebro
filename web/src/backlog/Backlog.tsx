@@ -1,22 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Epic, SessionDefaults, Task } from '../../../shared/types.ts';
-import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { LaunchSessionDialog } from '../Dialog.tsx';
+import { useEpicRuns } from '../epic-runs.ts';
 import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { errorMessage, plural } from '../format.ts';
 import { useStore } from '../store.tsx';
 import { BacklogContext, type BacklogScope } from './context.ts';
-import { EpicGroup } from './EpicGroup.tsx';
 import { EpicInspector } from './EpicInspector.tsx';
-import { backlogList, focusTask, OPEN_VIEW, pickSelection, TASK_STATUSES, type Selection } from './list-model.ts';
+import { ListBody } from './ListBody.tsx';
+import { ListFilters } from './ListFilters.tsx';
+import {
+  ALL_EPICS,
+  backlogList,
+  epicFilter,
+  focusTask,
+  OPEN_VIEW,
+  pickSelection,
+  revealTask,
+  type ListView,
+  type Selection,
+} from './list-model.ts';
 import { epicPrompt, taskLabel } from './tasks.ts';
 import { TaskComposer } from './TaskComposer.tsx';
 import { TaskInspector } from './TaskInspector.tsx';
-import { TaskLine } from './TaskLine.tsx';
+import { TaskTable } from './TaskTable.tsx';
 import './backlog.css';
-
-type Filter = 'open' | 'all';
 
 // [SPEC-UI-6] The Tâches space of a project: the epics and their tasks as a list, the inspector of the selected
 // line at its right, and the one-line entry above.
@@ -24,36 +33,30 @@ export function Backlog({ projectId }: { projectId: string }) {
   const { tasks, epics, startTask, startCommandTask, startEpic, deleteCompletedBacklog } = useStore();
   const projectTasks = useMemo(() => tasks.filter((t) => t.projectId === projectId), [tasks, projectId]);
   const ownEpics = useMemo(() => epics.filter((e) => e.projectId === projectId), [epics, projectId]);
-  const [filter, setFilter] = useState<Filter>('open');
+  const [view, setView] = useState<ListView>(OPEN_VIEW);
   const [picked, setPicked] = useState<Selection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState<Task | null>(null);
   const [startingEpic, setStartingEpic] = useState<{ epic: Epic; prompt: string } | null>(null);
   const [launching, setLaunching] = useState<Set<string>>(() => new Set());
   const [commandActive, setCommandActiveSet] = useState<ReadonlySet<string>>(() => new Set());
-  const list = useMemo(
-    () =>
-      backlogList(
-        projectTasks,
-        ownEpics,
-        filter === 'all' ? { ...OPEN_VIEW, statuses: new Set(TASK_STATUSES) } : OPEN_VIEW,
-      ),
-    [projectTasks, ownEpics, filter],
-  );
+  const list = useMemo(() => backlogList(projectTasks, ownEpics, view), [projectTasks, ownEpics, view]);
+  // The last run of each epic, read once for the lines of every grouping.
+  const { runs } = useEpicRuns(useMemo(() => ownEpics.map((epic) => epic.id), [ownEpics]));
   const selection = pickSelection(list, picked);
   const selectedEpic = selection?.kind === 'epic' ? ownEpics.find((e) => e.id === selection.id) : undefined;
   const selectedTask = selection?.kind === 'task' ? projectTasks.find((t) => t.id === selection.id) : undefined;
 
-  // [SPEC-UI-11] « Open » on a task of the palette: the project that holds it picks it, with the finished ones shown if
-  // it is one. A project that does not hold it leaves the request for the right one.
+  // [SPEC-UI-11] « Open » on a task of the palette: the project that holds it picks it, and the filters that hid it let
+  // go. A project that does not hold it leaves the request for the right one.
   const focus = usePendingFocus('tasks');
   useEffect(() => {
     const target = focus === null ? null : focusTask(projectTasks, focus.key);
     if (focus === null || target === null) return;
     consumeFocus(focus.seq);
-    if (target.task.status === 'done') setFilter('all');
+    setView(revealTask(view, target.task, ownEpics));
     setPicked(target.selection);
-  }, [focus, projectTasks]);
+  }, [focus, projectTasks, ownEpics, view]);
 
   // The dialog closes on validation; the backlog keeps track of the launch.
   const launch = async (id: string, action: () => Promise<unknown>): Promise<void> => {
@@ -112,66 +115,54 @@ export function Backlog({ projectId }: { projectId: string }) {
     reportError: setError,
   };
 
-  const empty = list.groups.length === 0 && list.loose.length === 0;
+  const empty = list.groups.length === 0 && list.loose.length === 0 && list.sections.length === 0;
+  // What the button deletes is the finished tasks of the project: it shows when they are all in the list.
+  const deletesWhatShows = view.statuses.has('done') && epicFilter(view, ownEpics) === ALL_EPICS && list.done > 0;
   return (
     <BacklogContext.Provider value={scope}>
       <section className="backlog-space" aria-label="Tâches">
         <header className="space-head">
           <h1>Tâches</h1>
           <span className="space-count">{plural(list.open, 'tâche ouverte', 'tâches ouvertes')}</span>
-          {list.done > 0 ? (
-            <ChoiceGroup<Filter>
-              label="Tâches affichées"
-              compact
-              value={filter}
-              options={[
-                { value: 'open', label: 'Ouvertes' },
-                { value: 'all', label: `Avec les terminées (${list.done})` },
-              ]}
-              onChange={setFilter}
-            />
-          ) : null}
-          {list.done > 0 && filter === 'all' ? (
+          {deletesWhatShows ? (
             <DelayedActionButton onAction={deleteDone}>Supprimer toutes les terminées</DelayedActionButton>
           ) : null}
         </header>
+        {projectTasks.length > 0 ? (
+          <ListFilters view={view} counts={list.byStatus} epics={ownEpics} onChange={setView} />
+        ) : null}
         <TaskComposer key={projectId} />
         {error ? (
           <p className="form-error space-error" role="alert">
             {error}
           </p>
         ) : null}
-        {empty ? (
+        {empty && projectTasks.length === 0 ? (
           <p className="empty-hint">
             Aucune tâche. Sélectionnez du texte dans un terminal, ou demandez à l'agent de mettre ses findings dans le
             backlog.
           </p>
+        ) : empty ? (
+          <p className="empty-hint">
+            Aucune tâche ne correspond à ces filtres.{' '}
+            <button type="button" className="btn" onClick={() => setView(OPEN_VIEW)}>
+              Remettre les filtres
+            </button>
+          </p>
         ) : (
           <div className="space-split">
-            <ul className="backlog-list">
-              {list.groups.map((group) => (
-                <EpicGroup key={group.epic.id} group={group} selection={selection} onSelect={setPicked} />
-              ))}
-              {list.groups.length > 0 && list.loose.length > 0 ? (
-                <li className="backlog-loose-head">
-                  <h2>Sans epic</h2>
-                </li>
-              ) : null}
-              {list.loose.length > 0 ? (
-                <li className="backlog-loose">
-                  <ul className="task-lines">
-                    {list.loose.map((task) => (
-                      <TaskLine
-                        key={task.id}
-                        task={task}
-                        selected={selection?.kind === 'task' && selection.id === task.id}
-                        onSelect={() => setPicked({ kind: 'task', id: task.id })}
-                      />
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-            </ul>
+            <div className="task-table-wrap">
+              <TaskTable>
+                <ListBody
+                  list={list}
+                  grouping={view.grouping}
+                  epics={ownEpics}
+                  runs={runs}
+                  selection={selection}
+                  onSelect={setPicked}
+                />
+              </TaskTable>
+            </div>
             {selectedEpic || selectedTask ? (
               <aside className="space-inspector" aria-label={selectedEpic ? 'Epic' : 'Tâche'}>
                 {selectedEpic ? <EpicInspector key={selectedEpic.id} epic={selectedEpic} /> : null}

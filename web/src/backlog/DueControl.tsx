@@ -8,8 +8,17 @@ const POSTPONES: { label: string; by: Postpone }[] = [
   { label: '+1 mois', by: { months: 1 } },
 ];
 
-// Pastille d'échéance ; rouge quand elle est dépassée et que l'élément n'est pas terminé.
-export function DuePill({ dueDate, done }: { dueDate: string | null; done: boolean }) {
+// Pastille d'échéance ; rouge quand elle est dépassée et que l'élément n'est pas terminé. `compact` : sans le mot
+// « Échéance », pour une colonne qui le porte déjà.
+export function DuePill({
+  dueDate,
+  done,
+  compact = false,
+}: {
+  dueDate: string | null;
+  done: boolean;
+  compact?: boolean;
+}) {
   if (dueDate === null) return null;
   const today = todayIso();
   const overdue = !done && dueDate < today;
@@ -19,7 +28,8 @@ export function DuePill({ dueDate, done }: { dueDate: string | null; done: boole
       title={overdue ? 'Échéance dépassée' : undefined}
     >
       <span>
-        Échéance {dueLabel(dueDate, today)}
+        {compact ? '' : 'Échéance '}
+        {dueLabel(dueDate, today)}
         {overdue ? ' · en retard' : ''}
       </span>
     </span>
