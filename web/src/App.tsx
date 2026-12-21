@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { dismissPeerNotice, getPeerNotices, subscribeUnauthorized } from './api.ts';
-import { CouncilRunView } from './CouncilRunView.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeView } from './HomeView.tsx';
 import { Brand, TopBar } from './frame/TopBar.tsx';
@@ -156,7 +155,7 @@ function Shell() {
               ) : route.kind === 'session' ? (
                 <SessionView sessionId={route.sessionId} />
               ) : route.kind === 'council' ? (
-                <CouncilRunView key={route.councilId} councilId={route.councilId} />
+                <HomeView space="council" councilId={route.councilId} />
               ) : (
                 <HomeView space={space} />
               )}

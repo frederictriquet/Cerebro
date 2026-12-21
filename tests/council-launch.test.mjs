@@ -106,6 +106,8 @@ async function fixture(t, projectId, setup = () => {}) {
     // Councils créés côté serveur, idempotents sur requestId comme CouncilRuns.start.
     created: new Map(),
     navigations: [],
+    // Propriétés données au formulaire en plus du projet.
+    props: {},
     // Appelé après la création côté serveur : peut perdre la réponse ou rendre le serveur injoignable.
     afterStart: () => {},
     onGet: () => {},
@@ -214,29 +216,12 @@ async function fixture(t, projectId, setup = () => {}) {
     './council.css': {},
     './ActivityStatus.tsx': { ActivityStatus() {} },
     './AgentLabel.tsx': { AgentLogo() {} },
-    './format.ts': { ...format, relativeTime: () => '' },
+    './format.ts': format,
     './DelayedActionButton.tsx': { DelayedActionButton() {} },
     './LlmSelector.tsx': { LlmSelector },
     './PersonasDialog.tsx': { PersonasDialog },
     './Dialog.tsx': { Modal },
     './route.ts': { go: (target) => f.navigations.push(target), href: (value) => value },
-    // Sans minuterie : seul le chargement explicite (refresh) interroge l'API. Comme le vrai hook, refresh ne
-    // change qu'avec le fetcher et appelle les derniers gestionnaires.
-    './polling.tsx': {
-      useNow: () => 0,
-      usePolling(fetcher, _ms, options) {
-        const handlers = hooks.useRef(options);
-        handlers.current = options;
-        return hooks.useMemo(
-          () => () =>
-            fetcher().then(
-              (value) => handlers.current.onData?.(value),
-              (cause) => handlers.current.onError?.(cause),
-            ),
-          [fetcher],
-        );
-      },
-    },
     './store.tsx': { useStore: () => store },
     './drafts.ts': {},
     './storage.ts': localStore,
@@ -275,10 +260,6 @@ async function fixture(t, projectId, setup = () => {}) {
         f.globalSettings = structuredClone(settings);
         f.writes.push('global');
       },
-      async listCouncils() {
-        return [];
-      },
-      async deleteCouncil() {},
       ApiError,
       async startCouncil(input) {
         f.launches.push(structuredClone(input));
@@ -313,7 +294,7 @@ async function fixture(t, projectId, setup = () => {}) {
   f.mount = mount;
   f.modules = modules;
   const { CouncilLaunch } = await loadLaunch(modules);
-  const form = CouncilLaunch({ projectId });
+  const form = CouncilLaunch({ projectId, ...f.props });
   f.launch = mount(form.type, form.props);
   await f.launch.settle();
   find(f.launch, (node) => node.type === 'textarea' && node.props.required).props.onChange({
@@ -482,6 +463,21 @@ test('une réponse perdue retrouve le council déjà créé sans le relancer', a
   const [requestId] = f.created.keys();
   assert.deepEqual(f.navigations, [`#/c/${requestId}`]);
   assert.equal(find(f.launch, (node) => node.type === 'textarea' && node.props.required).props.value, '');
+});
+
+test('avec onOpened, le council lancé est confié à l’appelant au lieu d’ouvrir #/c/<id>', async (t) => {
+  const opened = [];
+  const f = await fixture(t, 'project', (state) => {
+    state.props = { onOpened: (id) => opened.push(id) };
+  });
+  submit(f.launch);
+  await f.launch.settle();
+  assert.equal(f.launches.length, 1);
+  assert.deepEqual(opened, [f.launches[0].requestId]);
+  assert.deepEqual(f.navigations, []);
+  // Le brouillon est vidé comme avant l'ouverture.
+  assert.equal(find(f.launch, (node) => node.type === 'textarea' && node.props.required).props.value, '');
+  assert.equal(f.storage.size, 0);
 });
 
 test('une relance après une erreur de transport réutilise l’identifiant de la soumission', async (t) => {

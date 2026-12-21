@@ -121,9 +121,6 @@
   margin: 0;
   font-size: 11px;
 }
-.home .llm-stats-note {
-  max-width: none;
-}
 .llm-stats-empty {
   margin: 0 0 12px;
   font-size: 12px;

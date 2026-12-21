@@ -361,41 +361,6 @@
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-.council-runs {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 40vh;
-  overflow: auto;
-}
-.council-run {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-2);
-}
-.council-run-link {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 0.2rem;
-  color: inherit;
-  text-decoration: none;
-}
-.council-run-link:hover .council-run-question {
-  color: var(--accent);
-}
-.council-run-meta {
-  display: flex;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
 .council-run-status {
   font-weight: 600;
 }
@@ -405,17 +370,6 @@
 .council-run-status.failed,
 .council-run-status.interrupted {
   color: var(--danger);
-}
-.council-run-question {
-  overflow-wrap: anywhere;
-}
-.council-run-advisors {
-  color: var(--faint);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.council-run > .btn {
-  flex: none;
 }
 
 /* Rapport et suivi d'un council (#/c/<id>) */
@@ -430,7 +384,13 @@
   margin: 4px 0 0;
   overflow-wrap: anywhere;
 }
-.council-view h1 .council-run-status {
+.council-view .pane-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.council-view .pane-head h2 .council-run-status {
   margin-left: 8px;
   font-size: 13px;
   vertical-align: middle;

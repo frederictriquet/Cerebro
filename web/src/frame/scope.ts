@@ -7,8 +7,9 @@ import type { Session } from '../../../shared/types.ts';
 /** The home or one space of the rail. */
 export type RailItem = 'home' | Space;
 
-/** The space a route shows; undefined for the home, a session or a council run. */
+/** The space a route shows (a council run opens in Council); undefined for the home and for a session. */
 export function routeSpace(route: Route): Space | undefined {
+  if (route.kind === 'council') return 'council';
   return route.kind === 'home' || route.kind === 'project' ? route.space : undefined;
 }
 

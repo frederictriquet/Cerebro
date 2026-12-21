@@ -1606,38 +1606,6 @@ a.btn:hover {
 .home .worktrees-explanation {
   margin-top: 6px;
 }
-.home .llm-stats {
-  max-width: none;
-  padding: 12px;
-  margin: 0;
-  box-shadow: none;
-}
-.home .llm-stats h2 {
-  margin: 0;
-}
-.home .llm-stats-body {
-  margin: 10px 0 8px;
-}
-.home .llm-stats-bar {
-  height: 6px;
-  margin-bottom: 8px;
-}
-.home .llm-stats-agents {
-  gap: 12px 20px;
-}
-.home .llm-stats-tokens {
-  margin: 4px 0;
-}
-
-@container (max-width: 640px) {
-  .home .llm-stats-agents {
-    flex-direction: column;
-  }
-  .home .llm-stats-agent {
-    flex-basis: auto;
-  }
-}
-
 @media (max-width: 600px) {
   .home.pane.padded {
     padding: 12px;

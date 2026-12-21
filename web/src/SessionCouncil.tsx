@@ -43,7 +43,6 @@ export function SessionCouncilButton({ session, onError }: { session: Session; o
             projectId={session.projectId}
             draftKey={`session-${session.id}`}
             initialContext={transcript.text}
-            embedded
           />
         </Modal>
       ) : null}

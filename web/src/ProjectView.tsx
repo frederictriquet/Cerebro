@@ -1,7 +1,7 @@
 import { AgendaSpace } from './agenda/AgendaSpace.tsx';
 import { Backlog } from './backlog/Backlog.tsx';
 import { GitSpace } from './git/GitSpace.tsx';
-import { CouncilLaunch } from './CouncilLaunch.tsx';
+import { CouncilSpace } from './council/CouncilSpace.tsx';
 import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { SettingsSpace } from './settings/SettingsSpace.tsx';
@@ -10,7 +10,7 @@ import { href, type Space } from './route.ts';
 import { useNow } from './polling.tsx';
 import { useStore } from './store.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
-import { LlmUsageStats } from './LlmUsageStats.tsx';
+import { StatsSpace } from './stats/StatsSpace.tsx';
 
 /**
  * [SPEC-UI-1] Screen of the scope of one project: the home (indicators and panels of [SPEC-UI-4], filtered by the
@@ -55,18 +55,12 @@ export function ProjectView({ projectId, space }: { projectId: string; space?: S
               <GitSpace key={`git-${project.id}`} project={project} />
             </ErrorBoundary>
           ) : space === 'council' ? (
-            <section className="card project-panel" aria-label="Council">
-              <h2>Council</h2>
-              <p className="hint">
-                Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.
-              </p>
-              <ErrorBoundary zone="Council" resetKey={project.id}>
-                <CouncilLaunch projectId={project.id} />
-              </ErrorBoundary>
-            </section>
+            <ErrorBoundary zone="Council" resetKey={project.id}>
+              <CouncilSpace projectId={project.id} />
+            </ErrorBoundary>
           ) : space === 'stats' ? (
-            <ErrorBoundary zone="Statistiques" resetKey={project.id}>
-              <LlmUsageStats sessions={projectSessions} now={now} />
+            <ErrorBoundary zone="Stats" resetKey={project.id}>
+              <StatsSpace sessions={projectSessions} now={now} withWeekly={false} />
             </ErrorBoundary>
           ) : space === 'settings' ? (
             <ErrorBoundary zone="Réglages" resetKey={project.id}>

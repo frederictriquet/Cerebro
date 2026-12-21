@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { ActivityStatus } from './ActivityStatus.tsx';
 import {
   ApiError,
-  deleteCouncil,
   getCouncil,
   getEffectiveCouncilSettings,
-  listCouncils,
   listPersonas,
   startCouncil,
   uploadCouncilImage,
@@ -14,22 +12,13 @@ import {
 import { AttachmentStrip, restoredAttachment, useAttachedFields } from './attachments.tsx';
 import { CouncilAdvisorList } from './CouncilAdvisorList.tsx';
 import { assignmentOf, CouncilSettingsDialog } from './CouncilSettingsDialog.tsx';
-import { DelayedActionButton } from './DelayedActionButton.tsx';
 import type { DraftImage } from './drafts.ts';
-import { COUNCIL_STATUS_LABEL, errorMessage, relativeTime, truncate } from './format.ts';
+import { errorMessage } from './format.ts';
 import { PersonasDialog } from './PersonasDialog.tsx';
-import { usePolling, useNow } from './polling.tsx';
-import { go, href } from './route.ts';
+import { go } from './route.ts';
 import { readJson, writeJson } from './storage.ts';
 import { accessWarning } from '../../shared/council.ts';
-import {
-  MAX_ADVISORS,
-  MIN_ADVISORS,
-  type CouncilRun,
-  type CouncilSettings,
-  type Llm,
-  type Persona,
-} from '../../shared/types.ts';
+import { MAX_ADVISORS, MIN_ADVISORS, type CouncilSettings, type Llm, type Persona } from '../../shared/types.ts';
 import './council.css';
 
 // Brouillon d'un council non lancé, par périmètre (projet ou accueil), comme les brouillons de prompt.
@@ -84,8 +73,6 @@ const IMAGE_AGENTS: readonly string[] = ['claude', 'codex'];
 const DEFAULT_PARTICIPANTS = 'defaults';
 const CUSTOM_PARTICIPANTS = 'custom';
 
-const QUESTION_PREVIEW = 120;
-
 // Lancement envoyé dont l'issue reste à confirmer : une nouvelle tentative des mêmes paramètres
 // réutilise son identifiant, pour que le serveur rende le council déjà créé au lieu d'en créer un second.
 interface PendingLaunch {
@@ -94,58 +81,15 @@ interface PendingLaunch {
   key: string;
 }
 
-function PastCouncils({
-  runs,
-  error,
-  now,
-  onDelete,
-}: {
-  runs: CouncilRun[] | null;
-  error: string | null;
-  now: number;
-  onDelete: (id: string) => void;
-}) {
-  if (error)
-    return (
-      <p className="form-error" role="alert">
-        Historique indisponible : {error}
-      </p>
-    );
-  if (runs === null) return <ActivityStatus>Chargement…</ActivityStatus>;
-  if (runs.length === 0) return <p className="empty-hint">Aucun council pour l’instant.</p>;
-  return (
-    <ul className="council-runs">
-      {runs.map((run) => (
-        <li key={run.id} className="council-run">
-          <a className="council-run-link" href={href(`#/c/${run.id}`)} title={run.question}>
-            <span className="council-run-meta">
-              <span className={`council-run-status ${run.status}`}>
-                {COUNCIL_STATUS_LABEL[run.status].toLowerCase()}
-              </span>
-              <span title={new Date(run.startedAt).toLocaleString()}>{relativeTime(run.startedAt, now)}</span>
-            </span>
-            <span className="council-run-question">{truncate(run.question, QUESTION_PREVIEW)}</span>
-            <span className="council-run-advisors">{run.advisors.map((advisor) => advisor.name).join(' · ')}</span>
-          </a>
-          {run.status === 'running' ? null : (
-            <DelayedActionButton onAction={() => onDelete(run.id)} title="Supprime ce council et son rapport">
-              Supprimer
-            </DelayedActionButton>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 interface CouncilLaunchProps {
   projectId?: string;
   // Brouillon propre à une source (session soumise au council) plutôt qu'au périmètre.
   draftKey?: string;
   // Contexte à jour de la source : remplace celui du brouillon, dont question et participants sont gardés.
   initialContext?: string;
-  // Sans l'historique des councils du périmètre (lancement depuis une modale).
-  embedded?: boolean;
+  // Appelé avec l'identifiant du council lancé, à la place de l'ouverture de `#/c/<id>` (l'espace Council l'affiche
+  // lui-même, dans la portée où il est).
+  onOpened?: (id: string) => void;
 }
 
 // Convocation d'un council : question, contexte, participants et réglages propres à ce lancement.
@@ -154,10 +98,9 @@ export function CouncilLaunch(props: CouncilLaunchProps) {
   return <CouncilLaunchForm key={props.draftKey ?? props.projectId ?? 'home'} {...props} />;
 }
 
-function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, embedded = false }: CouncilLaunchProps) {
+function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, onOpened }: CouncilLaunchProps) {
   const scope = projectId ?? null;
   const draftKey = ownDraftKey ?? projectId ?? 'home';
-  const now = useNow();
   const [personas, setPersonas] = useState<Persona[] | null>(null);
   const [settings, setSettings] = useState<CouncilSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -169,8 +112,6 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, e
   const [overrides, setOverrides] = useState<Record<string, Llm>>({});
   const [readProject, setReadProject] = useState<boolean | null>(null);
   const [webAccess, setWebAccess] = useState(false);
-  const [runs, setRuns] = useState<CouncilRun[] | null>(null);
-  const [runsError, setRunsError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingLaunch | null>(null);
@@ -216,24 +157,10 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, e
     void loadPersonas();
     void loadSettings();
   };
-  // Suit l'avancement des councils en cours, sans événement temps réel.
-  const running = runs?.some((run) => run.status === 'running') ?? false;
-  const fetchRuns = useCallback(() => listCouncils(scope), [scope]);
-  const loadRuns = usePolling(fetchRuns, 5000, {
-    enabled: running,
-    immediate: false,
-    onData: (list) => {
-      setRuns(list);
-      setRunsError(null);
-    },
-    onError: (cause) => setRunsError(errorMessage(cause)),
-  });
-
   useEffect(() => {
     void loadPersonas();
     void loadSettings();
-    if (!embedded) void loadRuns();
-  }, [loadPersonas, loadSettings, loadRuns, embedded]);
+  }, [loadPersonas, loadSettings]);
   const uploadedImages = useMemo(
     () =>
       images.items.flatMap((item) => (item.path === null ? [] : [{ n: item.n, token: item.token, path: item.path }])),
@@ -320,7 +247,8 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, e
       images.reset();
       // Navigation may unmount the form before the draft effect runs: clear the stored draft now.
       writeCouncilDraft(draftKey, EMPTY_DRAFT);
-      go(`#/c/${id}`);
+      if (onOpened === undefined) go(`#/c/${id}`);
+      else onOpened(id);
     };
     try {
       // Ordre du catalogue, indépendant de l'ordre des clics.
@@ -357,15 +285,6 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, e
       setError(errorMessage(cause));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const remove = async (id: string): Promise<void> => {
-    try {
-      await deleteCouncil(id);
-      setRuns((current) => current?.filter((run) => run.id !== id) ?? current);
-    } catch (cause) {
-      setRunsError(errorMessage(cause));
     }
   };
 
@@ -517,12 +436,6 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, e
           </button>
         </div>
       </form>
-      {embedded ? null : (
-        <section className="council-settings-section">
-          <h3>Councils précédents</h3>
-          <PastCouncils runs={runs} error={runsError} now={now} onDelete={(id) => void remove(id)} />
-        </section>
-      )}
       {/* Hors du formulaire : ces dialogues contiennent leurs propres formulaires. */}
       {personasOpen ? (
         <PersonasDialog

@@ -64,7 +64,7 @@ test('la portée et l’élément du rail se déduisent de la route', () => {
   assert.equal(scope.routeRailItem({ kind: 'council', councilId: 'c' }), 'council');
 });
 
-test('chaque espace de la route est affiché, l’accueil, une session et un council n’en ont pas', () => {
+test('chaque espace de la route est affiché, un council ouvre Council, l’accueil et une session n’en ont pas', () => {
   assert.equal(scope.routeSpace({ kind: 'home', space: 'tasks' }), 'tasks');
   assert.equal(scope.routeSpace({ kind: 'home', space: 'agenda' }), 'agenda');
   assert.equal(scope.routeSpace({ kind: 'project', projectId: 'A', space: 'topics' }), 'topics');
@@ -72,7 +72,7 @@ test('chaque espace de la route est affiché, l’accueil, une session et un cou
   assert.equal(scope.routeSpace({ kind: 'home' }), undefined);
   assert.equal(scope.routeSpace({ kind: 'project', projectId: 'A' }), undefined);
   assert.equal(scope.routeSpace({ kind: 'session', sessionId: 's1' }), undefined);
-  assert.equal(scope.routeSpace({ kind: 'council', councilId: 'c' }), undefined);
+  assert.equal(scope.routeSpace({ kind: 'council', councilId: 'c' }), 'council');
 });
 
 test('un onglet de portée garde l’espace ; depuis une session il ouvre l’accueil du projet', () => {
@@ -81,6 +81,9 @@ test('un onglet de portée garde l’espace ; depuis une session il ouvre l’ac
   assert.equal(scope.scopeTabHash({ kind: 'project', projectId: 'A' }, 'B'), '#/p/B');
   assert.equal(scope.scopeTabHash({ kind: 'session', sessionId: 's1' }, 'B'), '#/p/B');
   assert.equal(scope.scopeTabHash({ kind: 'session', sessionId: 's1' }, null), '#/');
+  // A council run opens inside the Council space: the tab of another scope keeps that space.
+  assert.equal(scope.scopeTabHash({ kind: 'council', councilId: 'c' }, 'A'), '#/p/A/council');
+  assert.equal(scope.scopeTabHash({ kind: 'council', councilId: 'c' }, null), '#/council');
   assert.equal(scope.railHash('A', 'home'), '#/p/A');
   assert.equal(scope.railHash('A', 'tasks'), '#/p/A/tasks');
   assert.equal(scope.railHash(null, 'home'), '#/');
@@ -285,11 +288,13 @@ const homeModules = (state) => ({
   './agenda/AgendaSpace.tsx': { AgendaSpace: part('agenda') },
   './backlog/GlobalBacklog.tsx': { GlobalBacklog: part('backlog') },
   './git/GitSpace.tsx': { GitSpace: part('git') },
-  './LlmUsageStats.tsx': {
-    LlmUsageStats: ({ sessions }) => h('i', { 'data-part': 'stats', 'data-sessions': sessions.length }),
+  './stats/StatsSpace.tsx': {
+    StatsSpace: ({ sessions, withWeekly }) =>
+      h('i', { 'data-part': 'stats', 'data-sessions': sessions.length, 'data-weekly': String(withWeekly) }),
   },
-  './WeeklyMetrics.tsx': { WeeklyMetrics: part('weekly') },
-  './CouncilLaunch.tsx': { CouncilLaunch: part('council-launch') },
+  './council/CouncilSpace.tsx': {
+    CouncilSpace: ({ councilId }) => h('i', { 'data-part': 'council', 'data-council': String(councilId) }),
+  },
   './NewProjectForm.tsx': { NewProjectForm: ({ heading }) => h('form', { 'data-part': 'first-project' }, heading) },
   './polling.tsx': { useNow: () => 0 },
   './store.tsx': { useStore: () => state },
@@ -324,8 +329,15 @@ test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte
   assert.deepEqual(parts('agenda'), ['agenda']);
   assert.deepEqual(parts('topics'), ['topics']);
   assert.deepEqual(parts('git'), ['git']);
-  assert.deepEqual(parts('council'), ['council-launch']);
-  assert.deepEqual(parts('stats'), ['stats', 'weekly']);
+  assert.deepEqual(parts('council'), ['council']);
+  assert.deepEqual(parts('stats'), ['stats']);
+  // The scope « Tous » shows every session and the weekly analysis; the council the route names is passed on.
+  assert.match(
+    renderToStaticMarkup(h(HomeView, { space: 'stats' })),
+    new RegExp(`data-sessions="${sessions.length}" data-weekly="true"`),
+  );
+  assert.match(renderToStaticMarkup(h(HomeView, { space: 'council', councilId: 'c9' })), /data-council="c9"/);
+  assert.match(renderToStaticMarkup(h(HomeView, { space: 'council' })), /data-council="undefined"/);
   // The scope « Tous » has no project: the column of the project asks to pick one.
   assert.deepEqual(parts('settings'), ['settings']);
   assert.match(renderToStaticMarkup(h(HomeView, { space: 'settings' })), /data-project="null"/);

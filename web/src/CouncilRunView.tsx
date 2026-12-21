@@ -16,7 +16,7 @@ import { DelayedActionButton } from './DelayedActionButton.tsx';
 import { Markdown } from './Markdown.tsx';
 import { NewSessionForm } from './NewSessionForm.tsx';
 import { usePolling } from './polling.tsx';
-import { go, href } from './route.ts';
+import { href } from './route.ts';
 import { useStore } from './store.tsx';
 import { verdictLabel } from '../../shared/council.ts';
 import {
@@ -327,14 +327,15 @@ function Progress({
   now,
   onCancel,
   cancelling,
+  onLeave,
 }: {
   run: CouncilRun;
   now: number;
   onCancel: () => void;
   cancelling: boolean;
+  onLeave: () => void;
 }) {
   const current = COUNCIL_STEPS.findIndex((step) => step.phase === run.phase);
-  const leave = (): void => go(run.projectId === null ? '#/' : `#/p/${encodeURIComponent(run.projectId)}`);
   return (
     <section className="card council-progress" aria-label="Avancement du council">
       <h2>Avancement</h2>
@@ -364,7 +365,7 @@ function Progress({
         <button
           type="button"
           className="btn"
-          onClick={leave}
+          onClick={onLeave}
           title="Le council continue sur le serveur ; son résultat est notifié et reste disponible ici."
         >
           Continuer en arrière-plan
@@ -668,9 +669,18 @@ function ObservedOutcome({ run, onChange }: { run: CouncilRun; onChange: (run: C
   );
 }
 
-// Suivi et rapport d'un council (#/c/<id>) : avancement par phase, puis synthèse, suites, issue observée, avis et
-// relectures.
-export function CouncilRunView({ councilId }: { councilId: string }) {
+// [SPEC-UI-12] Suivi et rapport d'un council, dans le détail de l'espace Council (#/c/<id> l'y ouvre) : avancement par
+// phase, puis synthèse, suites, issue observée, avis et relectures. `onDelete` supprime un council terminé ; `onLeave`
+// quitte le suivi d'un council qui continue en arrière-plan.
+export function CouncilRunView({
+  councilId,
+  onDelete,
+  onLeave,
+}: {
+  councilId: string;
+  onDelete: (councilId: string) => void;
+  onLeave: () => void;
+}) {
   const { projects } = useStore();
   const [run, setRun] = useState<CouncilRun | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -723,9 +733,9 @@ export function CouncilRunView({ councilId }: { councilId: string }) {
 
   if (missing) {
     return (
-      <div className="pane padded council-view">
+      <div className="council-view">
         <header className="pane-head">
-          <h1>Council introuvable</h1>
+          <h2>Council introuvable</h2>
         </header>
         <p className="empty-hint">
           Ce council n’existe pas ou a été supprimé. <a href={href('#/')}>Retour à l’accueil</a>
@@ -735,7 +745,7 @@ export function CouncilRunView({ councilId }: { councilId: string }) {
   }
   if (run === null) {
     return (
-      <div className="pane padded council-view">
+      <div className="council-view">
         {error ? (
           <p className="form-error" role="alert">
             Chargement impossible : {error}
@@ -749,13 +759,13 @@ export function CouncilRunView({ councilId }: { councilId: string }) {
 
   const project = run.projectId === null ? null : (projects.find((p) => p.id === run.projectId) ?? null);
   return (
-    <div className="pane padded council-view">
+    <div className="council-view">
       <header className="pane-head">
         <div className="pane-head-main">
-          <h1>
+          <h2>
             Council{' '}
             <span className={`council-run-status ${run.status}`}>{COUNCIL_STATUS_LABEL[run.status].toLowerCase()}</span>
-          </h1>
+          </h2>
           <p className="meta council-view-meta">
             {run.projectId === null ? (
               'Hors projet'
@@ -775,6 +785,11 @@ export function CouncilRunView({ councilId }: { councilId: string }) {
             {formatDuration((run.finishedAt ?? now) - run.startedAt, 'seconds')}
           </p>
         </div>
+        {run.status === 'running' ? null : (
+          <DelayedActionButton onAction={() => onDelete(run.id)} title="Supprime ce council et son rapport">
+            Supprimer
+          </DelayedActionButton>
+        )}
       </header>
       <section className="card council-question" aria-label="Question posée">
         <h2>Question</h2>
@@ -811,7 +826,7 @@ export function CouncilRunView({ councilId }: { councilId: string }) {
         </p>
       ) : null}
       {running ? (
-        <Progress run={run} now={now} cancelling={cancelling} onCancel={() => void cancel()} />
+        <Progress run={run} now={now} cancelling={cancelling} onCancel={() => void cancel()} onLeave={onLeave} />
       ) : (
         <>
           <StatusNotice run={run} />

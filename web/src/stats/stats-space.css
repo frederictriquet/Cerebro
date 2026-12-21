@@ -1,0 +1,96 @@
+/* [SPEC-UI-12] Stats space: the periods (and the weekly analysis) in a narrow column, the detail at their right. */
+
+.stats-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stats-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stats-row:hover {
+  background: var(--bg-hover);
+}
+
+.stats-row.selected {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+}
+
+.stats-row-count {
+  color: var(--faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-detail {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+/* The two details read the same in « Tous » and in a project. The home used to tighten the usage card and to mute its
+   paragraphs, a project did not, and the weekly analysis stopped at 960 px: all of it is said here. */
+:where(.stats-detail) p {
+  color: var(--muted);
+}
+
+.stats-detail .llm-stats,
+.stats-detail .weekly {
+  max-width: none;
+  margin: 0;
+  padding: 12px;
+  box-shadow: none;
+}
+
+.stats-detail .llm-stats h2 {
+  margin: 0;
+}
+
+.stats-detail .llm-stats-body {
+  margin: 10px 0 8px;
+}
+
+.stats-detail .llm-stats-bar {
+  height: 6px;
+  margin-bottom: 8px;
+}
+
+.stats-detail .llm-stats-agents {
+  gap: 12px 20px;
+}
+
+.stats-detail .llm-stats-tokens {
+  margin: 4px 0;
+}
+
+.stats-detail .llm-stats-note {
+  max-width: none;
+}
+
+@container (max-width: 640px) {
+  .stats-detail .llm-stats-agents {
+    flex-direction: column;
+  }
+
+  .stats-detail .llm-stats-agent {
+    flex-basis: auto;
+  }
+}

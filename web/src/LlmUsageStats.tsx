@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { AgentLabel } from './AgentLabel.tsx';
-import { ChoiceGroup } from './ChoiceGroup.tsx';
 import { getSessionTokenUsage } from './api.ts';
 import { llmStats, type UsagePeriod } from './llm-stats.ts';
 import { usePolling } from './polling.tsx';
 import type { Session } from '../../shared/types.ts';
+import { periodLabel } from './stats/stats-model.ts';
 import './llm-stats.css';
 import type { SessionTokenUsage } from '../../shared/machine.ts';
 
@@ -12,8 +12,16 @@ const number = new Intl.NumberFormat('fr-FR');
 const percent = new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 1 });
 const compact = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
 
-export function LlmUsageStats({ sessions, now }: { sessions: readonly Session[]; now: number }) {
-  const [period, setPeriod] = useState<UsagePeriod>('7d');
+// [SPEC-UI-12] Use of the LLMs over a period, which the Stats space picks in its list.
+export function LlmUsageStats({
+  sessions,
+  now,
+  period,
+}: {
+  sessions: readonly Session[];
+  now: number;
+  period: UsagePeriod;
+}) {
   const [tokens, setTokens] = useState<SessionTokenUsage[] | null>(null);
   const [failed, setFailed] = useState(false);
   usePolling(getSessionTokenUsage, 30_000, {
@@ -35,20 +43,9 @@ export function LlmUsageStats({ sessions, now }: { sessions: readonly Session[];
             <span className="llm-stats-total" aria-live="polite" aria-atomic="true">
               <b>{number.format(total)}</b> {total === 1 ? 'session' : 'sessions'}
             </span>{' '}
-            · Répartition par agent
+            · Répartition par agent · période : {periodLabel(period)}
           </p>
         </div>
-        <ChoiceGroup<UsagePeriod>
-          label="Période des statistiques LLM"
-          value={period}
-          onChange={setPeriod}
-          compact
-          options={[
-            { value: '7d', label: '7 jours' },
-            { value: '30d', label: '30 jours' },
-            { value: 'all', label: 'Tout' },
-          ]}
-        />
       </div>
 
       <div className="llm-stats-body">
