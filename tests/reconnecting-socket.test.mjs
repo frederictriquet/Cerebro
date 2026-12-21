@@ -67,7 +67,7 @@ test('décode les messages JSON et ignore les autres', () => {
   link.close();
 });
 
-test('backoff exponentiel plafonné avec jitter, remis à zéro à l’ouverture', () => {
+test('backoff exponentiel plafonné avec jitter, remis à zéro au premier message', () => {
   let closes = 0;
   const link = openReconnectingSocket('ws://x/ws', { onClose: () => (closes += 1) });
   const delays = [];
@@ -83,7 +83,17 @@ test('backoff exponentiel plafonné avec jitter, remis à zéro à l’ouverture
   delays.forEach((ms, i) => {
     assert.ok(ms >= caps[i] / 2 && ms <= caps[i], `essai ${i} : ${ms} hors de [${caps[i] / 2}, ${caps[i]}]`);
   });
+  // Un serveur qui accepte la connexion puis la ferme aussitôt (machine inconnue, relais sans amont) ne remet pas
+  // le délai à zéro : sinon la page redemanderait tout toutes les 400 ms, sans fin.
   FakeSocket.instances.at(-1).open();
+  FakeSocket.instances.at(-1).close();
+  const silent = pending().at(-1);
+  assert.ok(silent.ms >= 4000, `ouverture sans message : ${silent.ms} ms`);
+  silent.cleared = true;
+  silent.fn();
+  // Un serveur qui parle est joignable : le délai repart de la base.
+  FakeSocket.instances.at(-1).open();
+  FakeSocket.instances.at(-1).receive('{"type":"snapshot"}');
   FakeSocket.instances.at(-1).close();
   assert.ok(pending().at(-1).ms <= 400);
   link.close();

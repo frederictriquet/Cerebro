@@ -37,11 +37,13 @@ export function openReconnectingSocket(url: string, handlers: ReconnectingSocket
     socket = next;
     next.addEventListener('open', () => {
       if (stopped || socket !== next) return;
-      retry = 0;
       handlers.onOpen?.(next);
     });
     next.addEventListener('message', (ev) => {
       if (stopped || socket !== next || typeof ev.data !== 'string') return;
+      // Un serveur qui parle est joignable : le délai repart de la base. Une ouverture suivie d'une fermeture
+      // immédiate (machine inconnue, relais sans amont) n'y suffit pas, sinon la page recommencerait toutes les 400 ms.
+      retry = 0;
       let raw: unknown;
       try {
         raw = JSON.parse(ev.data) as unknown;
