@@ -438,8 +438,11 @@ export class TaskAnalysisStore {
     return this.db.transaction(() => {
       const now = Date.now();
       const sql = this.sql;
-      // Sub-tasks.
-      sql.prepare(`DELETE FROM task_subtasks WHERE task_id = ? AND status IN ('todo', 'blocked')`).run(task.id);
+      // Sub-tasks. A splitting the owner edited by hand is kept ([SPEC-PL-10]): the analysis brings its questions and
+      // its dependencies only, and what it says blocks a sub-task blocks every sub-task that remains.
+      const edited = task.subtasksEditedAt !== null;
+      if (!edited)
+        sql.prepare(`DELETE FROM task_subtasks WHERE task_id = ? AND status IN ('todo', 'blocked')`).run(task.id);
       // A sub-task that stays may have waited for one that is gone.
       sql
         .prepare(
@@ -454,7 +457,14 @@ export class TaskAnalysisStore {
         ).last,
       );
       const subtaskIds = new Map<string, string>();
-      result.subtasks.forEach((subtask, index) => {
+      const remainingRows = edited
+        ? (sql
+            .prepare(`SELECT id, confidence FROM task_subtasks WHERE task_id = ? AND status IN ('todo', 'blocked')`)
+            .all(task.id) as unknown as { id: string; confidence: number | null }[])
+        : [];
+      const idsOf = (key: string): string[] =>
+        edited ? remainingRows.map((row) => row.id) : [subtaskIds.get(key) as string];
+      (edited ? [] : result.subtasks).forEach((subtask, index) => {
         const id = randomUUID();
         subtaskIds.set(subtask.key, id);
         sql
@@ -523,20 +533,27 @@ export class TaskAnalysisStore {
       const addPrerequisite = sql.prepare(
         'INSERT OR IGNORE INTO subtask_prerequisites (subtask_id, kind, ref) VALUES (?, ?, ?)',
       );
-      for (const subtask of result.subtasks) {
-        const id = subtaskIds.get(subtask.key) as string;
-        for (const key of subtask.after) addPrerequisite.run(id, 'subtask', subtaskIds.get(key) as string);
-        for (const key of subtask.questions) addPrerequisite.run(id, 'question', questionIds.get(key) as string);
-      }
+      for (const subtask of result.subtasks)
+        for (const id of idsOf(subtask.key)) {
+          if (!edited)
+            for (const key of subtask.after) addPrerequisite.run(id, 'subtask', subtaskIds.get(key) as string);
+          for (const key of subtask.questions) addPrerequisite.run(id, 'question', questionIds.get(key) as string);
+        }
       for (const question of result.questions)
         for (const key of question.blocks)
-          addPrerequisite.run(subtaskIds.get(key) as string, 'question', questionIds.get(question.key) as string);
+          for (const id of idsOf(key)) addPrerequisite.run(id, 'question', questionIds.get(question.key) as string);
       // The confirmation Cerebro asks for itself: under the threshold, or for every task when the project waits for
       // its owner's validation. One at most is open; it blocks the sub-tasks it concerns, and goes when it is useless.
       const fresh = this.db.getTask(task.id) as Task;
-      const concerned = result.subtasks.filter(
-        (subtask) => policy.launch === 'validated' || subtask.confidence < policy.threshold,
-      );
+      // Sub-tasks written by the owner have no confidence: their own word, taken as sure.
+      const concerned = (
+        edited
+          ? remainingRows.map((row) => ({ id: row.id, confidence: row.confidence ?? 1 }))
+          : result.subtasks.map((subtask) => ({
+              id: subtaskIds.get(subtask.key) as string,
+              confidence: subtask.confidence,
+            }))
+      ).filter((subtask) => policy.launch === 'validated' || subtask.confidence < policy.threshold);
       const openConfirm = existing.find((q) => q.kind === 'confirm' && q.status === 'open');
       if (fresh.validatedAt !== null || concerned.length === 0) {
         if (openConfirm !== undefined)
@@ -561,8 +578,7 @@ export class TaskAnalysisStore {
           confirmId = openConfirm.id;
           sql.prepare('UPDATE task_questions SET text = ? WHERE id = ?').run(text, confirmId);
         }
-        for (const subtask of concerned)
-          addPrerequisite.run(subtaskIds.get(subtask.key) as string, 'question', confirmId);
+        for (const subtask of concerned) addPrerequisite.run(subtask.id, 'question', confirmId);
       }
       // Dependencies.
       const { added, refused } = this.applyDependencies(task, result.dependsOn);
@@ -573,7 +589,7 @@ export class TaskAnalysisStore {
         )
         .run(result.verdict, result.confidence, JSON.stringify(result), now, analysis.id);
       return {
-        subtasks: result.subtasks.length,
+        subtasks: edited ? remainingRows.length : result.subtasks.length,
         questions: opened,
         addedDependencies: added,
         refusedDependencies: refused,

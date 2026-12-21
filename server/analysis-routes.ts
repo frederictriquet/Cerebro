@@ -1,5 +1,4 @@
 import type { FastifyReply } from 'fastify';
-import { subtaskLabel, subtasksBlockedBy, taskExcerpt, type PendingQuestion } from '../shared/analysis.ts';
 import type { Task } from '../shared/types.ts';
 import { error } from './routes-util.ts';
 import type { RouteContext } from './route-context.ts';
@@ -7,7 +6,7 @@ import type { Scheduler } from './scheduler.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
 import { taskIneligibility } from './task-analysis.ts';
 import { DecisionError, TaskDecisions } from './task-decisions.ts';
-import { loadTriageInputs } from './task-triage.ts';
+import { pendingQuestions } from './task-questions.ts';
 
 /**
  * [SPEC-PL-12] Routes of the analysis of the tasks: its history, « Ré-analyser », the questions and their answers,
@@ -58,30 +57,7 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void, 
   app.get<{ Querystring: { status?: string } }>('/api/task-questions', async (request, reply) => {
     if (request.query.status !== undefined && request.query.status !== 'open')
       return error(reply, 400, 'Seul status=open est servi');
-    const rows = db.connection
-      .prepare(`SELECT q.id FROM task_questions q WHERE q.status = 'open' ORDER BY q.created_at ASC, q.rowid ASC`)
-      .all() as unknown as { id: string }[];
-    const inputs = loadTriageInputs(db.connection, null);
-    const pending: PendingQuestion[] = [];
-    for (const { id } of rows) {
-      const question = store.getQuestion(id);
-      const task = question === null ? null : db.getTask(question.taskId);
-      if (question === null || task === null) continue;
-      const input = inputs.get(task.id);
-      const blocked = input === undefined ? [] : subtasksBlockedBy(input, question.id);
-      const ordered = store.subtasks(task.id).map((subtask) => subtask.id);
-      const direct = (input?.prerequisites ?? [])
-        .filter((row) => row.kind === 'question' && row.ref === question.id)
-        .map((row) => subtaskLabel(task.id, ordered, row.subtaskId));
-      pending.push({
-        question,
-        projectId: task.projectId,
-        taskTitle: taskExcerpt(task.text),
-        blockedSubtasks: blocked.length,
-        subtaskLabels: direct,
-      });
-    }
-    return pending.sort((a, b) => b.blockedSubtasks - a.blockedSubtasks);
+    return pendingQuestions(db, store);
   });
 
   app.post<{ Params: { id: string } }>('/api/task-questions/:id/answer', async (request, reply) =>
@@ -100,6 +76,18 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void, 
     if (task === null) return reply;
     const refusal = taskIneligibility(store, task, 'manual');
     if (refusal !== null) return error(reply, 409, refusal);
+    // [SPEC-PL-10] A splitting edited by hand is replaced only when the owner confirmed it.
+    if (task.subtasksEditedAt !== null) {
+      const body =
+        typeof request.body === 'object' && request.body !== null ? (request.body as { replaceEdited?: unknown }) : {};
+      if (body.replaceEdited !== true)
+        return error(
+          reply,
+          409,
+          'Le découpage a été modifié à la main : une nouvelle analyse le remplacerait. Confirme pour continuer (replaceEdited).',
+        );
+      db.updateTask(task.id, { subtasksEditedAt: null });
+    }
     const queued = store.enqueue(task.id, 'manual');
     announce(task.id);
     wake();

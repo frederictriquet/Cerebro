@@ -44,6 +44,7 @@ import { registerAnalysisRoutes } from './analysis-routes.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { registerExecutionRoutes } from './execution-routes.ts';
+import { registerPipelineRoutes } from './pipeline-routes.ts';
 import { typeIntoSession } from './session-input.ts';
 import { Scheduler, type SchedulerOptions } from './scheduler.ts';
 import { TaskWorkspaces } from './task-workspaces.ts';
@@ -489,6 +490,7 @@ export async function buildServer(
   registerAnalysisRoutes(context, () => analyzer?.poke(), scheduler);
   registerSchedulerRoutes(context, schedulerSettings, () => scheduler.poke());
   registerExecutionRoutes(context);
+  registerPipelineRoutes(context);
   registerHookRoutes(context);
 
   app.get('/ws/events', { websocket: true }, (socket) => {

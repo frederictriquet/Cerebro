@@ -82,7 +82,11 @@ export interface QueueItem {
   position: number;
   /** Why it does not start now, or null when it does. */
   hold: string | null;
+  /** What holds it back, for the screen to say who it waits for. */
+  holdKind: HoldKind | null;
 }
+
+export type HoldKind = 'suspended' | 'window' | 'project' | 'machine' | 'quota';
 
 export interface QueuePlan {
   settings: SchedulerSettings;
@@ -112,7 +116,7 @@ export class Scheduler {
   private readonly settings: SchedulerSettingsStore;
   private readonly workspaces: TaskWorkspaces;
   private readonly options: SchedulerOptions;
-  private readonly analyses: TaskAnalysisStore;
+  readonly analyses: TaskAnalysisStore;
   readonly runs: TaskRunStore;
   /** What becomes of a run once its sessions work: closing, failing, committing, merging, the owner's decisions. */
   readonly execution: TaskExecution;
@@ -380,15 +384,18 @@ export class Scheduler {
     for (const candidate of candidates) {
       const { task, project, subtask, entry } = candidate;
       const planning = project.planningSettings;
-      const hold = await (async (): Promise<string | null> => {
+      const hold = await (async (): Promise<[string, HoldKind] | null> => {
         if (state.settings.suspended)
-          return state.error === null ? 'Planificateur suspendu' : 'Planificateur suspendu : scheduler.json illisible';
+          return [
+            state.error === null ? 'Planificateur suspendu' : 'Planificateur suspendu : scheduler.json illisible',
+            'suspended',
+          ];
         if (!inPlanningWindow(planning.window, minutesOf(now)))
-          return `Hors de la fenêtre de planification (${planning.window?.start}–${planning.window?.end})`;
+          return [`Hors de la fenêtre de planification (${planning.window?.start}–${planning.window?.end})`, 'window'];
         if (!entry.continuing && (runsOf.get(project.id) ?? 0) >= planning.parallel)
-          return `Plafond du projet atteint (${runsOf.get(project.id) ?? 0}/${planning.parallel})`;
+          return [`Plafond du projet atteint (${runsOf.get(project.id) ?? 0}/${planning.parallel})`, 'project'];
         if (atWork >= state.settings.maxSessions)
-          return `Plafond de sessions atteint (${atWork}/${state.settings.maxSessions})`;
+          return [`Plafond de sessions atteint (${atWork}/${state.settings.maxSessions})`, 'machine'];
         const key = `${candidate.agent}\0${task.runSettings?.account === undefined ? '' : String(task.runSettings.account)}`;
         let figure = loads.get(key);
         if (figure === undefined) {
@@ -396,7 +403,7 @@ export class Scheduler {
           loads.set(key, figure);
         }
         if (figure.load >= state.settings.quotaPercent)
-          return `Quota atteint (${Math.round(figure.load)} % sur ${state.settings.quotaPercent} %)`;
+          return [`Quota atteint (${Math.round(figure.load)} % sur ${state.settings.quotaPercent} %)`, 'quota'];
         return null;
       })();
       items.push({
@@ -406,7 +413,8 @@ export class Scheduler {
         title: taskExcerpt(task.text),
         subtaskTitle: subtask.title,
         position: subtask.position,
-        hold,
+        hold: hold === null ? null : hold[0],
+        holdKind: hold === null ? null : hold[1],
       });
       if (hold === null) {
         startable.push(candidate);
