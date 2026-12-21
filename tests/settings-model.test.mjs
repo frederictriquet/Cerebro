@@ -30,6 +30,7 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Résolution des conflits',
     'Copies de travail',
     'Automatisation',
+    'Planification',
     'Council',
     'Slack du projet',
     'Extensions',
@@ -37,14 +38,15 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
   ]);
   assert.deepEqual(titles(MACHINE_CARDS), [
     'Comptes LLM',
+    'Planificateur',
     'Slack',
     'Notifications et son',
     'Advisor et Trust',
     'Machines',
   ]);
   const all = titles([...PROJECT_CARDS, ...MACHINE_CARDS]).join('|');
-  // Planification, Topics du projet, Agenda Outlook, Planificateur, Topics de la machine: lots 3, 5 and 7.
-  for (const absent of ['Planification', 'Topics', 'Agenda', 'Planificateur']) {
+  // Topics du projet, Agenda Outlook, Topics de la machine: lots 6 and 7.
+  for (const absent of ['Topics', 'Agenda']) {
     assert.ok(!all.includes(absent), `${absent} ne doit pas exister avant son lot`);
   }
   const ids = [...PROJECT_CARDS, ...MACHINE_CARDS].map(cardDomId);

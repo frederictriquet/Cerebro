@@ -24,8 +24,10 @@ import {
   ResolutionCard,
   SessionsCard,
 } from './ProjectCards.tsx';
+import { PlanningCard } from './PlanningCard.tsx';
 import { ProjectExtensions } from './ProjectExtensions.tsx';
 import { ProjectSlackCard } from './ProjectSlackCard.tsx';
+import { SchedulerCard } from './SchedulerCard.tsx';
 import type { Project } from '../../../shared/types.ts';
 import './settings.css';
 
@@ -52,6 +54,8 @@ function ProjectCardBody({
       return <CopiesCard project={project} />;
     case 'automation':
       return <AutomationCard project={project} />;
+    case 'planning':
+      return <PlanningCard project={project} />;
     case 'council':
       return <CouncilCard project={project} />;
     case 'slack':
@@ -74,6 +78,8 @@ function MachineCardBody({ card }: { card: SettingsCard }) {
   switch (card.id) {
     case 'accounts':
       return <AccountsCard />;
+    case 'scheduler':
+      return <SchedulerCard />;
     case 'slack':
       return <SlackMachineCard />;
     case 'notifications':

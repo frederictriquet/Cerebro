@@ -18,6 +18,14 @@ export interface SchedulerSettings {
   suspended: boolean;
 }
 
+/** What `GET` and `PATCH /api/scheduler` answer: the settings, and why the file could not be read when it could not. */
+export type SchedulerView = SchedulerSettings & { error: string | null };
+
+export function parseSchedulerView(v: unknown): SchedulerView | null {
+  if (!isRecord(v) || typeof v.maxSessions !== 'number') return null;
+  return { ...parseSchedulerSettings(v), error: typeof v.error === 'string' ? v.error : null };
+}
+
 export const DEFAULT_SCHEDULER_SETTINGS: Readonly<SchedulerSettings> = {
   maxSessions: 4,
   quotaPercent: 90,

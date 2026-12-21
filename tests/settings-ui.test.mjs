@@ -1314,6 +1314,8 @@ const space = await (
     ResolutionCard: cardMarker('resolution'),
     SessionsCard: cardMarker('sessions'),
   },
+  './PlanningCard.tsx': { PlanningCard: cardMarker('planning') },
+  './SchedulerCard.tsx': { SchedulerCard: cardMarker('scheduler') },
   './ProjectExtensions.tsx': { ProjectExtensions: cardMarker('extensions') },
   './ProjectSlackCard.tsx': { ProjectSlackCard: cardMarker('slack-project') },
   './settings.css': {},
@@ -1332,11 +1334,13 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'project:Résolution des conflits',
     'project:Copies de travail',
     'project:Automatisation',
+    'project:Planification',
     'project:Council',
     'project:Slack du projet',
     'project:Extensions',
     'project:Supprimer le projet',
     'machine:Comptes LLM',
+    'machine:Planificateur',
     'machine:Slack',
     'machine:Notifications et son',
     'machine:Advisor et Trust',
@@ -1350,7 +1354,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /data-card="delete" data-protected="false"/);
   const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
   assert.match(guarded, /data-card="delete" data-protected="true"/);
-  for (const hidden of ['Planification', 'Topics', 'Agenda', 'Planificateur']) {
+  for (const hidden of ['Topics', 'Agenda']) {
     assert.doesNotMatch(markup, new RegExp(`<h3[^>]*>${hidden}`), hidden);
   }
   // The two boxes of the menu.
@@ -1366,6 +1370,7 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
   const all = html(h(space.SettingsSpace, { project: null }));
   assert.deepEqual(cardsOf(all), [
     'machine:Comptes LLM',
+    'machine:Planificateur',
     'machine:Slack',
     'machine:Notifications et son',
     'machine:Advisor et Trust',
@@ -1406,7 +1411,7 @@ test('la recherche garde les cartes concernées dans le menu et les colonnes, et
   // With « Tous » the project column is empty anyway: only the machine cards decide.
   spaceState.query = 'quota';
   const machineOnly = html(h(space.SettingsSpace, { project: null }));
-  assert.deepEqual(cardsOf(machineOnly), ['machine:Comptes LLM']);
+  assert.deepEqual(cardsOf(machineOnly), ['machine:Comptes LLM', 'machine:Planificateur']);
   spaceState.query = '';
 });
 

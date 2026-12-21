@@ -252,3 +252,17 @@
     grid-column: 2 / -1;
   }
 }
+
+/* [SPEC-PL-11] The window of the Planification card: two hours side by side. */
+.window-hours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.window-hour {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

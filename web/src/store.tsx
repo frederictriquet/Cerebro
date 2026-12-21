@@ -181,6 +181,8 @@ export interface ProjectPatch {
     threshold?: number;
     launch?: import('../../shared/types.ts').TaskLaunch;
   } | null;
+  // [SPEC-PL-11] A part of the planning settings, merged by the server; null : the defaults again.
+  planningSettings?: Partial<import('../../shared/scheduler.ts').PlanningSettings> | null;
   resolutionSettings?: Partial<import('../../shared/types.ts').ResolutionSettings>;
   workspaceMode?: import('../../shared/types.ts').WorkspaceMode;
   autoPush?: boolean;

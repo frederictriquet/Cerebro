@@ -2,8 +2,7 @@ import { filterPickerItems } from '../picker.ts';
 
 /**
  * [SPEC-UI-9] The cards of the Settings space, in the order of their column. A card whose data arrives with a later
- * lot (Planification, Topics, Agenda Outlook, Planificateur) is not here until that lot adds it
- * ([SPEC-UI-1]).
+ * lot (Topics, Agenda Outlook) is not here until that lot adds it ([SPEC-UI-1]).
  */
 export interface SettingsCard {
   id: string;
@@ -52,6 +51,13 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
       'analyse découpage sous-tâches seuil confiance lancement automatique validation agent modèle effort création dépendance description',
   },
   {
+    id: 'planning',
+    column: 'project',
+    title: 'Planification',
+    keywords:
+      'fenêtre horaire heures parallèle sessions en même temps échec notifier quota nouvelle session planificateur',
+  },
+  {
     id: 'council',
     column: 'project',
     title: 'Council',
@@ -73,6 +79,13 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     column: 'machine',
     title: 'Comptes LLM',
     keywords: 'quota jauges consommation réinitialisation reconnexion mise à jour cli claude codex grok gemini',
+  },
+  {
+    id: 'scheduler',
+    column: 'machine',
+    title: 'Planificateur',
+    keywords:
+      'global plafond sessions simultanées quota rattrapage session imposée suspendre lancement automatique pipeline',
   },
   {
     id: 'slack',
