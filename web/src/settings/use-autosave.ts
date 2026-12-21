@@ -29,12 +29,14 @@ export function useProjectSave(projectId: string) {
 
 /**
  * Text typed in a free field. It follows the stored value: a new stored value replaces the draft, and so does the end
- * of a save, successful or not (`leave`).
+ * of a save, successful or not (`leave`). `settle` is `leave` for whoever waits for the outcome: true when the text is
+ * the server's, or was saved.
  */
 export function useDraft(stored: string): {
   draft: string;
   setDraft: (value: string) => void;
   leave: (save: (value: string) => Promise<boolean>) => void;
+  settle: (save: (value: string) => Promise<boolean>) => Promise<boolean>;
 } {
   const [draft, setDraft] = useState(stored);
   const [seen, setSeen] = useState(stored);
@@ -43,9 +45,7 @@ export function useDraft(stored: string): {
     setSeen(stored);
     setDraft(stored);
   }
-  return {
-    draft,
-    setDraft,
-    leave: (save) => void saveDraft(draft, stored, save, () => setDraft(latest.current)),
-  };
+  const settle = (save: (value: string) => Promise<boolean>): Promise<boolean> =>
+    saveDraft(draft, stored, save, () => setDraft(latest.current));
+  return { draft, setDraft, leave: (save) => void settle(save), settle };
 }

@@ -107,12 +107,14 @@ const selects = (markup) => [...markup.matchAll(/<select|<datalist/g)].length;
 const autosave = {
   saves: [],
   errors: [],
+  setDrafts: [],
   draft: null,
   busy: false,
   error: null,
   reset() {
     this.saves.length = 0;
     this.errors.length = 0;
+    this.setDrafts.length = 0;
     this.draft = null;
     this.busy = false;
     this.error = null;
@@ -142,7 +144,16 @@ const autosave = {
   },
   useDraft(stored) {
     // What the field holds when it is left: the text a test « typed » in `autosave.draft`, else the stored one.
-    return { draft: autosave.draft ?? stored, setDraft() {}, leave: (save) => save(autosave.draft ?? stored) };
+    // `settle` keeps the rule of the real one: a text that is the stored one is not sent, and counts as saved.
+    return {
+      draft: autosave.draft ?? stored,
+      setDraft: (value) => autosave.setDrafts.push(value),
+      leave: (save) => save(autosave.draft ?? stored),
+      settle: async (save) => {
+        const typed = autosave.draft ?? stored;
+        return typed === stored ? true : save(typed);
+      },
+    };
   },
 };
 // What the cards that call `useAsyncAction` themselves (deletion, advisor) get from it.
@@ -150,12 +161,16 @@ const asyncAction = {
   runs: [],
   busy: false,
   error: null,
+  // A save waits for `gate` and answers `outcome`: a test holds a save in flight, or has it refused.
+  gate: Promise.resolve(),
+  outcome: true,
   useAsyncAction(fn) {
     return {
       run: async (...args) => {
         asyncAction.runs.push(args);
+        await asyncAction.gate;
         await fn(...args);
-        return true;
+        return asyncAction.outcome;
       },
       busy: asyncAction.busy,
       error: asyncAction.error,
@@ -833,14 +848,23 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
 });
 
 // The advisor control is the one of the status bar too (`AdvisorPanel`): the card only reads the state of the machine.
+// The window of the status bar asks the panel before it closes: the panel registers its `settle` with the Popover.
+const closeGuard = {
+  registered: [],
+  useSettleBeforeClose(settle) {
+    closeGuard.registered.push(settle);
+  },
+};
 const advisorSettings = await (
   await compile('AdvisorSettings')
 )({
-  react,
+  // The panel is called as a plain function here: its ref is a plain object.
+  react: { ...react, useRef: (initial) => ({ current: initial }) },
   'react/jsx-runtime': jsx,
   './api.ts': { getAdvisor: async () => ({ model: null }), setAdvisor: async (model) => ({ model }) },
   './async-action.ts': asyncAction,
   './ChoiceGroup.tsx': { ChoiceGroup },
+  './frame/close-guard.ts': closeGuard,
   './settings/controls.tsx': controls,
   './settings/use-autosave.ts': autosave,
   './store.tsx': { useStore },
@@ -959,6 +983,121 @@ test('« Advisor et Trust » : le modèle se choisit au clic ou se tape, sans li
     field.props.onKeyDown({ key, currentTarget: { blur: () => blurredBy.push(key) } });
   assert.deepEqual(blurredBy, ['Enter']);
   autosave.reset();
+});
+
+// [SPEC-UI-9] The window of the status bar and the card share one control: a click on a model after a text that was
+// typed and not saved, a click outside the window (which asks the panel before it closes) and Escape.
+const textField = (tree) => find(tree, (node) => node.type === 'input' && node.props.type === 'text')[0];
+function resetAdvisor() {
+  autosave.reset();
+  asyncAction.runs.length = 0;
+  asyncAction.gate = Promise.resolve();
+  asyncAction.outcome = true;
+  asyncAction.busy = false;
+  asyncAction.error = null;
+  advisorCalls.length = 0;
+  closeGuard.registered.length = 0;
+  machine();
+}
+
+test('[SPEC-UI-9] « Advisor » : un clic sur un modèle l’emporte sur le texte non enregistré, une seule requête part', async () => {
+  resetAdvisor();
+  autosave.draft = 'modèle-maison'; // typed, not saved: the stored model is « opus »
+  radio(expand(machineCards.AdvisorTrustCard()), 'Désactivé').props.onClick();
+  await tick();
+  assert.deepEqual(asyncAction.runs, [['']], 'one request, the one of the model clicked, not the text');
+  assert.deepEqual(advisorCalls, [null]);
+  assert.deepEqual(autosave.setDrafts, ['opus'], 'the text is dropped: the field shows the stored model again');
+
+  // The model that is already stored: nothing is sent, and the text is dropped all the same.
+  resetAdvisor();
+  autosave.draft = 'modèle-maison';
+  radio(expand(machineCards.AdvisorTrustCard()), 'Opus 5.5').props.onClick();
+  await tick();
+  assert.deepEqual(asyncAction.runs, []);
+  assert.deepEqual(autosave.setDrafts, ['opus']);
+  resetAdvisor();
+});
+
+test('[SPEC-UI-9] « Advisor » : appuyer sur un modèle ne prend pas le focus du champ, qui serait quitté et enregistré avant le clic', () => {
+  resetAdvisor();
+  const tree = expand(machineCards.AdvisorTrustCard());
+  for (const name of ['Désactivé', 'Opus 5.5']) {
+    const prevented = [];
+    radio(tree, name).props.onMouseDown({ preventDefault: () => prevented.push(name) });
+    assert.deepEqual(prevented, [name]);
+  }
+  // The other groups of buttons keep the focus they take on a press.
+  const plain = expand(
+    h(ChoiceGroup, { label: 'Autre', value: 'a', options: [{ value: 'a', label: 'A' }], onChange() {} }),
+  );
+  assert.equal(radio(plain, 'A').props.onMouseDown, undefined);
+  resetAdvisor();
+});
+
+test('[SPEC-UI-9] « Advisor » : un clic hors de la fenêtre quitte le champ, une seule requête part, la fenêtre attend la fin', async () => {
+  resetAdvisor();
+  autosave.draft = 'modèle-maison';
+  let release;
+  asyncAction.gate = new Promise((resolve) => (release = resolve));
+  const tree = expand(machineCards.AdvisorTrustCard());
+  const settleBeforeClose = closeGuard.registered.at(-1);
+  assert.equal(typeof settleBeforeClose, 'function', 'the panel registered with the Popover that holds it');
+  const answer = settleBeforeClose(); // the click outside the window...
+  textField(tree).props.onBlur(); // ...and the blur of the field that follows it
+  await tick();
+  assert.deepEqual(asyncAction.runs, [['modèle-maison']], 'one request for the two events');
+  let answered = false;
+  void answer.then(() => (answered = true));
+  await tick();
+  assert.equal(answered, false, 'the window stays open while the save runs');
+  release();
+  assert.equal(await answer, true, 'saved: the window may close');
+  assert.deepEqual(advisorCalls, ['modèle-maison']);
+
+  // A refused save: the window is told to stay, the error is the one of the control.
+  resetAdvisor();
+  autosave.draft = 'modèle-maison';
+  asyncAction.outcome = false;
+  expand(machineCards.AdvisorTrustCard());
+  assert.equal(await closeGuard.registered.at(-1)(), false);
+  resetAdvisor();
+});
+
+test('[SPEC-UI-9] « Advisor » : sans texte à enregistrer la fenêtre se ferme aussitôt, et pendant un enregistrement elle attend son résultat', async () => {
+  resetAdvisor();
+  expand(machineCards.AdvisorTrustCard());
+  assert.equal(await closeGuard.registered.at(-1)(), true);
+  assert.deepEqual(asyncAction.runs, [], 'nothing typed: nothing sent');
+
+  // A model was just clicked and its save is under way: a click outside waits for that save, without sending another.
+  resetAdvisor();
+  let release;
+  asyncAction.gate = new Promise((resolve) => (release = resolve));
+  const tree = expand(machineCards.AdvisorTrustCard());
+  radio(tree, 'Désactivé').props.onClick();
+  const answer = closeGuard.registered.at(-1)();
+  let answered = false;
+  void answer.then(() => (answered = true));
+  await tick();
+  assert.deepEqual(asyncAction.runs, [['']]);
+  assert.equal(answered, false, 'the window waits for the save of the model, which is under way');
+  release();
+  assert.equal(await answer, true);
+  resetAdvisor();
+});
+
+test('[SPEC-UI-9] « Advisor » : Échap abandonne le texte tapé, sans rien envoyer', () => {
+  resetAdvisor();
+  autosave.draft = 'modèle-maison';
+  const tree = expand(machineCards.AdvisorTrustCard());
+  textField(tree).props.onKeyDown({
+    key: 'Escape',
+    currentTarget: { blur: () => assert.fail('Escape does not leave the field') },
+  });
+  assert.deepEqual(autosave.setDrafts, ['opus'], 'the field shows the stored model again');
+  assert.deepEqual(asyncAction.runs, []);
+  resetAdvisor();
 });
 
 test('le modèle de l’advisor a un seul contrôle : la fenêtre de la barre d’état et la carte le partagent', async () => {

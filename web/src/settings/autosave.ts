@@ -31,15 +31,17 @@ export function settleSaves(key: string): Promise<void> {
 /**
  * Leaving a free-text field: nothing is sent when the text is the server's, and the field shows the server's value
  * again whatever the outcome. A save that failed leaves the stored value, a save that went through replaced it, and
- * the server may have normalized what was typed.
+ * the server may have normalized what was typed. Resolves to false when the save was refused: a window waiting on it
+ * stays open, with the error in view.
  */
 export async function saveDraft(
   draft: string,
   stored: string,
   save: (value: string) => Promise<boolean>,
   showStored: () => void,
-): Promise<void> {
-  if (draft === stored) return;
-  await save(draft);
+): Promise<boolean> {
+  if (draft === stored) return true;
+  const saved = await save(draft);
   showStored();
+  return saved;
 }

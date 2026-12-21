@@ -321,7 +321,13 @@ test('[SPEC-UI-11] le texte de la palette remplit le formulaire à la place du b
   assert.doesNotMatch(plain, /data-prompt/);
 });
 
-const { Popover } = await (await compile('frame/Popover'))({ react, 'react/jsx-runtime': jsx });
+const { Popover } = await (
+  await compile('frame/Popover')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  './close-guard.ts': { CloseGuardContext: react.createContext(null), settleThenClose() {} },
+});
 
 test('un panneau flottant fermé n’affiche que son bouton', () => {
   const html = renderToStaticMarkup(

@@ -156,11 +156,12 @@ test('un texte quitté n’est envoyé que s’il diffère du serveur, et le cha
   const showStored = () => {
     shown += 1;
   };
-  await saveDraft('web/dist', 'web/dist', save(true), showStored);
+  // The answer says whether the text is now the server's, for a window that waits to close.
+  assert.equal(await saveDraft('web/dist', 'web/dist', save(true), showStored), true);
   assert.deepEqual([calls, shown], [[], 0], 'unchanged: nothing sent, nothing reset');
-  await saveDraft('web/dist\n', 'web/dist', save(true), showStored);
+  assert.equal(await saveDraft('web/dist\n', 'web/dist', save(true), showStored), true);
   assert.deepEqual([calls, shown], [['web/dist\n'], 1], 'saved: the field shows what the server kept');
-  await saveDraft('autre', 'web/dist', save(false), showStored);
+  assert.equal(await saveDraft('autre', 'web/dist', save(false), showStored), false);
   assert.deepEqual([calls, shown], [['web/dist\n', 'autre'], 2], 'refused: the field shows the server value again');
 });
 

@@ -1166,7 +1166,7 @@ Cartes de la machine :
 
 Les cartes Planification, Topics, Automatisation, Agenda Outlook et Planificateur arrivent avec leur lot. Les encadrés « Portée » (la machine fixe les plafonds, le projet les valeurs par défaut, une tâche ses valeurs, le lancement le compte et les options Claude, jamais mémorisés) et « Rassemble ici » (où est passé chaque ancien écran) complètent le menu : sous lui quand l'espace est large, sous les colonnes sinon.
 
-La barre d'état garde ses raccourcis (Slack, Son, Notif, Advisor, Trust, Extensions, jauges). Elle et les cartes de la machine lisent le même état : un réglage modifié dans une carte s'affiche aussitôt dans la barre d'état. Le modèle de l'advisor se choisit parmi les modèles Claude du catalogue ou par un champ libre, enregistré à la sortie du champ ; la fenêtre Advisor de la barre d'état et la carte montrent le même contrôle, sans liste déroulante.
+La barre d'état garde ses raccourcis (Slack, Son, Notif, Advisor, Trust, Extensions, jauges). Elle et les cartes de la machine lisent le même état : un réglage modifié dans une carte s'affiche aussitôt dans la barre d'état. Le modèle de l'advisor se choisit parmi les modèles Claude du catalogue ou par un champ libre, enregistré à la sortie du champ (Entrée, un clic hors de la fenêtre, un clic sur son bouton) ; la fenêtre Advisor de la barre d'état et la carte montrent le même contrôle, sans liste déroulante. Échap abandonne le texte tapé. Un clic sur un modèle après un texte non enregistré l'emporte : une seule requête part, celle du modèle. La fenêtre attend la fin de l'enregistrement avant de se fermer et reste ouverte, avec l'erreur, s'il est refusé.
 
 ## Espace Git
 

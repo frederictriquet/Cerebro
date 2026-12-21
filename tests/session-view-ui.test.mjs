@@ -46,7 +46,13 @@ const writes = [];
 
 const { StatusDot } = await (await compile('StatusDot'))({ 'react/jsx-runtime': jsx, './format.ts': format });
 const { ChoiceGroup } = await (await compile('ChoiceGroup'))({ 'react/jsx-runtime': jsx });
-const { Popover } = await (await compile('frame/Popover'))({ react, 'react/jsx-runtime': jsx });
+const { Popover } = await (
+  await compile('frame/Popover')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  './close-guard.ts': { CloseGuardContext: react.createContext(null), settleThenClose() {} },
+});
 const AgentLogo = ({ agent }) => h('span', { className: `agent-logo agent-logo-${agent}` });
 
 const { SessionListPanel } = await (
