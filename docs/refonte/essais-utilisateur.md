@@ -169,6 +169,12 @@ L'instance de test de l'utilisateur est verrouillée par `scripts/hold-launches.
 
 Constaté avec un vrai agent, sur une instance et un dépôt jetables, pas sur l'instance de test de l'utilisateur : une tâche d'une sous-tâche (ajouter une ligne à un README), modèle `haiku`, effort `low`, plafond de machine à 1, part par la file, la session appelle `cerebro-backlog --step-done`, la copie est commitée puis intégrée dans `master`, la session se ferme et la copie est retirée (14,6 s de bout en bout). Les chronologies et ce qui n'a pas été essayé sont dans [SPEC-PL-18].
 
+Non vérifié, même avec un agent factice (21/12/2026) ; à essayer avant de compter dessus :
+- Redémarrage du serveur pendant un lancement : seuls les tests de `tests/task-execution.test.mjs` le jouent. Voir l'essai 3 de « Échec, relance, annulation et relecture ».
+- Epic confié à une session : seuls `tests/epic-entrust*.test.mjs` et `tests/entrust-epic.test.mjs` le jouent, aucune vraie session ne l'a reçu. Voir « Epic confié à une session ».
+- Relais vers une seconde machine : une réponse simulée seulement (`tests/pipeline-home.test.mjs`). Voir « Seconde machine ».
+- Vrai modèle sur des consignes longues : l'essai réel n'avait qu'une sous-tâche d'une ligne. Qu'un modèle suive `--step-done`, `--step-fail` et `--ask` dans le message de lancement d'une vraie tâche (texte long, plusieurs sous-tâches, contexte d'epic) n'a pas été vu. Voir « Premier lancement automatique », « Échec, relance, annulation et relecture » et « Question en cours de travail ».
+
 ### Glisser-déposer et clavier dans « En file »
 
 1. Ouvrir l'espace Tâches, vue « Pipeline », avec au moins trois cartes dans « En file ». Saisir une carte à la souris et la déposer au-dessus d'une autre. Attendu : la carte garde sa place après un rechargement de la page, et les numéros de rang des cartes se suivent dans le nouvel ordre.
