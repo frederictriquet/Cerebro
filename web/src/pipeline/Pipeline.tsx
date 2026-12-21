@@ -9,6 +9,7 @@ import {
 import { setTasksView } from '../backlog/tasks-view.ts';
 import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
 import { errorMessage, formatDateTime, plural } from '../format.ts';
+import { useStore } from '../store.tsx';
 import { go, href, taskHash } from '../route.ts';
 import {
   cancelRun,
@@ -247,6 +248,9 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
   const { view, error, retry } = usePipeline(projectId);
   const [pickedTask, setPickedTask] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // [SPEC-PL-10] A new analysis replaces a splitting edited by hand only once the owner confirmed it.
+  const [replacing, setReplacing] = useState<{ taskId: string; title: string } | null>(null);
+  const { tasks } = useStore();
 
   const act = (work: () => Promise<unknown>, fallback: string): void => {
     setActionError(null);
@@ -267,9 +271,14 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
       case 'session':
         if (card.sessionId !== null) go(href(`#/s/${encodeURIComponent(card.sessionId)}`));
         return;
-      case 'analyze':
-        if (card.taskId !== null) act(() => analyzeTask(card.taskId as string), 'Analyse impossible');
+      case 'analyze': {
+        const taskId = card.taskId;
+        if (taskId === null) return;
+        if (tasks.find((task) => task.id === taskId)?.subtasksEditedAt !== null)
+          setReplacing({ taskId, title: card.title });
+        else act(() => analyzeTask(taskId), 'Analyse impossible');
         return;
+      }
       case 'retry':
         if (card.runId !== null) act(() => retryRun(card.runId as string), 'Relance impossible');
         return;
@@ -310,6 +319,27 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
         <p className="form-error" role="alert">
           {actionError}
         </p>
+      )}
+      {replacing === null ? null : (
+        <div className="pipeline-confirm" role="group" aria-label="Remplacer le découpage">
+          <p>Le découpage de « {replacing.title} » a été modifié à la main : une nouvelle analyse le remplace.</p>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                const { taskId } = replacing;
+                setReplacing(null);
+                act(() => analyzeTask(taskId, true), 'Analyse impossible');
+              }}
+            >
+              Remplacer le découpage
+            </button>
+            <button type="button" className="btn" onClick={() => setReplacing(null)}>
+              Annuler
+            </button>
+          </div>
+        </div>
       )}
       {view === null ? (
         error === null ? (

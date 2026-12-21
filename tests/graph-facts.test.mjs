@@ -6,7 +6,10 @@ import { createTree, h } from './fixtures/component-harness.mjs';
 // [SPEC-DP-4] « Dans le graphe »: what the map says of the task picked, under the inspector of the list: its level, what it
 // unlocks, its place on the critical path and its epic.
 
-const tree = createTree({});
+// The preview of the launch message reads the server: its own tests cover it.
+const tree = createTree({
+  'backlog/LaunchPreview.tsx': { LaunchPreview: ({ taskId }) => h('div', { 'data-preview': taskId }) },
+});
 const { analyse, taskGraph } = await tree.load('backlog/graph.ts');
 const { GraphFacts } = await tree.load('backlog/GraphFacts.tsx');
 
@@ -55,6 +58,11 @@ test('the block is a section « Dans le graphe » with four rows, in the order o
     /^<section class="task-relations graph-facts" aria-label="Dans le graphe"><h3 class="task-relations-head">Dans le graphe<\/h3><dl class="graph-facts-list">/,
   );
   assert.deepEqual(Object.keys(facts('a')), ['Niveau', 'Débloque', 'Chemin critique', 'Epic']);
+});
+
+test('the preview of the launch message follows the block, for the same task', () => {
+  const html = renderToStaticMarkup(h(GraphFacts, { graph, taskId: 'b' }));
+  assert.match(html, /<\/section><div data-preview="b"><\/div>$/);
 });
 
 test('the head of a chain is on the level 0, unlocks what follows it and opens the critical path', () => {

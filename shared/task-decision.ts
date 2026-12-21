@@ -171,7 +171,28 @@ export function parsePendingQuestions(v: unknown): PendingQuestion[] | null {
   return Array.isArray(v) ? parseItems(v, parsePending) : null;
 }
 
-/** The answer of `answer`, `launch`, `take-over` and `verdict`: the task, with its triage. */
+/** The answer of `answer`, `take-over` and `verdict`: the task, with its triage. */
 export function parseDecisionTask(v: unknown): Task | null {
   return isRecord(v) ? parseTask(v.task) : null;
+}
+
+/** The answer of « Lancer » ([SPEC-PL-12]): the task, and whether its first ready sub-task started, or why not. */
+export interface LaunchAnswer {
+  task: Task;
+  started: boolean;
+  /** Why nothing started; null when something did. */
+  reason: string | null;
+  sessionId: string | null;
+}
+
+export function parseLaunchAnswer(v: unknown): LaunchAnswer | null {
+  if (!isRecord(v) || typeof v.started !== 'boolean') return null;
+  const task = parseTask(v.task);
+  if (task === null) return null;
+  return {
+    task,
+    started: v.started,
+    reason: typeof v.reason === 'string' && v.reason !== '' ? v.reason : null,
+    sessionId: typeof v.sessionId === 'string' ? v.sessionId : null,
+  };
 }

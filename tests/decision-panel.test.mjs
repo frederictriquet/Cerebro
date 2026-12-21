@@ -20,11 +20,17 @@ const store = {
   updateTask: async (id, patch) => calls.push(['updateTask', id, patch]),
 };
 const api = Object.fromEntries(
-  ['answerQuestion', 'validateTask', 'takeOverTask', 'analyzeTask', 'correctVerdict'].map((name) => [
+  ['answerQuestion', 'takeOverTask', 'analyzeTask', 'correctVerdict'].map((name) => [
     name,
     async (...args) => calls.push([name, ...args]),
   ]),
 );
+// What « Lancer » answers: scripted, so that a test can say that nothing started and why.
+const launched = { started: true, reason: null };
+api.launchTask = async (...args) => {
+  calls.push(['launchTask', ...args]);
+  return { task: null, sessionId: null, ...launched };
+};
 const stubs = {
   'store.tsx': { useStore: () => store },
   'backlog/useTaskDecision.ts': {
@@ -88,6 +94,8 @@ const task = (over = {}) => ({
   validatedAt: null,
   runSettings: null,
   dependsOn: [],
+  sessionId: null,
+  subtasksEditedAt: null,
   triage: triage(),
   ...over,
 });
@@ -182,14 +190,13 @@ test('the panel shows the verdict, the reasons, the questions with their options
   assert.match(markup, /Retient c2d8·1/);
   assert.match(markup, />Prestataire A \(proposé\)<\/button>/);
   assert.match(markup, />Prestataire B<\/button>/);
-  // Until the scheduler of lot 5, « Lancer » is « Valider », in the question as in the actions.
-  assert.match(markup, />Valider \(proposé\)<\/button>/);
-  assert.match(markup, />Valider, relecture à la fin<\/button>/);
+  assert.match(markup, />Lancer \(proposé\)<\/button>/);
+  assert.match(markup, />Lancer, relecture à la fin<\/button>/);
   assert.match(markup, />Je m’en charge<\/button>/);
-  assert.ok(!markup.includes('>Lancer'), 'no « Lancer » before the scheduler');
-  // The confirmation question holds the validation: the actions do not offer it a second time.
-  assert.equal([...markup.matchAll(/>Valider, relecture à la fin<\/button>/g)].length, 1);
-  assert.ok(!markup.includes('quand même'), 'no second « Valider » beside the question that holds it');
+  // The confirmation question holds the launch: the actions do not offer it a second time.
+  assert.equal([...markup.matchAll(/>Lancer, relecture à la fin<\/button>/g)].length, 1);
+  assert.ok(!markup.includes('>Lancer<'), 'no second « Lancer » beside the question that holds it');
+  assert.ok(!markup.includes('quand même'));
   // Sub-tasks.
   assert.match(markup, /c2d8·1<\/span><span class="decision-subtask-title">Sous-tâche 1/);
   assert.match(markup, /Attend la réponse à « Quel prestataire de paiement utiliser \? », votre validation/);
@@ -224,23 +231,34 @@ test('the panel says that it is reading, that it could not, and why an analysis 
   assert.match(analysisFailed, /L’analyse a échoué : Délai dépassé/);
 });
 
-test('the actions follow the state of the task: validate, take over, put back in automatic', () => {
+test('the actions follow the state of the task: launch, take over, put back in automatic', () => {
   full();
   scripted.decision.questions = [question('q1')];
   const actions = (over) => html(h(DecisionPanel, { task: task(over) }));
   const fresh = actions({ triage: triage({ openQuestions: 0 }) });
-  assert.match(fresh, />Valider<\/button>/);
-  assert.match(
-    actions({ triage: triage({ openQuestions: 1 }) }),
-    />Valider quand même<\/button>/,
-    'a question is open',
-  );
+  assert.match(fresh, />Lancer<\/button>/);
+  assert.match(fresh, />Lancer, relecture à la fin<\/button>/);
+  assert.ok(!fresh.includes('quand même'), 'nothing to wait for');
+  assert.match(actions({ triage: triage({ openQuestions: 1 }) }), />Lancer<\/button>/, 'a question does not hide it');
   assert.match(fresh, />Je m’en charge<\/button>/);
   assert.match(fresh, />Corriger le verdict<\/button>/);
   assert.match(fresh, />Ré-analyser<\/button>/);
   const validated = actions({ validatedAt: Date.UTC(2026, 11, 20, 10, 0) });
   assert.match(validated, /Validée le /);
-  assert.ok(!/>Valider<\/button>/.test(validated) && !validated.includes('>Valider quand même<'), 'already validated');
+  assert.match(validated, />Lancer<\/button>/, 'a validated task that waits can still be started at once');
+  assert.ok(!validated.includes('relecture à la fin<'), 'the review was asked when it was validated');
+  for (const over of [{ status: 'started' }, { status: 'done' }, { sessionId: 's1' }, { automation: 'manual' }]) {
+    assert.ok(!/>Lancer<\/button>/.test(actions(over)), `no « Lancer » for ${JSON.stringify(over)}`);
+  }
+  store.tasks = [{ id: 'dep1', status: 'todo' }];
+  assert.match(
+    actions({ dependsOn: ['dep1'] }),
+    />Lancer quand même<\/button>/,
+    'a task whose dependency is still open',
+  );
+  store.tasks = [{ id: 'dep1', status: 'done' }];
+  assert.ok(!actions({ dependsOn: ['dep1'] }).includes('quand même'), 'its dependency is done');
+  store.tasks = [];
   const manual = actions({ automation: 'manual' });
   assert.match(manual, /Vous vous en chargez/);
   assert.match(manual, />Remettre en automatique<\/button>/);
@@ -259,8 +277,7 @@ test('a click on an option answers with that option and the precision typed abov
   await settle();
   assert.deepEqual(calls, [['answerQuestion', 'q1', 'Prestataire B', 'Pour la v1']]);
   calls.length = 0;
-  // The server keeps « Lancer » as the label of the answer: only the button says « Valider ».
-  button(tree, 'Valider (proposé)').props.onClick();
+  button(tree, 'Lancer (proposé)').props.onClick();
   await settle();
   assert.deepEqual(calls.at(-1)?.slice(0, 2), ['answerQuestion', 'q2']);
   assert.equal(calls.at(-1)?.[2], 'Lancer');
@@ -308,21 +325,21 @@ test('a question already answered is not offered again', async () => {
   );
 });
 
-test('the buttons of the actions ask the server for validation, taking over, automatic and a new analysis', async () => {
+test('the buttons of the actions ask the server to launch, take over, put back in automatic and analyse again', async () => {
   full();
   scripted.decision.questions = [];
   const fresh = task({ triage: triage({ openQuestions: 0 }) });
   const { tree } = await interactive('backlog/DecisionPanel.tsx', 'DecisionPanel', { task: fresh });
-  button(tree, 'Valider').props.onClick();
-  button(tree, 'Valider, relecture à la fin').props.onClick();
+  button(tree, 'Lancer').props.onClick();
+  button(tree, 'Lancer, relecture à la fin').props.onClick();
   button(tree, 'Je m’en charge').props.onClick();
   button(tree, 'Ré-analyser').props.onClick();
   await settle();
   assert.deepEqual(calls, [
-    ['validateTask', 'c2d8aaaa', false],
-    ['validateTask', 'c2d8aaaa', true],
+    ['launchTask', 'c2d8aaaa', { review: false, force: false }],
+    ['launchTask', 'c2d8aaaa', { review: true, force: false }],
     ['takeOverTask', 'c2d8aaaa'],
-    ['analyzeTask', 'c2d8aaaa'],
+    ['analyzeTask', 'c2d8aaaa', false],
   ]);
   calls.length = 0;
   const manual = await interactive('backlog/DecisionPanel.tsx', 'DecisionPanel', {
@@ -331,6 +348,70 @@ test('the buttons of the actions ask the server for validation, taking over, aut
   button(manual.tree, 'Remettre en automatique').props.onClick();
   await settle();
   assert.deepEqual(calls, [['updateTask', 'c2d8aaaa', { automation: 'auto' }]]);
+});
+
+test('« Lancer » says why nothing started, and « Ré-analyser » asks before replacing a splitting edited by hand', async () => {
+  full();
+  scripted.decision.questions = [];
+  Object.assign(launched, { started: false, reason: 'Attend 1 tâche(s) dont elle dépend' });
+  const { tree, updates } = await interactive('backlog/DecisionPanel.tsx', 'DecisionPanel', {
+    task: task({ triage: triage({ openQuestions: 0 }) }),
+  });
+  button(tree, 'Lancer').props.onClick();
+  await settle();
+  assert.deepEqual(
+    updates.filter((update) => typeof update.value === 'string'),
+    [{ index: 1, value: 'Attend 1 tâche(s) dont elle dépend' }],
+    'the reason is kept for the screen',
+  );
+  Object.assign(launched, { started: true, reason: null });
+  calls.length = 0;
+  const started = await interactive(
+    'backlog/DecisionPanel.tsx',
+    'DecisionPanel',
+    {
+      task: task({ triage: triage({ openQuestions: 0 }) }),
+    },
+    [undefined, 'Un ancien motif'],
+  );
+  button(started.tree, 'Lancer').props.onClick();
+  await settle();
+  assert.deepEqual(
+    started.updates.filter((update) => update.index === 1),
+    [{ index: 1, value: null }],
+    'a start clears it',
+  );
+  assert.match(html(h(DecisionPanel, { task: task() })), /^((?!Validée, mais rien n’est parti).)*$/s);
+
+  calls.length = 0;
+  const edited = task({ subtasksEditedAt: 5, triage: triage({ openQuestions: 0 }) });
+  const first = await interactive('backlog/DecisionPanel.tsx', 'DecisionPanel', { task: edited });
+  button(first.tree, 'Ré-analyser').props.onClick();
+  await settle();
+  assert.deepEqual(calls, [], 'nothing is asked of the server before the confirmation');
+  assert.deepEqual(
+    first.updates.filter((update) => update.index === 2),
+    [{ index: 2, value: true }],
+  );
+  const asking = await interactive('backlog/DecisionPanel.tsx', 'DecisionPanel', { task: edited }, [
+    undefined,
+    undefined,
+    true,
+  ]);
+  assert.match(text(asking.tree), /Le découpage a été modifié à la main/);
+  button(asking.tree, 'Annuler').props.onClick();
+  assert.deepEqual(
+    asking.updates.filter((update) => update.index === 2),
+    [{ index: 2, value: false }],
+  );
+  button(asking.tree, 'Remplacer le découpage').props.onClick();
+  await settle();
+  assert.deepEqual(calls, [['analyzeTask', 'c2d8aaaa', true]]);
+  calls.length = 0;
+  const plain = await interactive('backlog/DecisionPanel.tsx', 'DecisionPanel', { task: task() });
+  button(plain.tree, 'Ré-analyser').props.onClick();
+  await settle();
+  assert.deepEqual(calls, [['analyzeTask', 'c2d8aaaa', false]], 'a splitting nobody edited is replaced without asking');
 });
 
 test('a correction needs a note for « Humain » and a task for « Prérequis », and sends what was chosen', async () => {

@@ -625,3 +625,18 @@ button.carte-lane-head:hover {
 .carte-panel-row.analysis {
   color: var(--accent);
 }
+
+/* [SPEC-PL-7] « Message de lancement »: the text as the session receives it. */
+.launch-preview-text {
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

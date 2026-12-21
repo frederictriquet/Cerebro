@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { blockedLabels, historyLines, latestResult, optionWords, validateLabel, waitsFor } =
+const { blockedLabels, historyLines, latestResult, launchLabel, waitsFor } =
   await import('../web/src/backlog/decision-model.ts');
 
 // [SPEC-PL-10] The words of the decision inspector.
@@ -38,17 +38,9 @@ const analysis = (over = {}) => ({
   ...over,
 });
 
-test('until the scheduler exists, « Lancer » reads « Valider », and the server keeps its own labels', () => {
-  assert.deepEqual(optionWords('Lancer', 'x'), {
-    label: 'Valider',
-    detail: 'La tâche est validée : Cerebro pourra la lancer sans vous le demander.',
-  });
-  assert.equal(optionWords('Lancer, relecture à la fin', 'x').label, 'Valider, relecture à la fin');
-  assert.deepEqual(optionWords('Je m’en charge', 'Détail'), { label: 'Je m’en charge', detail: 'Détail' });
-  assert.deepEqual(optionWords('Prestataire A', 'Frais fixes'), { label: 'Prestataire A', detail: 'Frais fixes' });
-  assert.equal(validateLabel(false, 0), 'Valider');
-  assert.equal(validateLabel(true, 0), 'Valider, relecture à la fin');
-  assert.equal(validateLabel(false, 2), 'Valider quand même');
+test('the button that starts a task says « Lancer », with or without the review at the end', () => {
+  assert.equal(launchLabel(false), 'Lancer');
+  assert.equal(launchLabel(true), 'Lancer, relecture à la fin');
 });
 
 test('a sub-task says what it waits for: the sub-tasks not finished, the questions still open', () => {

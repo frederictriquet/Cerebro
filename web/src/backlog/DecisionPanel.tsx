@@ -3,8 +3,8 @@ import type { Task } from '../../../shared/types.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { formatDateTime } from '../format.ts';
 import { useStore } from '../store.tsx';
-import { analyzeTask, takeOverTask, validateTask } from './decision-api.ts';
-import { historyLines, latestResult, validateLabel } from './decision-model.ts';
+import { analyzeTask, launchTask, takeOverTask } from './decision-api.ts';
+import { historyLines, latestResult, launchLabel } from './decision-model.ts';
 import { DecisionQuestions } from './DecisionQuestions.tsx';
 import { DecisionSubtasks } from './DecisionSubtasks.tsx';
 import { ExecutionSettings } from './ExecutionSettings.tsx';
@@ -19,17 +19,29 @@ export function isAnalyzable(task: Task): boolean {
 }
 
 function DecisionActions({ task, confirmOpen }: { task: Task; confirmOpen: boolean }) {
-  const { updateTask } = useStore();
+  const { updateTask, tasks } = useStore();
   const [correcting, setCorrecting] = useState(false);
-  const open = task.triage?.openQuestions ?? 0;
+  // Why the last « Lancer » started nothing: the task is validated all the same, and the owner reads what holds it.
+  const [held, setHeld] = useState<string | null>(null);
+  // [SPEC-PL-10] A new analysis replaces a splitting edited by hand only once the owner confirmed it.
+  const [confirming, setConfirming] = useState(false);
   const validated = task.validatedAt !== null;
+  const launchable = !confirmOpen && task.automation === 'auto' && task.status === 'todo' && task.sessionId === null;
+  const waitsForTasks = task.dependsOn.some((id) => tasks.some((other) => other.id === id && other.status !== 'done'));
   const { run, busy, error } = useAsyncAction(
-    async (action: 'validate' | 'validate-review' | 'take-over' | 'auto' | 'analyze') => {
-      if (action === 'validate' || action === 'validate-review')
-        await validateTask(task.id, action === 'validate-review');
-      else if (action === 'take-over') await takeOverTask(task.id);
+    async (action: 'launch' | 'launch-review' | 'launch-anyway' | 'take-over' | 'auto' | 'analyze' | 'replace') => {
+      if (action === 'launch' || action === 'launch-review' || action === 'launch-anyway') {
+        const answer = await launchTask(task.id, {
+          review: action === 'launch-review',
+          force: action === 'launch-anyway',
+        });
+        setHeld(answer.started ? null : answer.reason);
+      } else if (action === 'take-over') await takeOverTask(task.id);
       else if (action === 'auto') await updateTask(task.id, { automation: 'auto' });
-      else await analyzeTask(task.id);
+      else {
+        await analyzeTask(task.id, action === 'replace');
+        setConfirming(false);
+      }
     },
     { fallback: 'Action impossible' },
   );
@@ -38,14 +50,33 @@ function DecisionActions({ task, confirmOpen }: { task: Task; confirmOpen: boole
       {validated ? <p className="meta">Validée le {formatDateTime(task.validatedAt ?? 0)}.</p> : null}
       {task.automation === 'manual' ? <p className="meta">Vous vous en chargez : Cerebro ne la lance pas.</p> : null}
       <div className="row-actions">
-        {!validated && !confirmOpen && task.automation === 'auto' ? (
+        {launchable ? (
           <>
-            <button type="button" className="btn primary" disabled={busy} onClick={() => void run('validate')}>
-              {validateLabel(false, open)}
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy}
+              title="Valide la tâche et fait partir sa première sous-tâche prête tout de suite, hors plafonds"
+              onClick={() => void run('launch')}
+            >
+              {launchLabel(false)}
             </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void run('validate-review')}>
-              {validateLabel(true, open)}
-            </button>
+            {validated ? null : (
+              <button type="button" className="btn" disabled={busy} onClick={() => void run('launch-review')}>
+                {launchLabel(true)}
+              </button>
+            )}
+            {waitsForTasks ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                title="Lance la tâche sans attendre les tâches dont elle dépend"
+                onClick={() => void run('launch-anyway')}
+              >
+                Lancer quand même
+              </button>
+            ) : null}
           </>
         ) : null}
         {task.automation === 'auto' ? (
@@ -60,10 +91,29 @@ function DecisionActions({ task, confirmOpen }: { task: Task; confirmOpen: boole
         <button type="button" className="btn" disabled={busy || correcting} onClick={() => setCorrecting(true)}>
           Corriger le verdict
         </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => void run('analyze')}>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || confirming}
+          onClick={() => (task.subtasksEditedAt === null ? void run('analyze') : setConfirming(true))}
+        >
           Ré-analyser
         </button>
       </div>
+      {confirming ? (
+        <div className="decision-confirm" role="group" aria-label="Remplacer le découpage">
+          <p className="meta">Le découpage a été modifié à la main : une nouvelle analyse le remplace.</p>
+          <div className="row-actions">
+            <button type="button" className="btn primary" disabled={busy} onClick={() => void run('replace')}>
+              Remplacer le découpage
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setConfirming(false)}>
+              Annuler
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {held === null ? null : <p className="meta">Validée, mais rien n’est parti : {held}</p>}
       {error === null ? null : (
         <p className="form-error" role="alert">
           {error}

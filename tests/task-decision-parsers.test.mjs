@@ -19,8 +19,14 @@ delete process.env.CEREBRO_SLACK_USER;
 const { CerebroDatabase } = await import('../server/db.ts');
 const { TaskAnalysisStore, taskVersion } = await import('../server/task-analysis-store.ts');
 const { parseAnalysisResult } = await import('../shared/analysis.ts');
-const { parseDecisionTask, parsePendingQuestions, parseTaskDecision, parseTaskQuestion, parseTaskSubtask } =
-  await import('../shared/task-decision.ts');
+const {
+  parseDecisionTask,
+  parseLaunchAnswer,
+  parsePendingQuestions,
+  parseTaskDecision,
+  parseTaskQuestion,
+  parseTaskSubtask,
+} = await import('../shared/task-decision.ts');
 const { UpdateManager } = await import('../server/updates.ts');
 const { PeerSync } = await import('../server/peers.ts');
 const { buildServer } = await import('../server/index.ts');
@@ -174,4 +180,33 @@ test('a body that is not what the routes serve is refused, an unreadable item is
     null,
   );
   assert.equal(parseDecisionTask({}), null);
+  assert.equal(parseLaunchAnswer({ task: {}, started: true }), null);
+  assert.equal(parseLaunchAnswer(null), null);
+});
+
+test('the answer of « Lancer » says whether the task started and why not', async () => {
+  const app = await buildServer();
+  const db = new CerebroDatabase();
+  try {
+    const project = db.createProject('Alpha', root);
+    const created = db.createTask(project.id, 'Une tâche non analysée', null);
+    const response = await app.inject({ method: 'POST', url: `/api/tasks/${created.id}/launch`, payload: {} });
+    assert.equal(response.statusCode, 200, response.body);
+    const answer = parseLaunchAnswer(response.json());
+    assert.equal(answer.task.id, created.id);
+    assert.equal(answer.started, false);
+    assert.equal(answer.reason, 'Tâche pas encore analysée');
+    assert.equal(answer.sessionId, null);
+    const started = { task: response.json().task, started: true, reason: null, sessionId: 's1' };
+    assert.deepEqual((({ started: s, reason, sessionId }) => ({ s, reason, sessionId }))(parseLaunchAnswer(started)), {
+      s: true,
+      reason: null,
+      sessionId: 's1',
+    });
+    assert.equal(parseLaunchAnswer({ ...started, reason: '' }).reason, null, 'an empty reason is no reason');
+    assert.equal(parseLaunchAnswer({ ...started, started: 'yes' }), null);
+  } finally {
+    db.close();
+    await app.close();
+  }
 });

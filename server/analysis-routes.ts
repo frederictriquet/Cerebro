@@ -116,14 +116,14 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void, 
   );
 
   // [SPEC-PL-4] « Lancer » validates the task and starts its first ready sub-task at once, outside the caps.
-  // `anyway` is « Lancer quand même »: the tasks it depends on are left out. `started: false` says why in `reason`.
+  // `force` is « Lancer quand même » ([SPEC-PL-12]): the tasks it depends on are left out. `started: false` says why in `reason`.
   app.post<{ Params: { id: string } }>('/api/tasks/:id/launch', async (request, reply) => {
     const body =
       typeof request.body === 'object' && request.body !== null ? (request.body as Record<string, unknown>) : {};
     const validated = decide(reply, () => decisions.validate(request.params.id, body.review === true));
     if (!('id' in validated)) return validated;
     announce(validated.id);
-    const launch = await scheduler.launch(validated.id, body.anyway === true);
+    const launch = await scheduler.launch(validated.id, body.force === true);
     const task = db.getTask(validated.id) ?? validated;
     return {
       task: db.withTriage([task])[0],
@@ -131,6 +131,12 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void, 
       reason: launch.reason,
       sessionId: launch.sessionId,
     };
+  });
+
+  // [SPEC-PL-7] The text the next sub-task would start with: the preview of the Carte. `null` when none is left.
+  app.get<{ Params: { id: string } }>('/api/tasks/:id/launch-message', async (request, reply) => {
+    if (taskOr404(request.params.id, reply) === null) return reply;
+    return scheduler.previewLaunchMessage(request.params.id) ?? { subtask: null, message: null };
   });
 
   app.post<{ Params: { id: string } }>('/api/tasks/:id/take-over', async (request, reply) =>

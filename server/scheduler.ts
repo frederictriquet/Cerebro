@@ -231,6 +231,37 @@ export class Scheduler {
     });
   }
 
+  /**
+   * [SPEC-PL-7] The message the next sub-task of `taskId` would start with, for the preview of the Carte: the sub-task in
+   * progress, else the first one ready, else the first one to do. Null when the task has none left or does not exist.
+   */
+  previewLaunchMessage(taskId: string): { subtask: { position: number; title: string }; message: string } | null {
+    const task = this.db.getTask(taskId);
+    if (task === null) return null;
+    const input = this.pass([task]).triage.get(taskId);
+    if (input === undefined) return null;
+    const waiting = waitingSubtaskIds(input);
+    const subtasks = this.analyses.subtasks(taskId);
+    const subtask =
+      subtasks.find((candidate) => candidate.status === 'in_progress') ??
+      subtasks.find((candidate) => candidate.status === 'todo' && !waiting.has(candidate.id)) ??
+      subtasks.find((candidate) => candidate.status === 'todo');
+    if (subtask === undefined) return null;
+    const epic = task.epicId === null ? null : this.db.getEpic(task.epicId);
+    return {
+      subtask: { position: subtask.position, title: subtask.title },
+      message: launchMessage({
+        taskText: task.text,
+        subtask,
+        subtaskTotal: subtasks.filter((candidate) => candidate.status !== 'cancelled').length,
+        epic: epic === null ? null : { title: epic.title, description: epic.description },
+        done: subtasks.filter((candidate) => candidate.status === 'done'),
+        copy: this.workspaces.describe(taskId),
+        topics: null,
+      }),
+    };
+  }
+
   private exclusive<T>(run: () => Promise<T>): Promise<T> {
     const next = this.chain.then(run, run);
     this.chain = next.catch(() => {});

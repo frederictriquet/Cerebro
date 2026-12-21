@@ -1,6 +1,21 @@
 // [SPEC-PL-7] The message a session of a sub-task starts with: what to do, what came before, where to work and how to
 // report. The scheduler sends it; the Carte shows the same text as « Message de lancement ».
 
+import { nullable, number, object, parser, string, type Parser } from './parse.ts';
+
+/** `GET /api/tasks/:id/launch-message`: the sub-task that would start next and its message; both null when none is left. */
+export interface LaunchPreview {
+  subtask: { position: number; title: string } | null;
+  message: string | null;
+}
+
+export const parseLaunchPreview: Parser<LaunchPreview> = parser(
+  object<LaunchPreview>({
+    subtask: nullable(object<NonNullable<LaunchPreview['subtask']>>({ position: number, title: string })),
+    message: nullable(string),
+  }),
+);
+
 export interface LaunchMessageInput {
   /** Text of the task, with the decisions its owner took ([SPEC-PL-3]). */
   taskText: string;

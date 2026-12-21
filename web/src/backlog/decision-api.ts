@@ -1,6 +1,12 @@
 import { api, apiParsed, apiPath } from '../api.ts';
 import type { TaskVerdict } from '../../../shared/analysis.ts';
-import { parseDecisionTask, parseTaskDecision, type TaskDecision } from '../../../shared/task-decision.ts';
+import {
+  parseDecisionTask,
+  parseLaunchAnswer,
+  parseTaskDecision,
+  type LaunchAnswer,
+  type TaskDecision,
+} from '../../../shared/task-decision.ts';
 import { parseTaskEventList } from '../../../shared/analysis.ts';
 import type { Task } from '../../../shared/types.ts';
 
@@ -23,17 +29,21 @@ export function answerQuestion(questionId: string, answer: string, note: string)
   return apiParsed(apiPath`/api/task-questions/${questionId}/answer`, parseDecisionTask, post({ answer, note }));
 }
 
-/** « Valider » ([SPEC-PL-4]): until the scheduler of lot 5 it validates and starts nothing. */
-export function validateTask(taskId: string, review: boolean): Promise<Task> {
-  return apiParsed(apiPath`/api/tasks/${taskId}/launch`, parseDecisionTask, post({ review }));
+/**
+ * « Lancer » ([SPEC-PL-4]): validates the task and starts its first ready sub-task at once, outside the caps. `force` is
+ * « Lancer quand même »: the tasks it depends on are left out. The answer says why nothing started when that is so.
+ */
+export function launchTask(taskId: string, options: { review: boolean; force: boolean }): Promise<LaunchAnswer> {
+  return apiParsed(apiPath`/api/tasks/${taskId}/launch`, parseLaunchAnswer, post(options));
 }
 
 export function takeOverTask(taskId: string): Promise<Task> {
   return apiParsed(apiPath`/api/tasks/${taskId}/take-over`, parseDecisionTask, post({}));
 }
 
-export async function analyzeTask(taskId: string): Promise<void> {
-  await api(apiPath`/api/tasks/${taskId}/analyze`, post({}));
+/** `replaceEdited` confirms that a splitting edited by hand may be replaced ([SPEC-PL-10]); the server refuses without. */
+export async function analyzeTask(taskId: string, replaceEdited = false): Promise<void> {
+  await api(apiPath`/api/tasks/${taskId}/analyze`, post(replaceEdited ? { replaceEdited: true } : {}));
 }
 
 export function correctVerdict(taskId: string, verdict: TaskVerdict, note: string, dependsOn: string[]): Promise<Task> {

@@ -1015,3 +1015,41 @@ li.task-line.selected {
   flex: 1;
   min-width: 0;
 }
+
+/* [SPEC-PL-8] « Confier à une session »: the sessions of the project the epic can be handed to. */
+.entrust-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-basis: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.entrust-panel p {
+  margin: 0;
+}
+
+.entrust-sessions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.decision-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--waiting-border);
+  border-radius: var(--radius);
+}
+
+.decision-confirm p {
+  margin: 0;
+}

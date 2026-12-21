@@ -395,10 +395,7 @@ test('« Lancer » starts the first ready sub-task outside the caps and says why
   const anyway = await f.scheduler.launch(dependent.id, true);
   assert.equal(anyway.started, true, anyway.reason);
   assert.equal(f.launched.length, 1, 'quota and caps are left out too');
-  assert.equal(
-    (await f.scheduler.launch(dependent.id, true)).reason,
-    'La tâche est déjà prise en charge'.replace('La tâche est déjà prise en charge', 'Une sous-tâche est en cours'),
-  );
+  assert.equal((await f.scheduler.launch(dependent.id, true)).reason, 'Une sous-tâche est en cours');
   assert.equal((await f.scheduler.launch('absent')).reason, 'Tâche introuvable');
   const unanalyzed = f.db.createTask(alpha.id, 'Sans analyse', null);
   assert.equal((await f.scheduler.launch(unanalyzed.id)).reason, 'Tâche pas encore analysée');
@@ -458,4 +455,41 @@ test('two passes at once start a task once', async () => {
   g.db.updateTask(goes.id, { status: 'started' });
   await Promise.all([g.scheduler.tick(), g.scheduler.tick()]);
   assert.equal(g.launched.length, 1);
+});
+
+test('the preview of the launch message is the text the scheduler sends: the sub-task in progress, else the first one ready', async () => {
+  const f = fixture({ maxSessions: 0 });
+  const alpha = f.project();
+  const epic = f.db.createEpic(alpha.id, 'Refonte du formulaire', 'Contexte de l’epic', null, null, null);
+  const made = f.task(alpha, [[0.95, 'done'], [0.95], [0.95]], { text: 'Refondre le formulaire', epicId: epic.id });
+  f.sql.prepare('UPDATE task_subtasks SET summary = ? WHERE id = ?').run('Le champ est en place', made.subtasks[0]);
+
+  const preview = f.scheduler.previewLaunchMessage(made.id);
+  assert.deepEqual(preview.subtask, { position: 2, title: 'Étape 2' });
+  assert.match(preview.message, /## Sous-tâche 2 sur 3 : Étape 2/);
+  assert.match(preview.message, /Critère de fin : Le critère/);
+  assert.match(preview.message, /## Epic : Refonte du formulaire\nContexte de l’epic/);
+  assert.match(preview.message, /Résumé de la sous-tâche précédente : Le champ est en place/);
+
+  const started = await f.scheduler.launch(made.id);
+  assert.equal(started.started, true, started.reason);
+  assert.equal(f.launched[0].overrides.prompt, preview.message, 'the session receives the text that was previewed');
+
+  // Once the sub-task runs the preview still names it; a sub-task that waits for another one is the last choice.
+  assert.equal(f.scheduler.previewLaunchMessage(made.id).subtask.position, 2);
+  f.sql.prepare("UPDATE task_subtasks SET status = 'done' WHERE id IN (?, ?)").run(made.subtasks[1], made.subtasks[2]);
+  assert.equal(f.scheduler.previewLaunchMessage(made.id), null, 'nothing is left to start');
+  assert.equal(f.scheduler.previewLaunchMessage('absent'), null);
+
+  // A sub-task that waits for another one is not the one the preview shows while a free one is left; a cancelled one
+  // is not counted in « sur N ».
+  const waiting = f.task(alpha, [[0.95], [0.95], [0.95, 'cancelled']], { text: 'Avec une attente' });
+  f.sql
+    .prepare("INSERT INTO subtask_prerequisites (subtask_id, kind, ref) VALUES (?, 'subtask', ?)")
+    .run(waiting.subtasks[0], waiting.subtasks[1]);
+  const free = f.scheduler.previewLaunchMessage(waiting.id);
+  assert.deepEqual(free.subtask, { position: 2, title: 'Étape 2' });
+  assert.match(free.message, /## Sous-tâche 2 sur 2 : Étape 2/);
+  const unanalyzed = f.db.createTask(alpha.id, 'Sans analyse', null);
+  assert.equal(f.scheduler.previewLaunchMessage(unanalyzed.id), null, 'no analysis, no sub-task');
 });

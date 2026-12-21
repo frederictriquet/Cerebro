@@ -235,3 +235,18 @@
 .pipeline-title .link-button:hover {
   text-decoration: underline;
 }
+
+.pipeline-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--waiting-border);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.pipeline-confirm p {
+  margin: 0;
+}

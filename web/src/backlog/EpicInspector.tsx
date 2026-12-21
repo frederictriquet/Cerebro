@@ -2,12 +2,13 @@ import { useState } from 'react';
 import type { Epic } from '../../../shared/types.ts';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { EpicReviewActions } from '../EpicReviewActions.tsx';
-import { useEpicRun } from '../epic-runs.ts';
+import { RUN_ACTIVE, useEpicRun } from '../epic-runs.ts';
 import { errorMessage, pluralize } from '../format.ts';
 import { useStore } from '../store.tsx';
 import { useBacklog } from './context.ts';
 import { EpicDelegation } from './Delegation.tsx';
 import { DueControl, DuePill } from './DueControl.tsx';
+import { EntrustEpic } from './EntrustEpic.tsx';
 import { EpicForm } from './EpicForm.tsx';
 import { EpicRunPanel } from './EpicRunPanel.tsx';
 import { epicState } from './task-state.ts';
@@ -49,6 +50,7 @@ export function EpicInspector({ epic }: { epic: Epic }) {
       </div>
       <div className="row-actions inspector-actions">
         <EpicReviewActions epic={epic} run={run} onError={reportError} />
+        {run !== null && RUN_ACTIVE.includes(run.status) ? null : <EntrustEpic epic={epic} />}
         <button type="button" className="btn" onClick={() => setEditing((v) => !v)}>
           Éditer
         </button>

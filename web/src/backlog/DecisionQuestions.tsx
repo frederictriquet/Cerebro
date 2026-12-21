@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { TaskQuestion, TaskSubtask } from '../../../shared/analysis.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from './decision-api.ts';
-import { blockedLabels, optionWords, QUESTION_KIND_LABELS } from './decision-model.ts';
+import { blockedLabels, QUESTION_KIND_LABELS } from './decision-model.ts';
 import './backlog.css';
 
 // [SPEC-PL-3] [SPEC-PL-10] The questions of the analysis still open: the text, what it holds, one button per option
@@ -39,22 +39,19 @@ export function QuestionItem({
         onChange={(event) => setNote(event.target.value)}
       />
       <div className="row-actions decision-options" role="group" aria-label="Réponses">
-        {question.options.map((option) => {
-          const words = optionWords(option.label, option.detail);
-          return (
-            <button
-              key={option.label}
-              type="button"
-              className={option.proposed ? 'btn primary' : 'btn'}
-              title={words.detail === '' ? undefined : words.detail}
-              disabled={busy}
-              onClick={() => void run(option.label)}
-            >
-              {words.label}
-              {option.proposed ? ' (proposé)' : ''}
-            </button>
-          );
-        })}
+        {question.options.map((option) => (
+          <button
+            key={option.label}
+            type="button"
+            className={option.proposed ? 'btn primary' : 'btn'}
+            title={option.detail === '' ? undefined : option.detail}
+            disabled={busy}
+            onClick={() => void run(option.label)}
+          >
+            {option.label}
+            {option.proposed ? ' (proposé)' : ''}
+          </button>
+        ))}
       </div>
       {question.kind === 'question' ? (
         // [SPEC-PL-3] « Autre réponse… » : a question also takes an answer of the owner's own.

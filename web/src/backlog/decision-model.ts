@@ -37,29 +37,9 @@ const TRIGGER_LABELS: Record<AnalysisTrigger, string> = {
   correction: 'correction du verdict',
 };
 
-/**
- * [SPEC-PL-4] Until the scheduler of lot 5 starts the sub-tasks, « Lancer » only validates the task: the buttons and the
- * answers say « Valider ». The server keeps its own labels; this table is the whole difference, and goes with lot 5.
- */
-const VALIDATION_ONLY = true;
-const VALIDATION_WORDS: Record<string, { label: string; detail: string }> = {
-  Lancer: { label: 'Valider', detail: 'La tâche est validée : Cerebro pourra la lancer sans vous le demander.' },
-  'Lancer, relecture à la fin': {
-    label: 'Valider, relecture à la fin',
-    detail: 'La tâche est validée et vous relirez son résultat avant de la clore.',
-  },
-};
-
-/** The text of an option of a question, as the interface shows it. */
-export function optionWords(label: string, detail: string): { label: string; detail: string } {
-  const replaced = VALIDATION_ONLY ? VALIDATION_WORDS[label] : undefined;
-  return replaced ?? { label, detail };
-}
-
-/** `Valider` (`Lancer` once the scheduler exists), with `quand même` while a question is still open. */
-export function validateLabel(review: boolean, openQuestions: number): string {
-  const base = optionWords(review ? 'Lancer, relecture à la fin' : 'Lancer', '').label;
-  return openQuestions > 0 ? `${base} quand même` : base;
+/** [SPEC-PL-4] The button that validates the task and starts it, with or without the review at the end. */
+export function launchLabel(review: boolean): string {
+  return review ? 'Lancer, relecture à la fin' : 'Lancer';
 }
 
 /** What a sub-task waits for, in words: « après c2d8·1 », « la réponse à « Quel prestataire ? » ». Empty: nothing. */

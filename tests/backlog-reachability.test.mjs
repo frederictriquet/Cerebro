@@ -63,7 +63,7 @@ const stubs = {
       loaded: true,
       refresh: async () => {},
     }),
-    RUN_ACTIVE: [],
+    RUN_ACTIVE: ['running', 'waiting-validation', 'blocked'],
   },
   'storage.ts': {
     useStoredFlag: (key, fallback) => {
@@ -371,8 +371,8 @@ test('the inspector of a task offers start, delegate, claim, close, delete, its 
     'Marquer terminée',
     'Supprimer',
     // [SPEC-PL-10] The decision view sits between the actions and the text of the task.
-    'Valider',
-    'Valider, relecture à la fin',
+    'Lancer',
+    'Lancer, relecture à la fin',
     'Je m’en charge',
     'Corriger le verdict',
     'Ré-analyser',
@@ -667,7 +667,14 @@ test('the inspector of an epic offers review, edition, deletion, due date, descr
   const e = epic('e', { description: 'Common context' });
   setWorld({ tasks: [task('a', { epicId: 'e' })], epics: [e] });
   const html = inspectEpic(e);
-  assert.deepEqual(buttons(html), ['Éditer', "Supprimer l'epic", '+1 jour', '+1 semaine', '+1 mois']);
+  assert.deepEqual(buttons(html), [
+    'Confier à une session…',
+    'Éditer',
+    "Supprimer l'epic",
+    '+1 jour',
+    '+1 semaine',
+    '+1 mois',
+  ]);
   assert.ok(markers(html).includes('epic-review'), 'the review actions of the epic');
   assert.match(html, /<p class="epic-description">Common context<\/p>/);
   assert.match(html, /aria-label="Échéance"/);
@@ -678,6 +685,10 @@ test('the inspector of an epic offers review, edition, deletion, due date, descr
     run: { id: 'r', status: 'blocked', order: [], workspace: null },
   });
   assert.match(inspectEpic(e), /data-fn="epic-run-panel" data-status="blocked"/);
+  assert.ok(
+    !buttons(inspectEpic(e)).includes('Confier à une session…'),
+    'an epic that is being run is not handed over',
+  );
 });
 
 test('the inspector of an epic edits title, description and due date in a form', async () => {
@@ -721,9 +732,9 @@ test('the space puts the entry above the list and the inspector of the first lin
 test('the space offers the status buttons with their counts, and the deletion of the finished tasks once they show', async () => {
   setWorld({ tasks: [task('a'), task('b', { status: 'started' }), task('c', { status: 'done' })], epics: [] });
   const open = spaceMarkup();
-  // The first two buttons are the choice of the view of the space.
-  assert.deepEqual(buttons(open).slice(0, 2), ['Liste', 'Carte']);
-  assert.deepEqual(buttons(open).slice(2, 5), ['À faire (1)', 'En cours (1)', 'Terminées (1)']);
+  // The first three buttons are the choice of the view of the space.
+  assert.deepEqual(buttons(open).slice(0, 3), ['Pipeline', 'Liste', 'Carte']);
+  assert.deepEqual(buttons(open).slice(3, 6), ['À faire (1)', 'En cours (1)', 'Terminées (1)']);
   assert.match(open, /role="group" aria-label="Statut"/);
   assert.match(open, /aria-pressed="true" class="choice checked">À faire \(1\)/);
   assert.match(open, /aria-pressed="false" class="choice">Terminées \(1\)/);
@@ -735,7 +746,7 @@ test('the space offers the status buttons with their counts, and the deletion of
   );
   assert.ok(labels.includes('Supprimer toutes les terminées'));
   setWorld({ tasks: [task('a')], epics: [] });
-  assert.deepEqual(buttons(spaceMarkup()).slice(2, 5), ['À faire (1)', 'En cours (0)', 'Terminées (0)']);
+  assert.deepEqual(buttons(spaceMarkup()).slice(3, 6), ['À faire (1)', 'En cours (0)', 'Terminées (0)']);
 });
 
 test('an empty project says so, with no inspector', () => {
