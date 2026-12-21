@@ -78,6 +78,7 @@ Lot 2 du plan (`docs/refonte/PLAN.md`) pour le cadre et les écrans réorganisé
 ## [SPEC-UI-6] Tâches
 
 - Bascule Pipeline · Liste · Carte, filtres en groupes de boutons, portée de la barre du haut. Pipeline : [SPEC-PL-10] ; Liste : [SPEC-DP-3] ; Carte : [SPEC-DP-4] ; inspecteur de décision : [SPEC-PL-10].
+- Portée « Tous » : le backlog global en tête (tâches à dispatcher), puis les tâches de tous les projets de la machine, une section repliable par projet en Liste et des couloirs préfixés du nom du projet en Carte ; l'état replié est mémorisé par machine (choix de cette spec : la portée de la barre du haut vaut pour les tâches comme pour les sessions).
 - Avant les lots 3 à 5, l'espace Tâches présente le backlog actuel (`web/src/backlog/`) dans le schéma liste et inspecteur : saisie en une ligne, epics, échéances, Traiter, Déléguer, Rattacher, Dispatcher (portée « Tous »).
 
 ## [SPEC-UI-7] Agenda et Topics

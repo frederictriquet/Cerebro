@@ -19,10 +19,10 @@ Lot 3 du plan (`docs/refonte/PLAN.md`). Un point marqué « choix de cette spec 
 - Import de findings : `taskDependencies` reste limité aux tâches du projet de la session (`server/findings.ts:121`).
 - Désignation : par identifiant dans l'inspecteur (recherche dans tous les projets), `cerebro-backlog --depends <id>` et l'en-tête `after: <id>`. Une dépendance d'un autre projet compte dès que sa tâche est terminée : elle n'a pas de copie à réintégrer dans ce projet.
 - Délégation (`originTaskId`) : inchangée. Elle reste locale à la machine (`origin_task_id` référence `tasks` de la même base, `server/db.ts:600`) et n'est pas une dépendance.
-- Exécution d'epic (`EpicRunner`) : une dépendance hors epic non terminée bloque déjà le plan (« prérequis hors epic non terminé », SPEC.md, « Opérations déterministes ») ; une dépendance d'un autre projet suit la même règle.
+- Exécution d'epic (`EpicRunner`) : une dépendance hors epic non terminée bloque déjà le plan (« prérequis hors epic non terminé », SPEC.md, « Opérations déterministes ») ; une dépendance d'un autre projet suit la même règle. Code à changer : `plan` et `replanOrder` (`server/epic-runner.ts`) ne passent à `taskOrder` que les tâches du projet, et `taskOrder` répond « Dépendance introuvable. » pour une tâche d'un autre projet, même terminée ; ils lisent les tâches de la machine.
 - Affichage : « ↗ <projet> » à côté de l'identifiant (liste, carte, Pipeline).
 
-Tests attendus : dépendance vers une tâche d'un autre projet de la machine acceptée par `PATCH /api/tasks/:id`, par `cerebro-backlog --depends` et par l'en-tête `after:` ; cycle traversant deux projets refusé ; identifiant inconnu refusé (400) ; suppression du projet dépendu → dépendance retirée, et notée dans l'historique à partir du lot 4.
+Tests attendus : dépendance vers une tâche d'un autre projet de la machine acceptée par `PATCH /api/tasks/:id`, par `cerebro-backlog --depends` et par l'en-tête `after:` ; cycle traversant deux projets refusé ; identifiant inconnu refusé (400) ; plan d'un epic refusé tant qu'une dépendance d'un autre projet est ouverte, accepté une fois qu'elle est terminée ; suppression du projet dépendu → dépendance retirée, et notée dans l'historique à partir du lot 4.
 
 ## [SPEC-DP-3] Liste des tâches et gouttière
 
@@ -42,7 +42,7 @@ Tests attendus : dépendance vers une tâche d'un autre projet de la machine acc
 - Cycle présent dans des données anciennes (la validation l'interdit depuis `server/task-routes.ts:60`) : les tâches du cycle sont placées après les autres et signalées dans « Alertes du graphe » ; le calcul se termine toujours.
 - Afficher : « Chemin critique » (plus longue chaîne de tâches ouvertes, mise en évidence), « Terminées masquées (N) », « Autres projets (N) » ; zoom − 100 % +.
 - Panneaux : « Goulots » (tâches qui débloquent le plus, directement ou par une chaîne), « Décisions qui bloquent des agents » (questions de [SPEC-PL-3] triées par sous-tâches bloquées), « Alertes du graphe » (étape d'epic à valider qui bloque, cycle, analyse en cours).
-- Inspecteur : celui de la liste, plus « Dans le graphe » (niveau, ce qu'elle débloque, chemin critique, epic) et « Message de lancement » en aperçu.
+- Inspecteur : celui de la liste, plus « Dans le graphe » (niveau, ce qu'elle débloque, chemin critique, epic) et « Message de lancement » en aperçu. L'aperçu du message arrive au lot 5, avec sa composition ([SPEC-PL-7]).
 - Couleurs de la légende : autonome, humain, prérequis, en cours, en analyse, bloquante, chemin critique, autre projet.
 
 ## [SPEC-DP-5] Schéma, redémarrage, machine plus ancienne, hors périmètre
