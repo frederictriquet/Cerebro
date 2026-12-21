@@ -1,4 +1,11 @@
-import type { PipelineCard, PipelineView, PipelineWaits } from '../../../shared/pipeline.ts';
+import {
+  PIPELINE_COLUMN_LABELS,
+  PIPELINE_COLUMNS,
+  type PipelineCard,
+  type PipelineColumn,
+  type PipelineView,
+  type PipelineWaits,
+} from '../../../shared/pipeline.ts';
 import { plural } from '../format.ts';
 
 // [SPEC-PL-10] What the Pipeline screen says about the view the server computed: the words of the header, what each
@@ -134,4 +141,63 @@ export function cardGestures(card: PipelineCard): CardGesture[] {
   if (card.sessionId !== null) gestures.push({ action: 'session', label: 'Ouvrir la session' });
   if (card.taskId !== null) gestures.push({ action: 'open', label: 'Ouvrir' });
   return gestures;
+}
+
+export interface ColumnCount {
+  column: PipelineColumn;
+  label: string;
+  count: number;
+}
+
+/** [SPEC-PL-10] « Pipeline » panel of the home: one count per column, in the order of the screen. */
+export function columnCounts(view: PipelineView): ColumnCount[] {
+  return PIPELINE_COLUMNS.map((column) => ({
+    column,
+    label: PIPELINE_COLUMN_LABELS[column],
+    count: view.columns[column].length,
+  }));
+}
+
+/** Departures the home lists; the rest is behind « et N de plus ». */
+export const DEPARTURES_SHOWN = 5;
+
+/**
+ * « Prochains départs, sans toi »: the cards of the queue, in the order the server gave them (the answer waiting to
+ * be typed first, then the ranks, then the cards that wait for a time or a session), the first ones only.
+ */
+export function nextDepartures(view: PipelineView, limit = DEPARTURES_SHOWN): { cards: PipelineCard[]; more: number } {
+  const queue = view.columns.queue;
+  return { cards: queue.slice(0, limit), more: Math.max(0, queue.length - limit) };
+}
+
+/** One line of « Sur une autre machine »: a sub-task at work or in the queue of that machine. */
+export interface RemoteRow {
+  key: string;
+  column: 'running' | 'queue';
+  /** `c2d8·2`, empty for a task without sub-tasks. */
+  label: string;
+  title: string;
+  project: string;
+  /** What the card waits for, in words. */
+  wait: string;
+}
+
+/**
+ * [SPEC-PL-10] What another machine does for tasks: the sub-tasks at work, then those in its queue, read-only. A
+ * session opened by hand is not a sub-task and is left out; a project the machine does not name stays unnamed.
+ */
+export function remoteRows(view: PipelineView): RemoteRow[] {
+  const names = new Map(view.places.projects.map((project) => [project.projectId, project.name]));
+  const rows = (column: 'running' | 'queue'): RemoteRow[] =>
+    view.columns[column]
+      .filter((card) => !card.byHand)
+      .map((card) => ({
+        key: card.key,
+        column,
+        label: card.label,
+        title: card.title,
+        project: names.get(card.projectId) ?? '',
+        wait: card.detail === '' ? waitsText(card.waits) : `${waitsText(card.waits)} · ${card.detail}`,
+      }));
+  return [...rows('running'), ...rows('queue')];
 }

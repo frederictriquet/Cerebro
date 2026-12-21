@@ -158,3 +158,87 @@ test('a card offers what the owner can do with it where it stands', () => {
   assert.deepEqual(names(card()), ['open']);
   assert.deepEqual(names(card({ taskId: null, byHand: true, column: 'running', sessionId: 's9' })), ['session']);
 });
+
+const { columnCounts, nextDepartures, remoteRows, DEPARTURES_SHOWN } =
+  await import('../web/src/pipeline/pipeline-model.ts');
+
+test('the home counts the cards of each column, in the order of the screen', () => {
+  const counts = columnCounts(
+    view({
+      columns: {
+        analysis: [card({ column: 'analysis' })],
+        answer: [],
+        task: [card(), card()],
+        queue: queueOf('a', 'b', 'c'),
+        running: [card({ column: 'running' })],
+        validate: [],
+        done: [card({ column: 'done' }), card({ column: 'done' })],
+      },
+    }),
+  );
+  assert.deepEqual(
+    counts.map((entry) => [entry.column, entry.label, entry.count]),
+    [
+      ['analysis', 'Analyse', 1],
+      ['answer', 'Attend ta réponse', 0],
+      ['task', 'Attend une tâche', 2],
+      ['queue', 'En file', 3],
+      ['running', 'En cours', 1],
+      ['validate', 'À valider', 0],
+      ['done', 'Terminées 48 h', 2],
+    ],
+  );
+});
+
+test('the next departures are the first cards of the queue, in the order the server gave, and the rest is counted', () => {
+  const queue = queueOf('a', 'b', 'c', 'd', 'e', 'f', 'g');
+  const all = nextDepartures(view({ columns: { ...view().columns, queue } }));
+  assert.equal(DEPARTURES_SHOWN, 5);
+  assert.deepEqual(
+    all.cards.map((entry) => entry.taskId),
+    ['a', 'b', 'c', 'd', 'e'],
+  );
+  assert.equal(all.more, 2);
+  const few = nextDepartures(view({ columns: { ...view().columns, queue: queueOf('a', 'b') } }));
+  assert.deepEqual([few.cards.length, few.more], [2, 0]);
+  const exact = nextDepartures(view({ columns: { ...view().columns, queue: queueOf('a', 'b', 'c') } }), 3);
+  assert.deepEqual([exact.cards.length, exact.more], [3, 0]);
+  assert.deepEqual(nextDepartures(view()), { cards: [], more: 0 });
+});
+
+test('another machine shows its sub-tasks at work, then those in its queue, without the sessions opened by hand', () => {
+  const rows = remoteRows(
+    view({
+      columns: {
+        ...view().columns,
+        running: [
+          card({ key: 'r1', column: 'running', label: 'a1b2·1', title: 'Au travail', waits: 'session', detail: '' }),
+          card({ key: 'r2', column: 'running', label: '', title: 'Ouverte à la main', byHand: true }),
+        ],
+        queue: [
+          card({
+            key: 'q1',
+            label: 'c3d4',
+            title: 'En attente',
+            waits: 'quota',
+            detail: 'quota à 91 %',
+            projectId: 'inconnu',
+          }),
+        ],
+        answer: [card({ key: 'x', column: 'answer', title: 'Attend le propriétaire' })],
+      },
+    }),
+  );
+  assert.deepEqual(rows, [
+    { key: 'r1', column: 'running', label: 'a1b2·1', title: 'Au travail', project: 'Alpha', wait: 'Attend la session' },
+    {
+      key: 'q1',
+      column: 'queue',
+      label: 'c3d4',
+      title: 'En attente',
+      project: '',
+      wait: 'Attend le quota · quota à 91 %',
+    },
+  ]);
+  assert.deepEqual(remoteRows(view()), []);
+});

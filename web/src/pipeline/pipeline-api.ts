@@ -1,4 +1,4 @@
-import { api, apiParsed, apiPath } from '../api.ts';
+import { api, apiOnMachine, apiParsed, apiPath } from '../api.ts';
 import { parsePipelineView, type PipelineView } from '../../../shared/pipeline.ts';
 
 // [SPEC-PL-12] The calls of the Pipeline screen. The server broadcasts `{type:'pipeline'}` after each of them: the screen
@@ -14,6 +14,13 @@ export function loadPipeline(projectId: string | null): Promise<PipelineView> {
     projectId === null ? '/api/pipeline' : apiPath`/api/pipeline?projectId=${projectId}`,
     parsePipelineView,
   );
+}
+
+/** [SPEC-PL-10] The view of another machine (null: this one), through the relay: « Sur une autre machine ». */
+export async function loadPipelineOn(machine: string | null): Promise<PipelineView> {
+  const view = parsePipelineView(await apiOnMachine(machine, '/api/pipeline'));
+  if (view === null) throw new Error('Réponse du serveur invalide (/api/pipeline)');
+  return view;
 }
 
 /** « Suspendre » and « Reprendre »: the state is kept in `scheduler.json` ([SPEC-PL-6]). */

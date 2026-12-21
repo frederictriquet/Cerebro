@@ -1,9 +1,12 @@
 import { AgentLabel, AgentLogo } from './AgentLabel.tsx';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { getUpdates, getUsage, setAutoUpdate, startUpdate } from './api.ts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ApiError, getUpdates, getUsage, setAutoUpdate, startUpdate } from './api.ts';
 import { AGENT_LABEL, errorMessage, formatDateTime, formatDuration, relativeTime } from './format.ts';
+import { ceilingMark, heldOut, heldOutTitle, NO_CEILING, type Ceiling } from './frame/quota-ceiling.ts';
 import { hiddenWeight, rowItems } from './frame/row-overflow.ts';
 import { useNow, usePolling } from './polling.tsx';
+import { loadScheduler } from './settings/scheduler-api.ts';
+import { useStore } from './store.tsx';
 import type { AgentAuth, AgentUpdate, AgentUsage, UsageWindow } from '../../shared/machine.ts';
 import type { ClaudeAccountInfo } from '../../shared/types.ts';
 
@@ -56,12 +59,25 @@ function usageTitle(usage: AgentUsage): string {
     : `${AGENT_LABEL[usage.agent]} · ${usage.account.label}`;
 }
 
-function Gauge({ window, now, compact = false }: { window: UsageWindow; now: number; compact?: boolean }) {
+function Gauge({
+  window,
+  now,
+  ceiling = null,
+  compact = false,
+}: {
+  window: UsageWindow;
+  now: number;
+  /** The ceiling of the scheduler, marked on the gauge ([SPEC-PL-5]). */
+  ceiling?: number | null;
+  compact?: boolean;
+}) {
   const percent = Math.round(window.percent);
   const elapsed = elapsedPercent(window, now);
+  const mark = ceilingMark(ceiling);
   const title = [
     `${window.label} : ${percent} % utilisé`,
     elapsed === null ? null : `${Math.round(elapsed)} % de la période écoulée`,
+    ceiling === null ? null : `plafond de lancement ${Math.round(ceiling)} %`,
     window.resetsAt === null ? null : `réinitialisation ${resetDate(window.resetsAt)}`,
   ]
     .filter(Boolean)
@@ -82,6 +98,7 @@ function Gauge({ window, now, compact = false }: { window: UsageWindow; now: num
         <span className="gauge-bar-track">
           <span className="gauge-bar-fill" style={{ width: `${Math.min(100, Math.max(0, window.percent))}%` }} />
           {elapsed === null ? null : <span className="gauge-bar-pace" style={{ left: `${elapsed}%` }} />}
+          {mark === null ? null : <span className="gauge-bar-ceiling" style={{ left: `${mark}%` }} />}
         </span>
         <span className="gauge-bar-value">{percent} %</span>
       </span>
@@ -104,6 +121,7 @@ function Gauge({ window, now, compact = false }: { window: UsageWindow; now: num
       >
         <div className={`gauge-fill ${level(window.percent)}`} style={{ width: `${window.percent}%` }} />
         {elapsed === null ? null : <div className="gauge-pace" style={{ left: `${elapsed}%` }} />}
+        {mark === null ? null : <div className="gauge-ceiling" style={{ left: `${mark}%` }} />}
       </div>
       <span className={`gauge-value ${level(window.percent)}`} title={title}>
         {percent} %
@@ -205,15 +223,26 @@ function UpdateLine({ update, onChange }: { update: AgentUpdate; onChange: (next
   );
 }
 
+/** « hors lancements »: the account reached the ceiling of the scheduler, nothing starts by itself on it ([SPEC-PL-5]). */
+function HeldOut({ ceiling }: { ceiling: number }) {
+  return (
+    <span className="usage-held" title={heldOutTitle(ceiling)}>
+      hors lancements
+    </span>
+  );
+}
+
 function AgentGauges({
   usage,
   update,
   now,
+  ceiling,
   onUpdate,
 }: {
   usage: AgentUsage;
   update: AgentUpdate | undefined;
   now: number;
+  ceiling: number | null;
   onUpdate: (next: AgentUpdate) => void;
 }) {
   const updated = usage.updatedAt === null ? null : Date.parse(usage.updatedAt);
@@ -227,12 +256,13 @@ function AgentGauges({
               {accountName(usage.account)}
             </span>
           )}
+          {ceiling !== null && heldOut(usage.windows, ceiling) ? <HeldOut ceiling={ceiling} /> : null}
         </span>
         {usage.auth === null ? null : <AuthLine auth={usage.auth} now={now} />}
       </div>
       {update === undefined ? null : <UpdateLine update={update} onChange={onUpdate} />}
       {usage.windows.map((w) => (
-        <Gauge key={w.label} window={w} now={now} />
+        <Gauge key={w.label} window={w} now={now} ceiling={ceiling} />
       ))}
       {usage.agent === 'codex' && updated !== null ? (
         <span className="usage-updated" title="Codex ne publie ses quotas que pendant qu'il tourne">
@@ -261,13 +291,37 @@ export function useUsage() {
     onError: () => setFailed(true),
   });
 
+  // [SPEC-PL-5] The ceiling of the scheduler, read again when the Pipeline changes (a new value saved in the settings).
+  const { pipelineVersion, connected } = useStore();
+  const [ceiling, setCeiling] = useState<Ceiling>(NO_CEILING);
+  useEffect(() => {
+    if (!connected) return undefined;
+    let live = true;
+    loadScheduler().then(
+      (view) => {
+        if (live) setCeiling({ percent: view.quotaPercent, error: null });
+      },
+      (cause: unknown) => {
+        // A machine without the planner has no ceiling to show ([SPEC-PL-15]): that is not a failure.
+        if (live)
+          setCeiling({
+            percent: null,
+            error: cause instanceof ApiError && cause.status === 404 ? null : errorMessage(cause),
+          });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [pipelineVersion, connected]);
+
   const [updates, setUpdates] = useState<AgentUpdate[]>([]);
   const updating = updates.some((u) => u.updating);
   usePolling(getUpdates, updating ? UPDATING_REFRESH_MS : REFRESH_MS, { onData: setUpdates, onError: () => {} });
   const replaceUpdate = (next: AgentUpdate): void => {
     setUpdates((current) => current.map((u) => (u.agent === next.agent ? next : u)));
   };
-  return { usage, failed, updates, replaceUpdate };
+  return { usage, failed, ceiling, updates, replaceUpdate };
 }
 
 export type UsageState = ReturnType<typeof useUsage>;
@@ -280,6 +334,7 @@ export type UsageState = ReturnType<typeof useUsage>;
 export function UsageSummary({ state }: { state: UsageState }) {
   const now = useNow();
   const { usage, failed } = state;
+  const ceiling = state.ceiling.percent;
   const row = useRef<HTMLSpanElement>(null);
   const [hidden, setHidden] = useState(0);
   useLayoutEffect(() => {
@@ -313,8 +368,9 @@ export function UsageSummary({ state }: { state: UsageState }) {
               <AgentLogo agent={u.agent} />
             </span>
             {u.account === undefined ? null : <span className="usage-account">{accountName(u.account)}</span>}
+            {ceiling !== null && heldOut(u.windows, ceiling) ? <HeldOut ceiling={ceiling} /> : null}
             {u.windows.map((w) => (
-              <Gauge key={w.label} window={w} now={now} compact />
+              <Gauge key={w.label} window={w} now={now} ceiling={ceiling} compact />
             ))}
             {u.windows.length === 0 ? (
               <span
@@ -340,14 +396,20 @@ export function UsageSummary({ state }: { state: UsageState }) {
 /** Gauges with their resets, login deadline and CLI versions, account by account. */
 export function UsageDetail({ state }: { state: UsageState }) {
   const now = useNow();
-  const { usage, failed, updates, replaceUpdate } = state;
+  const { usage, failed, ceiling, updates, replaceUpdate } = state;
   if (usage === null) return <p className="empty-hint">{failed ? 'Indisponible' : 'Chargement…'}</p>;
   return (
     <div className="usage-grid">
+      {ceiling.error === null ? null : (
+        <p className="usage-error" role="alert">
+          Plafond de lancement illisible : {ceiling.error}
+        </p>
+      )}
       {usage.map((u) => (
         <AgentGauges
           key={usageKey(u)}
           usage={u}
+          ceiling={ceiling.percent}
           // The CLI is shared by every account: its version line shows under the main one only.
           update={u.account?.id ? undefined : updates.find((x) => x.agent === u.agent)}
           now={now}

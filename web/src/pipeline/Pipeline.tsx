@@ -31,6 +31,7 @@ import {
   type CardAction,
 } from './pipeline-model.ts';
 import { SplitPanel } from './SplitPanel.tsx';
+import { OtherMachines } from './OtherMachines.tsx';
 import { usePipeline } from './usePipeline.ts';
 import './pipeline.css';
 
@@ -245,7 +246,7 @@ function Column({
 }
 
 export function Pipeline({ projectId }: { projectId: string | null }) {
-  const { view, error, retry } = usePipeline(projectId);
+  const { view, error, missing, retry } = usePipeline(projectId);
   const [pickedTask, setPickedTask] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   // [SPEC-PL-10] A new analysis replaces a splitting edited by hand only once the owner confirmed it.
@@ -342,7 +343,9 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
         </div>
       )}
       {view === null ? (
-        error === null ? (
+        missing ? (
+          <p className="meta">Cette machine n’a pas encore le pipeline.</p>
+        ) : error === null ? (
           <p className="meta">Lecture du Pipeline…</p>
         ) : null
       ) : (
@@ -379,6 +382,7 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
           </div>
         </>
       )}
+      <OtherMachines />
     </section>
   );
 }

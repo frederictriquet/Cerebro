@@ -40,6 +40,7 @@ async function compile(name) {
 const h = react.createElement;
 const part = (name) => () => h('i', { 'data-part': name });
 globalThis.window = { location: { hash: '' } };
+const tasksViews = [];
 
 // Sunday 20 December 2026, 10:00, local time.
 const now = new Date(2026, 11, 20, 10, 0, 0).getTime();
@@ -86,7 +87,13 @@ const sessions = [
 const { HomePanel } = await (await compile('home/HomePanel'))({ react, 'react/jsx-runtime': jsx, './home.css': {} });
 const { HomeIndicators } = await (
   await compile('home/HomeIndicators')
-)({ 'react/jsx-runtime': jsx, '../format.ts': format, '../route.ts': route, './home.css': {} });
+)({
+  'react/jsx-runtime': jsx,
+  '../backlog/tasks-view.ts': { setTasksView: (view) => tasksViews.push(view) },
+  '../format.ts': format,
+  '../route.ts': route,
+  './home.css': {},
+});
 const { ChoiceGroup } = await (await compile('ChoiceGroup'))({ 'react/jsx-runtime': jsx });
 
 test('a panel has its title, a count only when something is counted, and its tools', () => {
@@ -119,7 +126,7 @@ test('the strip leads each number to its list and draws nothing for data that ha
   assert.match(html, /<button type="button" class="home-kpi-sub"[^>]*>dont 2 questions<\/button>/);
   assert.match(html, /<a href="#\/sessions"[^>]*><b>3<\/b><span>inactives<\/span><\/a>/);
   assert.match(html, /<li class="home-kpi attention active">/);
-  // Each of these comes with the lot that creates its data ([SPEC-UI-4]).
+  // Each of these comes with the lot that creates its data ([SPEC-UI-4]); « en file » is counted by the Pipeline.
   assert.doesNotMatch(html, /en file|à trancher|restantes|topics|copies|pipelines en échec/);
 
   const project = render({ projectId: 'fournil' });
@@ -538,6 +545,8 @@ let boardWatchList = { list: null, error: null };
 let boardCopies = [];
 let boardCopiesError = null;
 const copiesScopes = [];
+const pipelineScopes = [];
+let boardPipeline = { view: null, error: null, missing: false, retry() {} };
 let boardQuestions = [];
 let boardQuestionsError = null;
 const { HomeBoard } = await (
@@ -555,6 +564,12 @@ const { HomeBoard } = await (
   '../frame/TodoPanel.tsx': { TodoPanel: part('todo-list') },
   '../PipelineWatches.tsx': { usePipelineWatchList: () => boardWatchList },
   '../polling.tsx': { useNow: () => now },
+  '../pipeline/usePipeline.ts': {
+    usePipeline: (projectId) => {
+      pipelineScopes.push(projectId);
+      return boardPipeline;
+    },
+  },
   '../backlog/decision-signal.ts': decisionSignal,
   '../backlog/PendingQuestions.tsx': {
     PendingQuestions: ({ pending }) =>
@@ -585,6 +600,14 @@ const { HomeBoard } = await (
   './HomeIndicators.tsx': { HomeIndicators },
   './HomePanel.tsx': { HomePanel },
   './model.ts': homeModel,
+  './PipelinePanel.tsx': {
+    PipelinePanel: ({ projectId, state }) =>
+      h('i', {
+        'data-part': 'pipeline',
+        'data-project': String(projectId),
+        'data-same': String(state === boardPipeline),
+      }),
+  },
   './SessionsPanel.tsx': {
     SessionsPanel: ({ projectId, sessions: scoped }) =>
       h('i', { 'data-part': 'sessions', 'data-project': String(projectId), 'data-count': scoped.length }),
@@ -601,7 +624,11 @@ test('the home puts the strip over three columns of panels, each in its own erro
     .split('<div class="home-col">')
     .slice(1)
     .map((chunk) => [...chunk.matchAll(/data-zone="([^"]+)"/g)].map((match) => match[1]));
-  assert.deepEqual(columns, [['À traiter', 'Sessions'], ['Aujourd’hui'], ['Git et pipelines', 'Todo perso']]);
+  assert.deepEqual(columns, [
+    ['À traiter', 'Sessions'],
+    ['Pipeline', 'Aujourd’hui'],
+    ['Git et pipelines', 'Todo perso'],
+  ]);
   // « Todo perso » is the list of the top bar, with what remains to do in its header.
   assert.match(html, /<h2 id="[^"]+">Todo perso<span class="count">3<\/span><\/h2>/);
   assert.match(html, /data-part="todo-list"/);
@@ -756,4 +783,60 @@ test('the home lists the decisions to take in a panel of its own, for the scope 
     boardQuestions = [];
     boardQuestionsError = null;
   }
+});
+
+test('the strip counts the queue of the Pipeline, draws it only when it is not empty, and opens the Pipeline view', () => {
+  const render = (props) =>
+    renderToStaticMarkup(
+      h(HomeIndicators, {
+        projectId: null,
+        indicators: { running: 0, attention: 0, questions: 0, inactive: 0 },
+        onShowAttention() {},
+        ...props,
+      }),
+    );
+  assert.doesNotMatch(render({ queued: 0 }), /en file/);
+  assert.match(
+    render({ queued: 3 }),
+    /<li class="home-kpi queued"><a href="#\/tasks"[^>]*><b>3<\/b><span>en file<\/span><\/a><\/li>/,
+  );
+  assert.match(
+    render({ queued: 1, projectId: 'fournil' }),
+    /<a href="#\/p\/fournil\/tasks"[^>]*><b>1<\/b><span>en file<\/span>/,
+  );
+  tasksViews.length = 0;
+  const strip = HomeIndicators({
+    projectId: null,
+    indicators: { running: 0, attention: 0, questions: 0, inactive: 0 },
+    queued: 2,
+    onShowAttention() {},
+  });
+  const anchors = [];
+  const visit = (node) => {
+    if (Array.isArray(node)) node.forEach(visit);
+    else if (node && typeof node === 'object' && 'props' in node) {
+      if (node.type === 'a' && node.props.title?.includes('Pipeline')) anchors.push(node);
+      visit(node.props.children);
+    }
+  };
+  visit(strip);
+  assert.equal(anchors.length, 1);
+  anchors[0].props.onClick();
+  assert.deepEqual(tasksViews, ['pipeline']);
+});
+
+test('the home reads the Pipeline once for the scope, gives it to the strip and to its panel', () => {
+  panelSessions = sessions;
+  const queue = (count) => Array.from({ length: count }, (_, index) => ({ key: `k${index}` }));
+  boardPipeline = { view: { columns: { queue: queue(2) } }, error: null, missing: false, retry() {} };
+  try {
+    pipelineScopes.length = 0;
+    const html = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
+    assert.deepEqual(pipelineScopes, ['potager']);
+    assert.match(html, /<b>2<\/b><span>en file<\/span>/);
+    assert.match(html, /data-part="pipeline" data-project="potager" data-same="true"/);
+  } finally {
+    boardPipeline = { view: null, error: null, missing: false, retry() {} };
+  }
+  assert.doesNotMatch(renderToStaticMarkup(h(HomeBoard, { projectId: null })), /en file/);
 });

@@ -250,3 +250,35 @@
 .pipeline-confirm p {
   margin: 0;
 }
+
+/* [SPEC-PL-10] « Sur une autre machine »: read-only rows, one block per machine. */
+.pipeline-others {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.pipeline-others h3,
+.pipeline-other h4 {
+  margin: 0;
+}
+
+.pipeline-other-rows {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pipeline-other-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pipeline-other-title {
+  font-weight: 500;
+}

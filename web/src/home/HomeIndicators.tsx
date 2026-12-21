@@ -1,4 +1,5 @@
 import type { AttentionFilter } from '../attention-items.ts';
+import { setTasksView } from '../backlog/tasks-view.ts';
 import { plural, pluralize } from '../format.ts';
 import { href, scopeHash } from '../route.ts';
 import type { HomeIndicators as Indicators } from './model.ts';
@@ -18,6 +19,7 @@ export function HomeIndicators({
   copies = 0,
   failing = 0,
   toDecide = 0,
+  queued = 0,
   onShowAttention,
 }: {
   projectId: string | null;
@@ -28,6 +30,8 @@ export function HomeIndicators({
   failing?: number;
   /** Decisions of the scope waiting for the owner: questions of the analyses, actions, confirmations. */
   toDecide?: number;
+  /** Tasks of the scope in the queue of the Pipeline, which start by themselves ([SPEC-PL-10]); drawn when not zero. */
+  queued?: number;
   onShowAttention: (filter: AttentionFilter) => void;
 }) {
   const sessions = href(scopeHash(projectId, 'sessions'));
@@ -63,6 +67,18 @@ export function HomeIndicators({
           <span>{pluralize(indicators.inactive, 'inactive')}</span>
         </a>
       </li>
+      {queued > 0 ? (
+        <li className="home-kpi queued">
+          <a
+            href={tasks}
+            title="Tâches en file, qui partent toutes seules : ouvrir le Pipeline"
+            onClick={() => setTasksView('pipeline')}
+          >
+            <b>{queued}</b>
+            <span>en file</span>
+          </a>
+        </li>
+      ) : null}
       {toDecide > 0 ? (
         <li className="home-kpi decide active">
           <a href={tasks} title="Questions, actions et confirmations des analyses : ouvrir l’espace Tâches">

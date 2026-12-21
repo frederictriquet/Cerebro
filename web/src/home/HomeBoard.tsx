@@ -5,6 +5,7 @@ import { decisionsToTake } from '../backlog/decision-signal.ts';
 import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
+import { usePipeline } from '../pipeline/usePipeline.ts';
 import { usePipelineWatchList } from '../PipelineWatches.tsx';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
@@ -13,6 +14,7 @@ import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { GitPipelinesPanel } from './GitPipelinesPanel.tsx';
 import { HomeIndicators } from './HomeIndicators.tsx';
 import { HomePanel } from './HomePanel.tsx';
+import { PipelinePanel } from './PipelinePanel.tsx';
 import { failingPipelines, homeIndicators } from './model.ts';
 import { SessionsPanel } from './SessionsPanel.tsx';
 import { TodayPanel } from './TodayPanel.tsx';
@@ -30,8 +32,8 @@ function TodoPersoPanel() {
 
 /**
  * [SPEC-UI-1] [SPEC-UI-4] The home, for « Tous » (`projectId` null) or for one project: the strip of indicators, then the
- * panels « À traiter », Sessions, Aujourd'hui, Git et pipelines and Todo perso, which fill the height of the screen
- * (a column holds what is present). « Pipeline » and « Topics actifs » join them with their lots. The strip and the
+ * panels « À traiter », Sessions, Pipeline, Aujourd'hui, Git et pipelines and Todo perso, which fill the height of the
+ * screen (a column holds what is present). « Topics actifs » joins them with its lot. The strip and the
  * panel « Git et pipelines » read the copies and the pipelines once, here, so a number is the count of the rows below.
  */
 export function HomeBoard({ projectId }: { projectId: string | null }) {
@@ -45,6 +47,8 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
   const indicators = homeIndicators(scoped, now);
   const watchList = usePipelineWatchList();
   const copies = useCopiesToIntegrate(projectId);
+  // Read once for the strip (« en file ») and the panel « Pipeline ».
+  const pipeline = usePipeline(projectId);
   const failing = useMemo(
     () => failingPipelines(watchList.list, scoped, projectId, now),
     [watchList.list, scoped, projectId, now],
@@ -61,6 +65,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         copies={copies.copies.length}
         failing={failing.length}
         toDecide={toDecide.length}
+        queued={pipeline.view?.columns.queue.length ?? 0}
         onShowAttention={(next) => {
           setFilter(next);
           attention.current?.focus();
@@ -94,6 +99,9 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
           </ErrorBoundary>
         </div>
         <div className="home-col">
+          <ErrorBoundary zone="Pipeline" resetKey={resetKey}>
+            <PipelinePanel projectId={projectId} state={pipeline} />
+          </ErrorBoundary>
           <ErrorBoundary zone="Aujourd’hui" resetKey={resetKey}>
             <TodayPanel />
           </ErrorBoundary>

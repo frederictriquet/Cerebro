@@ -969,6 +969,21 @@
   opacity: 0.55;
 }
 
+/* [SPEC-PL-5] The ceiling of the scheduler: nothing starts by itself on an account past this mark. */
+.gauge-bar-ceiling {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 1px;
+  background: var(--danger);
+}
+
+.statusbar .usage-held {
+  color: var(--danger);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .gauge-bar-value {
   min-width: 3.2ch;
   color: var(--text);

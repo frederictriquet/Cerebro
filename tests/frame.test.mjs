@@ -9,6 +9,7 @@ import * as decisionSignal from '../web/src/backlog/decision-signal.ts';
 import * as format from '../web/src/format.ts';
 import * as gitCopies from '../web/src/git/copies.ts';
 import * as scope from '../web/src/frame/scope.ts';
+import * as quotaCeiling from '../web/src/frame/quota-ceiling.ts';
 import * as rowOverflow from '../web/src/frame/row-overflow.ts';
 import * as picker from '../web/src/picker.ts';
 import * as inventoryCache from '../web/src/worktrees/inventory-cache.ts';
@@ -571,21 +572,26 @@ test('la barre d’état dit une connexion perdue, le son coupé et les réglage
 });
 
 const windowOf = (label, percent, extra = {}) => ({ label, percent, resetsAt: null, minutes: null, ...extra });
-const { UsageSummary } = await (
+const noCeiling = { percent: null, error: null };
+const { UsageSummary, UsageDetail } = await (
   await compile('UsageGauges')
 )({
   react,
   'react/jsx-runtime': jsx,
   './AgentLabel.tsx': { AgentLabel: ({ agent }) => agent, AgentLogo: ({ agent }) => h('i', null, agent) },
   './api.ts': {
+    ApiError: class ApiError extends Error {},
     getUpdates: async () => [],
     getUsage: async () => [],
     setAutoUpdate: async () => ({}),
     startUpdate: async () => ({}),
   },
   './format.ts': format,
+  './frame/quota-ceiling.ts': quotaCeiling,
   './frame/row-overflow.ts': rowOverflow,
   './polling.tsx': { useNow: () => Date.parse('2026-12-20T12:00:00Z'), usePolling() {} },
+  './settings/scheduler-api.ts': { loadScheduler: async () => ({ quotaPercent: 90 }) },
+  './store.tsx': { useStore: () => ({ pipelineVersion: 0, connected: true }) },
 });
 
 test('le résumé des quotas montre une barre par fenêtre et le nom du compte', () => {
@@ -601,7 +607,7 @@ test('le résumé des quotas montre une barre par fenêtre et le nom du compte',
     { agent: 'codex', windows: [], error: 'hors ligne', auth: null, updatedAt: null },
   ];
   const html = renderToStaticMarkup(
-    h(UsageSummary, { state: { usage, failed: false, updates: [], replaceUpdate() {} } }),
+    h(UsageSummary, { state: { usage, failed: false, ceiling: noCeiling, updates: [], replaceUpdate() {} } }),
   );
   assert.match(html, /<span class="usage-account">one<\/span>/);
   assert.match(html, /<span class="gauge-bar ok"[^>]*role="meter"[^>]*aria-valuenow="32"/);
@@ -619,11 +625,11 @@ test('le résumé des quotas montre une barre par fenêtre et le nom du compte',
     html,
     /<span class="usage-summary-empty" title="hors ligne" aria-label="Consommation indisponible">—<\/span>/,
   );
-  // A gauge at 90 % or more is flagged; no mark at the 90 % ceiling before the scheduler exists.
-  assert.doesNotMatch(html, /gauge-bar-ceiling/);
+  // A gauge at 90 % or more is flagged; without a ceiling from the scheduler no mark is drawn and no account is held.
+  assert.doesNotMatch(html, /gauge-bar-ceiling|hors lancements/);
 
   const failed = renderToStaticMarkup(
-    h(UsageSummary, { state: { usage: null, failed: true, updates: [], replaceUpdate() {} } }),
+    h(UsageSummary, { state: { usage: null, failed: true, ceiling: noCeiling, updates: [], replaceUpdate() {} } }),
   );
   assert.match(failed, /<span class="usage-summary-empty failed">Consommation indisponible<\/span>/);
 });
@@ -794,4 +800,51 @@ test('le shell du bureau monte le fournisseur des copies au-dessus du rail et de
   }
   const rest = app.slice(app.indexOf('export function App()'));
   assert.ok(!rest.includes('CopiesToIntegrateProvider'), 'le téléphone ne lit pas l’inventaire des copies');
+});
+
+test('the status bar marks the ceiling of the scheduler on each gauge and holds out the account that reached it', () => {
+  const usage = [
+    {
+      agent: 'claude',
+      account: { id: 'a', label: 'one@example.test' },
+      windows: [windowOf('5 h', 32), windowOf('Semaine', 91)],
+      error: null,
+      auth: null,
+      updatedAt: null,
+    },
+    {
+      agent: 'claude',
+      account: { id: 'b', label: 'two@example.test' },
+      windows: [windowOf('5 h', 12), windowOf('Semaine', 89)],
+      error: null,
+      auth: null,
+      updatedAt: null,
+    },
+    { agent: 'codex', windows: [], error: 'hors ligne', auth: null, updatedAt: null },
+  ];
+  const state = (ceiling) => ({ usage, failed: false, ceiling, updates: [], replaceUpdate() {} });
+  const html = renderToStaticMarkup(h(UsageSummary, { state: state({ percent: 90, error: null }) }));
+  // One mark per gauge, at the ceiling, and one account held out: the one whose highest window reached it.
+  assert.equal([...html.matchAll(/<span class="gauge-bar-ceiling" style="left:90%"><\/span>/g)].length, 4);
+  assert.equal([...html.matchAll(/hors lancements/g)].length, 1);
+  assert.match(html, /<span class="usage-account">one<\/span><span class="usage-held"[^>]*>hors lancements<\/span>/);
+  assert.match(html, /title="[^"]*Plafond de lancement atteint \(90 %\)/);
+  assert.match(html, /plafond de lancement 90 %/);
+  // Exactly at the ceiling counts as reached; below it, no.
+  const edge = renderToStaticMarkup(h(UsageSummary, { state: state({ percent: 89, error: null }) }));
+  assert.equal([...edge.matchAll(/hors lancements/g)].length, 2);
+  // A ceiling of 0 holds out every account that has a gauge, and the one without gauge stays out of it.
+  const zero = renderToStaticMarkup(h(UsageSummary, { state: state({ percent: 0, error: null }) }));
+  assert.equal([...zero.matchAll(/hors lancements/g)].length, 2);
+  // A ceiling of 100 % has no mark at the end of the gauge, and holds out nobody below 100.
+  const top = renderToStaticMarkup(h(UsageSummary, { state: state({ percent: 100, error: null }) }));
+  assert.doesNotMatch(top, /gauge-bar-ceiling|hors lancements/);
+
+  const detail = renderToStaticMarkup(h(UsageDetail, { state: state({ percent: 90, error: null }) }));
+  assert.match(detail, /class="gauge-ceiling" style="left:90%"/);
+  assert.equal([...detail.matchAll(/hors lancements/g)].length, 1);
+  assert.doesNotMatch(detail, /illisible/);
+  const broken = renderToStaticMarkup(h(UsageDetail, { state: state({ percent: null, error: 'JSON invalide' }) }));
+  assert.match(broken, /Plafond de lancement illisible : JSON invalide/);
+  assert.doesNotMatch(broken, /gauge-ceiling|hors lancements/);
 });

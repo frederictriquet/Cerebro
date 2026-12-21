@@ -134,6 +134,14 @@ export async function api(path: string, init?: RequestInit): Promise<unknown> {
   return request(`${machineBase}${path}`, machineBase === '', init);
 }
 
+/**
+ * Lecture sur une machine donnée (null : celle-ci) par le relais de ce serveur, quelle que soit la machine affichée :
+ * « Sur une autre machine » du Pipeline lit les autres machines pendant qu'on regarde l'une d'elles.
+ */
+export async function apiOnMachine(machine: string | null, path: string): Promise<unknown> {
+  return request(machine === null ? path : `/m/${encodeURIComponent(machine)}${path}`, machine === null);
+}
+
 /** Construit un chemin d'API en encodant chaque valeur interpolée : apiPath`/api/sessions/${id}/kill`. */
 export function apiPath(strings: TemplateStringsArray, ...params: (string | number)[]): string {
   return strings.reduce((path, part, i) => `${path}${encodeURIComponent(params[i - 1])}${part}`);

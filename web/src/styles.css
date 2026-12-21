@@ -434,6 +434,22 @@ textarea {
   background: var(--danger);
 }
 
+/* [SPEC-PL-5] The ceiling of the scheduler: nothing starts by itself on an account past this mark. */
+.gauge-ceiling {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 1px;
+  background: var(--danger);
+}
+
+.usage-held {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--danger);
+}
+
 /* Elapsed share of the window: a fill past this mark burns faster than the window allows. */
 .gauge-pace {
   position: absolute;
