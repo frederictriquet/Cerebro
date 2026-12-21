@@ -215,6 +215,12 @@ test('a line offers one button, the start of its task: Traiter, Relancer, Lancem
   setWorld({ tasks: [todo] });
   assert.deepEqual(lineButtons(line(todo, { launching: new Set(['a']) })), ['Lancement…']);
   assert.match(line(todo, { launching: new Set(['a']) }), /disabled=""/);
+  assert.match(
+    line(todo, { launching: new Set(['a']) }),
+    /<button type="button" class="btn primary busy"/,
+    'a launch under way stays shown, whatever the pointer does',
+  );
+  assert.ok(!line(todo).includes('busy'), 'the start itself shows when the row is pointed at');
   setWorld({ tasks: [started], sessions: [session('s', 'running')] });
   assert.deepEqual(lineButtons(line(started)), [], 'a live session already works on it');
   setWorld({ tasks: [task('d', { status: 'done' })] });
@@ -241,6 +247,26 @@ test('a line shows its rank, title, status, session, due date and what the task 
   const started = task('s', { status: 'started', sessionId: 'w' });
   setWorld({ tasks: [started], sessions: [session('w', 'running')] });
   assert.match(line(started), /data-fn="session-link" href="#\/s\/w"/);
+});
+
+test('a line is one row high: the title and what comes with it share one line, whole in their tooltips [SPEC-UI-15]', () => {
+  const first = task('first', { text: 'Task first\nthe rest of the text is for the inspector' });
+  const waiting = task('second', { dependsOn: ['first'], text: 'A title that the line may have to cut' });
+  setWorld({ tasks: [first, waiting] });
+  const html = render(h(TaskLine, { task: waiting, epicTitle: 'Epic e', selected: false, onSelect: noop }));
+  const cell = html.match(/<td class="task-cell"[^>]*>(.*?)<\/td>/)[1];
+  assert.match(cell, /^<div class="task-line-main"><button type="button" class="task-line-title" title="A title that/);
+  assert.match(cell, /<\/button><div class="task-line-meta"><span class="pill task-status epic-tag"/);
+  assert.match(
+    cell,
+    /<span class="task-blockers" title="Attend : Task first">Attend : Task first<\/span><\/div><\/div>$/,
+  );
+  assert.equal(html.match(/<tr /g).length, 1, 'one row, nothing under it');
+  assert.ok(!html.includes('<br'), 'no break');
+  assert.ok(
+    buttons(html).includes('Traiter'),
+    'its button stays in the row, only the stylesheet shows it when pointed at',
+  );
 });
 
 test('a prerequisite of another project is named with its project in the line and in the inspector [SPEC-DP-2]', () => {
@@ -1256,7 +1282,7 @@ test('« Grouper : Statut » lists the tasks under one header per status, each l
     [...html.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name),
     ['status-group', 'status-group', 'status-group'],
   );
-  assert.equal(html.match(/<span class="pill task-status epic-tag" title="Epic">Epic e<\/span>/g).length, 2);
+  assert.equal(html.match(/<span class="pill task-status epic-tag" title="Epic : Epic e">Epic e<\/span>/g).length, 2);
   assert.equal(html.match(/epic-tag/g).length, 2, 'the task without epic names none');
   assert.ok(!html.includes('task-index'), 'no rank outside an epic');
   assert.ok(!html.includes('epic-line'), 'no epic header');

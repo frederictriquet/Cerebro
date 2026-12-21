@@ -265,8 +265,10 @@ li.task-line.selected {
   text-transform: uppercase;
 }
 
+/* [SPEC-UI-15] A row is one line high (26 to 30 px): what comes with a title shares its line and is cut to the width
+   that is left, the whole text in a tooltip; the buttons show when the row is pointed at, has the focus or is selected. */
 .task-table td {
-  padding: 5px 8px;
+  padding: 3px 8px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
@@ -276,11 +278,12 @@ li.task-line.selected {
 }
 
 .task-table .group-head th {
-  padding-top: 10px;
+  padding-top: 6px;
   background: var(--bg-2);
 }
 
 .task-table .epic-line > td {
+  position: relative;
   padding: 0;
   background: var(--bg-2);
   box-shadow: inset 3px 0 0 var(--accent);
@@ -292,10 +295,68 @@ li.task-line.selected {
 
 .task-table .epic-line-body {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px 10px;
-  padding: 6px 10px 6px 4px;
+  gap: 8px;
+  padding: 3px 10px 3px 4px;
+}
+
+.task-table .epic-line-title {
+  flex: 1 1 auto;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.task-table .epic-line-title > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-table .epic-line .task-line-meta {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  max-width: 70%;
+  overflow: hidden;
+}
+
+/* The buttons of the epic sit over the right end of its line, which stays one line high. The box lets the pointer through
+   but its buttons: what they cover is still reachable from the inspector. */
+.task-table .epic-line-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  flex-wrap: nowrap;
+  margin: 0;
+  padding: 0 10px 0 28px;
+  background: linear-gradient(to right, transparent, var(--bg-2) 22px);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.task-table .epic-line-actions .btn,
+.task-table .epic-line-actions button {
+  padding-top: 1px;
+  padding-bottom: 1px;
+  pointer-events: auto;
+}
+
+.task-table .epic-line-actions:empty {
+  display: none;
+}
+
+.task-table .epic-line:hover .epic-line-actions,
+.task-table .epic-line:focus-within .epic-line-actions,
+.task-table .epic-line.selected .epic-line-actions {
+  opacity: 1;
+}
+
+.task-table .epic-line.selected .epic-line-actions {
+  background:
+    linear-gradient(to right, transparent, var(--bg-1) 22px), linear-gradient(var(--accent-soft), var(--accent-soft));
 }
 
 .task-table .epic-note > td {
@@ -325,8 +386,25 @@ li.task-line.selected {
   min-width: 0;
 }
 
+.task-line-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .task-cell .task-line-title {
-  width: 100%;
+  flex: 1 1 auto;
+  align-items: center;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.task-cell .task-line-title > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .task-line-meta:empty {
@@ -334,7 +412,36 @@ li.task-line.selected {
 }
 
 .task-cell .task-line-meta {
-  margin-top: 2px;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  max-width: 60%;
+  overflow: hidden;
+}
+
+/* What comes with a title is cut to the width that is left; its tooltip holds the whole text. */
+.task-table .task-line-meta > * {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-cell .task-line-meta > * {
+  max-width: 16em;
+}
+
+.task-table .task-line-meta > .pill {
+  display: inline-block;
+}
+
+.task-table .task-session {
+  display: inline-block;
+}
+
+.task-table .task-session .dot {
+  margin-right: 6px;
+  vertical-align: middle;
 }
 
 .task-state .pill,
@@ -350,6 +457,26 @@ li.task-line.selected {
 .task-actions {
   text-align: right;
   white-space: nowrap;
+}
+
+.task-table .task-actions .btn {
+  padding-top: 1px;
+  padding-bottom: 1px;
+  opacity: 0;
+}
+
+.task-table tr.task-line:hover .task-actions .btn,
+.task-table tr.task-line:focus-within .task-actions .btn,
+.task-table tr.task-line.selected .task-actions .btn {
+  opacity: 1;
+}
+
+/* A disabled button keeps its washed-out look, shown or not; the one that says a launch is under way never hides. */
+.task-table tr.task-line:hover .task-actions .btn:disabled,
+.task-table tr.task-line:focus-within .task-actions .btn:disabled,
+.task-table tr.task-line.selected .task-actions .btn:disabled,
+.task-table .task-actions .btn.busy {
+  opacity: 0.5;
 }
 
 .inspector-actions {

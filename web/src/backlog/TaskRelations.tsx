@@ -27,10 +27,22 @@ function useProjectName(): (projectId: string) => string {
   return (projectId) => projects.find((project) => project.id === projectId)?.name ?? projectId;
 }
 
-/** « Attend : a · b ↗ Cadran »: the open dependencies of a task of `projectId`, each with its project when it differs. */
-export function Blockers({ blockers, projectId }: { blockers: readonly Task[]; projectId: string }) {
+/**
+ * « Attend : a · b ↗ Cadran »: the open dependencies of a task of `projectId`, each with its project when it differs.
+ * `titled`: on a line of the Liste, where the text is cut to the width the line leaves it; the whole of it is then in the
+ * tooltip of the wrapper.
+ */
+export function Blockers({
+  blockers,
+  projectId,
+  titled = false,
+}: {
+  blockers: readonly Task[];
+  projectId: string;
+  titled?: boolean;
+}) {
   const projectName = useProjectName();
-  return (
+  const text = (
     <>
       Attend :{' '}
       {blockers.map((blocker, index) => (
@@ -46,6 +58,18 @@ export function Blockers({ blockers, projectId }: { blockers: readonly Task[]; p
         </Fragment>
       ))}
     </>
+  );
+  if (!titled) return text;
+  const whole = blockers
+    .map(
+      (blocker) =>
+        taskTitle(blocker.text) + (blocker.projectId === projectId ? '' : ` ↗ ${projectName(blocker.projectId)}`),
+    )
+    .join(' · ');
+  return (
+    <span className="task-blockers" title={`Attend : ${whole}`}>
+      {text}
+    </span>
   );
 }
 

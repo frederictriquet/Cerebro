@@ -14,6 +14,9 @@ import './backlog.css';
 // [SPEC-UI-6] [SPEC-DP-3] One task in the list, a row of its table: its code, its title with what holds it back, its
 // status, its due date, how it runs and the button that starts it. Everything else (text, dependencies, due date,
 // epic, claim, delegation, closing, deleting) is in the inspector of the selected line.
+// [SPEC-UI-15] The row is one line high: the title and what comes with it (epic, session, delegation, what it waits for)
+// share the line of the cell, cut to the width that is left, the whole text in the tooltips. The button shows when the
+// row is pointed at, has the focus or is selected (stylesheet); it stays in the row, so the keyboard reaches it.
 export function TaskLine({
   task,
   index,
@@ -45,28 +48,27 @@ export function TaskLine({
     <tr className={`task-line ${task.status}${selected ? ' selected' : ''}`} data-id={task.id}>
       <td className="task-code">{taskCode(task)}</td>
       <td className="task-cell">
-        <button
-          type="button"
-          className="task-line-title"
-          aria-current={selected ? 'true' : undefined}
-          onClick={onSelect}
-        >
-          {index !== undefined ? <span className="task-index">{index}.</span> : null}
-          <span>{taskTitle(task.text)}</span>
-        </button>
-        <div className="task-line-meta">
-          {epicTitle !== undefined ? (
-            <span className="pill task-status epic-tag" title="Epic">
-              {epicTitle}
-            </span>
-          ) : null}
-          {state.session ? <TaskSessionLink session={state.session} /> : null}
-          <TaskDelegation task={task} />
-          {blocked ? (
-            <span className="task-blockers">
-              <Blockers blockers={state.blockers} projectId={task.projectId} />
-            </span>
-          ) : null}
+        <div className="task-line-main">
+          <button
+            type="button"
+            className="task-line-title"
+            title={taskTitle(task.text)}
+            aria-current={selected ? 'true' : undefined}
+            onClick={onSelect}
+          >
+            {index !== undefined ? <span className="task-index">{index}.</span> : null}
+            <span>{taskTitle(task.text)}</span>
+          </button>
+          <div className="task-line-meta">
+            {epicTitle !== undefined ? (
+              <span className="pill task-status epic-tag" title={`Epic : ${epicTitle}`}>
+                {epicTitle}
+              </span>
+            ) : null}
+            {state.session ? <TaskSessionLink session={state.session} /> : null}
+            <TaskDelegation task={task} />
+            {blocked ? <Blockers blockers={state.blockers} projectId={task.projectId} titled /> : null}
+          </div>
         </div>
       </td>
       <td className="task-state">
@@ -80,7 +82,7 @@ export function TaskLine({
         {state.start ? (
           <button
             type="button"
-            className="btn primary"
+            className={`btn primary${launching.has(task.id) ? ' busy' : ''}`}
             onClick={() => startTask(task)}
             disabled={state.start.disabled}
             title={state.start.title}

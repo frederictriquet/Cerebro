@@ -161,6 +161,30 @@ test('opening a related task asks its project list to pick it', () => {
   ]);
 });
 
+test('the blockers on a line carry their whole text in a tooltip, cut or not by the width of the line', () => {
+  world([]);
+  const html = markup(
+    h(Blockers, {
+      blockers: [task('a', { text: 'Pétrir' }), task('b', { projectId: 'q', text: 'Ring the alarm' })],
+      projectId: 'p',
+      titled: true,
+    }),
+  );
+  assert.equal(
+    html,
+    '<span class="task-blockers" title="Attend : Pétrir · Ring the alarm ↗ Cadran">Attend : Pétrir · Ring the alarm <span class="project-mark" title="Tâche du projet Cadran">↗ Cadran</span></span>',
+  );
+  // A title the text cuts at 60 characters is whole in the tooltip, first line only.
+  const long = 'Title '.repeat(12).trim();
+  assert.ok(long.length > 60);
+  const cut = markup(
+    h(Blockers, { blockers: [task('c', { text: `${long}\nsecond line` })], projectId: 'p', titled: true }),
+  );
+  assert.ok(cut.includes(`title="Attend : ${long}"`), 'the tooltip has all of the title');
+  assert.ok(cut.includes(`>Attend : ${long.slice(0, 60)}</span>`), 'the text is cut as before');
+  assert.ok(!cut.includes('second line'));
+});
+
 test('the blockers of a task name the project of those that belong to another one', () => {
   world([]);
   const html = markup(
