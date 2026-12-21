@@ -35,7 +35,14 @@ Préparation : une autre instance de Cerebro, joignable depuis ce Mac (autre Mac
 4. Sur cette machine, refaire les étapes 1, 7 et 8 de la procédure au clavier : ⌘K cherche dans les sessions, tâches et actions de la machine affichée, ⌘1 ouvre le premier projet de cette machine, G puis T ouvre l'espace Tâches de cette machine (déduit, non vérifié).
 5. Taper à la main `#/m/inconnue/` dans l'adresse. Attendu, constaté dans Chrome sur une instance jetable : le cadre reste affiché, l'accueil et l'espace Tâches écrivent « Machine inconnue » en rouge, la barre d'état indique « reconnexion… ». Le navigateur redemande alors les données à des intervalles qui s'allongent jusqu'à 8 secondes.
 6. Cliquer la pastille de la machine locale. Attendu : retour à `#/` et aux données de l'instance de test.
-7. Arrêter l'instance distante. Attendu : sa pastille passe à « hors ligne » après quelques secondes ; une page de cette machine répond par une erreur 502 affichée dans l'interface (README : « Un jeton refusé ou une machine injoignable renvoie une erreur 502 explicite »).
+7. Arrêter l'instance distante en laissant `#/m/<id>/` affiché. Attendu, constaté sur une machine déclarée dont le port est fermé :
+   - la pastille de la machine passe à « hors ligne » après quelques secondes (point gris, « v? » après le nom, infobulle « version inconnue (machine injoignable) ») ;
+   - la barre d'état du bas affiche « reconnexion… » en orange ;
+   - l'accueil de cette machine écrit en rouge « Machine <nom> injoignable » (erreur 502 du README) dans « Git et pipelines » et dans « Todo perso », ce dernier avec un bouton « Réessayer » ;
+   - le navigateur redemande les données à des intervalles qui s'allongent jusqu'à 8 secondes, sans rafale (18 requêtes par point d'accès en 20 secondes, mesuré).
+8. Relancer l'instance distante. Attendu : la pastille repasse à « en ligne » et l'accueil se remplit sans recharger la page (déduit, non vérifié ; à noter si l'erreur reste affichée).
+
+Constat à connaître : sur une machine distante, l'espace Tâches en portée « Tous » et l'agenda écrivent « Route non relayée » en rouge. Le relais (`server/remotes.ts`, `RELAYED_API_ROUTES`) n'a ni `global-backlog`, ni `calendar`, ni `pipelines` dans sa liste blanche : défaut de `master`, hors du lot 3. Constaté sur la machine éteinte ; le contrôle précède tout appel à la machine distante, donc le même message est attendu machine allumée (déduit du code, non vérifié).
 
 ### Fil Slack réel
 
