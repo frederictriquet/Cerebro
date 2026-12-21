@@ -443,3 +443,28 @@ test('the tasks of an epic entrusted to a session are shown as the run’s, kept
   assert.deepEqual([held.column, held.waits, held.questionId], ['answer', 'you', question]);
   assert.match(held.detail, /Attend ta réponse/);
 });
+
+test('the view the server computes follows the contract the interface reads', async () => {
+  const { parsePipelineView } = await import('../shared/pipeline.ts');
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 5 });
+  f.task(owner, { analysis: null });
+  f.task(owner, { analysis: 'failed', error: 'Délai dépassé' });
+  f.task(owner, { subtasks: ['todo', 'todo'] });
+  const asking = f.running(owner, 'waiting');
+  f.sql
+    .prepare(
+      `INSERT INTO task_questions (id, task_id, kind, text, options, status, session_id, created_at) VALUES ('q1', ?, 'session', 'Quel nom ?', '[]', 'open', ?, ?)`,
+    )
+    .run(asking.id, asking.session.id, Date.now());
+  f.session(owner, 'running');
+  const view = await f.view();
+  assert.deepEqual(parsePipelineView(JSON.parse(JSON.stringify(view))), JSON.parse(JSON.stringify(view)));
+  assert.ok(view.columns.queue.length > 0 && view.columns.answer.length > 0 && view.columns.analysis.length > 0);
+  const broken = JSON.parse(JSON.stringify(view));
+  broken.columns.queue[0].waits = 'personne';
+  assert.equal(parsePipelineView(broken), null, 'a card that waits for nobody known is refused');
+  assert.equal(parsePipelineView({ ...view, decisions: 'non' }), null);
+  assert.equal(parsePipelineView({ ...view, launch: { state: 'on' } }), null);
+  assert.equal(parsePipelineView(null), null);
+});

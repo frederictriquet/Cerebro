@@ -1,4 +1,6 @@
 import type { PendingQuestion } from './analysis.ts';
+import { array, boolean, literal, nullable, number, object, parser, schema, string, type Parser } from './parse.ts';
+import { parsePendingQuestions } from './task-decision.ts';
 
 // [SPEC-PL-10] What the Pipeline screen shows, computed by the server: the columns and their cards, the places, the
 // next place, the questions to settle.
@@ -80,3 +82,54 @@ export interface PipelineView {
 
 /** The hours a finished task stays in « Terminées ». */
 export const DONE_VISIBLE_HOURS = 48;
+
+const cardSchema = object<PipelineCard>({
+  key: string,
+  column: literal(...PIPELINE_COLUMNS),
+  taskId: nullable(string),
+  projectId: string,
+  label: string,
+  title: string,
+  subtask: nullable(
+    object<NonNullable<PipelineCard['subtask']>>({ id: string, position: number, total: number, title: string }),
+  ),
+  waits: literal(...PIPELINE_WAITS),
+  detail: string,
+  rank: nullable(number),
+  sessionId: nullable(string),
+  runId: nullable(string),
+  questionId: nullable(string),
+  optional: boolean,
+  byHand: boolean,
+  at: number,
+});
+
+const viewSchema = object<PipelineView>({
+  generatedAt: number,
+  launch: object<PipelineView['launch']>({
+    state: literal('on', 'suspended', 'error'),
+    error: nullable(string),
+  }),
+  places: object<PipelinePlaces>({
+    machine: object<PipelinePlaces['machine']>({ used: number, max: number }),
+    projects: array(
+      object<PipelinePlaces['projects'][number]>({ projectId: string, name: string, used: number, max: number }),
+    ),
+  }),
+  waitingForYou: number,
+  blockedSubtasks: number,
+  nextPlace: nullable(string),
+  columns: object<PipelineView['columns']>({
+    analysis: array(cardSchema),
+    answer: array(cardSchema),
+    task: array(cardSchema),
+    queue: array(cardSchema),
+    running: array(cardSchema),
+    validate: array(cardSchema),
+    done: array(cardSchema),
+  }),
+  decisions: schema<PendingQuestion[]>(parsePendingQuestions),
+});
+
+/** `GET /api/pipeline`, here or relayed from another machine: a body that does not follow the contract is refused. */
+export const parsePipelineView: Parser<PipelineView> = parser(viewSchema);
