@@ -255,6 +255,7 @@ test('the inspector of a task offers start, delegate, claim, close, delete, its 
   assert.match(html, /aria-label="Échéance"/);
   assert.match(html, /data-label="Ajouter une dépendance…" data-count="1"/);
   assert.match(html, /data-label="Epic"/);
+  assert.doesNotMatch(html, /Epic :/, 'the search field says « Epic : … » itself: no label beside it');
 });
 
 test('the inspector hides what does not apply: no epic field without epic, no delegation inside an epic', () => {

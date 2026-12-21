@@ -67,7 +67,6 @@ export function GlobalTaskInspector({ task }: { task: GlobalTask }) {
             />
             {epics.length > 0 ? (
               <div className="task-deps">
-                <span className="meta">Epic :</span>
                 <EpicChoice
                   epics={epics}
                   value={task.epicId ?? ''}

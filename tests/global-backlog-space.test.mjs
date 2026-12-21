@@ -335,6 +335,7 @@ test('the inspector of an idea offers « Dispatcher », deletion, its text, its 
   assert.match(html, /<pre class="task-text">Title\nBody<\/pre>/);
   assert.match(html, /aria-label="Échéance"/);
   assert.match(html, /data-label="Epic"/);
+  assert.doesNotMatch(html, /Epic :/, 'the search field says « Epic : … » itself: no label beside it');
   const bare = render(h(GlobalTaskInspector, { task: gtask('b') }));
   assert.deepEqual(buttons(bare), ['Dispatcher', 'Supprimer', '+1 jour', '+1 semaine', '+1 mois', 'Éditer']);
   assert.doesNotMatch(bare, /data-label="Epic"/, 'no epic field without epic');
