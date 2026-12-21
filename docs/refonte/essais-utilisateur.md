@@ -42,7 +42,7 @@ Préparation : une autre instance de Cerebro, joignable depuis ce Mac (autre Mac
    - le navigateur redemande les données à des intervalles qui s'allongent jusqu'à 8 secondes, sans rafale (18 requêtes par point d'accès en 20 secondes, mesuré).
 8. Relancer l'instance distante. Attendu : la pastille repasse à « en ligne » et l'accueil se remplit sans recharger la page (déduit, non vérifié ; à noter si l'erreur reste affichée).
 
-Constat à connaître : sur une machine distante, l'espace Tâches en portée « Tous » et l'agenda écrivent « Route non relayée » en rouge. Le relais (`server/remotes.ts`, `RELAYED_API_ROUTES`) n'a ni `global-backlog`, ni `calendar`, ni `pipelines` dans sa liste blanche : défaut de `master`, hors du lot 3. Constaté sur la machine éteinte ; le contrôle précède tout appel à la machine distante, donc le même message est attendu machine allumée (déduit du code, non vérifié).
+Relais des routes : sur une machine distante allumée, l'espace Tâches en portée « Tous », l'agenda, « Git et pipelines », Topics et « Analyse hebdomadaire » des Stats lisent la machine affichée, sans « Route non relayée » (mesuré sur une instance qui se relaie à elle-même : 0 refus sur 5 écrans, contre 403 sur `calendar`, `global-backlog` et `pipelines/watches` avant le correctif). Sur la machine éteinte, ces mêmes zones écrivent « Machine <nom> injoignable » (erreur 502) au lieu de « Route non relayée » (mesuré). Une route que l'interface appelle et que le relais ne liste pas fait échouer `tests/relay-routes.test.mjs`.
 
 ### Fil Slack réel
 
