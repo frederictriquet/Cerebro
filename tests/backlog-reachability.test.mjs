@@ -268,7 +268,7 @@ const lineButtons = (html) => buttons(html).slice(1);
 test('a line offers one button, the start of its task: Traiter, Relancer, Lancement…, or none', () => {
   const todo = task('a');
   setWorld({ tasks: [todo] });
-  assert.deepEqual(lineButtons(line(todo)), ['Traiter']);
+  assert.deepEqual(lineButtons(line(todo)), ['Traiter dans une session…']);
   const started = task('b', { status: 'started', sessionId: 's' });
   setWorld({ tasks: [started], sessions: [session('s', 'exited')] });
   assert.deepEqual(lineButtons(line(started)), ['Relancer']);
@@ -326,7 +326,7 @@ test('a line is one row high: the title and what comes with it share one line, w
   assert.equal(html.match(/<tr /g).length, 1, 'one row, nothing under it');
   assert.ok(!html.includes('<br'), 'no break');
   assert.ok(
-    buttons(html).includes('Traiter'),
+    buttons(html).includes('Traiter dans une session…'),
     'its button stays in the row, only the stylesheet shows it when pointed at',
   );
 });
@@ -365,7 +365,7 @@ test('the inspector of a task offers start, delegate, claim, close, delete, its 
   setWorld({ tasks: [open, other], epics: [inEpic] });
   const html = inspect(open);
   assert.deepEqual(buttons(html), [
-    'Traiter',
+    'Traiter dans une session…',
     'Traiter dans un autre projet…',
     'Rattacher à une session…',
     'Marquer terminée',
@@ -437,7 +437,9 @@ test('a command task shows its command in the inspector and cannot be delegated 
     ['command-run'],
   );
   assert.ok(!buttons(html).includes('Traiter dans un autre projet…'));
-  assert.ok(buttons(inspect(cmd, { commandActive: new Set(['m']) })).every((label) => label !== 'Traiter'));
+  assert.ok(
+    buttons(inspect(cmd, { commandActive: new Set(['m']) })).every((label) => label !== 'Traiter dans une session…'),
+  );
 });
 
 test('the inspector edits the text of the task in a field with save and cancel, and nothing else meanwhile', async () => {
@@ -447,7 +449,7 @@ test('the inspector edits the text of the task in a field with save and cancel, 
   const rendered = Editing({ task: open });
   const labels = findAll(rendered, (node) => node.type === 'button').map((node) => textOf(node));
   // The actions of the head stay, as in the former row; the detail is the field with its two buttons.
-  assert.deepEqual(labels, ['Traiter', 'Marquer terminée', 'Enregistrer', 'Annuler']);
+  assert.deepEqual(labels, ['Traiter dans une session…', 'Marquer terminée', 'Enregistrer', 'Annuler']);
   assert.deepEqual(
     findAll(rendered, (node) => node.type === 'textarea').map((node) => node.props.value),
     ['Edited text'],
@@ -780,7 +782,7 @@ test('the buttons of the inspector of a task start, close and delete that task',
   setWorld({ tasks: [spare, task('other')], epics: [] });
   const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
   const view = Inspector({ task: spare });
-  click(view, byLabel('Traiter'));
+  click(view, byLabel('Traiter dans une session…'));
   click(view, byLabel('Marquer terminée'));
   click(view, byComponent('DelayedActionButton'));
   await settle();
@@ -1112,7 +1114,7 @@ test('the button of a line starts its task, and the tracker of a command tells t
   const cmd = task('m', { execution: command });
   setWorld({ tasks: [todo, cmd] });
   const { TaskLine: Line } = await plain('backlog/TaskLine.tsx');
-  click(Line({ task: todo, selected: false, onSelect: noop }), byLabel('Traiter'));
+  click(Line({ task: todo, selected: false, onSelect: noop }), byLabel('Traiter dans une session…'));
   const [tracker] = findAll(Line({ task: cmd, selected: false, onSelect: noop }), byComponent('CommandRunTracker'));
   tracker.props.onActive(true);
   assert.deepEqual(state.calls, [
@@ -1185,7 +1187,7 @@ test('a task is a row: its code, title, status, due date without the word, how i
   assert.match(text['task-due'], /en retard/);
   assert.ok(!text['task-due'].includes('Échéance'), 'the column carries the word');
   assert.equal(text['task-execution'], 'nouvelle session');
-  assert.equal(text['task-actions'], 'Traiter');
+  assert.equal(text['task-actions'], 'Traiter dans une session…');
   const done = task('d1', { status: 'done' });
   setWorld({ tasks: [done] });
   assert.equal(plainText(cells(line(done)).find(([name]) => name === 'task-execution')[1]), 'terminée');

@@ -120,10 +120,10 @@ const world = (over = {}) => ({
   ...over,
 });
 
-test('a task starts with « Traiter », restarts with « Relancer » and shows « Lancement… » while it launches', () => {
+test('a task starts with « Traiter dans une session… », restarts with « Relancer » and shows « Lancement… » while it launches', () => {
   const todo = task('a');
   assert.deepEqual(taskState(todo, world({ tasks: [todo] })).start, {
-    label: 'Traiter',
+    label: 'Traiter dans une session…',
     disabled: false,
     title: undefined,
   });
@@ -166,7 +166,7 @@ test('an open dependency blocks the start with a written reason, and the task sh
     'an unknown id is dropped',
   );
   assert.deepEqual(state.start, {
-    label: 'Traiter',
+    label: 'Traiter dans une session…',
     disabled: true,
     title: "Terminez d'abord les tâches dont celle-ci dépend",
   });

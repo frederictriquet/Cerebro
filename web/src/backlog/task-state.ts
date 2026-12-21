@@ -7,7 +7,7 @@ import { dependencyOrder, openBlockers, taskLabelIn, taskPill } from './tasks.ts
 // and which actions it offers. One place, so that the two never disagree.
 
 export interface StartButton {
-  label: 'Traiter' | 'Relancer' | 'Lancement…';
+  label: 'Traiter dans une session…' | 'Relancer' | 'Lancement…';
   disabled: boolean;
   title: string | undefined;
 }
@@ -67,7 +67,7 @@ export function taskState(task: Task, world: TaskWorld): TaskState {
     start:
       task.status !== 'done' && !sessionActive && !commandActive && !delegated
         ? {
-            label: launchingNow ? 'Lancement…' : task.status === 'started' ? 'Relancer' : 'Traiter',
+            label: launchingNow ? 'Lancement…' : task.status === 'started' ? 'Relancer' : 'Traiter dans une session…',
             disabled: launchingNow || blockers.length > 0,
             title: blockers.length > 0 ? "Terminez d'abord les tâches dont celle-ci dépend" : undefined,
           }
