@@ -1195,6 +1195,32 @@ L'espace **Topics** du rail réunit les surveillances qui existent déjà : les 
 Quand la carte Slack n'a rien à montrer, la section en donne la raison : lecture en cours, Slack non connecté (jeton utilisateur absent) ou aucun fil surveillé.
 Les topics eux-mêmes viennent avec un lot suivant.
 
+## Palette de commandes et raccourcis clavier
+
+La palette s'ouvre par ⌘K (Ctrl+K hors du terminal) depuis tout écran du bureau, ou par le champ « Rechercher, lancer, aller à… » de la barre du haut.
+Elle cherche dans tous les projets les sessions (titre et début du prompt), les tâches (les ouvertes d'abord) et les réunions de l'agenda.
+Tous les mots tapés doivent s'y trouver, sans tenir compte des accents ni des majuscules ; le backlog global n'est pas parcouru.
+Un groupe de boutons filtre les résultats : Tout, Sessions, Tâches, Agenda, Actions. Tab passe au filtre suivant, Maj+Tab au précédent.
+« Tout » montre cinq résultats par section, avec « N sur M » quand elle est coupée ; un filtre en montre jusqu'à cinquante.
+↑ et ↓ choisissent une ligne et s'arrêtent aux extrémités, Entrée l'ouvre, Échap ferme la fenêtre, ⌘K aussi.
+Ouvrir une session va à son écran.
+Ouvrir une tâche va aux Tâches de son projet et la choisit ; une tâche terminée fait passer l'affichage sur « Avec les terminées ».
+Ouvrir une réunion va à l'Agenda de la portée en cours et la choisit.
+Quand du texte est tapé, deux actions s'ajoutent, et leur libellé dit ce qu'elles font.
+« Nouvelle session avec ce texte… » (⌘+Entrée) ouvre la fenêtre « Nouvelle session » du projet de la portée avec le texte dans le champ du prompt : elle ne lance rien et ne touche pas au brouillon du projet.
+« Ajouter au backlog : « … » » crée une tâche sans epic dans le backlog du projet de la portée, ou dans le backlog global avec « Tous ».
+C'est la seule action qui écrit : la palette reste ouverte, dit où la tâche est allée et vide le champ.
+Un refus s'écrit dans la fenêtre avec le message du serveur, le texte reste pour réessayer, et la fenêtre ne se ferme pas pendant l'écriture.
+Une lecture d'agenda qui échoue s'écrit sous les résultats.
+Les topics et « Planifier une tâche récurrente… » viennent avec les lots qui les créent.
+
+Les raccourcis ne jouent ni dans un champ de saisie, ni dans le terminal, ni quand une fenêtre est ouverte ; ⌘K fait exception pour les champs de saisie.
+⌘1 à ⌘9 ouvrent les neuf premiers onglets de projet, dans l'ordre affiché, en gardant l'espace affiché.
+Ils suivent la position de la touche, donc ⌘& pour le premier sur un clavier AZERTY ; « Tous » n'a pas de chiffre et un projet en pause n'a d'onglet que lorsque sa portée est ouverte.
+G puis A, T ou G ouvrent l'Agenda, les Tâches ou Git de la portée en cours (celle du projet d'une session ouverte), dans la seconde et demie qui suit.
+Une pastille en bas de l'écran rappelle les trois lettres pendant ce délai ; G puis C (Carte) viendra avec le lot 3.
+Les infobulles du rail et des onglets de projet donnent ces raccourcis.
+
 ## Inventaire et cycle de vie des worktrees
 
 Le tableau **Copies de travail** de l'espace Git liste les copies du projet de l'onglet courant, ou de tous les projets avec **Tous**, sur la machine sélectionnée. Il recense les worktrees Git, y compris les worktrees externes
