@@ -285,6 +285,9 @@ test('a run is never shorter than a quarter of an hour on the grid', () => {
 
 test('the entries of a reading are by start, then by end, with the project of each item', () => {
   const view = {
+    from: at(12, 21),
+    to: at(12, 28),
+    todos: [],
     meetings: [meeting('Revue', at(12, 21, 11), at(12, 21, 12)), meeting('Point', at(12, 21, 9), at(12, 21, 9, 30))],
     items: [scheduled(), scheduled({ id: 'i2', label: 'Nettoyage', projectId: null })],
     occurrences: [
@@ -540,6 +543,9 @@ test('a meeting over midnight shows on both days, and one that ends at midnight 
 test('a run that overlaps a meeting shares the column with it', () => {
   const items = grid.viewItems(
     {
+      from: at(12, 21),
+      to: at(12, 28),
+      todos: [],
       meetings: [meeting('Revue', at(12, 21, 10), at(12, 21, 11))],
       items: [scheduled({ maxMinutes: 30 })],
       occurrences: [run({ id: 'a', dueAt: at(12, 21, 10) }), run({ id: 'b', dueAt: at(12, 21, 10, 45) })],
@@ -601,10 +607,14 @@ test('the widths of the columns, the counts under the day and the hour marks', (
   const saturday = grid.gridDays(period.periodOf('day', at(12, 26)), [], now);
   assert.equal(grid.gridColumns(saturday), '3.4rem minmax(0, 1fr)');
 
-  assert.equal(grid.dayCounts({ meetings: 0, runs: 0 }), '');
-  assert.equal(grid.dayCounts({ meetings: 2, runs: 0 }), '2 réu.');
-  assert.equal(grid.dayCounts({ meetings: 0, runs: 7 }), '7 exéc.');
-  assert.equal(grid.dayCounts({ meetings: 2, runs: 7 }), '2 réu. · 7 exéc.');
+  assert.equal(grid.dayCounts({ meetings: 0, runs: 0, todos: 0 }), '');
+  assert.equal(grid.dayCounts({ meetings: 2, runs: 0, todos: 0 }), '2 réu.');
+  assert.equal(grid.dayCounts({ meetings: 0, runs: 7, todos: 0 }), '7 exéc.');
+  assert.equal(grid.dayCounts({ meetings: 0, runs: 0, todos: 1 }), '1 à faire');
+  assert.equal(grid.dayCounts({ meetings: 2, runs: 7, todos: 0 }), '2 réu. · 7 exéc.');
+  assert.equal(grid.dayCounts({ meetings: 2, runs: 7, todos: 3 }), '2 réu. · 7 exéc. · 3 à faire');
+  assert.deepEqual(grid.dayCountParts({ meetings: 2, runs: 0, todos: 3 }), ['2 réu.', '3 à faire']);
+  assert.deepEqual(grid.dayCountParts({ meetings: 0, runs: 0, todos: 0 }), []);
 
   const marks = grid.hourMarks();
   assert.deepEqual(
@@ -810,5 +820,345 @@ test('a period beyond the window of the read is told: no meeting there does not 
       .readingNotes(reading(view({ enabled: false })), period.periodOf('week', at(2, 1, 0, 0, 2027)))
       .map((note) => note.text),
     ['Aucun agenda Outlook n’est configuré sur cette machine (CEREBRO_CALENDAR_ICS_URL).'],
+  );
+});
+
+// ---- The month and the list [SPEC-AG-6]
+
+const todo = (patch = {}) => ({
+  id: 't1',
+  text: 'Appeler le fournisseur',
+  done: false,
+  createdAt: 0,
+  updatedAt: 0,
+  plannedAt: at(12, 21, 14),
+  plannedMinutes: 30,
+  ...patch,
+});
+const session = (patch = {}) => ({
+  id: 's1',
+  projectId: 'p1',
+  agent: 'claude',
+  model: null,
+  title: 'Corriger le bug',
+  status: 'idle',
+  createdAt: at(12, 21, 9),
+  updatedAt: at(12, 21, 11),
+  epic: null,
+  ...patch,
+});
+const keysOf = (items) => items.map((item) => item.key);
+
+test('a month is its whole weeks, from the Monday before its first day to the Sunday after its last', () => {
+  const december = period.periodOf('month', at(12, 21, 15));
+  assert.equal(december.mode, 'month');
+  assert.equal(december.anchor, at(12, 21));
+  assert.deepEqual([december.from, december.to, december.days.length], [at(11, 30), at(1, 4, 0, 0, 2027), 35]);
+  assert.deepEqual([december.days[0], december.days[34]], [at(11, 30), at(1, 3, 0, 0, 2027)]);
+  // February 2027 begins on a Monday and ends on a Sunday: four weeks, no day of another month.
+  const february = period.periodOf('month', at(2, 10, 0, 0, 2027));
+  assert.deepEqual(
+    [february.from, february.to, february.days.length],
+    [at(2, 1, 0, 0, 2027), at(3, 1, 0, 0, 2027), 28],
+  );
+  // August 2026 begins on a Saturday and ends on a Monday: six weeks.
+  const august = period.periodOf('month', at(8, 15));
+  assert.deepEqual([august.from, august.to, august.days.length], [at(7, 27), at(9, 7), 42]);
+  // The clocks go back in October: every day is still a local midnight.
+  const october = period.periodOf('month', at(10, 25));
+  assert.deepEqual([october.from, october.to, october.days.length], [at(9, 28), at(11, 2), 35]);
+  assert.ok(october.days.every((day) => new Date(day).getHours() === 0));
+  // A month fits what one reading answers.
+  assert.ok(august.days.length <= 62);
+  // The list is the week.
+  const list = period.periodOf('list', at(12, 23));
+  assert.deepEqual([list.mode, list.from, list.to, list.days.length], ['list', at(12, 21), at(12, 28), 7]);
+});
+
+test('the arrows move a month on the same day, or on the last day of a shorter month', () => {
+  assert.equal(period.shiftAnchor('month', at(12, 21), 1), at(1, 21, 0, 0, 2027));
+  assert.equal(period.shiftAnchor('month', at(12, 21), -1), at(11, 21));
+  assert.equal(period.shiftAnchor('month', at(1, 31), 1), at(2, 28));
+  assert.equal(period.shiftAnchor('month', at(3, 31), -1), at(2, 28));
+  assert.equal(period.shiftAnchor('month', at(1, 31, 0, 0, 2028), 1), at(2, 29, 0, 0, 2028));
+  assert.equal(period.shiftAnchor('month', at(1, 15, 9), -1), at(12, 15, 0, 0, 2025));
+  assert.equal(period.shiftAnchor('list', at(12, 21), 1), at(12, 28));
+  assert.equal(period.shiftAnchor('list', at(12, 21), -1), at(12, 14));
+  assert.equal(period.addMonths(at(12, 21, 15), 2), at(2, 21, 0, 0, 2027));
+  assert.equal(period.addMonths(at(12, 21), 0), at(12, 21));
+  assert.equal(period.startOfMonth(at(12, 21, 15)), at(12, 1));
+  assert.ok(period.sameMonth(at(12, 1), at(12, 31, 23)));
+  assert.ok(!period.sameMonth(at(12, 31), at(1, 1, 0, 0, 2027)));
+  assert.ok(!period.sameMonth(at(12, 21), at(12, 21, 0, 0, 2025)), 'the same month of another year is not the month');
+});
+
+test('the month has a title and no week number; the list has those of its week', () => {
+  const month = period.periodOf('month', at(12, 21));
+  assert.equal(period.periodTitle(month), 'décembre 2026');
+  assert.equal(period.periodWeek(month), null);
+  // The title is the month of the day, not the one of the first day of the grid (30 November).
+  assert.equal(period.periodTitle(period.periodOf('month', at(12, 2))), 'décembre 2026');
+  assert.equal(period.periodTitle(period.periodOf('month', at(1, 31, 0, 0, 2027))), 'janvier 2027');
+  assert.equal(period.monthTitle(at(1, 15, 0, 0, 2027)), 'Janvier 2027');
+  const list = period.periodOf('list', at(12, 17));
+  assert.equal(period.periodTitle(list), '14 – 20 décembre 2026');
+  assert.equal(period.periodWeek(list), 'semaine 51');
+});
+
+test('a placed to-do item lasts what it was given, a quarter of an hour at least, and fades once done or over', () => {
+  const item = grid.todoItem(todo(), now);
+  assert.deepEqual(
+    [item.key, item.title, item.tone, item.at, item.start, item.end],
+    ['todo:t1', 'Appeler le fournisseur', 'todo', '14:00', at(12, 21, 14), at(12, 21, 14, 30)],
+  );
+  assert.equal(item.label, 'À faire 14:00–14:30 : Appeler le fournisseur');
+  assert.equal(item.meta, '14:00–14:30');
+  assert.equal(item.source.kind, 'todo');
+  assert.equal(item.past, false);
+  assert.equal(grid.todoKey({ id: 'x' }), 'todo:x');
+  // No length given: the default of the machine, 30 minutes.
+  assert.equal(grid.todoItem(todo({ plannedMinutes: null }), now).end, at(12, 21, 14, 30));
+  // Five minutes are drawn as a quarter of an hour and said as five.
+  const short = grid.todoItem(todo({ plannedMinutes: 5 }), now);
+  assert.deepEqual([short.end, short.meta], [at(12, 21, 14, 15), '14:00–14:05']);
+  // Done: faded, with a tick.
+  const done = grid.todoItem(todo({ done: true }), now);
+  assert.deepEqual(
+    [done.past, done.meta, done.label],
+    [true, '14:00–14:30 ✓', 'À faire 14:00–14:30 : Appeler le fournisseur, fait'],
+  );
+  // Over without being done: faded too; still going on: not.
+  assert.equal(grid.todoItem(todo({ plannedAt: at(12, 21, 9) }), now).past, true);
+  assert.equal(grid.todoItem(todo({ plannedAt: at(12, 21, 10, 10) }), now).past, false);
+  assert.equal(grid.todoItem(todo({ plannedAt: at(12, 21, 10) }), now).past, true, 'it ends at the minute of now');
+  assert.equal(grid.isPlaced(todo()), true);
+  assert.equal(grid.isPlaced(todo({ plannedAt: null })), false);
+  const old = todo();
+  delete old.plannedAt;
+  assert.equal(grid.isPlaced(old), false, 'a machine older than lot 6 sends no placement');
+});
+
+test('a session of no item runs from its start to its last activity, and is over once it has exited', () => {
+  const item = grid.sessionItem(session(), 'Fournil');
+  assert.deepEqual(
+    [item.key, item.title, item.tone, item.at, item.start, item.end],
+    ['session:s1', 'Corriger le bug', 'session', '09:00', at(12, 21, 9), at(12, 21, 11)],
+  );
+  assert.equal(item.label, 'Session 09:00–11:00 : Corriger le bug, inactif');
+  assert.equal(item.meta, 'Fournil · claude · inactif');
+  assert.equal(item.source.kind, 'session');
+  assert.equal(grid.sessionKey({ id: 'x' }), 'session:x');
+  assert.equal(grid.sessionItem(session(), null).meta, 'claude · inactif');
+  assert.equal(grid.sessionItem(session({ status: 'exited' }), null).past, true);
+  for (const status of ['starting', 'running', 'waiting', 'idle'])
+    assert.equal(grid.sessionItem(session({ status }), null).past, false, status);
+  // Just begun: a quarter of an hour is drawn.
+  const begun = grid.sessionItem(session({ createdAt: at(12, 21, 10), updatedAt: at(12, 21, 10) }), null);
+  assert.equal(begun.end, at(12, 21, 10, 15));
+  assert.equal(grid.sessionItem(session({ title: '   ' }), null).title, 'Session sans titre');
+});
+
+test('the reading holds the placed to-do items and the sessions that no run started, those of the period', () => {
+  const view = {
+    from: at(12, 21),
+    to: at(12, 28),
+    meetings: [],
+    items: [scheduled()],
+    occurrences: [run({ id: 'r1', sessionId: 's-run', dueAt: at(12, 21, 11) })],
+    todos: [
+      todo(),
+      todo({ id: 't2', plannedAt: null, plannedMinutes: null }),
+      todo({ id: 't3', plannedAt: undefined }),
+    ],
+  };
+  const sessions = [
+    session({ id: 's-run' }),
+    session({ id: 's-in', createdAt: at(12, 22, 9), updatedAt: at(12, 22, 10) }),
+    session({ id: 's-before', createdAt: at(12, 19, 9), updatedAt: at(12, 20, 10) }),
+    session({ id: 's-over', createdAt: at(12, 20, 9), updatedAt: at(12, 22, 10) }),
+    session({ id: 's-after', createdAt: at(12, 28), updatedAt: at(12, 28, 2) }),
+    session({ id: 's-touch', createdAt: at(12, 20, 22), updatedAt: at(12, 21) }),
+    session({ id: 's-edge', createdAt: at(12, 27, 23, 59), updatedAt: at(12, 27, 23, 59) }),
+    // Over before the period, but drawn a quarter of an hour at least: it still reaches into the period.
+    session({ id: 's-short', createdAt: at(12, 20, 23, 55), updatedAt: at(12, 20, 23, 56) }),
+  ];
+  const asked = [];
+  const items = grid.viewItems(
+    view,
+    (id) => {
+      asked.push(id);
+      return 'Fournil';
+    },
+    now,
+    sessions,
+  );
+  assert.deepEqual(keysOf(items), [
+    'session:s-over',
+    'session:s-short',
+    'run:r1',
+    'todo:t1',
+    'session:s-in',
+    'session:s-edge',
+  ]);
+  assert.equal(items[0].meta, 'Fournil · claude · inactif', 'a session says its project');
+  assert.ok(asked.includes('p1'), 'the project of a session is asked for');
+  // Without sessions: what the reading holds.
+  assert.deepEqual(keysOf(grid.viewItems(view, () => null, now)), ['run:r1', 'todo:t1']);
+});
+
+test('each entry belongs to one filter, and « Passées » hides what is over', () => {
+  const daily = { kind: 'daily', time: '09:00', end: null };
+  const once = { kind: 'once', at: at(12, 21, 14) };
+  const recurring = grid.runItem(run({ id: 'a' }), scheduled({ recurrence: daily }), null, now);
+  const single = grid.runItem(run({ id: 'b' }), scheduled({ recurrence: once }), null, now);
+  const orphan = grid.runItem(run({ id: 'c', itemId: 'x' }), null, null, now);
+  const broken = grid.runItem(run({ id: 'd' }), scheduled({ recurrence: null, problem: 'illisible' }), null, now);
+  const over = grid.runItem(run({ id: 'e', status: 'succeeded' }), scheduled({ recurrence: daily }), null, now);
+  const talk = grid.meetingItem(meeting('Revue', at(12, 21, 10), at(12, 21, 11)), now);
+  const chore = grid.todoItem(todo(), now);
+  const live = grid.sessionItem(session(), null);
+  assert.deepEqual([recurring, single, orphan, broken, talk, chore, live].map(grid.filterOf), [
+    'recurring',
+    'once',
+    'once',
+    'once',
+    'meetings',
+    'once',
+    'unplanned',
+  ]);
+  assert.deepEqual(
+    grid.FILTER_OPTIONS.map((option) => [option.value, option.label]),
+    [
+      ['meetings', 'Réunions Outlook'],
+      ['recurring', 'Récurrentes'],
+      ['once', 'Ponctuelles'],
+      ['unplanned', 'Non planifiées'],
+      ['past', 'Passées'],
+    ],
+  );
+  assert.ok(grid.FILTER_OPTIONS.every((option) => option.title.length > 10));
+  assert.deepEqual([...grid.ALL_FILTERS], ['meetings', 'recurring', 'once', 'unplanned', 'past']);
+
+  const items = [recurring, single, over, talk, chore, live];
+  assert.deepEqual(keysOf(grid.filterItems(items, grid.ALL_FILTERS)), keysOf(items));
+  assert.deepEqual(keysOf(grid.filterItems(items, new Set(['recurring', 'past']))), [recurring.key, over.key]);
+  assert.deepEqual(keysOf(grid.filterItems(items, new Set(['meetings']))), [talk.key]);
+  assert.deepEqual(keysOf(grid.filterItems(items, new Set(['once', 'unplanned']))), [single.key, chore.key, live.key]);
+  // « Passées » off: what is over goes, whatever its kind.
+  assert.deepEqual(keysOf(grid.filterItems(items, new Set(['meetings', 'recurring', 'once', 'unplanned']))), [
+    recurring.key,
+    single.key,
+    talk.key,
+    chore.key,
+    live.key,
+  ]);
+  assert.deepEqual(grid.filterItems(items, new Set()), []);
+  assert.deepEqual(grid.filterItems(items, new Set(['past'])), []);
+});
+
+test('the sessions take a strip of their own beside the blocks, and the to-do items are counted apart', () => {
+  const items = [
+    grid.sessionItem(session({ id: 'a', createdAt: at(12, 21, 9), updatedAt: at(12, 21, 12) }), null),
+    grid.meetingItem(meeting('Revue', at(12, 21, 10), at(12, 21, 11)), now),
+    grid.sessionItem(session({ id: 'b', createdAt: at(12, 21, 10), updatedAt: at(12, 21, 11) }), null),
+    grid.todoItem(todo({ plannedAt: at(12, 21, 10, 15) }), now),
+  ];
+  const [monday, tuesday] = columns(items);
+  assert.deepEqual([monday.meetings, monday.runs, monday.todos, monday.sided], [1, 2, 1, true]);
+  assert.deepEqual([tuesday.meetings, tuesday.runs, tuesday.todos, tuesday.sided], [0, 0, 0, false]);
+  const laneOf = (prefix) => {
+    const block = monday.blocks.find((candidate) => candidate.item.key.startsWith(prefix));
+    return [block.side, block.lane, block.lanes];
+  };
+  assert.deepEqual(laneOf('session:a'), [true, 0, 2]);
+  assert.deepEqual(laneOf('session:b'), [true, 1, 2]);
+  assert.deepEqual(laneOf('meeting:'), [false, 0, 2]);
+  assert.deepEqual(laneOf('todo:'), [false, 1, 2]);
+  assert.equal(monday.blocks.length, 4);
+  // A column without a session has none to leave room for.
+  const quiet = columns([grid.meetingItem(meeting('Revue', at(12, 22, 10), at(12, 22, 11)), now)])[1];
+  assert.deepEqual([quiet.sided, quiet.blocks[0].side], [false, false]);
+  // A session that only runs in the night is a chip, and is counted.
+  const late = columns([grid.sessionItem(session({ createdAt: at(12, 22, 1), updatedAt: at(12, 22, 3) }), null)])[1];
+  assert.deepEqual([late.night.length, late.blocks.length, late.sided, late.runs], [1, 0, false, 1]);
+});
+
+test('a block sits in its lane among those that share its area, the strip of the sessions at the right', () => {
+  assert.equal(grid.SIDE_PERCENT, 20);
+  assert.deepEqual(grid.blockBox({ lane: 0, lanes: 1, side: false }, false), { left: 0, width: 100 });
+  assert.deepEqual(grid.blockBox({ lane: 1, lanes: 2, side: false }, false), { left: 50, width: 50 });
+  assert.deepEqual(grid.blockBox({ lane: 0, lanes: 1, side: false }, true), { left: 0, width: 80 });
+  assert.deepEqual(grid.blockBox({ lane: 1, lanes: 2, side: false }, true), { left: 40, width: 40 });
+  assert.deepEqual(grid.blockBox({ lane: 0, lanes: 1, side: true }, true), { left: 80, width: 20 });
+  assert.deepEqual(grid.blockBox({ lane: 1, lanes: 2, side: true }, true), { left: 90, width: 10 });
+});
+
+test('the list groups the entries by day in time order, and leaves out the days that hold none', () => {
+  const week = period.periodOf('week', at(12, 21));
+  const items = [
+    grid.sessionItem(session({ id: 'old', createdAt: at(12, 19, 10), updatedAt: at(12, 21, 10) }), null),
+    grid.meetingItem(meeting('Revue', at(12, 21, 9), at(12, 21, 10)), now),
+    grid.todoItem(todo({ plannedAt: at(12, 23, 14) }), now),
+    grid.meetingItem(meeting('Tard', at(12, 27, 23), at(12, 28, 1)), now),
+  ];
+  const days = grid.listDays(week, items, now);
+  assert.deepEqual(
+    days.map((day) => [day.key, day.title, day.today, day.items.map((item) => item.title)]),
+    [
+      ['2026-12-21', 'Lundi 21 décembre', true, ['Corriger le bug', 'Revue']],
+      ['2026-12-23', 'Mercredi 23 décembre', false, ['Appeler le fournisseur']],
+      ['2026-12-27', 'Dimanche 27 décembre', false, ['Tard']],
+    ],
+  );
+  assert.deepEqual(
+    days.map((day) => day.day),
+    [at(12, 21), at(12, 23), at(12, 27)],
+  );
+  assert.deepEqual(grid.listDays(week, [], now), []);
+  assert.equal(grid.dayTitle(at(12, 24)), 'Jeudi 24 décembre');
+  // Another day is today: nothing is marked.
+  assert.ok(grid.listDays(week, items, at(12, 30)).every((day) => !day.today));
+});
+
+test('what the inspector says of a placed to-do item and of a session', () => {
+  assert.deepEqual(grid.todoFacts(todo(), now), {
+    text: 'Appeler le fournisseur',
+    day: 'Aujourd’hui',
+    hours: '14:00–14:30',
+    duration: '30 min',
+    state: 'À faire',
+  });
+  assert.deepEqual(grid.todoFacts(todo({ done: true, plannedMinutes: 90, plannedAt: at(12, 22, 9) }), now), {
+    text: 'Appeler le fournisseur',
+    day: 'Demain',
+    hours: '09:00–10:30',
+    duration: '1 h 30',
+    state: 'Fait',
+  });
+  assert.equal(grid.todoFacts(todo({ plannedMinutes: null }), now).duration, '30 min');
+
+  assert.deepEqual(
+    grid.sessionFacts(
+      session({ model: 'sonnet', epic: { id: 'e1', title: 'Refonte du four' }, updatedAt: at(12, 21, 10, 15) }),
+      'Fournil',
+      now,
+    ),
+    {
+      title: 'Corriger le bug',
+      project: 'Fournil',
+      agent: 'claude',
+      model: 'sonnet',
+      state: 'Inactif',
+      epic: 'Refonte du four',
+      started: 'Aujourd’hui 09:00',
+      lastActivity: 'Aujourd’hui 10:15',
+      duration: '1 h 15',
+      id: 's1',
+    },
+  );
+  const bare = grid.sessionFacts(session({ title: '', status: 'exited', updatedAt: at(12, 20, 9) }), null, now);
+  assert.deepEqual(
+    [bare.title, bare.project, bare.model, bare.epic, bare.state, bare.duration],
+    ['Session sans titre', null, null, null, 'Terminé', '0 min'],
   );
 });

@@ -1,15 +1,34 @@
-/* [SPEC-AG-6] Agenda screen: the bar, the grid of the week or of the day, and the inspector of what is picked at its
-   right (below the grid when the window is narrow, see `space.css`). */
+/* [SPEC-AG-6] Agenda screen: the bar, the left column, the grid of the week or of the day (or the month, or the list)
+   and the inspector of what is picked at its right (below when the window is narrow, see `space.css`). */
 
 .agenda-space {
   min-width: 0;
 }
 
-/* The grid is tall: below it, the inspector of what is picked would be out of sight. Down to 1100px it stays at the
-   side, narrower than the 400px of the other spaces. */
+/* The grid is tall: below it, the inspector of what is picked would be out of sight. Down to 1100px the left column and
+   the inspector stay at the sides, narrower than the 400px of the other spaces; under it everything is stacked, the
+   left column last. */
+.agenda-space .space-split {
+  grid-template-columns: 210px minmax(0, 1fr) 340px;
+}
+
 @media (max-width: 1360px) and (min-width: 1101px) {
   .agenda-space .space-split {
-    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-columns: 190px minmax(0, 1fr) 260px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .agenda-space .space-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Stacked, the grid keeps the top of the screen: the left column comes after the inspector. */
+  .agenda-side {
+    order: 3;
+    position: static;
+    max-width: 30rem;
+    max-height: none;
   }
 }
 
@@ -66,6 +85,15 @@
   max-width: 44em;
 }
 
+/* The filters of what is shown take a line of their own under the period and the reminders. */
+.agenda-filters {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .agenda-hint {
   margin: 0 0 8px;
 }
@@ -111,10 +139,13 @@
 
 .ag-counts {
   min-height: 1.3em;
-  overflow: hidden;
   color: var(--muted);
   font-size: 10.5px;
-  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+/* A count is never split across two lines: the line wraps between the counts. */
+.day-count {
   white-space: nowrap;
 }
 
@@ -315,4 +346,434 @@
 .ag-chip-hour {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* To-do items and sessions of no item: one tone each, like the others. */
+.ag-ev.todo,
+.ag-chip.todo,
+.al-row.todo,
+.as-row.todo {
+  --tone: var(--muted);
+}
+
+.ag-ev.session,
+.ag-chip.session,
+.al-row.session {
+  --tone: var(--exited);
+}
+
+/* A session takes a narrow strip at the right of its column: its words are in the tooltip, and in the grid of a day,
+   which is wide, beside it. */
+.ag-ev.side {
+  padding: 0;
+  border-left-width: 2px;
+  border-radius: 2px;
+}
+
+.agenda-grid:not(.single) .ag-ev.side .ag-ev-title,
+.ag-ev.side .ag-ev-meta {
+  display: none;
+}
+
+/* The month: a box a day, in whole weeks. */
+.agenda-month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-content: start;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  font-size: 12px;
+}
+
+.am-head {
+  padding: 6px 8px;
+  border-left: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.am-head:first-child,
+.am-cell:nth-child(7n + 1) {
+  border-left: 0;
+}
+
+.am-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  min-height: 5.2rem;
+  padding: 6px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.am-cell:hover {
+  background: var(--bg-2);
+}
+
+.am-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.am-cell.weekend {
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+
+.am-cell.today {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.am-cell.outside {
+  opacity: 0.5;
+}
+
+.am-date {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.am-cell.today .am-date {
+  color: var(--accent);
+}
+
+.am-counts {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+/* The list: a heading a day, a row an entry. */
+.agenda-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.al-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.al-day.today .al-title {
+  color: var(--accent);
+}
+
+.al-today {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.al-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.al-row {
+  --tone: var(--faint);
+  display: grid;
+  grid-template-columns: 3.2rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--line));
+  border-left: 3px solid var(--tone);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--tone) 10%, var(--bg-2));
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.al-row:hover {
+  background: color-mix(in srgb, var(--tone) 20%, var(--bg-2));
+}
+
+.al-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.al-row.sel {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  opacity: 1;
+}
+
+.al-row.past {
+  opacity: 0.62;
+}
+
+.al-row.planned {
+  --tone: var(--accent);
+}
+
+.al-row.running,
+.al-row.done {
+  --tone: var(--running);
+}
+
+.al-row.validate,
+.al-row.missed {
+  --tone: var(--waiting);
+}
+
+.al-row.failed {
+  --tone: var(--danger);
+}
+
+.al-row.muted .al-name {
+  text-decoration: line-through;
+}
+
+.al-hour {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.al-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* The left column: the mini-calendar, then the sections, each a short list that scrolls when it is long. */
+.agenda-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.as-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.as-count {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.as-mini-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.as-mini-title {
+  font-size: 12px;
+}
+
+.as-mini-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  text-align: center;
+}
+
+.as-mini-weekday {
+  padding: 2px 0;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.as-mini-day {
+  padding: 3px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.as-mini-day:hover {
+  background: var(--bg-2);
+}
+
+.as-mini-day:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.as-mini-day.outside {
+  color: var(--faint);
+}
+
+.as-mini-day.in-period {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.as-mini-day.today {
+  color: var(--accent);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.as-feed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.as-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--faint);
+}
+
+.as-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.as-note.form-error {
+  margin: 0 0 0 auto;
+}
+
+.as-failure {
+  margin: 0;
+}
+
+.as-empty {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.as-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 11.5rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.as-row {
+  --tone: var(--faint);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-left: 3px solid var(--tone);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+button.as-row {
+  cursor: pointer;
+}
+
+button.as-row:hover {
+  background: var(--bg-2);
+}
+
+button.as-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.as-row.past {
+  opacity: 0.62;
+}
+
+.as-row.planned,
+.as-row.template {
+  --tone: var(--accent);
+}
+
+.as-row.running,
+.as-row.done {
+  --tone: var(--running);
+}
+
+.as-row.validate,
+.as-row.missed {
+  --tone: var(--waiting);
+}
+
+.as-row.failed {
+  --tone: var(--danger);
+}
+
+.as-when {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.as-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.as-meta {
+  flex-basis: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

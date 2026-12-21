@@ -1,8 +1,9 @@
 import type { CSSProperties } from 'react';
+import { DayCounts } from './DayCounts.tsx';
 import {
+  blockBox,
   DAY_FROM_HOUR,
   DAY_TO_HOUR,
-  dayCounts,
   gridColumns,
   hourMarks,
   type Block,
@@ -12,7 +13,8 @@ import {
 
 // [SPEC-AG-6] The grid of the week or of the day: a column a day, the hours of the day in the middle (9 h to 20 h), the
 // night above and the evening below in narrow bands that list what they hold in chips. Meetings are read-only; runs
-// say where they stand. A block is a button: it picks the entry for the inspector.
+// say where they stand; the sessions that no item started have a narrow strip at the right of the column. A block is a
+// button: it picks the entry for the inspector.
 
 const HOURS = DAY_TO_HOUR - DAY_FROM_HOUR;
 
@@ -33,24 +35,27 @@ function Chip({ item, selected, onSelect }: { item: GridItem; selected: boolean;
 
 function BlockButton({
   block,
+  sided,
   selected,
   onSelect,
 }: {
   block: Block;
+  sided: boolean;
   selected: boolean;
   onSelect: (key: string) => void;
 }) {
-  const { item, lane, lanes } = block;
+  const { item } = block;
+  const box = blockBox(block, sided);
   const style: CSSProperties = {
     top: `${block.top}%`,
     height: `${block.height}%`,
-    left: `${(lane / lanes) * 100}%`,
-    width: `${100 / lanes}%`,
+    left: `${box.left}%`,
+    width: `${box.width}%`,
   };
   return (
     <button
       type="button"
-      className={`ag-ev ${item.tone}${item.past ? ' past' : ''}${selected ? ' sel' : ''}${block.compact ? ' xs' : ''}`}
+      className={`ag-ev ${item.tone}${block.side ? ' side' : ''}${item.past ? ' past' : ''}${selected ? ' sel' : ''}${block.compact ? ' xs' : ''}`}
       style={style}
       aria-pressed={selected}
       aria-label={item.label}
@@ -94,14 +99,19 @@ export function AgendaGrid({
 }) {
   const style = { gridTemplateColumns: gridColumns(columns), '--hours': HOURS } as CSSProperties;
   return (
-    <div className="agenda-grid" style={style} role="group" aria-label="Grille de l’agenda">
+    <div
+      className={`agenda-grid${columns.length === 1 ? ' single' : ''}`}
+      style={style}
+      role="group"
+      aria-label="Grille de l’agenda"
+    >
       <div className="ag-corner" aria-hidden="true" />
       {columns.map((column) => (
         <div key={column.key} className={`ag-head${column.today ? ' today' : ''}${column.weekend ? ' weekend' : ''}`}>
           <span className="ag-day">
             {column.weekday} {column.date}
           </span>
-          <span className="ag-counts">{dayCounts(column)}</span>
+          <DayCounts className="ag-counts" column={column} />
         </div>
       ))}
       <div className="ag-label">Nuit</div>
@@ -132,6 +142,7 @@ export function AgendaGrid({
             <BlockButton
               key={block.item.key}
               block={block}
+              sided={column.sided}
               selected={block.item.key === selected}
               onSelect={onSelect}
             />

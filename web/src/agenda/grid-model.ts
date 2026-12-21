@@ -7,14 +7,17 @@ import {
   type ScheduledKind,
   type ScheduledRunStatus,
 } from '../../../shared/scheduled.ts';
+import { DEFAULT_PLANNED_MINUTES, type TodoItem } from '../../../shared/todos.ts';
+import type { Session } from '../../../shared/types.ts';
 import { alertKey, clock } from '../calendar.ts';
-import { formatDuration } from '../format.ts';
+import { AGENT_LABEL, formatDuration, STATUS_LABEL } from '../format.ts';
 import { dayName } from './model.ts';
 import { addDays, weekdayShort, type Period } from './period.ts';
 
-// [SPEC-AG-6] What the grid of the Agenda screen draws: the meetings and the runs of the scheduled items of a period,
-// each day in a column of hours. The grid shows the hours of the day (9 h to 20 h); what falls before and after goes in
-// the narrow bands of the night and of the evening, which list it in chips. What overlaps in time shares the column.
+// [SPEC-AG-6] What the grid of the Agenda screen draws: the meetings, the runs of the scheduled items, the to-do items
+// that were placed and the sessions that no item started, of a period, each day in a column of hours. The grid shows the
+// hours of the day (9 h to 20 h); what falls before and after goes in the narrow bands of the night and of the evening,
+// which list it in chips. What overlaps in time shares the column; the sessions keep a narrow strip of their own.
 
 /** The grid shows these hours of each day; the rest of the day is in the bands. */
 export const DAY_FROM_HOUR = 9;
@@ -24,14 +27,17 @@ export const MIN_ENTRY_MS = 15 * 60_000;
 /** A block shorter than this has room for its title only. */
 export const COMPACT_BELOW_MS = 45 * 60_000;
 
-export type GridTone = 'meeting' | 'planned' | 'running' | 'validate' | 'done' | 'missed' | 'failed' | 'muted';
+export type GridTone =
+  'meeting' | 'planned' | 'running' | 'validate' | 'done' | 'missed' | 'failed' | 'muted' | 'todo' | 'session';
 
 export type GridSource =
   | { kind: 'meeting'; event: CalendarEvent }
-  | { kind: 'run'; occurrence: AgendaOccurrence; item: LabelledItem | null; project: string | null };
+  | { kind: 'run'; occurrence: AgendaOccurrence; item: LabelledItem | null; project: string | null }
+  | { kind: 'todo'; todo: PlacedTodo }
+  | { kind: 'session'; session: Session; project: string | null };
 
 export interface GridItem {
-  /** `meeting:<start>|<title>` or `run:<occurrence id>`: stable across readings. */
+  /** `meeting:<start>|<title>`, `run:<occurrence id>`, `todo:<id>` or `session:<id>`: stable across readings. */
   key: string;
   title: string;
   /** The accessible name and the tooltip: what the block says, with its hours. */
@@ -44,7 +50,7 @@ export interface GridItem {
   tone: GridTone;
   /** The second line: the hours and the place of a meeting, the project and the state of a run. */
   meta: string;
-  /** Over, for a meeting; settled, for a run. */
+  /** Over, for a meeting; settled, for a run; done or elapsed, for a to-do item; ended, for a session. */
   past: boolean;
   source: GridSource;
 }
@@ -53,6 +59,8 @@ export interface GridItem {
 export const meetingKeyOf = (alert: string): string => `meeting:${alert}`;
 export const meetingKey = (event: CalendarEvent): string => meetingKeyOf(alertKey(event));
 export const runKey = (occurrence: AgendaOccurrence): string => `run:${occurrence.id}`;
+export const todoKey = (todo: Pick<TodoItem, 'id'>): string => `todo:${todo.id}`;
+export const sessionKey = (session: Pick<Session, 'id'>): string => `session:${session.id}`;
 
 /** The start of the meeting that a key of `alertKey` names (« open » on a meeting of the palette gives that key). */
 export function meetingStart(key: string): number | null {
@@ -153,20 +161,119 @@ export function runItem(
   };
 }
 
-/** Every meeting and run of the reading, by start. `projectName` says the name of a project, or null for an unknown one. */
+/** A to-do item that has a place in the agenda: where it starts, and for how long. */
+export type PlacedTodo = TodoItem & { plannedAt: number };
+
+export const isPlaced = (todo: TodoItem): todo is PlacedTodo => typeof todo.plannedAt === 'number';
+
+/** A to-do item in the grid lasts as long as it was given, or `DEFAULT_PLANNED_MINUTES`. */
+export function todoItem(todo: PlacedTodo, now: number): GridItem {
+  const start = todo.plannedAt;
+  const end = start + (todo.plannedMinutes ?? DEFAULT_PLANNED_MINUTES) * 60_000;
+  const hours = `${clock(start)}–${clock(end)}`;
+  return {
+    key: todoKey(todo),
+    title: todo.text,
+    label: `À faire ${hours} : ${todo.text}${todo.done ? ', fait' : ''}`,
+    at: clock(start),
+    start,
+    end: Math.max(end, start + MIN_ENTRY_MS),
+    tone: 'todo',
+    meta: todo.done ? `${hours} ✓` : hours,
+    past: todo.done || end <= now,
+    source: { kind: 'todo', todo },
+  };
+}
+
+/** A session that no scheduled item started: from its start to its last activity. */
+export function sessionItem(session: Session, project: string | null): GridItem {
+  const state = STATUS_LABEL[session.status].toLowerCase();
+  const title = session.title.trim() === '' ? 'Session sans titre' : session.title;
+  return {
+    key: sessionKey(session),
+    title,
+    label: `Session ${clock(session.createdAt)}–${clock(session.updatedAt)} : ${title}, ${state}`,
+    at: clock(session.createdAt),
+    start: session.createdAt,
+    end: Math.max(session.updatedAt, session.createdAt + MIN_ENTRY_MS),
+    tone: 'session',
+    meta: [project, AGENT_LABEL[session.agent], state].filter((part): part is string => part !== null).join(' · '),
+    past: session.status === 'exited',
+    source: { kind: 'session', session, project },
+  };
+}
+
+/**
+ * Every meeting, run, placed to-do item and session of the reading, by start. `projectName` says the name of a project,
+ * or null for an unknown one. A session that a run started is the run; the others are « non planifiées », those that
+ * overlap the period.
+ */
 export function viewItems(
-  view: Pick<AgendaView, 'meetings' | 'items' | 'occurrences'>,
+  view: Pick<AgendaView, 'from' | 'to' | 'meetings' | 'items' | 'occurrences' | 'todos'>,
   projectName: (id: string | null) => string | null,
   now: number,
+  sessions: readonly Session[] = [],
 ): GridItem[] {
   const items = new Map(view.items.map((item) => [item.id, item]));
+  const started = new Set(view.occurrences.map((run) => run.sessionId));
   return [
     ...view.meetings.map((event) => meetingItem(event, now)),
     ...view.occurrences.map((run) => {
       const item = items.get(run.itemId) ?? null;
       return runItem(run, item, item === null ? null : projectName(item.projectId), now);
     }),
+    ...view.todos.filter(isPlaced).map((todo) => todoItem(todo, now)),
+    ...sessions
+      .filter(
+        (session) =>
+          !started.has(session.id) &&
+          session.createdAt < view.to &&
+          Math.max(session.updatedAt, session.createdAt + MIN_ENTRY_MS) > view.from,
+      )
+      .map((session) => sessionItem(session, projectName(session.projectId))),
   ].sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+export type AgendaFilter = 'meetings' | 'recurring' | 'once' | 'unplanned' | 'past';
+
+export const FILTER_OPTIONS: { value: AgendaFilter; label: string; title: string }[] = [
+  { value: 'meetings', label: 'Réunions Outlook', title: 'Les réunions de l’agenda Outlook de la machine' },
+  { value: 'recurring', label: 'Récurrentes', title: 'Les exécutions des modèles et des éléments qui se répètent' },
+  {
+    value: 'once',
+    label: 'Ponctuelles',
+    title: 'Les exécutions des éléments planifiés une fois et les éléments de la todo-list placés dans la grille',
+  },
+  {
+    value: 'unplanned',
+    label: 'Non planifiées',
+    title: 'Les sessions lancées par la file, par un epic ou à la main, de leur démarrage à leur dernière activité',
+  },
+  { value: 'past', label: 'Passées', title: 'Ce qui est déjà terminé' },
+];
+
+/** What the screen shows when nothing was switched off. */
+export const ALL_FILTERS: ReadonlySet<AgendaFilter> = new Set(FILTER_OPTIONS.map((option) => option.value));
+
+/** The filter that shows or hides an entry, « Passées » apart (that one looks at the time, not at the kind). */
+export function filterOf(item: GridItem): Exclude<AgendaFilter, 'past'> {
+  switch (item.source.kind) {
+    case 'meeting':
+      return 'meetings';
+    case 'session':
+      return 'unplanned';
+    case 'todo':
+      return 'once';
+    case 'run': {
+      const recurrence = item.source.item?.recurrence ?? null;
+      return recurrence !== null && recurrence.kind !== 'once' ? 'recurring' : 'once';
+    }
+  }
+}
+
+/** What stays when only the filters of `on` are on. */
+export function filterItems(items: readonly GridItem[], on: ReadonlySet<AgendaFilter>): GridItem[] {
+  return items.filter((item) => on.has(filterOf(item)) && (on.has('past') || !item.past));
 }
 
 /** The shape of a reading of `GET /api/calendar` as that of `GET /api/agenda`, for a machine that has no agenda route. */
@@ -197,6 +304,8 @@ export interface Block {
   /** The column of the block among `lanes` that share the time. */
   lane: number;
   lanes: number;
+  /** A session: it has the narrow strip at the right of the column, the other blocks share the rest. */
+  side: boolean;
   /** Too short for more than its title. */
   compact: boolean;
 }
@@ -211,17 +320,33 @@ export interface DayColumn {
   today: boolean;
   weekend: boolean;
   meetings: number;
+  /** The executions of the day: the runs of the items and the sessions that no item started. */
   runs: number;
+  /** The to-do items placed in the day. */
+  todos: number;
   /** Over before the hours of the grid. */
   night: GridItem[];
   /** Begun after them. */
   evening: GridItem[];
   blocks: Block[];
+  /** The column holds a session: its strip is drawn, and the other blocks give it room. */
+  sided: boolean;
   /** Percent of the hours of the grid at which `now` falls, in the column of today; null elsewhere. */
   nowTop: number | null;
 }
 
 const two = (value: number): string => String(value).padStart(2, '0');
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** « Lundi 21 décembre »: the day that opens at the local midnight `day`. */
+export const dayTitle = (day: number): string =>
+  capitalize(new Date(day).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
+
+/** `2026-12-21`: the local day of `at`. */
+function dayKey(at: number): string {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
 
 /** The local time `hour` o'clock of the day that opens at the local midnight `day`. */
 function atHour(day: number, hour: number): number {
@@ -263,7 +388,7 @@ export function gridDays(period: Pick<Period, 'days'>, items: readonly GridItem[
     const [from, to] = [atHour(day, DAY_FROM_HOUR), atHour(day, DAY_TO_HOUR)];
     const column: DayColumn = {
       day,
-      key: `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`,
+      key: dayKey(day),
       weekday: weekdayShort(day),
       date: date.getDate(),
       today:
@@ -273,31 +398,55 @@ export function gridDays(period: Pick<Period, 'days'>, items: readonly GridItem[
       weekend: date.getDay() === 0 || date.getDay() === 6,
       meetings: 0,
       runs: 0,
+      todos: 0,
       night: [],
       evening: [],
       blocks: [],
+      sided: false,
       nowTop: now >= from && now < to ? ((now - from) / (to - from)) * 100 : null,
     };
     const inGrid: { item: GridItem; start: number; end: number }[] = [];
     for (const item of items) {
       if (item.start >= end || item.end <= day) continue;
       if (item.source.kind === 'meeting') column.meetings += 1;
+      else if (item.source.kind === 'todo') column.todos += 1;
       else column.runs += 1;
       const [start, finish] = [Math.max(item.start, day), Math.min(item.end, end)];
       if (finish <= from) column.night.push(item);
       else if (start >= to) column.evening.push(item);
       else inGrid.push({ item, start: Math.max(start, from), end: Math.min(finish, to) });
     }
-    const lanes = assignLanes(inGrid);
-    column.blocks = inGrid.map(({ item, start, end: finish }, index) => ({
-      item,
-      top: ((start - from) / (to - from)) * 100,
-      height: ((finish - start) / (to - from)) * 100,
-      ...lanes[index]!,
-      compact: finish - start < COMPACT_BELOW_MS,
-    }));
+    // The sessions are many and long: they keep a strip of their own, so that they do not squeeze the rest.
+    for (const side of [false, true]) {
+      const group = inGrid.filter(({ item }) => (item.source.kind === 'session') === side);
+      const lanes = assignLanes(group);
+      column.blocks.push(
+        ...group.map(({ item, start, end: finish }, index) => ({
+          item,
+          top: ((start - from) / (to - from)) * 100,
+          height: ((finish - start) / (to - from)) * 100,
+          ...lanes[index]!,
+          side,
+          compact: finish - start < COMPACT_BELOW_MS,
+        })),
+      );
+      if (side && group.length > 0) column.sided = true;
+    }
     return column;
   });
+}
+
+/** The share of the width of a column that the strip of the sessions takes, in percent. */
+export const SIDE_PERCENT = 20;
+
+/** Where a block sits in its column, in percent of the width: its lane among those that share its area. */
+export function blockBox(
+  block: Pick<Block, 'lane' | 'lanes' | 'side'>,
+  sided: boolean,
+): { left: number; width: number } {
+  const area = block.side ? SIDE_PERCENT : sided ? 100 - SIDE_PERCENT : 100;
+  const origin = block.side ? 100 - SIDE_PERCENT : 0;
+  return { left: origin + (block.lane / block.lanes) * area, width: area / block.lanes };
 }
 
 /** `grid-template-columns` of the grid: the gutter of the hours, then a column a day, the week-end ones narrower. */
@@ -307,11 +456,50 @@ export function gridColumns(columns: readonly Pick<DayColumn, 'weekend'>[]): str
   return ['3.4rem', ...widths].join(' ');
 }
 
-/** « 2 réu. · 7 exéc. » under the name of the day; empty for a day that holds neither. */
-export function dayCounts(column: Pick<DayColumn, 'meetings' | 'runs'>): string {
-  return [column.meetings === 0 ? null : `${column.meetings} réu.`, column.runs === 0 ? null : `${column.runs} exéc.`]
-    .filter((part): part is string => part !== null)
-    .join(' · ');
+/** The counts under the name of a day, those that are not zero: « 2 réu. », « 7 exéc. », « 1 à faire ». */
+export function dayCountParts(column: Pick<DayColumn, 'meetings' | 'runs' | 'todos'>): string[] {
+  return [
+    column.meetings === 0 ? null : `${column.meetings} réu.`,
+    column.runs === 0 ? null : `${column.runs} exéc.`,
+    column.todos === 0 ? null : `${column.todos} à faire`,
+  ].filter((part): part is string => part !== null);
+}
+
+/** « 2 réu. · 7 exéc. · 1 à faire » under the name of the day; empty for a day that holds none of them. */
+export function dayCounts(column: Pick<DayColumn, 'meetings' | 'runs' | 'todos'>): string {
+  return dayCountParts(column).join(' · ');
+}
+
+export interface ListDay {
+  /** `2026-12-21`. */
+  key: string;
+  /** The local midnight. */
+  day: number;
+  /** « Lundi 21 décembre ». */
+  title: string;
+  today: boolean;
+  items: GridItem[];
+}
+
+/**
+ * The entries of the period day by day for the list, in time order; a day with none is left out. An entry is under the
+ * day it starts, or under the first day of the period when it started before it.
+ */
+export function listDays(period: Pick<Period, 'days' | 'from'>, items: readonly GridItem[], now: number): ListDay[] {
+  const today = dayKey(now);
+  const groups = period.days.map((day) => ({
+    key: dayKey(day),
+    day,
+    title: dayTitle(day),
+    today: dayKey(day) === today,
+    items: [] as GridItem[],
+  }));
+  for (const item of items) {
+    const at = Math.max(item.start, period.from);
+    const group = groups.findLast((candidate) => candidate.day <= at);
+    if (group !== undefined) group.items.push(item);
+  }
+  return groups.filter((group) => group.items.length > 0);
 }
 
 /** The hour lines of the grid, from its top: « 9 h » at 0 %. */
@@ -349,6 +537,57 @@ export interface RunFacts {
 }
 
 const when = (at: number, now: number): string => `${dayName(at, now)} ${clock(at)}`;
+
+export interface TodoFacts {
+  text: string;
+  day: string;
+  hours: string;
+  duration: string;
+  state: string;
+}
+
+/** What the inspector says of a placed to-do item: when it is, how long, and whether it is done. */
+export function todoFacts(todo: PlacedTodo, now: number): TodoFacts {
+  const minutes = todo.plannedMinutes ?? DEFAULT_PLANNED_MINUTES;
+  return {
+    text: todo.text,
+    day: dayName(todo.plannedAt, now),
+    hours: `${clock(todo.plannedAt)}–${clock(todo.plannedAt + minutes * 60_000)}`,
+    duration: formatDuration(minutes * 60_000),
+    state: todo.done ? 'Fait' : 'À faire',
+  };
+}
+
+export interface SessionFacts {
+  title: string;
+  project: string | null;
+  agent: string;
+  /** The model that was asked for; null when the default one was used. */
+  model: string | null;
+  state: string;
+  /** The epic whose tasks the session works on; null for a session of its own. */
+  epic: string | null;
+  started: string;
+  lastActivity: string;
+  duration: string;
+  id: string;
+}
+
+/** What the inspector says of a session that no item started: who, how it stands, and from when to when. */
+export function sessionFacts(session: Session, project: string | null, now: number): SessionFacts {
+  return {
+    title: session.title.trim() === '' ? 'Session sans titre' : session.title,
+    project,
+    agent: AGENT_LABEL[session.agent],
+    model: session.model,
+    state: STATUS_LABEL[session.status],
+    epic: session.epic === null ? null : session.epic.title,
+    started: when(session.createdAt, now),
+    lastActivity: when(session.updatedAt, now),
+    duration: formatDuration(session.updatedAt - session.createdAt),
+    id: session.id,
+  };
+}
 
 /** What the inspector says of a run: what it is, when it is due, how it went. */
 export function runFacts(

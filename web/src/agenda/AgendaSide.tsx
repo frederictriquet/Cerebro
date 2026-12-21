@@ -1,0 +1,227 @@
+import { useState, type ReactNode } from 'react';
+import type { AgendaCalendar } from '../../../shared/agenda.ts';
+import { dayTitle, todoKey } from './grid-model.ts';
+import { addMonths, startOfMonth, type Period } from './period.ts';
+import { feedState, miniMonth, type EntryRow, type TemplateRow, type TodoRow } from './side-model.ts';
+
+// [SPEC-AG-6] The left column of the Agenda screen: the mini-calendar, the agendas (the Outlook feed of the machine), the
+// to-do list, the recurring models, what comes next and what was not launched. It reads the week that is gone and the
+// days to come whatever period the screen shows.
+
+function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  return (
+    <section className="as-section" aria-label={title}>
+      <h3 className="as-title">
+        {title}
+        {count === undefined ? null : <span className="as-count">{count}</span>}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function MiniCalendar({
+  period,
+  now,
+  onPickDay,
+}: {
+  period: Pick<Period, 'anchor' | 'from' | 'to'>;
+  now: number;
+  onPickDay: (day: number) => void;
+}) {
+  // The month of the day the screen is on; the arrows browse from there, and the screen resets them (its `key`).
+  const [shift, setShift] = useState(0);
+  const month = miniMonth(addMonths(period.anchor, shift), period, now);
+  return (
+    <div className="as-mini" role="group" aria-label="Mini-calendrier">
+      <div className="as-mini-head">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Mois affiché précédent"
+          title="Mois affiché précédent"
+          onClick={() => setShift(shift - 1)}
+        >
+          ‹
+        </button>
+        <strong className="as-mini-title">{month.title}</strong>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Mois affiché suivant"
+          title="Mois affiché suivant"
+          onClick={() => setShift(shift + 1)}
+        >
+          ›
+        </button>
+      </div>
+      <div className="as-mini-days">
+        {month.weekdays.map((initial, index) => (
+          <span key={index} className="as-mini-weekday" aria-hidden="true">
+            {initial}
+          </span>
+        ))}
+        {month.days.map((day) => (
+          <button
+            key={day.day}
+            type="button"
+            className={`as-mini-day${day.inMonth ? '' : ' outside'}${day.today ? ' today' : ''}${day.inPeriod ? ' in-period' : ''}`}
+            aria-label={dayTitle(day.day)}
+            aria-current={day.today ? 'date' : undefined}
+            onClick={() => onPickDay(day.day)}
+          >
+            {day.date}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Rows({ rows, empty, onGoTo }: { rows: EntryRow[]; empty: string; onGoTo: (key: string, at: number) => void }) {
+  if (rows.length === 0) return <p className="empty-hint as-empty">{empty}</p>;
+  return (
+    <ul className="as-rows">
+      {rows.map((row) => (
+        <li key={row.key}>
+          <button
+            type="button"
+            className={`as-row ${row.tone}`}
+            title={row.meta === '' ? row.title : `${row.title} · ${row.meta}`}
+            onClick={() => onGoTo(row.key, row.at)}
+          >
+            <span className="as-when">{row.when}</span>
+            <span className="as-name">{row.title}</span>
+            {row.meta === '' ? null : <span className="as-meta">{row.meta}</span>}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function AgendaSide({
+  period,
+  now,
+  calendar,
+  ready,
+  failure,
+  templates,
+  upcoming,
+  missed,
+  todos,
+  todosFailure,
+  onPickDay,
+  onGoTo,
+}: {
+  period: Pick<Period, 'anchor' | 'from' | 'to'>;
+  now: number;
+  /** What the last reading says of the Outlook feed; null before the first. */
+  calendar: AgendaCalendar | null;
+  /** The reading that holds the models, what comes next and what was missed has been read. */
+  ready: boolean;
+  /** That reading failed (the sections that hang on it say so). */
+  failure: string | null;
+  templates: TemplateRow[];
+  upcoming: EntryRow[];
+  missed: EntryRow[];
+  /** The to-do list of the machine; null before it is read. */
+  todos: TodoRow[] | null;
+  todosFailure: string | null;
+  onPickDay: (day: number) => void;
+  onGoTo: (key: string, at: number) => void;
+}) {
+  const feed = feedState(calendar);
+  // Never read, and refused: the message stands where the three sections that hang on that reading would be.
+  const hung = !ready && failure !== null;
+  const wait = (children: ReactNode): ReactNode =>
+    ready ? children : <p className="empty-hint as-empty">Chargement…</p>;
+  return (
+    <aside className="agenda-side" aria-label="Colonne de gauche de l’agenda">
+      <MiniCalendar key={startOfMonth(period.anchor)} period={period} now={now} onPickDay={onPickDay} />
+      <Section title="Agendas">
+        <div className="as-feed">
+          <span className="as-swatch" aria-hidden="true" />
+          <span className="as-name">Outlook</span>
+          <span className={`as-note${feed.problem ? ' form-error' : ''}`} title={feed.title ?? undefined}>
+            {feed.text}
+          </span>
+        </div>
+      </Section>
+      {failure === null ? null : (
+        <p className="form-error as-failure" role="alert">
+          Lecture de la colonne impossible : {failure}
+        </p>
+      )}
+      {hung ? null : (
+        <Section title="À venir" count={ready ? upcoming.length : undefined}>
+          {wait(<Rows rows={upcoming} empty="Rien dans les trois jours à venir." onGoTo={onGoTo} />)}
+        </Section>
+      )}
+      {hung ? null : (
+        <Section title="Non lancées" count={ready ? missed.length : undefined}>
+          {wait(<Rows rows={missed} empty="Aucune exécution manquée cette semaine." onGoTo={onGoTo} />)}
+        </Section>
+      )}
+      <Section title="Ma todo-list" count={todos?.filter((todo) => !todo.done).length}>
+        {todosFailure === null ? null : (
+          <p className="form-error as-failure" role="alert">
+            Lecture de la todo-list impossible : {todosFailure}
+          </p>
+        )}
+        {todos === null ? (
+          todosFailure === null ? (
+            <p className="empty-hint as-empty">Chargement…</p>
+          ) : null
+        ) : todos.length === 0 ? (
+          <p className="empty-hint as-empty">Aucune tâche.</p>
+        ) : (
+          <ul className="as-rows">
+            {todos.map((todo) => (
+              <li key={todo.id}>
+                {todo.at === null ? (
+                  <div className={`as-row todo${todo.done ? ' past' : ''}`}>
+                    <span className="as-name">{todo.text}</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className={`as-row todo${todo.done ? ' past' : ''}`}
+                    title={`${todo.text} · ${todo.placed}`}
+                    onClick={() => onGoTo(todoKey(todo), todo.at!)}
+                  >
+                    <span className="as-name">{todo.text}</span>
+                    <span className="as-meta">{todo.placed}</span>
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+      {hung ? null : (
+        <Section title="Modèles récurrents" count={ready ? templates.length : undefined}>
+          {wait(
+            templates.length === 0 ? (
+              <p className="empty-hint as-empty">Aucun modèle récurrent.</p>
+            ) : (
+              <ul className="as-rows">
+                {templates.map((template) => (
+                  <li key={template.id}>
+                    <div className={`as-row template${template.enabled ? '' : ' past'}`} title={template.title}>
+                      <span className="as-name">{template.title}</span>
+                      <span className="as-meta">
+                        {template.problem === null ? template.when : `Illisible : ${template.problem}`}
+                        {template.enabled ? '' : ' · désactivé'}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ),
+          )}
+        </Section>
+      )}
+    </aside>
+  );
+}

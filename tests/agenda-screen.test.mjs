@@ -35,6 +35,9 @@ const scheduled = (patch = {}) => ({
   updatedAt: 0,
   problem: null,
   label: 'Sauvegarde',
+  recurrence: { kind: 'daily', time: '09:00', end: null },
+  execution: { type: 'new-session' },
+  guards: {},
   ...patch,
 });
 const run = (patch = {}) => ({
@@ -133,7 +136,8 @@ const reminders = {
     return reminderView({ ...patch, slackOn: patch.slack ?? false });
   },
 };
-const store = { projects: [{ id: 'p1', name: 'Fournil' }], agendaVersion: 0, connected: true };
+const store = { projects: [{ id: 'p1', name: 'Fournil' }], sessions: [], agendaVersion: 0, connected: true };
+const todosState = { items: null, loadError: null };
 const focus = { request: null };
 const consumed = [];
 const polls = [];
@@ -141,6 +145,7 @@ const asked = [];
 const reading = { current: { view: null, planningUnavailable: false, failure: null } };
 const stubs = {
   'store.tsx': { useStore: () => store },
+  'todos-state.tsx': { useTodos: () => todosState },
   'polling.tsx': {
     useNow: () => now,
     usePolling: (fetcher, intervalMs, options) => {
@@ -188,12 +193,15 @@ const problems = (tree) =>
 // ---- The bar
 
 const periodOf = async (mode, anchor) => (await createTree({}).load('agenda/period.ts')).periodOf(mode, anchor);
+const ALL = new Set(['meetings', 'recurring', 'once', 'unplanned', 'past']);
 
 test('the bar says the period and the week, and moves by a week or by a day', async () => {
   const handlers = {
+    filters: ALL,
     onToday: () => calls.push(['today']),
     onShift: (d) => calls.push(['shift', d]),
     onMode: (m) => calls.push(['mode', m]),
+    onFilter: (f) => calls.push(['filter', f]),
   };
   calls.length = 0;
   const { tree } = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
@@ -230,8 +238,8 @@ test('the bar says the period and the week, and moves by a week or by a day', as
   ]);
 });
 
-test('the display is a group of two buttons that picks the day or the week', async () => {
-  const handlers = { onToday() {}, onShift() {}, onMode: (m) => calls.push(['mode', m]) };
+test('the display is a group of four buttons that picks the day, the week, the month or the list', async () => {
+  const handlers = { filters: ALL, onToday() {}, onShift() {}, onMode: (m) => calls.push(['mode', m]), onFilter() {} };
   const { tree } = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
     period: await periodOf('week', at(12, 21)),
     reminders,
@@ -240,14 +248,20 @@ test('the display is a group of two buttons that picks the day or the week', asy
   const [group] = findAll(tree, (node) => node.props?.['aria-label'] === 'Affichage');
   assert.equal(group.props.role, 'radiogroup');
   const choices = findAll(group, (node) => node.type === 'button');
-  assert.deepEqual(choices.map(textOf), ['Jour', 'Semaine']);
+  assert.deepEqual(choices.map(textOf), ['Jour', 'Semaine', 'Mois', 'Liste']);
   assert.deepEqual(
     choices.map((node) => node.props['aria-checked']),
-    [false, true],
+    [false, true, false, false],
   );
   calls.length = 0;
   choices[0].props.onClick();
-  assert.deepEqual(calls, [['mode', 'day']]);
+  choices[2].props.onClick();
+  choices[3].props.onClick();
+  assert.deepEqual(calls, [
+    ['mode', 'day'],
+    ['mode', 'month'],
+    ['mode', 'list'],
+  ]);
   const day = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
     period: await periodOf('day', at(12, 21)),
     reminders,
@@ -256,11 +270,26 @@ test('the display is a group of two buttons that picks the day or the week', asy
   const checked = findAll(day.tree, (node) => node.type === 'button' && node.props.role === 'radio');
   assert.deepEqual(
     checked.map((node) => node.props['aria-checked']),
-    [true, false],
+    [true, false, false, false],
   );
   calls.length = 0;
   checked[1].props.onClick();
   assert.deepEqual(calls, [['mode', 'week']]);
+  for (const [mode, index] of [
+    ['month', 2],
+    ['list', 3],
+  ]) {
+    const other = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
+      period: await periodOf(mode, at(12, 21)),
+      reminders,
+      ...handlers,
+    });
+    const radios = findAll(other.tree, (node) => node.type === 'button' && node.props.role === 'radio');
+    assert.deepEqual(
+      radios.map((node) => node.props['aria-checked']),
+      [0, 1, 2, 3].map((position) => position === index),
+    );
+  }
 });
 
 // ---- The reminders of the bar
@@ -435,11 +464,11 @@ test('the grid has a column a day with its name and its counts, and the bands of
   assert.match(html, /--hours:11/);
   const heads = [
     ...html.matchAll(
-      /<div class="ag-head([^"]*)"><span class="ag-day">([^<]*)<\/span><span class="ag-counts">([^<]*)<\/span>/g,
+      /<div class="ag-head([^"]*)"><span class="ag-day">([^<]*)<\/span><span class="ag-counts">((?:<span class="day-count">[^<]*<\/span>| · )*)<\/span>/g,
     ),
   ];
   assert.deepEqual(
-    heads.map((match) => [match[1], match[2], match[3]]),
+    heads.map((match) => [match[1], match[2], match[3].replace(/<[^>]*>/g, '')]),
     [
       [' today', 'Lun. 21', '1 réu. · 3 exéc.'],
       ['', 'Mar. 22', '1 réu.'],
@@ -677,7 +706,7 @@ test('the inspector has a word for each state of a run and for nothing picked', 
   const none = await inspect(null);
   assert.match(
     none,
-    /<aside class="space-inspector" aria-label="Détail"><p class="empty-hint">Choisir une réunion ou une exécution/,
+    /<aside class="space-inspector" aria-label="Détail"><p class="empty-hint">Choisir une entrée de l’agenda pour la détailler\.<\/p>/,
   );
 });
 
@@ -687,13 +716,22 @@ const screenProps = (patch = {}) => ({
   period: undefined,
   now,
   reading: { view: week(), planningUnavailable: false, failure: null },
+  context: { view: week(), planningUnavailable: false, failure: null },
   reminders,
   projects: store.projects,
+  sessions: [],
+  todos: [],
+  todosFailure: null,
+  filters: ALL,
   selected: null,
   onSelect: (key) => calls.push(['select', key]),
   onToday: () => calls.push(['today']),
   onShift: (direction) => calls.push(['shift', direction]),
   onMode: (mode) => calls.push(['mode', mode]),
+  onFilter: (filter) => calls.push(['filter', filter]),
+  onAnchor: (day) => calls.push(['anchor', day]),
+  onOpenDay: (day) => calls.push(['open', day]),
+  onGoTo: (key, when) => calls.push(['goto', key, when]),
   ...patch,
 });
 const screen = async (patch = {}, mode = 'week') =>
@@ -706,15 +744,16 @@ test('the screen puts the bar, the grid and the inspector under the counts of th
     /<h1>Agenda<\/h1><span class="space-count">2 réunions<\/span><span class="space-count">3 exécutions<\/span><span class="space-count">calendrier lu à 09:58<\/span>/,
   );
   assert.match(html, /<section class="agenda-space" aria-label="Agenda">/);
-  assert.ok(html.indexOf('class="agenda-bar"') < html.indexOf('class="agenda-grid"'));
+  assert.ok(html.indexOf('class="agenda-bar"') < html.indexOf('class="agenda-side"'));
+  assert.ok(html.indexOf('class="agenda-side"') < html.indexOf('class="agenda-grid"'));
   assert.ok(html.indexOf('class="agenda-grid"') < html.indexOf('class="space-inspector"'));
-  assert.match(html, /<div class="space-split"><div class="agenda-grid"/);
+  assert.match(html, /<div class="space-split"><aside class="agenda-side"/);
   assert.match(
     html,
     /<h2 class="agenda-period">21 – 27 décembre 2026<span class="agenda-week">, semaine 52<\/span><\/h2>/,
   );
   // Nothing picked: the inspector says what to do.
-  assert.match(html, /aria-label="Détail"><p class="empty-hint">Choisir une réunion/);
+  assert.match(html, /aria-label="Détail"><p class="empty-hint">Choisir une entrée/);
   // A reading with nothing to say adds no note, no error, no waiting message.
   assert.doesNotMatch(html, /form-error|agenda-hint|Chargement/);
   const single = await markup(
@@ -842,6 +881,14 @@ test('the space starts on the week of today and moves with the bar', async () =>
     assert.equal(props.reading, reading.current);
     assert.equal(props.reminders, reminders);
     assert.equal(props.projects, store.projects);
+    // The left column reads its own days, from the last week to the next three days, and the to-do list and the sessions
+    // are those of the frame and of the store.
+    assert.deepEqual([asked[1].from, asked[1].to], [at(12, 14), at(12, 24)]);
+    assert.equal(props.context, reading.current);
+    assert.equal(props.sessions, store.sessions);
+    assert.equal(props.todos, todosState.items);
+    assert.equal(props.todosFailure, null);
+    assert.deepEqual([...props.filters], ['meetings', 'recurring', 'once', 'unplanned', 'past']);
 
     // « Aujourd'hui » comes back from any day.
     const away = await load('agenda/AgendaSpace.tsx', stubs, ['week', at(12, 7)]);
@@ -855,7 +902,7 @@ test('the space starts on the week of today and moves with the bar', async () =>
       return factory();
     };
     (await createTree(stubs, memo.react).load('agenda/AgendaSpace.tsx')).AgendaSpace();
-    assert.deepEqual(memos, [['week', at(12, 7)]]);
+    assert.deepEqual(memos, [['week', at(12, 7)], [at(12, 21)]]);
 
     props.onShift(1);
     props.onShift(-1);
@@ -1047,4 +1094,680 @@ test('a machine without the route shows its meetings from the calendar, and says
   await readingHook(stubbed, [], period);
   await readingHook(stubbed, [{ ...nothing, view: week() }], period);
   assert.deepEqual(log.calendar, [false, false]);
+});
+
+// ---- The filters, the month, the list and the left column [SPEC-AG-6]
+
+const sessionOf = (patch = {}) => ({
+  id: 's9',
+  projectId: 'p1',
+  agent: 'claude',
+  model: null,
+  title: 'Corriger le bug',
+  status: 'idle',
+  createdAt: at(12, 21, 9),
+  updatedAt: at(12, 21, 11),
+  epic: null,
+  ...patch,
+});
+const todoOf = (patch = {}) => ({
+  id: 't1',
+  text: 'Appeler le fournisseur',
+  done: false,
+  createdAt: 0,
+  updatedAt: 0,
+  plannedAt: at(12, 21, 14),
+  plannedMinutes: 30,
+  ...patch,
+});
+const sideOf = (html) => /<aside class="agenda-side".*?<\/aside>/s.exec(html)[0];
+
+test('the filters are five buttons that say what is shown, and switch it off or on', async () => {
+  const { tree } = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
+    period: await periodOf('week', at(12, 21)),
+    reminders,
+    filters: new Set(['meetings', 'once']),
+    onToday() {},
+    onShift() {},
+    onMode() {},
+    onFilter: (filter) => calls.push(['filter', filter]),
+  });
+  const [filters] = findAll(tree, (node) => node.props?.className === 'agenda-filters');
+  assert.equal(textOf(findAll(filters, (node) => node.props?.className === 'agenda-reminders-label')[0]), 'Afficher');
+  const [group] = findAll(filters, (node) => node.props?.role === 'group');
+  assert.equal(group.props['aria-label'], 'Afficher');
+  const toggles = findAll(group, (node) => node.type === 'button');
+  assert.deepEqual(toggles.map(textOf), [
+    'Réunions Outlook',
+    'Récurrentes',
+    'Ponctuelles',
+    'Non planifiées',
+    'Passées',
+  ]);
+  assert.deepEqual(
+    toggles.map((node) => node.props['aria-pressed']),
+    [true, false, true, false, false],
+  );
+  assert.ok(toggles.every((node) => node.props.title.length > 10));
+  calls.length = 0;
+  toggles[1].props.onClick();
+  toggles[4].props.onClick();
+  assert.deepEqual(calls, [
+    ['filter', 'recurring'],
+    ['filter', 'past'],
+  ]);
+});
+
+test('the month and the list have their own arrows and title', async () => {
+  const handlers = { filters: ALL, onToday() {}, onShift: (d) => calls.push(['shift', d]), onMode() {}, onFilter() {} };
+  const month = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
+    period: await periodOf('month', at(12, 21)),
+    reminders,
+    ...handlers,
+  });
+  assert.equal(textOf(findAll(month.tree, (node) => node.type === 'h2')[0]), 'décembre 2026');
+  assert.equal(named(month.tree, 'Semaine précédente').length, 0);
+  calls.length = 0;
+  named(month.tree, 'Mois précédent')[0].props.onClick();
+  named(month.tree, 'Mois suivant')[0].props.onClick();
+  assert.deepEqual(calls, [
+    ['shift', -1],
+    ['shift', 1],
+  ]);
+  const list = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
+    period: await periodOf('list', at(12, 21)),
+    reminders,
+    ...handlers,
+  });
+  assert.equal(textOf(findAll(list.tree, (node) => node.type === 'h2')[0]), '21 – 27 décembre 2026, semaine 52');
+  assert.equal(named(list.tree, 'Semaine précédente').length, 1);
+  assert.equal(named(list.tree, 'Semaine suivante').length, 1);
+});
+
+const monthProps = async (items = [], anchor = at(12, 21)) => {
+  const model = await createTree({}).load('agenda/grid-model.ts');
+  const period = await periodOf('month', anchor);
+  return {
+    columns: model.gridDays(period, items, now),
+    anchor: period.anchor,
+    onPickDay: (day) => calls.push(['pick', day]),
+  };
+};
+
+test('the month is a box a day with the counts of the day, and a click opens the day', async () => {
+  const props = await monthProps(await itemsOf());
+  const html = await markup('agenda/AgendaMonth.tsx', 'AgendaMonth', props);
+  assert.match(html, /^<div class="agenda-month" role="group" aria-label="Mois de l’agenda">/);
+  assert.equal([...html.matchAll(/class="am-head/g)].length, 7);
+  assert.deepEqual(
+    [...html.matchAll(/<div class="am-head[^"]*">([^<]*)<\/div>/g)].map((match) => match[1]),
+    ['Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.', 'Dim.'],
+  );
+  assert.equal([...html.matchAll(/<button/g)].length, 35);
+  assert.match(html, /aria-label="Lundi 21 décembre : 1 réu\. · 3 exéc\."/);
+  assert.match(html, /aria-label="Mardi 22 décembre : 1 réu\."/);
+  assert.match(html, /aria-label="Mercredi 23 décembre : rien de prévu"/);
+  assert.match(
+    html,
+    /<span class="am-counts"><span class="day-count">1 réu\.<\/span> · <span class="day-count">3 exéc\.<\/span><\/span>/,
+    'each count stays whole when the line wraps',
+  );
+  // Today is marked for the screen readers too, and only today.
+  assert.equal([...html.matchAll(/aria-current="date"/g)].length, 1);
+  assert.match(html, /class="am-cell today" aria-label="Lundi 21 décembre[^"]*" aria-current="date"/);
+  // The days around the month are dimmed: 30 November and 1 to 3 January. The week-ends are the others.
+  assert.equal([...html.matchAll(/class="am-cell[^"]* outside"/g)].length, 4);
+  assert.equal([...html.matchAll(/class="am-cell[^"]*weekend/g)].length, 10);
+  // The first of a month says which.
+  assert.match(html, /<span class="am-date">1 déc\.<\/span>/);
+  assert.match(html, /<span class="am-date">1 janv\.<\/span>/);
+  assert.match(html, /<span class="am-date">22<\/span>/);
+
+  const { tree } = await render('agenda/AgendaMonth.tsx', 'AgendaMonth', props);
+  calls.length = 0;
+  const cells = findAll(tree, (node) => node.type === 'button');
+  cells[0].props.onClick();
+  cells[21].props.onClick();
+  assert.deepEqual(calls, [
+    ['pick', at(11, 30)],
+    ['pick', at(12, 21)],
+  ]);
+  // A month that holds nothing says so in every box.
+  const empty = await markup('agenda/AgendaMonth.tsx', 'AgendaMonth', await monthProps([], at(2, 10, 0, 0, 2027)));
+  assert.equal([...empty.matchAll(/rien de prévu/g)].length, 28);
+  assert.doesNotMatch(empty, /outside/);
+});
+
+test('the list has a heading a day and a row an entry, and a click picks the entry', async () => {
+  const model = await createTree({}).load('agenda/grid-model.ts');
+  const days = model.listDays(await periodOf('list', at(12, 21)), await itemsOf(), now);
+  const props = { days, selected: 'run:r2', onSelect: (key) => calls.push(['select', key]) };
+  const html = await markup('agenda/AgendaList.tsx', 'AgendaList', props);
+  assert.match(html, /^<div class="agenda-list" role="group" aria-label="Liste de l’agenda">/);
+  assert.match(
+    html,
+    /<section class="al-day today" aria-label="Lundi 21 décembre"><h3 class="al-title">Lundi 21 décembre<span class="al-today">Aujourd’hui<\/span><\/h3>/,
+  );
+  assert.match(
+    html,
+    /<section class="al-day" aria-label="Mardi 22 décembre"><h3 class="al-title">Mardi 22 décembre<\/h3>/,
+  );
+  assert.equal([...html.matchAll(/<section/g)].length, 2, 'the days that hold nothing are left out');
+  const rows = [
+    ...html.matchAll(
+      /<span class="al-hour">([^<]*)<\/span><span class="al-name">([^<]*)<\/span><span class="al-meta">([^<]*)<\/span>/g,
+    ),
+  ].map((match) => match.slice(1, 4).join(' | '));
+  assert.deepEqual(rows, [
+    '02:00 | Sauvegarde | Fournil · 12 min ✓',
+    '10:00 | Revue de sprint | 10:00–11:00 · salle Ada',
+    '10:30 | Nettoyage | à valider',
+    '21:30 | Sauvegarde | Fournil',
+    '14:00 | Point équipe | 14:00–14:30',
+  ]);
+  assert.match(
+    html,
+    /class="al-row validate sel" aria-pressed="true" aria-label="Exécution 10:30 : Nettoyage, en attente de confirmation"/,
+  );
+  assert.equal([...html.matchAll(/ sel[ "]/g)].length, 1);
+  assert.match(html, /class="al-row done past" aria-pressed="false"/);
+
+  const { tree } = await render('agenda/AgendaList.tsx', 'AgendaList', props);
+  calls.length = 0;
+  for (const button of findAll(tree, (node) => node.type === 'button')) button.props.onClick();
+  assert.deepEqual(
+    calls.map(([, key]) => key),
+    [
+      'run:r1',
+      `meeting:${at(12, 21, 10)}|Revue de sprint`,
+      'run:r2',
+      'run:r3',
+      `meeting:${at(12, 22, 14)}|Point équipe`,
+    ],
+  );
+  assert.equal(
+    await markup('agenda/AgendaList.tsx', 'AgendaList', { days: [], selected: null, onSelect() {} }),
+    '<p class="empty-hint" role="status">Rien de prévu sur cette période.</p>',
+  );
+});
+
+test('the inspector of a to-do item and of a session says what they are, and opens the session', async () => {
+  const model = await createTree({}).load('agenda/grid-model.ts');
+  const chore = await inspect(model.todoItem(todoOf(), now));
+  assert.match(
+    chore,
+    /<aside class="space-inspector" aria-label="Tâche à faire"><div class="space-inspector-head"><strong>Appeler le fournisseur<\/strong><span class="pill status idle">À faire<\/span><\/div>/,
+  );
+  assert.match(
+    chore,
+    /<dt>Jour<\/dt><dd>Aujourd’hui<\/dd><dt>Horaire<\/dt><dd>14:00–14:30<\/dd><dt>Durée<\/dt><dd>30 min<\/dd>/,
+  );
+  assert.match(chore, /Élément de la todo-list de cette machine/);
+  const done = await inspect(model.todoItem(todoOf({ done: true }), now));
+  assert.match(done, /<span class="pill task-status done">Fait<\/span>/);
+
+  const live = await inspect(model.sessionItem(sessionOf(), 'Fournil'));
+  assert.match(
+    live,
+    /<aside class="space-inspector" aria-label="Session"><div class="space-inspector-head"><strong>Corriger le bug<\/strong><span class="pill status idle">Inactif<\/span><\/div>/,
+  );
+  assert.match(
+    live,
+    /<dt>Projet<\/dt><dd>Fournil<\/dd><dt>Agent<\/dt><dd>claude<\/dd><dt>Démarrée<\/dt><dd>Aujourd’hui 09:00<\/dd>/,
+  );
+  assert.match(live, /<dt>Dernière activité<\/dt><dd>Aujourd’hui 11:00<\/dd><dt>Durée<\/dt><dd>2 h 00<\/dd>/);
+  assert.match(live, /<a href="#\/s\/s9" title="Ouvrir cette session">Ouvrir la session<\/a>/);
+  assert.doesNotMatch(live, /Modèle|Epic/);
+  assert.match(live, /Session qu’aucun élément planifié n’a lancée/);
+  const full = await inspect(
+    model.sessionItem(sessionOf({ model: 'sonnet', epic: { id: 'e1', title: 'Refonte du four' } }), null),
+  );
+  assert.match(
+    full,
+    /<dt>Agent<\/dt><dd>claude<\/dd><dt>Modèle<\/dt><dd>sonnet<\/dd><dt>Epic<\/dt><dd>Refonte du four<\/dd>/,
+  );
+  assert.doesNotMatch(full, /Projet/);
+});
+
+test('the screen draws the grid, the month or the list by display, and the title says so', async () => {
+  const grid = await screen({}, 'week');
+  assert.match(grid, /class="agenda-grid"/);
+  assert.doesNotMatch(grid, /agenda-month|agenda-list/);
+  const month = await screen({}, 'month');
+  assert.match(month, /<h2 class="agenda-period">décembre 2026<\/h2>/);
+  assert.match(month, /class="agenda-month"/);
+  assert.doesNotMatch(month, /agenda-grid|agenda-list/);
+  const list = await screen({}, 'list');
+  assert.match(list, /class="agenda-list"/);
+  assert.doesNotMatch(list, /agenda-grid|agenda-month/);
+  const day = await screen({}, 'day');
+  assert.match(day, /class="agenda-grid single"/);
+  // The inspector follows what is picked in the list, and the month has none to pick: the box opens a day.
+  const picked = await screen({ selected: 'run:r2' }, 'list');
+  assert.match(picked, /aria-label="Exécution"><div class="space-inspector-head"><strong>Nettoyage<\/strong>/);
+});
+
+test('the filters decide what the screen shows, and the sessions and the to-do items are in it', async () => {
+  const count = (html, label) => [...html.matchAll(new RegExp(`aria-label="${label} `, 'g'))].length;
+  const reading2 = {
+    view: viewOf({ ...week(), todos: [todoOf()] }),
+    planningUnavailable: false,
+    failure: null,
+  };
+  // The second one was started by the run r1 of the week: it is that run, not a session of its own.
+  const sessions = [sessionOf(), sessionOf({ id: 's1', createdAt: at(12, 21, 2), updatedAt: at(12, 21, 3) })];
+  const all = await screen({ reading: reading2, sessions });
+  assert.deepEqual(
+    ['Réunion', 'Exécution', 'À faire', 'Session'].map((label) => count(all, label)),
+    [2, 3, 1, 1],
+  );
+  const meetings = await screen({ reading: reading2, sessions, filters: new Set(['meetings']) });
+  assert.deepEqual(
+    ['Réunion', 'Exécution', 'À faire', 'Session'].map((label) => count(meetings, label)),
+    [2, 0, 0, 0],
+  );
+  const unplanned = await screen({ reading: reading2, sessions, filters: new Set(['unplanned']) });
+  assert.deepEqual(
+    ['Réunion', 'Exécution', 'À faire', 'Session'].map((label) => count(unplanned, label)),
+    [0, 0, 0, 1],
+  );
+  // « Passées » is off here: the run that succeeded at 02:00 is over, and is not shown.
+  const recurring = await screen({ reading: reading2, sessions, filters: new Set(['recurring', 'once']) });
+  assert.deepEqual(
+    ['Réunion', 'Exécution', 'À faire', 'Session'].map((label) => count(recurring, label)),
+    [0, 2, 1, 0],
+  );
+  const withPast = await screen({ reading: reading2, sessions, filters: new Set(['recurring', 'once', 'past']) });
+  assert.deepEqual(
+    ['Réunion', 'Exécution', 'À faire', 'Session'].map((label) => count(withPast, label)),
+    [0, 3, 1, 0],
+  );
+  // The run that succeeded at 02:00 and the session that ended are gone.
+  const ahead = await screen({
+    reading: reading2,
+    sessions: [sessionOf({ status: 'exited' })],
+    filters: new Set(['meetings', 'recurring', 'once', 'unplanned']),
+  });
+  assert.deepEqual(
+    ['Réunion', 'Exécution', 'À faire', 'Session'].map((label) => count(ahead, label)),
+    [2, 2, 1, 0],
+  );
+  // What is picked and then filtered out is not inspected any more.
+  const hidden = await screen({ selected: 'run:r2', filters: new Set(['meetings']) });
+  assert.match(hidden, /aria-label="Détail"/);
+  // The bar says which filters are on.
+  assert.deepEqual(
+    [
+      ...unplanned.matchAll(
+        /aria-pressed="(true|false)" class="choice[^"]*" title="[^"]*">(Réunions Outlook|Récurrentes|Ponctuelles|Non planifiées|Passées)</g,
+      ),
+    ].map((match) => match[1]),
+    ['false', 'false', 'false', 'true', 'false'],
+  );
+  // The counts of the head are those of the reading, not of the filters.
+  assert.match(meetings, /2 réunions<\/span><span class="space-count">3 exécutions/);
+});
+
+const sideProps = (patch = {}) => ({
+  period: { anchor: at(12, 21), from: at(12, 21), to: at(12, 28) },
+  now,
+  calendar: calendarOf(),
+  ready: true,
+  failure: null,
+  templates: [{ id: 'i1', title: 'Sauvegarde', when: 'Tous les jours à 09:00', enabled: true, problem: null }],
+  upcoming: [
+    { key: 'run:r3', at: at(12, 21, 21, 30), when: '21:30', title: 'Sauvegarde', meta: 'Fournil', tone: 'planned' },
+  ],
+  missed: [
+    {
+      key: 'run:r9',
+      at: at(12, 20, 9),
+      when: 'Hier 09:00',
+      title: 'Nettoyage',
+      meta: 'non lancée · machine en veille',
+      tone: 'missed',
+    },
+  ],
+  todos: [
+    { id: 't1', text: 'Appeler', done: false, placed: '14:00 · 30 min', at: at(12, 21, 14) },
+    { id: 't2', text: 'Libre', done: false, placed: null, at: null },
+    { id: 't3', text: 'Fini', done: true, placed: null, at: null },
+  ],
+  todosFailure: null,
+  onPickDay: (day) => calls.push(['pick', day]),
+  onGoTo: (key, when) => calls.push(['goto', key, when]),
+  ...patch,
+});
+
+test('the left column has the mini-calendar and the five sections, each with its count', async () => {
+  const html = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps()));
+  assert.match(html, /^<aside class="agenda-side" aria-label="Colonne de gauche de l’agenda">/);
+  assert.deepEqual(
+    [...html.matchAll(/<section class="as-section" aria-label="([^"]*)"/g)].map((match) => match[1]),
+    ['Agendas', 'À venir', 'Non lancées', 'Ma todo-list', 'Modèles récurrents'],
+  );
+  assert.deepEqual(
+    [...html.matchAll(/<h3 class="as-title">([^<]*)(?:<span class="as-count">(\d+)<\/span>)?<\/h3>/g)].map((match) => [
+      match[1],
+      match[2] ?? null,
+    ]),
+    [
+      ['Agendas', null],
+      ['À venir', '1'],
+      ['Non lancées', '1'],
+      ['Ma todo-list', '2'],
+      ['Modèles récurrents', '1'],
+    ],
+  );
+  // The mini-calendar: the month of the day, today marked, the week of the screen, the arrows.
+  assert.match(html, /<div class="as-mini" role="group" aria-label="Mini-calendrier">/);
+  assert.match(html, /<strong class="as-mini-title">Décembre 2026<\/strong>/);
+  assert.equal([...html.matchAll(/class="as-mini-day[ "]/g)].length, 35);
+  assert.equal([...html.matchAll(/class="as-mini-day[^"]* in-period"/g)].length, 7);
+  assert.match(html, /class="as-mini-day today in-period" aria-label="Lundi 21 décembre" aria-current="date"/);
+  assert.equal([...html.matchAll(/class="as-mini-day[^"]* outside/g)].length, 4);
+  assert.match(html, /aria-label="Mois affiché précédent"/);
+  assert.match(html, /aria-label="Mois affiché suivant"/);
+  // The feed, the rows.
+  assert.match(html, /<span class="as-name">Outlook<\/span><span class="as-note">lu à 09:58<\/span>/);
+  assert.match(
+    html,
+    /<span class="as-when">21:30<\/span><span class="as-name">Sauvegarde<\/span><span class="as-meta">Fournil<\/span>/,
+  );
+  assert.match(html, /class="as-row missed"[^>]*><span class="as-when">Hier 09:00<\/span>/);
+  assert.match(html, /<span class="as-meta">Tous les jours à 09:00<\/span>/);
+  assert.doesNotMatch(html, /form-error|Chargement|empty-hint/);
+});
+
+test('the to-do list of the column shows what was placed as a button, and what was not as a line', async () => {
+  const html = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps()));
+  assert.match(
+    html,
+    /<button type="button" class="as-row todo" title="Appeler · 14:00 · 30 min"><span class="as-name">Appeler<\/span><span class="as-meta">14:00 · 30 min<\/span><\/button>/,
+  );
+  assert.match(html, /<div class="as-row todo"><span class="as-name">Libre<\/span><\/div>/);
+  assert.match(html, /<div class="as-row todo past"><span class="as-name">Fini<\/span><\/div>/);
+  const { tree } = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps());
+  calls.length = 0;
+  findAll(tree, (node) => node.type === 'button' && node.props.title === 'Appeler · 14:00 · 30 min')[0].props.onClick();
+  assert.deepEqual(calls, [['goto', 'todo:t1', at(12, 21, 14)]]);
+  const none = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ todos: [] })));
+  assert.match(none, /Aucune tâche\./);
+  const waiting = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ todos: null })));
+  assert.match(
+    waiting,
+    /<section class="as-section" aria-label="Ma todo-list"><h3 class="as-title">Ma todo-list<\/h3><p class="empty-hint as-empty">Chargement…<\/p>/,
+  );
+  const failed = sideOf(
+    await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ todos: null, todosFailure: 'HTTP 500' })),
+  );
+  assert.match(
+    failed,
+    /<p class="form-error as-failure" role="alert">Lecture de la todo-list impossible : HTTP 500<\/p>/,
+  );
+  assert.doesNotMatch(failed, /Ma todo-list<\/h3><p class="empty-hint as-empty">Chargement/);
+});
+
+test('a click on a row or a day of the column moves the screen', async () => {
+  const { tree } = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps());
+  calls.length = 0;
+  named(tree, 'Jeudi 24 décembre')[0].props.onClick();
+  const rows = findAll(tree, (node) => node.type === 'button' && String(node.props.className).startsWith('as-row'));
+  rows.forEach((row) => row.props.onClick());
+  assert.deepEqual(calls, [
+    ['pick', at(12, 24)],
+    ['goto', 'run:r3', at(12, 21, 21, 30)],
+    ['goto', 'run:r9', at(12, 20, 9)],
+    ['goto', 'todo:t1', at(12, 21, 14)],
+  ]);
+});
+
+test('the arrows of the mini-calendar browse the months, and the month of the day is its own key', async () => {
+  const { tree, updates } = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps(), [0]);
+  named(tree, 'Mois affiché suivant')[0].props.onClick();
+  named(tree, 'Mois affiché précédent')[0].props.onClick();
+  assert.deepEqual(updates, [
+    { index: 0, value: 1 },
+    { index: 0, value: -1 },
+  ]);
+  const next = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps()));
+  assert.match(next, /Décembre 2026/);
+  const browsed = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps(), [1]);
+  assert.equal(textOf(findAll(browsed.tree, (node) => node.props?.className === 'as-mini-title')[0]), 'Janvier 2027');
+  const back = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps(), [-2]);
+  assert.equal(textOf(findAll(back.tree, (node) => node.props?.className === 'as-mini-title')[0]), 'Octobre 2026');
+  // The mini-calendar starts again from the day of the screen when it moves to another month.
+  const { exports } = await load('agenda/AgendaSide.tsx');
+  const element = exports.AgendaSide(sideProps());
+  const mini = findAll(element, (node) => node.props?.['aria-label'] === 'Mini-calendrier');
+  assert.equal(mini.length, 0, 'the mini-calendar is a component of its own: its element carries the key');
+  const children = [].concat(element.props.children).flat();
+  assert.equal(String(children[0].key), String(at(12, 1)));
+  const other = exports.AgendaSide(
+    sideProps({ period: { anchor: at(1, 5, 0, 0, 2027), from: at(1, 4, 0, 0, 2027), to: at(1, 11, 0, 0, 2027) } }),
+  );
+  assert.equal(String([].concat(other.props.children).flat()[0].key), String(at(1, 1, 0, 0, 2027)));
+});
+
+test('the column says that it waits, and why it cannot read', async () => {
+  const waiting = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ ready: false })));
+  assert.equal([...waiting.matchAll(/Chargement…/g)].length, 3, 'the days to come, the missed runs, the models');
+  assert.doesNotMatch(waiting, /as-count">1<\/span><\/h3><p class="empty-hint as-empty">Chargement/);
+  assert.deepEqual(
+    [...waiting.matchAll(/<h3 class="as-title">([^<]*)(?:<span class="as-count">(\d+)<\/span>)?<\/h3>/g)].map(
+      (match) => match[2] ?? null,
+    ),
+    [null, null, null, '2', null],
+  );
+  const failed = sideOf(
+    await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ ready: false, failure: 'HTTP 502' })),
+  );
+  assert.match(
+    failed,
+    /<p class="form-error as-failure" role="alert">Lecture de la colonne impossible : HTTP 502<\/p>/,
+  );
+  assert.doesNotMatch(failed, /Chargement/, 'a refused reading is not « Chargement… »');
+  for (const title of ['À venir', 'Non lancées', 'Modèles récurrents']) {
+    assert.doesNotMatch(failed, new RegExp(`aria-label="${title}"`), `${title} hangs on the reading that failed`);
+  }
+  for (const title of ['Agendas', 'Ma todo-list']) assert.match(failed, new RegExp(`aria-label="${title}"`));
+  const stale = sideOf(
+    await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ ready: true, failure: 'HTTP 502' })),
+  );
+  assert.match(stale, /Lecture de la colonne impossible : HTTP 502/);
+  for (const title of ['À venir', 'Non lancées', 'Modèles récurrents']) {
+    assert.match(stale, new RegExp(`aria-label="${title}"`), `${title} keeps the last reading that worked`);
+  }
+  const empty = sideOf(
+    await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ templates: [], upcoming: [], missed: [] })),
+  );
+  assert.match(empty, /Rien dans les trois jours à venir\./);
+  assert.match(empty, /Aucune exécution manquée cette semaine\./);
+  assert.match(empty, /Aucun modèle récurrent\./);
+  const broken = sideOf(
+    await markup(
+      'agenda/AgendaSide.tsx',
+      'AgendaSide',
+      sideProps({
+        templates: [{ id: 'x', title: 'Cassé', when: 'Illisible', enabled: false, problem: 'recurrence : illisible' }],
+      }),
+    ),
+  );
+  assert.match(broken, /class="as-row template past"/);
+  assert.match(broken, /<span class="as-meta">Illisible : recurrence : illisible · désactivé<\/span>/);
+  // The feed.
+  for (const [calendar, text, problem] of [
+    [null, 'lecture…', false],
+    [calendarOf({ enabled: false, fetchedAt: null }), 'non configuré', false],
+    [calendarOf({ error: 'HTTP 503' }), 'lecture impossible', true],
+  ]) {
+    const html = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ calendar })));
+    assert.match(html, new RegExp(`<span class="as-note${problem ? ' form-error' : ''}"[^>]*>${text}</span>`));
+  }
+});
+
+test('the screen gives the column what it reads around today, and the screen wires the column and the month', async () => {
+  const html = sideOf(await screen());
+  assert.match(html, /aria-label="Modèles récurrents"/);
+  assert.match(html, /<span class="as-name">Sauvegarde<\/span><span class="as-meta">Tous les jours à 09:00<\/span>/);
+  assert.match(html, /<span class="as-name">Outlook<\/span><span class="as-note">lu à 09:58<\/span>/);
+  // Before the first reading of the column: waiting, and the feed from the reading of the screen.
+  const early = sideOf(await screen({ context: { view: null, planningUnavailable: false, failure: null } }));
+  assert.equal([...early.matchAll(/Chargement…/g)].length, 3);
+  assert.match(early, /lu à 09:58/);
+  const noScreen = sideOf(
+    await screen({
+      reading: { view: null, planningUnavailable: false, failure: null },
+      context: { view: null, planningUnavailable: false, failure: null },
+    }),
+  );
+  assert.match(noScreen, /lecture…/);
+  // The to-do list is not read: the column says so, not the screen.
+  const todos = sideOf(await screen({ todos: null }));
+  assert.match(todos, /Ma todo-list<\/h3><p class="empty-hint as-empty">Chargement/);
+
+  const { tree } = await render(
+    'agenda/AgendaSpace.tsx',
+    'AgendaScreen',
+    screenProps({ period: await periodOf('month', at(12, 21)) }),
+  );
+  calls.length = 0;
+  named(tree, 'Jeudi 24 décembre')[0].props.onClick();
+  findAll(tree, (node) => String(node.props?.['aria-label']).startsWith('Jeudi 24 décembre :'))[0].props.onClick();
+  const [row] = findAll(tree, (node) => node.type === 'button' && node.props.title === 'Sauvegarde · Fournil');
+  row.props.onClick();
+  assert.deepEqual(calls, [
+    ['anchor', at(12, 24)],
+    ['open', at(12, 24)],
+    ['goto', 'run:r3', at(12, 21, 21, 30)],
+  ]);
+});
+
+test('the filters, the mini-calendar, the month and the column move the space', async () => {
+  const { exports, updates } = await load('agenda/AgendaSpace.tsx', stubs, [
+    'week',
+    at(12, 21),
+    null,
+    new Set(['meetings', 'once']),
+  ]);
+  const { props } = exports.AgendaSpace();
+  props.onFilter('once');
+  props.onFilter('past');
+  props.onAnchor(at(1, 5, 15, 30, 2027));
+  props.onOpenDay(at(12, 24, 12));
+  props.onGoTo('todo:t1', at(12, 22, 9, 30));
+  assert.deepEqual(
+    updates.map((update) => (update.value instanceof Set ? { ...update, value: [...update.value] } : update)),
+    [
+      { index: 3, value: ['meetings'] },
+      { index: 3, value: ['meetings', 'once', 'past'] },
+      { index: 1, value: at(1, 5, 0, 0, 2027) },
+      { index: 1, value: at(12, 24) },
+      { index: 0, value: 'day' },
+      { index: 1, value: at(12, 22) },
+      { index: 2, value: 'todo:t1' },
+      { index: 0, value: 'week' },
+    ],
+  );
+  // From the month, a row of the column shows the week that holds the entry; from the others, the display stays.
+  for (const [mode, expected] of [
+    ['month', 'week'],
+    ['list', 'list'],
+    ['day', 'day'],
+  ]) {
+    const from = await load('agenda/AgendaSpace.tsx', stubs, [mode, at(12, 21)]);
+    from.exports.AgendaSpace().props.onGoTo('run:r1', at(12, 21, 2));
+    assert.deepEqual(from.updates.at(-1), { index: 0, value: expected }, mode);
+  }
+});
+
+// ---- Where the wiring of the screen was not looked at
+
+const readingOf = (patch = {}) => ({ view: viewOf(patch), planningUnavailable: false, failure: null });
+const noReading = { view: null, planningUnavailable: false, failure: null };
+
+test('the sessions of no item have the strip at the right of their column, the other blocks the rest', async () => {
+  const model = await createTree({}).load('agenda/grid-model.ts');
+  const view = { ...week(), meetings: [...week().meetings, meeting('Seul', at(12, 23, 15), at(12, 23, 16))] };
+  const items = model.viewItems(view, (id) => (id === 'p1' ? 'Fournil' : null), now, [
+    sessionOf({ createdAt: at(12, 22, 9), updatedAt: at(12, 22, 11) }),
+  ]);
+  const html = await markup('agenda/AgendaGrid.tsx', 'AgendaGrid', await gridProps(items));
+  const blocks = [
+    ...html.matchAll(/<button type="button" class="(ag-ev[^"]*)" style="([^"]*)"[^>]*aria-label="([^"]*)"/g),
+  ].map((match) => ({ classes: match[1], style: match[2], label: match[3] }));
+  const of = (prefix) => blocks.find((block) => block.label.startsWith(prefix));
+  // Tuesday holds the session: its meeting keeps four fifths of the column, the session has the last fifth.
+  assert.match(of('Session ').style, /left:80%;width:20%$/);
+  assert.match(of('Session ').classes, /^ag-ev session side\b/);
+  assert.match(of('Réunion 14:00–14:30').style, /left:0%;width:80%$/);
+  assert.doesNotMatch(of('Réunion 14:00–14:30').classes, /\bside\b/);
+  // Wednesday holds none: its meeting has the whole column.
+  assert.match(of('Réunion 15:00–16:00').style, /left:0%;width:100%$/);
+});
+
+test('the feed of the column is the one the screen read, or else the one read around today', async () => {
+  const both = sideOf(
+    await screen({
+      reading: readingOf({ ...week(), calendar: calendarOf({ fetchedAt: at(12, 21, 10, 28) }) }),
+      context: readingOf({ ...week(), calendar: calendarOf({ fetchedAt: at(12, 21, 9, 5) }) }),
+    }),
+  );
+  assert.match(both, /lu à 10:28/);
+  assert.doesNotMatch(both, /lu à 09:05/);
+  const around = sideOf(
+    await screen({
+      reading: noReading,
+      context: readingOf({ ...week(), calendar: calendarOf({ fetchedAt: at(12, 21, 9, 5) }) }),
+    }),
+  );
+  assert.match(around, /lu à 09:05/);
+});
+
+test('« À venir » and « Non lancées » each list their own rows of the days around today', async () => {
+  const around = readingOf({
+    from: at(12, 14),
+    to: at(12, 24),
+    items: [scheduled()],
+    occurrences: [
+      run({
+        id: 'm1',
+        dueAt: at(12, 20, 9),
+        originalDueAt: at(12, 20, 9),
+        status: 'missed',
+        reason: 'machine en veille',
+      }),
+      run({ id: 'u1', dueAt: at(12, 21, 21, 30), originalDueAt: at(12, 21, 21, 30) }),
+    ],
+  });
+  const html = sideOf(await screen({ context: around }));
+  const section = (title) =>
+    new RegExp(`<section class="as-section" aria-label="${title}">.*?</section>`, 's').exec(html)[0];
+  assert.match(section('Non lancées'), /machine en veille/);
+  assert.doesNotMatch(section('Non lancées'), /21:30/);
+  assert.match(section('À venir'), /21:30/);
+  assert.doesNotMatch(section('À venir'), /machine en veille/);
+});
+
+test('a row of the column with nothing to add has no second line', async () => {
+  const row = { key: 'meeting:1', at: at(12, 21, 15), when: '15:00', title: 'Atelier', meta: '', tone: 'meeting' };
+  const html = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ upcoming: [row] })));
+  const [button] = /<button[^>]*class="as-row meeting"[^>]*>.*?<\/button>/s.exec(html);
+  assert.match(button, /<span class="as-name">Atelier<\/span>/);
+  assert.doesNotMatch(button, /as-meta/);
+});
+
+test('the space gives the screen the to-do list of the machine and why it could not be read', async () => {
+  const items = [todoOf()];
+  todosState.items = items;
+  todosState.loadError = 'HTTP 500';
+  try {
+    const { exports } = await load('agenda/AgendaSpace.tsx', stubs, ['week', at(12, 21)]);
+    const { props } = exports.AgendaSpace();
+    assert.equal(props.todos, items);
+    assert.equal(props.todosFailure, 'HTTP 500');
+  } finally {
+    todosState.items = null;
+    todosState.loadError = null;
+  }
 });

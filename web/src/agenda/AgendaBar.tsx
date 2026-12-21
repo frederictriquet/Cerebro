@@ -1,20 +1,31 @@
 import { useAsyncAction } from '../async-action.ts';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { ToggleGroup, type Toggle } from '../ToggleGroup.tsx';
+import { FILTER_OPTIONS, type AgendaFilter } from './grid-model.ts';
 import { periodTitle, periodWeek, type AgendaMode, type Period } from './period.ts';
 import { useReminderChannels } from './reminder-channels.ts';
 import { notificationProblem, slackFailure, slackHint } from './reminder-texts.ts';
 import type { Reminders } from './use-reminders.ts';
 
 // [SPEC-AG-6] The bar of the Agenda screen: the period (« 14 – 20 décembre 2026, semaine 51 »), « Aujourd'hui », the
-// arrows, the display (Jour, Semaine) and the reminders (bip, notif, Slack).
+// arrows, the display (Jour, Semaine, Mois, Liste), the filters of what is shown and the reminders (bip, notif, Slack).
 
 type Channel = 'beep' | 'notification' | 'slack';
 
 const MODES: { value: AgendaMode; label: string }[] = [
   { value: 'day', label: 'Jour' },
   { value: 'week', label: 'Semaine' },
+  { value: 'month', label: 'Mois' },
+  { value: 'list', label: 'Liste' },
 ];
+
+/** The arrows move by a day, a week (the list is a week) or a month. */
+const UNITS: Record<AgendaMode, { before: string; after: string }> = {
+  day: { before: 'Jour précédent', after: 'Jour suivant' },
+  week: { before: 'Semaine précédente', after: 'Semaine suivante' },
+  list: { before: 'Semaine précédente', after: 'Semaine suivante' },
+  month: { before: 'Mois précédent', after: 'Mois suivant' },
+};
 
 /**
  * [SPEC-AG-4] « Rappels » of the bar: the beep and the system notification of this browser, and the direct message in
@@ -75,18 +86,24 @@ export function RemindersGroup({ reminders }: { reminders: Reminders }) {
 
 export function AgendaBar({
   period,
+  filters,
   onToday,
   onShift,
   onMode,
+  onFilter,
   reminders,
 }: {
   period: Period;
+  /** The filters that are on: what the screen shows. */
+  filters: ReadonlySet<AgendaFilter>;
   onToday: () => void;
   onShift: (direction: -1 | 1) => void;
   onMode: (mode: AgendaMode) => void;
+  onFilter: (filter: AgendaFilter) => void;
   reminders: Reminders;
 }) {
-  const unit = period.mode === 'day' ? { before: 'Jour précédent', after: 'Jour suivant' } : null;
+  const unit = UNITS[period.mode];
+  const week = periodWeek(period);
   return (
     <div className="agenda-bar">
       <div className="agenda-nav" role="group" aria-label="Période">
@@ -96,8 +113,8 @@ export function AgendaBar({
         <button
           type="button"
           className="icon-btn"
-          aria-label={unit?.before ?? 'Semaine précédente'}
-          title={unit?.before ?? 'Semaine précédente'}
+          aria-label={unit.before}
+          title={unit.before}
           onClick={() => onShift(-1)}
         >
           ‹
@@ -105,8 +122,8 @@ export function AgendaBar({
         <button
           type="button"
           className="icon-btn"
-          aria-label={unit?.after ?? 'Semaine suivante'}
-          title={unit?.after ?? 'Semaine suivante'}
+          aria-label={unit.after}
+          title={unit.after}
           onClick={() => onShift(1)}
         >
           ›
@@ -114,10 +131,14 @@ export function AgendaBar({
       </div>
       <h2 className="agenda-period">
         {periodTitle(period)}
-        <span className="agenda-week">, {periodWeek(period)}</span>
+        {week === null ? null : <span className="agenda-week">, {week}</span>}
       </h2>
       <ChoiceGroup compact label="Affichage" value={period.mode} options={MODES} onChange={onMode} />
       <RemindersGroup reminders={reminders} />
+      <div className="agenda-filters">
+        <span className="agenda-reminders-label">Afficher</span>
+        <ToggleGroup compact label="Afficher" options={FILTER_OPTIONS} pressed={filters} onToggle={onFilter} />
+      </div>
     </div>
   );
 }
