@@ -1,7 +1,7 @@
 import type { Session, Task } from '../../../shared/types.ts';
 import { sessionTitle, STATUS_LABEL } from '../format.ts';
 import type { PickerItem } from '../picker.ts';
-import { taskLabel } from './tasks.ts';
+import { taskCode, taskLabel } from './tasks.ts';
 
 // [SPEC-UI-15] What the search fields of the backlog list: an epic, a task, a session, a project command.
 
@@ -28,13 +28,28 @@ export function epicValueLabel(
   return epic === undefined ? 'Sans epic' : epic.title.slice(0, maxTitle);
 }
 
-/** Tasks to choose among, a finished one saying so. */
-export function taskPickerItems(tasks: readonly Task[], maxTitle = 80): PickerItem[] {
-  return tasks.map((task) => ({
-    id: task.id,
-    label: taskLabel(task, maxTitle),
-    ...(task.status === 'done' ? { detail: 'terminée' } : {}),
-  }));
+/**
+ * Tasks to choose among, a finished one saying so. With `home` ([SPEC-DP-2], the project a dependency is chosen for),
+ * each also says how the interface names it (`c2d8`), and one of another project says « ↗ projet »: the search finds
+ * it by the name of its project too.
+ */
+export function taskPickerItems(
+  tasks: readonly Task[],
+  maxTitle = 80,
+  home?: { projectId: string; projectName: (projectId: string) => string },
+): PickerItem[] {
+  return tasks.map((task) => {
+    const parts = [
+      ...(home === undefined ? [] : [taskCode(task)]),
+      ...(home !== undefined && task.projectId !== home.projectId ? [`↗ ${home.projectName(task.projectId)}`] : []),
+      ...(task.status === 'done' ? ['terminée'] : []),
+    ];
+    return {
+      id: task.id,
+      label: taskLabel(task, maxTitle),
+      ...(parts.length > 0 ? { detail: parts.join(' · ') } : {}),
+    };
+  });
 }
 
 export function sessionPickerItems(sessions: readonly Session[]): PickerItem[] {

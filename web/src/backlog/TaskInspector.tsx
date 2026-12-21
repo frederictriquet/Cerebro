@@ -3,7 +3,6 @@ import type { Task } from '../../../shared/types.ts';
 import { ClaimToSessionButton } from '../ClaimControls.tsx';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { errorMessage, sessionTitle } from '../format.ts';
-import { PickerField } from '../PickerField.tsx';
 import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { CommandRunView } from './CommandRunView.tsx';
@@ -11,22 +10,22 @@ import { useBacklog } from './context.ts';
 import { DelegateButton, TaskDelegation } from './Delegation.tsx';
 import { DueControl, DuePill } from './DueControl.tsx';
 import { EpicChoice } from './EpicChoice.tsx';
-import { taskPickerItems } from './pickers.ts';
 import { taskState } from './task-state.ts';
-import { taskLabel, taskTitle } from './tasks.ts';
+import { taskTitle } from './tasks.ts';
+import { Blockers, TaskRelations } from './TaskRelations.tsx';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
 import './backlog.css';
 
 // [SPEC-UI-6] Everything a task offers, for the line selected in the list: start, delegate, claim, close or reopen,
-// delete, its command, its text and its edition, its dependencies, due date and epic, and the session it came from.
+// delete, its command, its text and its edition, what it waits for and what waits for it, due date and epic, and the
+// session it came from.
 // Mounted with the id of the task as key: the edition in progress does not follow a change of selection.
 export function TaskInspector({ task }: { task: Task }) {
   const { sessions, tasks, updateTask, deleteTask } = useStore();
-  const { projectId, projectTasks, epics, launching, commandActive, startTask, reportError } = useBacklog();
+  const { projectId, epics, launching, commandActive, startTask, reportError } = useBacklog();
   const state = taskState(task, {
     sessions,
     tasks,
-    projectTasks,
     launching,
     commandActive: commandActive.has(task.id),
   });
@@ -57,7 +56,9 @@ export function TaskInspector({ task }: { task: Task }) {
         <TaskDelegation task={task} />
       </div>
       {state.blockers.length > 0 && task.status !== 'done' ? (
-        <p className="task-blockers">Attend : {state.blockers.map((t) => taskLabel(t, 60)).join(' · ')}</p>
+        <p className="task-blockers">
+          <Blockers blockers={state.blockers} projectId={task.projectId} />
+        </p>
       ) : null}
       <div className="row-actions inspector-actions">
         {state.start ? (
@@ -115,31 +116,7 @@ export function TaskInspector({ task }: { task: Task }) {
         ) : (
           <>
             <pre className="task-text">{task.text}</pre>
-            <div className="task-deps">
-              <span className="meta">Dépend de :</span>
-              {state.dependencies.length === 0 ? <span className="meta">aucune tâche</span> : null}
-              {state.dependencies.map((dep) => (
-                <span key={dep.id} className={`task-dep ${dep.status}`}>
-                  {taskLabel(dep, 60)}
-                  <button
-                    type="button"
-                    className="task-dep-remove"
-                    aria-label="Retirer la dépendance"
-                    onClick={() => setDependencies(task.dependsOn.filter((id) => id !== dep.id))}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-              {state.candidates.length > 0 ? (
-                <PickerField
-                  label="Ajouter une dépendance…"
-                  items={taskPickerItems(state.candidates)}
-                  placeholder="Rechercher une tâche…"
-                  onPick={(item) => setDependencies([...task.dependsOn, item.id])}
-                />
-              ) : null}
-            </div>
+            <TaskRelations task={task} onChange={setDependencies} />
             <DueControl
               dueDate={task.dueDate}
               onChange={(dueDate) => updateTask(task.id, { dueDate })}

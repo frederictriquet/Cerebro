@@ -82,9 +82,18 @@ const stubs = {
   'backlog/TaskSessionLink.tsx': {
     TaskSessionLink: ({ session }) => h('a', { 'data-fn': 'session-link', href: `#/s/${session.id}` }, session.title),
   },
-  'route.ts': { href: (hash) => hash },
-  // The request that the palette leaves for the space ([SPEC-UI-11]): none here.
-  'focus-request.ts': { usePendingFocus: () => null, consumeFocus() {} },
+  'route.ts': {
+    href: (hash) => hash,
+    go: (hash) => state.calls.push(['go', hash]),
+    scopeHash: (projectId, space) => `#/p/${projectId}/${space}`,
+  },
+  // The request that the palette leaves for the space ([SPEC-UI-11]): none here. A task opened from the inspector
+  // leaves one ([SPEC-DP-3]).
+  'focus-request.ts': {
+    usePendingFocus: () => null,
+    consumeFocus() {},
+    requestFocus: (space, key) => state.calls.push(['requestFocus', space, key]),
+  },
 };
 const tree = createTree(stubs);
 const { BacklogContext } = await tree.load('backlog/context.ts');
@@ -221,6 +230,21 @@ test('a line shows its rank, title, status, session, due date and what the task 
   assert.match(line(started), /data-fn="session-link" href="#\/s\/w"/);
 });
 
+test('a prerequisite of another project is named with its project in the line and in the inspector [SPEC-DP-2]', () => {
+  const foreign = task('foreign', { projectId: 'other', text: 'Ring the alarm' });
+  const waiting = task('waiting', { dependsOn: ['foreign'] });
+  setWorld({ tasks: [foreign, waiting] });
+  state.projects.push({ id: 'other', name: 'Cadran', workspaceMode: 'isolated' });
+  const mark = '<span class="project-mark" title="Tâche du projet Cadran">↗ Cadran</span>';
+  assert.ok(line(waiting).includes(`Attend : Ring the alarm ${mark}`), 'in the line');
+  assert.ok(inspect(waiting).includes(`Attend : Ring the alarm ${mark}`), 'in the inspector');
+  const own = task('own', { text: 'Own prerequisite' });
+  const next = task('next', { dependsOn: ['own'] });
+  setWorld({ tasks: [own, next] });
+  assert.ok(!line(next).includes('project-mark'), 'a prerequisite of the project says nothing in the line');
+  assert.ok(!inspect(next).includes('project-mark'), 'nor in the inspector');
+});
+
 test('a line of a command task carries the tracker that follows its command, and tells when it is selected', () => {
   const cmd = task('m', { execution: command });
   setWorld({ tasks: [cmd] });
@@ -291,10 +315,8 @@ test('the inspector lists the dependencies with a button to remove each, and lin
   const second = task('second', { dependsOn: ['first'], sourceSessionId: 'origin' });
   setWorld({ tasks: [first, second], sessions: [session('origin', 'exited')] });
   const html = inspect(second);
-  assert.match(
-    html,
-    /task-dep todo">Task first<button type="button" class="task-dep-remove" aria-label="Retirer la dépendance">×/,
-  );
+  assert.match(html, /<li class="task-link todo">.*<span class="task-link-title">Task first<\/span>/);
+  assert.match(html, /<button type="button" class="task-dep-remove" aria-label="Retirer la dépendance firs">×/);
   assert.match(html, /Attend : Task first/);
   assert.match(html, /<a class="meta" href="#\/s\/origin">Issue de « Session origin »<\/a>/);
 });
@@ -634,9 +656,11 @@ test('the dependencies, due date and epic of a task are changed from its inspect
   setWorld({ tasks: [first, second, task('spare')], epics: [epic('e'), epic('e2')] });
   const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
   const view = Inspector({ task: second });
-  click(view, (node) => node.props?.['aria-label'] === 'Retirer la dépendance');
-  const [picker] = findAll(view, byComponent('PickerField', 'Ajouter une dépendance…'));
-  picker.props.onPick({ id: 'spare' });
+  // What each control of the relations builds is tested with the component (tests/task-relations.test.mjs).
+  const [relations] = findAll(view, byComponent('TaskRelations'));
+  assert.equal(relations.props.task.id, 'second');
+  relations.props.onChange([]);
+  relations.props.onChange(['first', 'spare']);
   const [due] = findAll(view, byComponent('DueControl'));
   due.props.onChange('2031-02-03');
   const [choice] = findAll(view, byComponent('EpicChoice'));

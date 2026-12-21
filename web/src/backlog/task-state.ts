@@ -1,7 +1,7 @@
 import { ACTIVE_RUN_STATUSES, type EpicRun } from '../../../shared/backlog.ts';
 import type { Epic, Session, Task, WorkspaceMode } from '../../../shared/types.ts';
 import { WORKSPACE_TARGET } from '../format.ts';
-import { dependencyOrder, dependents, openBlockers, taskLabel, taskPill } from './tasks.ts';
+import { dependencyOrder, openBlockers, taskLabelIn, taskPill } from './tasks.ts';
 
 // [SPEC-UI-6] What a row of the list and the inspector both say about a task or an epic: its status, what blocks it
 // and which actions it offers. One place, so that the two never disagree.
@@ -14,10 +14,11 @@ export interface StartButton {
 
 export interface TaskWorld {
   sessions: readonly Session[];
-  /** The tasks of every project: the copy of a task handed to another project is found there. */
+  /**
+   * The tasks of every project of the machine: the copy of a task handed to another project is found there, and so is
+   * a dependency of another project ([SPEC-DP-2]).
+   */
   tasks: readonly Task[];
-  /** The tasks of the project of the task. */
-  projectTasks: readonly Task[];
   /** Ids of the tasks and epics whose launch is under way. */
   launching: ReadonlySet<string>;
   /** A command of the task is running. */
@@ -29,12 +30,10 @@ export interface TaskState {
   session: Session | undefined;
   /** The session the task came from. */
   source: Session | undefined;
-  /** Dependencies of the task that still exist. */
+  /** Dependencies of the task that still exist, whatever their project. */
   dependencies: Task[];
   /** Dependencies still open: while any is, the task cannot start. */
   blockers: Task[];
-  /** Tasks that can be added as a dependency without a cycle. */
-  candidates: Task[];
   pill: { label: string; className: string };
   /** Handed to another project: started there, not here. */
   delegated: boolean;
@@ -48,25 +47,20 @@ export interface TaskState {
 }
 
 export function taskState(task: Task, world: TaskWorld): TaskState {
-  const { sessions, tasks, projectTasks, launching, commandActive } = world;
+  const { sessions, tasks, launching, commandActive } = world;
   const session = sessions.find((candidate) => candidate.id === task.sessionId);
   const source = sessions.find((candidate) => candidate.id === task.sourceSessionId);
-  const byId = new Map(projectTasks.map((candidate) => [candidate.id, candidate]));
+  const byId = new Map(tasks.map((candidate) => [candidate.id, candidate]));
   const dependencies = task.dependsOn.map((id) => byId.get(id)).filter((dep): dep is Task => dep !== undefined);
-  const blockers = openBlockers(task, [...projectTasks]);
+  const blockers = openBlockers(task, tasks);
   const delegated = tasks.some((candidate) => candidate.originTaskId === task.id);
   const sessionActive = task.status === 'started' && session !== undefined && session.status !== 'exited';
-  const excluded = dependents(task.id, [...projectTasks]);
-  const candidates = projectTasks.filter(
-    (candidate) => candidate.id !== task.id && !task.dependsOn.includes(candidate.id) && !excluded.has(candidate.id),
-  );
   const launchingNow = launching.has(task.id);
   return {
     session,
     source,
     dependencies,
     blockers,
-    candidates,
     pill: taskPill(task, session, blockers.length > 0),
     delegated,
     sessionActive,
@@ -96,6 +90,8 @@ export interface EpicWorld {
   epics: readonly Epic[];
   /** The tasks of the project of the epic. */
   projectTasks: readonly Task[];
+  /** Name of a project, for the dependencies of another project that hold the epic back. */
+  projectName: (projectId: string) => string;
   launching: ReadonlySet<string>;
   /** Where the project starts its conversations; a run already started keeps its own place. */
   workspaceMode: WorkspaceMode;
@@ -108,7 +104,7 @@ export interface EpicState {
   done: number;
   /** Rank of each open task in that order, from 1. */
   position: Map<string, number>;
-  /** Open dependencies of its tasks that lie outside the epic. */
+  /** Open dependencies of its tasks that lie outside the epic, in this project or in another one. */
   outsideBlockers: Task[];
   /** The live session working on one of its tasks. */
   activeSession: Session | undefined;
@@ -127,10 +123,11 @@ export interface EpicState {
 }
 
 export function epicState(epic: Epic, world: EpicWorld, run: EpicRun | null): EpicState {
-  const { sessions, tasks, epics, projectTasks, launching, workspaceMode } = world;
+  const { sessions, tasks, epics, projectTasks, projectName, launching, workspaceMode } = world;
   const members = projectTasks.filter((task) => task.epicId === epic.id);
   const open = dependencyOrder([...members]).filter((task) => task.status !== 'done');
-  const byId = new Map(projectTasks.map((task) => [task.id, task]));
+  // [SPEC-DP-2] A prerequisite may belong to another project: it is read among the tasks of the machine.
+  const byId = new Map(tasks.map((task) => [task.id, task]));
   const outsideBlockers = open
     .flatMap((task) => task.dependsOn)
     .map((id) => byId.get(id))
@@ -150,7 +147,9 @@ export function epicState(epic: Epic, world: EpicWorld, run: EpicRun | null): Ep
       : delegated
         ? 'Traité dans un autre projet : supprimez sa copie pour le traiter ici'
         : outsideBlockers.length > 0
-          ? `Attend des tâches hors de l'epic : ${outsideBlockers.map((task) => taskLabel(task, 60)).join(' · ')}`
+          ? `Attend des tâches hors de l'epic : ${outsideBlockers
+              .map((task) => taskLabelIn(task, epic.projectId, projectName, 60))
+              .join(' · ')}`
           : activeSession !== undefined
             ? 'Une session traite déjà cet epic'
             : `Le serveur ordonnance les ${open.length} tâche(s) selon leurs dépendances${continuedWorkspace ? `, dans ${continuedWorkspace.path}` : ''}`;

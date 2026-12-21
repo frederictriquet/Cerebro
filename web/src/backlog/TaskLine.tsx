@@ -5,7 +5,8 @@ import { useBacklog } from './context.ts';
 import { TaskDelegation } from './Delegation.tsx';
 import { DuePill } from './DueControl.tsx';
 import { taskState } from './task-state.ts';
-import { taskLabel, taskTitle } from './tasks.ts';
+import { taskTitle } from './tasks.ts';
+import { Blockers } from './TaskRelations.tsx';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
 import './backlog.css';
 
@@ -24,11 +25,10 @@ export function TaskLine({
   onSelect: () => void;
 }) {
   const { sessions, tasks } = useStore();
-  const { projectTasks, launching, commandActive, setCommandActive, startTask } = useBacklog();
+  const { launching, commandActive, setCommandActive, startTask } = useBacklog();
   const state = taskState(task, {
     sessions,
     tasks,
-    projectTasks,
     launching,
     commandActive: commandActive.has(task.id),
   });
@@ -44,7 +44,9 @@ export function TaskLine({
         <DuePill dueDate={task.dueDate} done={task.status === 'done'} />
         <TaskDelegation task={task} />
         {state.blockers.length > 0 && task.status !== 'done' ? (
-          <span className="task-blockers">Attend : {state.blockers.map((t) => taskLabel(t, 60)).join(' · ')}</span>
+          <span className="task-blockers">
+            <Blockers blockers={state.blockers} projectId={task.projectId} />
+          </span>
         ) : null}
       </div>
       {state.start ? (

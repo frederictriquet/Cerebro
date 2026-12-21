@@ -15,26 +15,89 @@ export function taskLabel(task: Pick<Task, 'text'>, max: number): string {
   return taskTitle(task.text).slice(0, max);
 }
 
-// Dépendances de `task` encore ouvertes parmi `projectTasks` : tant qu'il en reste, la tâche ne se lance pas.
-export function openBlockers(task: Task, projectTasks: Task[]): Task[] {
-  const byId = new Map(projectTasks.map((t) => [t.id, t]));
+/** [SPEC-PL-1] How the interface names a task: the first four characters of its identifier (`c2d8`). */
+export function taskCode(task: Pick<Task, 'id'>): string {
+  return task.id.slice(0, 4);
+}
+
+/**
+ * Title of a task for a list or a hint, followed by « ↗ projet » when the task is not of `homeProjectId`
+ * ([SPEC-DP-2]): a dependency may belong to another project of the machine.
+ */
+export function taskLabelIn(
+  task: Task,
+  homeProjectId: string,
+  projectName: (projectId: string) => string,
+  max: number,
+): string {
+  const label = taskLabel(task, max);
+  return task.projectId === homeProjectId ? label : `${label} ↗ ${projectName(task.projectId)}`;
+}
+
+// Dépendances de `task` encore ouvertes parmi `tasks` : tant qu'il en reste, la tâche ne se lance pas. `tasks` : celles
+// de la machine, une dépendance pouvant être d'un autre projet ([SPEC-DP-2]) ; une dépendance absente est ignorée.
+export function openBlockers(task: Task, tasks: readonly Task[]): Task[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
   return task.dependsOn.map((id) => byId.get(id)).filter((t): t is Task => t !== undefined && t.status !== 'done');
 }
 
-// Tâches de `tasks` dont `id` dépend, directement ou non : en dépendre créerait un cycle.
-export function dependents(id: string, tasks: Task[]): Set<string> {
-  const found = new Set<string>();
-  const stack = [id];
-  while (stack.length > 0) {
-    const current = stack.pop() as string;
-    for (const t of tasks) {
-      if (t.dependsOn.includes(current) && !found.has(t.id)) {
-        found.add(t.id);
-        stack.push(t.id);
+/** A task reached from another through dependencies. */
+export interface TaskLink {
+  task: Task;
+  /** Not named by the task itself: reached through other tasks. */
+  indirect: boolean;
+}
+
+// Tasks reachable from `start`, nearest first: the neighbours of `start`, then theirs, each task once. A cycle ends
+// the walk and never lists `start` itself.
+function reach(start: Task, neighbours: (task: Task) => readonly Task[]): TaskLink[] {
+  const seen = new Set<string>([start.id]);
+  const links: TaskLink[] = [];
+  let level: Task[] = [start];
+  for (let depth = 0; level.length > 0; depth += 1) {
+    const next: Task[] = [];
+    for (const current of level) {
+      for (const task of neighbours(current)) {
+        if (seen.has(task.id)) continue;
+        seen.add(task.id);
+        links.push({ task, indirect: depth > 0 });
+        next.push(task);
       }
     }
+    level = next;
   }
-  return found;
+  return links;
+}
+
+/**
+ * [SPEC-DP-3] « Amont » of `task`: the tasks it waits for, those it names first, then, level by level, the ones they
+ * wait for. `tasks`: every task of the machine.
+ */
+export function upstream(task: Task, tasks: readonly Task[]): TaskLink[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  return reach(task, (current) => current.dependsOn.flatMap((id) => byId.get(id) ?? []));
+}
+
+/** [SPEC-DP-3] « Aval » of `task`: the tasks waiting for it, those that name it first, then, level by level, the rest. */
+export function downstream(task: Task, tasks: readonly Task[]): TaskLink[] {
+  const waiting = new Map<string, Task[]>();
+  for (const t of tasks) {
+    for (const id of t.dependsOn) waiting.set(id, [...(waiting.get(id) ?? []), t]);
+  }
+  return reach(task, (current) => waiting.get(current.id) ?? []);
+}
+
+/**
+ * [SPEC-DP-2] The tasks `task` can be made to wait for without a cycle, among the tasks of the machine: not itself,
+ * not what it already waits for, not what waits for it. Those of its own project come first, then the other projects
+ * in the order they first appear.
+ */
+export function dependencyCandidates(task: Task, tasks: readonly Task[]): Task[] {
+  const excluded = new Set([task.id, ...task.dependsOn, ...downstream(task, tasks).map((link) => link.task.id)]);
+  const open = tasks.filter((candidate) => !excluded.has(candidate.id));
+  const rank = new Map<string, number>([[task.projectId, -1]]);
+  for (const candidate of open) if (!rank.has(candidate.projectId)) rank.set(candidate.projectId, rank.size);
+  return open.sort((a, b) => (rank.get(a.projectId) as number) - (rank.get(b.projectId) as number));
 }
 
 // Ordre de traitement des tâches : chacune après celles dont elle dépend parmi `tasks`, sinon dans

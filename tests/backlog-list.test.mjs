@@ -96,10 +96,10 @@ test('the selection stays while its line is listed, else it falls back to the fi
   assert.equal(pickSelection(backlogList([], [], false), { kind: 'task', id: 'a' }), null);
 });
 
+// `tasks`: the tasks of the machine, every project together.
 const world = (over = {}) => ({
   sessions: [],
   tasks: [],
-  projectTasks: [],
   launching: new Set(),
   commandActive: false,
   ...over,
@@ -107,15 +107,15 @@ const world = (over = {}) => ({
 
 test('a task starts with « Traiter », restarts with « Relancer » and shows « Lancement… » while it launches', () => {
   const todo = task('a');
-  assert.deepEqual(taskState(todo, world({ projectTasks: [todo] })).start, {
+  assert.deepEqual(taskState(todo, world({ tasks: [todo] })).start, {
     label: 'Traiter',
     disabled: false,
     title: undefined,
   });
   const started = task('b', { status: 'started', sessionId: 's' });
-  const exited = world({ sessions: [session('s', 'exited')], projectTasks: [started] });
+  const exited = world({ sessions: [session('s', 'exited')], tasks: [started] });
   assert.equal(taskState(started, exited).start.label, 'Relancer');
-  assert.deepEqual(taskState(todo, world({ projectTasks: [todo], launching: new Set(['a']) })).start, {
+  assert.deepEqual(taskState(todo, world({ tasks: [todo], launching: new Set(['a']) })).start, {
     label: 'Lancement…',
     disabled: true,
     title: undefined,
@@ -127,11 +127,11 @@ test('no start button for a finished task, a live session, a running command or 
   const live = task('b', { status: 'started', sessionId: 's' });
   const copy = task('copy', { projectId: 'other', originTaskId: 'a' });
   assert.equal(taskState(task('d', { status: 'done' }), world()).start, null);
-  const running = world({ sessions: [session('s', 'running')], projectTasks: [live] });
+  const running = world({ sessions: [session('s', 'running')], tasks: [live] });
   assert.equal(taskState(live, running).start, null);
   assert.equal(taskState(live, running).sessionActive, true);
-  assert.equal(taskState(todo, world({ projectTasks: [todo], commandActive: true })).start, null);
-  const delegated = taskState(todo, world({ projectTasks: [todo], tasks: [todo, copy] }));
+  assert.equal(taskState(todo, world({ tasks: [todo], commandActive: true })).start, null);
+  const delegated = taskState(todo, world({ tasks: [todo, copy] }));
   assert.equal(delegated.start, null);
   assert.equal(delegated.delegated, true);
 });
@@ -139,8 +139,8 @@ test('no start button for a finished task, a live session, a running command or 
 test('an open dependency blocks the start with a written reason, and the task shows as blocked', () => {
   const first = task('first');
   const second = task('second', { dependsOn: ['first', 'unknown'] });
-  const projectTasks = [first, second];
-  const state = taskState(second, world({ projectTasks }));
+  const tasks = [first, second];
+  const state = taskState(second, world({ tasks }));
   assert.deepEqual(
     state.blockers.map((blocker) => blocker.id),
     ['first'],
@@ -157,50 +157,48 @@ test('an open dependency blocks the start with a written reason, and the task sh
   });
   assert.deepEqual(state.pill, { label: 'Bloquée', className: 'blocked' });
   const finished = [task('first', { status: 'done' }), second];
-  assert.equal(taskState(second, world({ projectTasks: finished })).start.disabled, false);
+  assert.equal(taskState(second, world({ tasks: finished })).start.disabled, false);
+});
+
+test('a dependency in another project of the machine blocks the start while it is open [SPEC-DP-2]', () => {
+  const foreign = task('foreign', { projectId: 'other', text: 'Ring the alarm' });
+  const waiting = task('waiting', { dependsOn: ['foreign'] });
+  const blocked = taskState(waiting, world({ tasks: [waiting, foreign] }));
+  assert.deepEqual(
+    blocked.dependencies.map((dependency) => dependency.id),
+    ['foreign'],
+  );
+  assert.deepEqual(
+    blocked.blockers.map((blocker) => blocker.id),
+    ['foreign'],
+  );
+  assert.equal(blocked.start.disabled, true);
+  assert.deepEqual(blocked.pill, { label: 'Bloquée', className: 'blocked' });
+  const finished = task('foreign', { projectId: 'other', status: 'done' });
+  const free = taskState(waiting, world({ tasks: [waiting, finished] }));
+  assert.deepEqual(free.blockers, []);
+  assert.equal(free.start.disabled, false);
+  assert.equal(free.dependencies.length, 1, 'a finished prerequisite is still a dependency');
+  assert.equal(taskState(waiting, world({ tasks: [waiting] })).start.disabled, false, 'a prerequisite that is gone');
 });
 
 test('only an open task of no epic and for an agent, not blocked, can be delegated', () => {
   const base = task('a');
-  const can = (candidate, over = {}) => taskState(candidate, world({ projectTasks: [candidate], ...over })).canDelegate;
+  const can = (candidate, over = {}) => taskState(candidate, world({ tasks: [candidate], ...over })).canDelegate;
   assert.equal(can(base), true);
   assert.equal(can(task('a', { status: 'started' })), false);
   assert.equal(can(task('a', { epicId: 'e' })), false);
   assert.equal(can(task('a', { execution: { type: 'command', commandId: 'c', completion: 'manual' } })), false);
-  assert.equal(
-    can(task('a', { dependsOn: ['x'] }), { projectTasks: [task('a', { dependsOn: ['x'] }), task('x')] }),
-    false,
-  );
+  assert.equal(can(task('a', { dependsOn: ['x'] }), { tasks: [task('a', { dependsOn: ['x'] }), task('x')] }), false);
   assert.equal(can(base, { tasks: [task('copy', { originTaskId: 'a' })] }), false);
 });
 
 test('« Rattacher » is offered unless a session or a command already works on the task', () => {
   const live = task('a', { status: 'started', sessionId: 's' });
-  const withSession = world({ sessions: [session('s', 'waiting')], projectTasks: [live] });
+  const withSession = world({ sessions: [session('s', 'waiting')], tasks: [live] });
   assert.equal(taskState(live, withSession).canClaim, false);
   assert.equal(taskState(task('b'), world({ commandActive: true })).canClaim, false);
   assert.equal(taskState(task('c'), world()).canClaim, true);
-});
-
-test('the dependencies offered for a task exclude itself, its dependencies and what depends on it', () => {
-  const a = task('a');
-  const b = task('b', { dependsOn: ['a'] });
-  const c = task('c', { dependsOn: ['b'] });
-  const d = task('d');
-  const projectTasks = [a, b, c, d];
-  assert.deepEqual(
-    taskState(a, world({ projectTasks })).candidates.map((t) => t.id),
-    ['d'],
-    'b and c depend on it',
-  );
-  assert.deepEqual(
-    taskState(b, world({ projectTasks })).candidates.map((t) => t.id),
-    ['d'],
-  );
-  assert.deepEqual(
-    taskState(d, world({ projectTasks })).candidates.map((t) => t.id),
-    ['a', 'b', 'c'],
-  );
 });
 
 test('the session working on a task and the one it came from are found', () => {
@@ -211,11 +209,13 @@ test('the session working on a task and the one it came from are found', () => {
   assert.equal(taskState(task('b'), world()).session, undefined);
 });
 
+// By default the machine holds the tasks of the project and no other: a test names the others in `tasks`.
 const epicWorld = (over = {}) => ({
   sessions: [],
-  tasks: [],
   epics: [],
   projectTasks: [],
+  tasks: over.projectTasks ?? [],
+  projectName: (projectId) => `Project ${projectId}`,
   launching: new Set(),
   workspaceMode: 'isolated',
   ...over,
@@ -334,6 +334,27 @@ test('only an open dependency outside the epic holds its start back', () => {
   const finished = state([own('a', { dependsOn: ['x'] }), task('x', { status: 'done' })]);
   assert.deepEqual(finished.outsideBlockers, [], 'a finished task outside the epic holds nothing');
   assert.equal(finished.start.disabled, false);
+});
+
+test('an open dependency of another project holds an epic back, and the hint names the project [SPEC-DP-2]', () => {
+  const e = epic('e');
+  const own = task('a', { epicId: 'e', dependsOn: ['x', 'y'] });
+  const x = task('x', { projectId: 'other', text: 'Ring the alarm' });
+  const y = task('y', { projectId: 'third', text: 'Order flour' });
+  const projectName = (projectId) => ({ other: 'Cadran', third: 'Fournil' })[projectId];
+  const state = (tasks) => epicState(e, epicWorld({ projectTasks: [own], tasks, projectName }), null);
+  const held = state([own, x, y]);
+  assert.deepEqual(
+    held.outsideBlockers.map((blocker) => blocker.id),
+    ['x', 'y'],
+  );
+  assert.equal(held.startHint, "Attend des tâches hors de l'epic : Ring the alarm ↗ Cadran · Order flour ↗ Fournil");
+  assert.equal(held.start.disabled, true);
+  const half = state([own, { ...x, status: 'done' }, y]);
+  assert.equal(half.startHint, "Attend des tâches hors de l'epic : Order flour ↗ Fournil");
+  const free = state([own, { ...x, status: 'done' }, { ...y, status: 'done' }]);
+  assert.deepEqual(free.outsideBlockers, []);
+  assert.equal(free.start.disabled, false);
 });
 
 test('the session of an epic is the live one of a started task: a finished session or a reopened task does not count', () => {

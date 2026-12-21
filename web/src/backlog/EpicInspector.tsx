@@ -24,7 +24,12 @@ export function EpicInspector({ epic }: { epic: Epic }) {
   const { run, refresh: refreshRun } = useEpicRun(epic.id);
   const [editing, setEditing] = useState(false);
   const workspaceMode = projects.find((p) => p.id === epic.projectId)?.workspaceMode ?? 'isolated';
-  const state = epicState(epic, { sessions, tasks, epics: allEpics, projectTasks, launching, workspaceMode }, run);
+  const projectName = (id: string): string => projects.find((p) => p.id === id)?.name ?? id;
+  const state = epicState(
+    epic,
+    { sessions, tasks, epics: allEpics, projectTasks, projectName, launching, workspaceMode },
+    run,
+  );
   const byId = new Map(projectTasks.map((task) => [task.id, task]));
   const labelOf = (id: string): string => {
     const task = byId.get(id);

@@ -57,6 +57,25 @@ test('epic rows: « Sans epic » first, titles cut, the epic of a pick in the fo
   );
 });
 
+test('dependency rows give the code of the task and the project of one that belongs to another [SPEC-DP-2]', () => {
+  const tasks = [
+    { id: 'c2d8f3e1', projectId: 'p', text: 'Pétrir', status: 'todo' },
+    { id: 'ab12cd34', projectId: 'q', text: 'Régler le four', status: 'todo' },
+    { id: 'ff00aa11', projectId: 'q', text: 'Cuire', status: 'done' },
+  ];
+  const home = { projectId: 'p', projectName: (id) => ({ q: 'Cadran' })[id] };
+  const items = pickers.taskPickerItems(tasks, 80, home);
+  assert.deepEqual(items, [
+    { id: 'c2d8f3e1', label: 'Pétrir', detail: 'c2d8' },
+    { id: 'ab12cd34', label: 'Régler le four', detail: 'ab12 · ↗ Cadran' },
+    { id: 'ff00aa11', label: 'Cuire', detail: 'ff00 · ↗ Cadran · terminée' },
+  ]);
+  const found = (query) => pickerModel.filterPickerItems(items, query).map((item) => item.id);
+  assert.deepEqual(found('cadran'), ['ab12cd34', 'ff00aa11'], 'by the name of the project');
+  assert.deepEqual(found('c2d8'), ['c2d8f3e1'], 'by its code');
+  assert.deepEqual(found('cadran four'), ['ab12cd34']);
+});
+
 test('task, session and command rows: a finished task says so, a session gives its status', () => {
   const tasks = [
     { id: 't1', text: 'Pétrir la pâte\nsuite', status: 'todo' },

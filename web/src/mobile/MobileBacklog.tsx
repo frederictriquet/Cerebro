@@ -66,7 +66,7 @@ export function MobileBacklog({ project }: { project: Project }) {
               <TaskItem
                 key={task.id}
                 task={task}
-                blockers={openBlockers(task, projectTasks)}
+                blockers={openBlockers(task, tasks)}
                 session={sessions.find((session) => session.id === task.sessionId)}
                 expanded={expanded.has(task.id)}
                 launching={launching}

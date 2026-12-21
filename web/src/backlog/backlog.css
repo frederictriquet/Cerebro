@@ -173,6 +173,108 @@
   margin-bottom: 8px;
 }
 
+/* [SPEC-DP-2] A task of another project of the machine: « ↗ projet » follows its title. */
+.project-mark {
+  color: var(--accent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* [SPEC-DP-3] « Amont » and « Aval » of the inspector: the tasks a task waits for and the ones that wait for it. */
+.task-relations {
+  margin: 10px 0 8px;
+}
+
+.task-relations-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 10px 0 4px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.task-relations-head:first-child {
+  margin-top: 0;
+}
+
+.task-relations-note {
+  margin-left: auto;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.task-relations-empty {
+  margin: 4px 0;
+}
+
+.task-link-list {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.task-link {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 1px 0;
+}
+
+/* The slot of a row that cannot be removed has the width of the button of the others: the statuses line up. */
+.task-link .task-dep-remove,
+.task-link-slot {
+  flex: none;
+  width: 18px;
+  padding: 0;
+  text-align: center;
+}
+
+.task-link.done .task-link-title {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.task-link-open {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-link-open:hover .task-link-title {
+  text-decoration: underline;
+}
+
+.task-link-code {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.task-link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The entry of a task: mode, text, due date, epic and « Ajouter » on one line; what does not fit goes under it. */
 .backlog-entry {
   display: flex;

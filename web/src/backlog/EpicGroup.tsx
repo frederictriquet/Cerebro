@@ -37,7 +37,8 @@ export function EpicGroup({
   }, [holdsSelection, setCollapsed]);
   const { run } = useEpicRun(epic.id);
   const workspaceMode = projects.find((p) => p.id === epic.projectId)?.workspaceMode ?? 'isolated';
-  const state = epicState(epic, { sessions, tasks, epics, projectTasks, launching, workspaceMode }, run);
+  const projectName = (id: string): string => projects.find((p) => p.id === id)?.name ?? id;
+  const state = epicState(epic, { sessions, tasks, epics, projectTasks, projectName, launching, workspaceMode }, run);
   const selected = selection?.kind === 'epic' && selection.id === epic.id;
   return (
     <li className="epic-group">

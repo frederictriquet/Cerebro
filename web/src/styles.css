@@ -1971,23 +1971,6 @@ a.btn:hover {
   margin-bottom: 8px;
 }
 
-.task-dep {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 4px 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.task-dep.done {
-  color: var(--faint);
-  text-decoration: line-through;
-}
-
 .task-dep-remove {
   padding: 0 4px;
   background: none;
