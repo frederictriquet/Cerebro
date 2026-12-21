@@ -104,14 +104,20 @@ test('le serveur diffuse les éléments modifiés par les cascades de la base', 
     assert.equal((await app.inject({ method: 'DELETE', url: `/api/sessions/${session.id}` })).statusCode, 204);
     await released;
 
-    // Supprimer un projet supprime son backlog.
+    // Supprimer un projet supprime son backlog, et délie les tâches d'un autre projet qui en dépendaient ([SPEC-DP-2]).
     const doomed = db.createProject('À supprimer', root);
     const doomedEpic = db.createEpic(doomed.id, 'Epic', '', null);
     const doomedTask = db.createTask(doomed.id, 'Tâche', null, doomedEpic.id);
+    const waiting = db.createTask(project.id, 'Attend un autre projet', null);
+    db.setTaskDependencies(waiting.id, [doomedTask.id]);
     assert.equal((await app.inject({ method: 'DELETE', url: `/api/projects/${doomed.id}` })).statusCode, 204);
     await received((m) => m.type === 'projects');
     assert.ok(messages.some((m) => m.type === 'task-deleted' && m.id === doomedTask.id));
     assert.ok(messages.some((m) => m.type === 'epic-deleted' && m.id === doomedEpic.id));
+    assert.ok(
+      messages.some((m) => m.type === 'task' && m.task.id === waiting.id && m.task.dependsOn.length === 0),
+      "la tâche d'un autre projet qui dépendait du projet supprimé est rediffusée sans cette dépendance",
+    );
   } finally {
     socket?.terminate();
     db.close();

@@ -81,6 +81,7 @@ export function registerProjectRoutes(ctx: RouteContext): void {
     autoFetch,
     reviews,
     broadcast,
+    broadcastTasks,
     requireProject,
     launchReview,
     recordCommit,
@@ -464,11 +465,14 @@ export function registerProjectRoutes(ctx: RouteContext): void {
       .listEpics()
       .filter((epic) => epic.projectId === request.params.id)
       .map((epic) => epic.id);
+    // [SPEC-DP-2] Tasks of other projects that waited for one of these lose that link with the cascade.
+    const dependentIds = [...new Set(taskIds.flatMap((id) => db.listDependents(id)))];
     const result = await orError(reply, () => sessions.deleteProject(request.params.id));
     if (!result.ok) return result.reply;
     if (!result.value) return error(reply, 404, 'Projet introuvable');
     for (const id of taskIds) broadcast({ type: 'task-deleted', id });
     for (const id of epicIds) broadcast({ type: 'epic-deleted', id });
+    broadcastTasks(dependentIds);
     broadcastProjects();
     void peers.sync();
     return reply.code(204).send();
