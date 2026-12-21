@@ -1,3 +1,4 @@
+import { taskExcerpt } from '../shared/analysis.ts';
 import { isActiveRun } from '../shared/backlog.ts';
 import type { Epic, Task, TaskExecution, TaskStatus } from '../shared/types.ts';
 import { asRecord } from './util.ts';
@@ -44,12 +45,6 @@ export function checkEpic(
   return { ok: true, id: value };
 }
 
-// First line of the text of a task, cut to 50 characters: how an error message names a task.
-function taskExcerpt(task: Task): string {
-  const line = (task.text.trim().split('\n', 1)[0] ?? '').trim();
-  return line.length > 50 ? `${line.slice(0, 49)}…` : line;
-}
-
 const CYCLE_MESSAGE = 'Cette dépendance créerait un cycle';
 const CYCLE_MESSAGE_TASKS = 4;
 
@@ -58,7 +53,7 @@ const CYCLE_MESSAGE_TASKS = 4;
 // projects (four at most), so that the user knows where to look.
 function cycleMessage(task: Task, chain: Task[], projectName: (projectId: string) => string): string {
   if (new Set([task, ...chain].map((t) => t.projectId)).size === 1) return CYCLE_MESSAGE;
-  const named = (t: Task): string => `« ${taskExcerpt(t)} » (projet ${projectName(t.projectId)})`;
+  const named = (t: Task): string => `« ${taskExcerpt(t.text)} » (projet ${projectName(t.projectId)})`;
   const [first, ...rest] = chain.slice(0, CYCLE_MESSAGE_TASKS) as [Task, ...Task[]];
   const by = rest.length > 0 ? `, par ${rest.map(named).join(', ')}` : '';
   return `${CYCLE_MESSAGE} : ${named(first)} dépend déjà de cette tâche${by}${chain.length > CYCLE_MESSAGE_TASKS ? ', …' : ''}`;
@@ -126,6 +121,13 @@ export function registerTaskRoutes(ctx: RouteContext): void {
   );
 
   app.get('/api/tasks', async () => db.listTasks());
+
+  // [SPEC-PL-12] The history of a task: what happened to its date and its dependencies, notes, validation.
+  app.get<{ Params: { id: string } }>('/api/tasks/:id/history', async (request, reply) =>
+    db.getTask(request.params.id) === null
+      ? error(reply, 404, 'Tâche introuvable')
+      : db.listTaskEvents(request.params.id),
+  );
 
   app.delete<{ Params: { id: string } }>('/api/projects/:id/backlog/completed', async (request, reply) => {
     if (requireProject(request, reply) === null) return reply;

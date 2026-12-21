@@ -46,6 +46,7 @@ import {
   type TaskStatus,
   type WorkspaceMode,
 } from '../shared/types.ts';
+import { taskExcerpt, type TaskEvent, type TaskEventKind } from '../shared/analysis.ts';
 import type { GlobalBacklog, GlobalEpic, GlobalTask } from '../shared/backlog.ts';
 import type { TodoItem } from '../shared/todos.ts';
 import { inspectSkillDirectory, toPublicDiscoveredSkills, type StoredSkillExtension } from './skills.ts';
@@ -1478,6 +1479,7 @@ export class CerebroDatabase {
       throw new SessionProtectionError(OPEN_SUBTASKS_PROJECT_MESSAGE);
     }
     return this.transaction(() => {
+      this.noteDeletedDependencies('SELECT id FROM tasks WHERE project_id = ?', [id], ' avec son projet');
       this.connection.prepare('DELETE FROM council_runs WHERE project_id = ?').run(id);
       this.connection.prepare('DELETE FROM operation_results WHERE project_id = ?').run(id);
       return Number(this.connection.prepare('DELETE FROM projects WHERE id = ?').run(id).changes) > 0;
@@ -1745,27 +1747,34 @@ export class CerebroDatabase {
       createdAt: now,
       updatedAt: now,
     };
-    this.connection
-      .prepare(
-        `
+    this.transaction(() => {
+      this.connection
+        .prepare(
+          `
       INSERT INTO tasks (id, project_id, text, status, session_id, source_session_id, epic_id, created_at, updated_at, execution, origin_task_id, due_date)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
-      )
-      .run(
+        )
+        .run(
+          task.id,
+          task.projectId,
+          task.text,
+          task.status,
+          null,
+          sourceSessionId,
+          epicId,
+          now,
+          now,
+          JSON.stringify(execution),
+          originTaskId,
+          dueDate,
+        );
+      this.recordTaskEvent(
         task.id,
-        task.projectId,
-        task.text,
-        task.status,
-        null,
-        sourceSessionId,
-        epicId,
-        now,
-        now,
-        JSON.stringify(execution),
-        originTaskId,
-        dueDate,
+        'created',
+        originTaskId === null ? '' : 'Copie d’une tâche confiée par un autre projet.',
       );
+    });
     return task;
   }
 
@@ -1809,16 +1818,81 @@ export class CerebroDatabase {
           next.runSettings === null ? null : JSON.stringify(next.runSettings),
           id,
         );
+      if (changes.dueDate !== undefined && next.dueDate !== current.dueDate) {
+        this.recordTaskEvent(
+          id,
+          'due-date',
+          next.dueDate === null ? 'Échéance retirée.' : `Échéance : ${next.dueDate}.`,
+        );
+      }
       if (changes.dependsOn !== undefined) {
         this.setTaskDependencies(id, changes.dependsOn);
         next.dependsOn = this.taskDependencies(id);
+        for (const added of next.dependsOn.filter((dep) => !current.dependsOn.includes(dep)))
+          this.recordTaskEvent(id, 'dependency-added', `Dépend de ${this.taskLabel(added, current.projectId)}.`);
+        for (const removed of current.dependsOn.filter((dep) => !next.dependsOn.includes(dep)))
+          this.recordTaskEvent(
+            id,
+            'dependency-removed',
+            `Ne dépend plus de ${this.taskLabel(removed, current.projectId)}.`,
+          );
       }
       return next;
     });
   }
 
   deleteTask(id: string): boolean {
-    return Number(this.connection.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes) > 0;
+    return this.transaction(() => {
+      this.noteDeletedDependencies('SELECT id FROM tasks WHERE id = ?', [id], '');
+      return Number(this.connection.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes) > 0;
+    });
+  }
+
+  /** `« first line »`, followed by `(projet X)` when the task is not in `fromProjectId`; the id when it is gone. */
+  private taskLabel(taskId: string, fromProjectId: string): string {
+    const task = this.getTask(taskId);
+    if (task === null) return taskId;
+    const project = task.projectId === fromProjectId ? null : this.getProject(task.projectId);
+    return `« ${taskExcerpt(task.text)} »${project === null ? '' : ` (projet ${project.name})`}`;
+  }
+
+  /**
+   * [SPEC-DP-1] A task or a project deleted takes the dependencies on its tasks with it (cascade of
+   * `task_dependencies`, which knows no callback): each task outside the deletion that waited for one of them
+   * notes it, before the rows disappear. `deleted` selects the ids of the tasks about to go.
+   */
+  private noteDeletedDependencies(deleted: string, params: string[], because: string): void {
+    const rows = this.connection
+      .prepare(
+        `SELECT d.task_id AS waiting, d.depends_on_id AS gone FROM task_dependencies d
+         WHERE d.depends_on_id IN (${deleted}) AND d.task_id NOT IN (${deleted}) ORDER BY d.rowid`,
+      )
+      .all(...params, ...params) as unknown as { waiting: string; gone: string }[];
+    for (const { waiting, gone } of rows) {
+      const from = this.getTask(waiting)?.projectId ?? '';
+      this.recordTaskEvent(
+        waiting,
+        'dependency-removed',
+        `La tâche ${this.taskLabel(gone, from)} a été supprimée${because} : la dépendance est retirée.`,
+      );
+    }
+  }
+
+  recordTaskEvent(taskId: string, kind: TaskEventKind, text = ''): TaskEvent {
+    const event: TaskEvent = { id: randomUUID(), taskId, at: Date.now(), kind, text };
+    this.connection
+      .prepare('INSERT INTO task_events (id, task_id, at, kind, text) VALUES (?, ?, ?, ?, ?)')
+      .run(event.id, taskId, event.at, kind, text);
+    return event;
+  }
+
+  /** The history of a task, oldest first. */
+  listTaskEvents(taskId: string): TaskEvent[] {
+    return (
+      this.connection
+        .prepare('SELECT id, task_id, at, kind, text FROM task_events WHERE task_id = ? ORDER BY at ASC, rowid ASC')
+        .all(taskId) as unknown as { id: string; task_id: string; at: number; kind: TaskEventKind; text: string }[]
+    ).map((row) => ({ id: row.id, taskId: row.task_id, at: row.at, kind: row.kind, text: row.text }));
   }
 
   deleteCompletedBacklog(projectId: string): { taskIds: string[]; epicIds: string[]; dependentIds: string[] } {

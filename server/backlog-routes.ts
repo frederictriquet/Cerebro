@@ -349,7 +349,15 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
           `Note trop longue : le texte de la tâche est limité à ${MAX_TASK_LENGTH} caractères, il reste ${room} caractères pour la note.`,
         );
       }
-      const task = db.updateTask(current.id, { text });
+      // [SPEC-PL-13] The note and the change of text are one write.
+      const task = db.transaction(() => {
+        const updated = db.updateTask(current.id, { text });
+        if (updated !== null) {
+          const detail = note.trim();
+          db.recordTaskEvent(updated.id, 'note', detail.length > 200 ? `${detail.slice(0, 199)}…` : detail);
+        }
+        return updated;
+      });
       if (task === null) return error(reply, 404, 'Tâche introuvable');
       broadcast({ type: 'task', task });
       return reply.send({ id: task.id, text: task.text });
