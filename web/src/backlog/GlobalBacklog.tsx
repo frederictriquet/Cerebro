@@ -12,21 +12,38 @@ import { GlobalBacklogContext, type GlobalScope } from './global-context.ts';
 import { GlobalComposer } from './GlobalComposer.tsx';
 import { GlobalEpicInspector, GlobalTaskInspector } from './GlobalInspectors.tsx';
 import { GlobalEpicGroup, GlobalTaskLine } from './GlobalLines.tsx';
-import { focusGlobalTask, globalBacklogList, pickSelection, type Selection } from './list-model.ts';
+import { useBacklogLaunch } from './launch.tsx';
+import { ListFilters } from './ListFilters.tsx';
+import {
+  focusGlobalTask,
+  globalBacklogList,
+  OPEN_VIEW,
+  pickSelection,
+  type ListView,
+  type Selection,
+  type TaskStatus,
+} from './list-model.ts';
+import { ProjectInspector, ProjectSections, type ProjectPick } from './ProjectSections.tsx';
 import './backlog.css';
 
 const TARGET_KEY = 'cerebro.global-backlog-target';
 const REFRESH_MS = 15_000;
 
-// [SPEC-UI-6] The Tâches space of the scope « Tous »: the global backlog, ideas without project, as a list with an
-// inspector like the one of a project. « Dispatcher » moves an idea, or an epic with its tasks, into the backlog of
-// the project chosen in « Projet cible », where it becomes a task (or an epic and its tasks).
+// [SPEC-UI-6] The Tâches space of the scope « Tous »: the global backlog, ideas without project, as a list, then the
+// tasks of every project of the machine, a section each, with the one inspector of the line picked in either.
+// « Dispatcher » moves an idea, or an epic with its tasks, into the backlog of the project chosen in « Projet cible »,
+// where it becomes a task (or an epic and its tasks).
 export function GlobalBacklog() {
-  const { projects } = useStore();
+  const { projects, tasks: machineTasks } = useStore();
   const [data, setData] = useState<GlobalBacklogData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [storedTarget, setStoredTarget] = useState(() => readStored(TARGET_KEY) ?? '');
   const [picked, setPicked] = useState<Selection | null>(null);
+  // The filters and the grouping of the sections of the projects, and the line picked in one of them. The line picked
+  // in the global list and the one picked in a section are never both: one inspector.
+  const [view, setView] = useState<ListView>(OPEN_VIEW);
+  const [projectPick, setProjectPick] = useState<ProjectPick | null>(null);
+  const launch = useBacklogLaunch();
 
   const fetchBacklog = useCallback(() => getGlobalBacklog(), []);
   const reload = usePolling(fetchBacklog, REFRESH_MS, {
@@ -50,10 +67,19 @@ export function GlobalBacklog() {
   const epics = useMemo(() => data?.epics ?? [], [data]);
   const tasks = useMemo(() => data?.tasks ?? [], [data]);
   const list = useMemo(() => globalBacklogList(tasks, epics), [tasks, epics]);
-  const selection = pickSelection(list, picked);
+  const selection = projectPick === null ? pickSelection(list, picked) : null;
   const selectedGroup = selection?.kind === 'epic' ? list.groups.find((g) => g.epic.id === selection.id) : undefined;
   const selectedTask = selection?.kind === 'task' ? tasks.find((t) => t.id === selection.id) : undefined;
   const scope: GlobalScope = { epics, target, act, reload, reportError: setError };
+  const counts = useMemo(() => {
+    const byStatus: Record<TaskStatus, number> = { todo: 0, started: 0, done: 0 };
+    for (const task of machineTasks) byStatus[task.status] += 1;
+    return byStatus;
+  }, [machineTasks]);
+  const pickGlobal = (next: Selection): void => {
+    setProjectPick(null);
+    setPicked(next);
+  };
 
   // [SPEC-UI-11] « Open » on a task of the global backlog in the palette: the list picks it once it has read the
   // backlog. A project task asked for while this space was still on screen is left for the project that holds it.
@@ -92,50 +118,78 @@ export function GlobalBacklog() {
             {error}
           </p>
         ) : null}
-        {data !== null && list.groups.length === 0 && list.loose.length === 0 ? (
-          <p className="empty-hint">
-            Aucune idée en attente. Notez-les ici, puis dispatchez-les dans le projet qui doit les traiter.
+        {launch.error ? (
+          <p className="form-error space-error" role="alert">
+            {launch.error}
           </p>
-        ) : (
-          <div className="space-split">
-            <ul className="backlog-list">
-              {list.groups.map((group) => (
-                <GlobalEpicGroup key={group.epic.id} group={group} selection={selection} onSelect={setPicked} />
-              ))}
-              {list.groups.length > 0 && list.loose.length > 0 ? (
-                <li className="backlog-loose-head">
-                  <h2>Sans epic</h2>
-                </li>
-              ) : null}
-              {list.loose.length > 0 ? (
-                <li className="backlog-loose">
-                  <ul className="task-lines">
-                    {list.loose.map((task) => (
-                      <GlobalTaskLine
-                        key={task.id}
-                        task={task}
-                        selected={selection?.kind === 'task' && selection.id === task.id}
-                        onSelect={() => setPicked({ kind: 'task', id: task.id })}
-                      />
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-            </ul>
-            {selectedGroup || selectedTask ? (
-              <aside className="space-inspector" aria-label={selectedGroup ? 'Epic' : 'Tâche'}>
-                {selectedGroup ? (
-                  <GlobalEpicInspector
-                    key={selectedGroup.epic.id}
-                    epic={selectedGroup.epic}
-                    taskCount={selectedGroup.shown.length}
-                  />
+        ) : null}
+        <div className="space-split">
+          <div className="all-lists">
+            {data !== null && list.groups.length === 0 && list.loose.length === 0 ? (
+              <p className="empty-hint">
+                Aucune idée en attente. Notez-les ici, puis dispatchez-les dans le projet qui doit les traiter.
+              </p>
+            ) : (
+              <ul className="backlog-list">
+                {list.groups.map((group) => (
+                  <GlobalEpicGroup key={group.epic.id} group={group} selection={selection} onSelect={pickGlobal} />
+                ))}
+                {list.groups.length > 0 && list.loose.length > 0 ? (
+                  <li className="backlog-loose-head">
+                    <h2>Sans epic</h2>
+                  </li>
                 ) : null}
-                {selectedTask ? <GlobalTaskInspector key={selectedTask.id} task={selectedTask} /> : null}
-              </aside>
+                {list.loose.length > 0 ? (
+                  <li className="backlog-loose">
+                    <ul className="task-lines">
+                      {list.loose.map((task) => (
+                        <GlobalTaskLine
+                          key={task.id}
+                          task={task}
+                          selected={selection?.kind === 'task' && selection.id === task.id}
+                          onSelect={() => pickGlobal({ kind: 'task', id: task.id })}
+                        />
+                      ))}
+                    </ul>
+                  </li>
+                ) : null}
+              </ul>
+            )}
+            {machineTasks.length > 0 ? (
+              <>
+                <h2 className="zone-title">Projets</h2>
+                <ListFilters view={view} counts={counts} epics={[]} onChange={setView} />
+                <ProjectSections
+                  view={view}
+                  scopeFor={launch.scopeFor}
+                  picked={projectPick}
+                  onPick={(pick) => {
+                    setPicked(null);
+                    setProjectPick(pick);
+                  }}
+                  onReset={() => setView(OPEN_VIEW)}
+                />
+              </>
             ) : null}
           </div>
-        )}
+          {selectedGroup || selectedTask || projectPick ? (
+            <aside
+              className="space-inspector"
+              aria-label={(selectedGroup ?? projectPick?.selection.kind === 'epic') ? 'Epic' : 'Tâche'}
+            >
+              {selectedGroup ? (
+                <GlobalEpicInspector
+                  key={selectedGroup.epic.id}
+                  epic={selectedGroup.epic}
+                  taskCount={selectedGroup.shown.length}
+                />
+              ) : null}
+              {selectedTask ? <GlobalTaskInspector key={selectedTask.id} task={selectedTask} /> : null}
+              {projectPick ? <ProjectInspector pick={projectPick} scopeFor={launch.scopeFor} /> : null}
+            </aside>
+          ) : null}
+        </div>
+        {launch.dialogs}
       </section>
     </GlobalBacklogContext.Provider>
   );

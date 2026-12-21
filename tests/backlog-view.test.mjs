@@ -4,6 +4,7 @@ import {
   ALL_EPICS,
   backlogList,
   firstSelection,
+  listedEpicIds,
   NO_EPIC,
   OPEN_VIEW,
   pickSelection,
@@ -117,7 +118,28 @@ test('the counts of the project do not depend on the filters', () => {
   for (const v of [only('todo'), view({ epic: 'e1' }), view({ grouping: 'none' }), view({ grouping: 'status' })]) {
     const list = backlogList(tasks, epics, v);
     assert.deepEqual([list.open, list.done], [5, 3]);
+    assert.deepEqual(list.byStatus, { todo: 3, started: 2, done: 3 });
   }
+});
+
+test('the epics whose runs the list reads are the ones it shows, whatever the grouping', () => {
+  // e3 has no task: its header stays. e4 holds finished tasks only: the status filter hides it with them.
+  const known = [...epics, epic('e4')];
+  const world = [...tasks, task('d4', { epicId: 'e4', status: 'done' })];
+  const sorted = (v, among = known) => listedEpicIds(backlogList(world, known, v), among).sort();
+  assert.deepEqual(sorted(OPEN_VIEW), ['e1', 'e2', 'e3']);
+  assert.deepEqual(sorted(only('done')), ['e1', 'e2', 'e3', 'e4']);
+  assert.deepEqual(sorted(view({ epic: 'e2' })), ['e2']);
+  assert.deepEqual(sorted(view({ epic: NO_EPIC })), []);
+  assert.deepEqual(sorted(view({ grouping: 'status' })), ['e1', 'e2']);
+  assert.deepEqual(sorted(view({ grouping: 'none', epic: 'e1' })), ['e1']);
+  assert.deepEqual(sorted(view({ grouping: 'status' }), []), [], 'no epic known');
+  const stale = [...world, task('x', { epicId: 'gone' })];
+  assert.deepEqual(
+    listedEpicIds(backlogList(stale, known, view({ grouping: 'none' })), known).sort(),
+    ['e1', 'e2'],
+    'an epic that is gone is not read',
+  );
 });
 
 test('grouped by status: one section per status that has tasks, each by due date, epics without a header', () => {

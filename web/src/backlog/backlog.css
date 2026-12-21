@@ -164,6 +164,38 @@ li.task-line.selected {
   min-width: 0;
 }
 
+/* [SPEC-UI-6] The scope « Tous »: the global list, then a section per project under the filters. */
+.all-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.zone-title {
+  margin: 8px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.project-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.project-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+
 /* [SPEC-DP-3] The filters and the grouping of the Liste. */
 .list-filters {
   display: flex;

@@ -132,6 +132,16 @@ export function backlogList(tasks: readonly Task[], epics: readonly Epic[], view
   return { groups, loose, sections: [], ...counts };
 }
 
+/** The epics a list shows a header or a task of: the ones whose last run its « Exécution » column reads. */
+export function listedEpicIds(list: BacklogList, epics: readonly { id: string }[]): string[] {
+  const known = new Set(epics.map((epic) => epic.id));
+  const ids = new Set(list.groups.map((group) => group.epic.id));
+  for (const task of [...list.loose, ...list.sections.flatMap((section) => section.tasks)]) {
+    if (task.epicId !== null && known.has(task.epicId)) ids.add(task.epicId);
+  }
+  return [...ids];
+}
+
 /**
  * [SPEC-UI-11] The view in which `task` is listed: its status is added to the statuses shown, and the « Epic » filter
  * goes back to every epic when it left the task out. The other choices of the user stay.

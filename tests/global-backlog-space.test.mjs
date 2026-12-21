@@ -14,6 +14,8 @@ const world = {
   rawFailure: false,
   data: null,
   projects: [],
+  machineTasks: [],
+  launchError: null,
   stored: new Map(),
   collapsed: new Set(),
   asked: [],
@@ -42,7 +44,25 @@ const stubs = {
     deleteGlobalEpic: record('deleteGlobalEpic'),
     dispatchGlobalItem: record('dispatchGlobalItem'),
   },
-  'store.tsx': { useStore: () => ({ projects: world.projects }) },
+  'store.tsx': { useStore: () => ({ projects: world.projects, tasks: world.machineTasks }) },
+  // The sections of the projects and what launches a task have their own tests (tests/project-sections.test.mjs and
+  // tests/backlog-reachability.test.mjs): here they are markers, and the scope they get is the one of the space.
+  'backlog/launch.tsx': {
+    useBacklogLaunch: () => ({
+      error: world.launchError,
+      setError: (message) => world.calls.push(['launch.setError', message]),
+      scopeFor: (projectId) => ({ projectId }),
+      dialogs: h('div', { 'data-fn': 'launch-dialogs' }),
+    }),
+  },
+  'backlog/ProjectSections.tsx': {
+    ProjectSections: function ProjectSections() {
+      return h('div', { 'data-fn': 'project-sections' });
+    },
+    ProjectInspector: function ProjectInspector() {
+      return h('div', { 'data-fn': 'project-inspector' });
+    },
+  },
   // The request of the palette that waits for this space ([SPEC-UI-11]).
   'focus-request.ts': {
     // Like the real one: only the request that names this space.
@@ -108,6 +128,8 @@ function reset(over = {}) {
   Object.assign(world, {
     data: null,
     projects,
+    machineTasks: [],
+    launchError: null,
     stored: new Map(),
     collapsed: new Set(),
     asked: [],
@@ -686,7 +708,7 @@ test('« Nouvel epic » opens and closes the epic form, which creates an epic of
   assert.deepEqual(world.calls, [['createGlobalEpic', 't', '', null]]);
 });
 
-const SSTATES = ['data', 'error', 'storedTarget', 'picked'];
+const SSTATES = ['data', 'error', 'storedTarget', 'picked', 'view', 'projectPick'];
 async function space(named = {}, { effects = false } = {}) {
   const fake = fakeReact(
     SSTATES.map((name) => named[name]),
@@ -875,8 +897,11 @@ test('the list has the epics by due date with their tasks, « Sans epic », then
   );
   groups[0].props.onSelect({ kind: 'task', id: 'a' });
   lines[1].props.onSelect();
+  // Picking a row of the global list lets go of the line picked in a project: one inspector for the space.
   assert.deepEqual(names(loaded.updates, SSTATES), [
+    ['projectPick', null],
     ['picked', { kind: 'task', id: 'a' }],
+    ['projectPick', null],
     ['picked', { kind: 'task', id: 'c' }],
   ]);
 });
@@ -952,4 +977,131 @@ test('the space shares the epics, the target and the means to act with its child
   const none = await space();
   assert.deepEqual(none.scope.epics, [], 'no epic before the first answer');
   assert.ok(findAll(loaded.tree, byComponent('GlobalComposer')).length === 1);
+});
+
+// ---- [SPEC-UI-6] The tasks of the projects below the global list, in the same space
+
+const mtask = (id, projectId, over = {}) => ({
+  id,
+  projectId,
+  text: `Task ${id}`,
+  status: 'todo',
+  epicId: null,
+  dependsOn: [],
+  dueDate: null,
+  ...over,
+});
+const machine = () => [
+  mtask('1', 'a'),
+  mtask('2', 'a', { status: 'started' }),
+  mtask('3', 'c', { status: 'done' }),
+  mtask('4', 'c'),
+];
+
+test('the tasks of the projects come after the global list, under « Projets » with their filters and the counts of the machine', async () => {
+  reset({ data: backlog(), machineTasks: machine() });
+  const loaded = await space({ data: backlog() });
+  assert.deepEqual(findAll(loaded.tree, (node) => node.type === 'h2').map(textOf), ['Sans epic', 'Projets']);
+  const [filters] = findAll(loaded.tree, byComponent('ListFilters'));
+  assert.deepEqual(filters.props.counts, { todo: 2, started: 1, done: 1 });
+  assert.deepEqual(filters.props.epics, [], 'an epic belongs to one project: no filter on it here');
+  assert.deepEqual([...filters.props.view.statuses], ['todo', 'started']);
+  assert.equal(filters.props.view.grouping, 'epic');
+  const next = { ...filters.props.view, grouping: 'status' };
+  filters.props.onChange(next);
+  assert.deepEqual(names(loaded.updates, SSTATES), [['view', next]]);
+  const [sections] = findAll(loaded.tree, byComponent('ProjectSections'));
+  assert.equal(sections.props.view, filters.props.view);
+  assert.equal(sections.props.picked, null);
+  // The view the space holds is the one both of them get, and « Remettre les filtres » puts back the default one.
+  const chosen = { ...filters.props.view, grouping: 'none', statuses: new Set(['done']) };
+  const seeded = await space({ data: backlog(), view: chosen });
+  const [seededFilters] = findAll(seeded.tree, byComponent('ListFilters'));
+  const [seededSections] = findAll(seeded.tree, byComponent('ProjectSections'));
+  assert.equal(seededFilters.props.view, chosen);
+  assert.equal(seededSections.props.view, chosen);
+  seededSections.props.onReset();
+  assert.deepEqual(
+    names(seeded.updates, SSTATES).map(([name, value]) => [name, [...value.statuses], value.grouping]),
+    [['view', ['todo', 'started'], 'epic']],
+  );
+  assert.deepEqual(
+    sections.props.scopeFor('a'),
+    { projectId: 'a' },
+    'the sections get the means to launch of the space',
+  );
+  loaded.updates.length = 0;
+  sections.props.onReset();
+  assert.deepEqual(
+    names(loaded.updates, SSTATES).map(([name, value]) => [name, [...value.statuses], value.grouping]),
+    [['view', ['todo', 'started'], 'epic']],
+  );
+  // The order of the page: the global list, then the zone of the projects.
+  const [lists] = findAll(loaded.tree, byClass('all-lists'));
+  const [globalList, zone] = lists.props.children;
+  assert.equal(globalList.props.className, 'backlog-list');
+  assert.deepEqual(
+    zone.props.children.map((node) => (typeof node.type === 'string' ? node.type : node.type.name)),
+    ['h2', 'ListFilters', 'ProjectSections'],
+  );
+});
+
+test('no task in any project: no zone for the projects, and the global list keeps its hint', async () => {
+  reset({ data: { epics: [], tasks: [] }, machineTasks: [] });
+  const empty = await space({ data: { epics: [], tasks: [] } });
+  assert.equal(findAll(empty.tree, byComponent('ListFilters')).length, 0);
+  assert.equal(findAll(empty.tree, byComponent('ProjectSections')).length, 0);
+  assert.equal(findAll(empty.tree, (node) => node.type === 'h2').length, 0);
+  reset({ data: { epics: [], tasks: [] }, machineTasks: machine() });
+  const both = await space({ data: { epics: [], tasks: [] } });
+  assert.equal(findAll(both.tree, byClass('empty-hint')).length, 1, 'no idea waiting, and the projects still show');
+  assert.equal(findAll(both.tree, byComponent('ProjectSections')).length, 1);
+});
+
+test('the line picked in a section takes the inspector from the global list, and the global list takes it back', async () => {
+  reset({ data: backlog(), machineTasks: machine() });
+  const loaded = await space({ data: backlog() });
+  assert.equal(findAll(loaded.tree, (node) => node.type === 'aside').length, 1, 'the first idea is picked');
+  const [sections] = findAll(loaded.tree, byComponent('ProjectSections'));
+  const pick = { projectId: 'a', selection: { kind: 'task', id: '1' } };
+  sections.props.onPick(pick);
+  assert.deepEqual(names(loaded.updates, SSTATES), [
+    ['picked', null],
+    ['projectPick', pick],
+  ]);
+  const inProject = await space({ data: backlog(), projectPick: pick });
+  assert.equal(
+    findAll(inProject.tree, byComponent('GlobalEpicGroup')).every((node) => node.props.selection === null),
+    true,
+    'the global list picks nothing while a project line is picked',
+  );
+  assert.equal(
+    findAll(inProject.tree, byComponent('GlobalTaskLine')).some((node) => node.props.selected),
+    false,
+  );
+  const [aside] = findAll(inProject.tree, (node) => node.type === 'aside');
+  assert.equal(aside.props['aria-label'], 'Tâche');
+  assert.deepEqual(
+    findAll(aside, byComponent('ProjectInspector')).map((node) => node.props.pick),
+    [pick],
+  );
+  assert.equal(findAll(aside, byComponent('GlobalTaskInspector')).length, 0);
+  assert.equal(findAll(aside, byComponent('GlobalEpicInspector')).length, 0);
+  const epicPick = { projectId: 'c', selection: { kind: 'epic', id: 'x' } };
+  const onEpic = await space({ data: backlog(), projectPick: epicPick });
+  assert.equal(findAll(onEpic.tree, (node) => node.type === 'aside')[0].props['aria-label'], 'Epic');
+  const [globalLine] = findAll(inProject.tree, byComponent('GlobalTaskLine'));
+  globalLine.props.onSelect();
+  assert.deepEqual(names(inProject.updates, SSTATES), [
+    ['projectPick', null],
+    ['picked', { kind: 'task', id: globalLine.props.task.id }],
+  ]);
+});
+
+test('a failure to launch from a section is announced with the errors of the space, and its dialogs are on the page', async () => {
+  reset({ data: backlog(), machineTasks: machine(), launchError: 'Launch refused' });
+  const loaded = await space({ data: backlog() });
+  const alerts = findAll(loaded.tree, (node) => node.props?.role === 'alert').map(textOf);
+  assert.deepEqual(alerts, ['Launch refused']);
+  assert.equal(findAll(loaded.tree, (node) => node.props?.['data-fn'] === 'launch-dialogs').length, 1);
 });
