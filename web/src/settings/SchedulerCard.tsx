@@ -4,10 +4,9 @@ import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { errorMessage } from '../format.ts';
 import { useStore } from '../store.tsx';
 import { MAX_SESSION_CAP, type SchedulerSettings, type SchedulerView } from '../../../shared/scheduler.ts';
-import { Setting } from './controls.tsx';
+import { NumberSetting, Setting } from './controls.tsx';
 import { formatPercent, parsePercentText, parseWhole, SESSION_CAP_MESSAGE, WHOLE_NUMBER_MESSAGE } from './planning.ts';
 import { loadScheduler, saveScheduler } from './scheduler-api.ts';
-import { useDraft } from './use-autosave.ts';
 
 // [SPEC-PL-11] Machine › Planificateur: what the machine allows. Kept in `scheduler.json`, read and written through
 // `/api/scheduler`; « Suspendre » of the Pipeline is the same setting.
@@ -49,51 +48,6 @@ function useScheduler(): {
       return saved;
     },
   };
-}
-
-/** A number typed in a field, saved when the field is left; `parse` says null for what it refuses. */
-function NumberSetting({
-  label,
-  field,
-  hint,
-  stored,
-  parse,
-  message,
-  save,
-}: {
-  label: string;
-  field: string;
-  hint: string;
-  stored: string;
-  parse: (text: string) => number | null;
-  message: string;
-  save: (value: number) => Promise<unknown>;
-}) {
-  const { run, busy, error, setError } = useAsyncAction(save, { fallback: 'Enregistrement impossible' });
-  const { draft, setDraft, leave } = useDraft(stored);
-  return (
-    <Setting label={label} hint={hint} error={error}>
-      <input
-        className="threshold-field"
-        aria-label={label}
-        data-field={field}
-        inputMode="decimal"
-        value={draft}
-        disabled={busy}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() =>
-          leave(async (text) => {
-            const value = parse(text);
-            if (value === null) {
-              setError(message);
-              return false;
-            }
-            return run(value);
-          })
-        }
-      />
-    </Setting>
-  );
 }
 
 export function SchedulerCard() {

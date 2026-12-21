@@ -1,3 +1,4 @@
+import { MAX_REMINDER_MINUTES } from '../../../shared/agenda-reminders.ts';
 import { MAX_SESSION_CAP, type PlanningSettings } from '../../../shared/scheduler.ts';
 
 // [SPEC-PL-11] What the Planification and Planificateur cards read from the fields and write back: whole numbers, a
@@ -12,6 +13,14 @@ export function parseWhole(text: string, max: number): number | null {
 }
 
 /** A percentage from 0 to 100 (« 90 », « 87,5 »); null for anything else. */
+/** [SPEC-AG-4] Minutes before a meeting at which it is announced: a whole number from 1 to `MAX_REMINDER_MINUTES`. */
+export function parseReminderMinutes(text: string): number | null {
+  const value = parseWhole(text, MAX_REMINDER_MINUTES);
+  return value !== null && value >= 1 ? value : null;
+}
+
+export const REMINDER_MESSAGE = `Un nombre entier de minutes, de 1 à ${MAX_REMINDER_MINUTES}`;
+
 export function parsePercentText(text: string): number | null {
   const trimmed = text.trim().replace(',', '.');
   if (!/^\d{1,3}(\.\d+)?$/.test(trimmed)) return null;

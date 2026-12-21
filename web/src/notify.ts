@@ -1,5 +1,6 @@
 import { attentionCounts, plural } from './format.ts';
 import { parseHash, parseMachine } from './route.ts';
+import { alertsSilenced } from './meeting-state.ts';
 import { readFlag, writeFlag } from './storage.ts';
 import type { Session } from '../../shared/types.ts';
 
@@ -61,7 +62,7 @@ function sessionHash(sessionId: string, machineId: string | null, panel?: 'findi
 export function showAlertNotification(session: Session, machineId?: string | null): void {
   // Sans machine explicite : celle affichée (le store ne passe pas l'id).
   const target = machineId === undefined ? parseMachine(window.location.hash) : machineId;
-  if (!readDesktopNotif()) return;
+  if (!readDesktopNotif() || alertsSilenced()) return;
   if (sessionIsOpenAndVisible(session.id, target)) return;
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const waiting = session.status === 'waiting';
@@ -91,7 +92,8 @@ export function showAlertNotification(session: Session, machineId?: string | nul
 
 export function showFindingsNotification(session: Session, machineId?: string | null): void {
   const target = machineId === undefined ? parseMachine(window.location.hash) : machineId;
-  if (!session.pendingFindings || !readDesktopNotif() || sessionIsOpenAndVisible(session.id, target)) return;
+  if (!session.pendingFindings || !readDesktopNotif() || alertsSilenced()) return;
+  if (sessionIsOpenAndVisible(session.id, target)) return;
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const count = session.pendingFindings;
   try {
@@ -186,6 +188,8 @@ export function beepAgenda(): void {
 
 // 'waiting' = l'agent attend une réponse/permission ; tout le reste = tour terminé.
 export function playAlert(status: Session['status']): void {
+  // [SPEC-AG-4] Silence pendant les réunions Outlook : l'alerte reste comptée, seul le son se tait.
+  if (alertsSilenced()) return;
   if (status === 'waiting') beepAsk();
   else beepDone();
 }

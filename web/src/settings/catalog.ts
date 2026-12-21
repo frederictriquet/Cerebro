@@ -2,7 +2,7 @@ import { filterPickerItems } from '../picker.ts';
 
 /**
  * [SPEC-UI-9] The cards of the Settings space, in the order of their column. A card whose data arrives with a later
- * lot (Topics, Agenda Outlook) is not here until that lot adds it ([SPEC-UI-1]).
+ * lot (Topics) is not here until that lot adds it ([SPEC-UI-1]).
  */
 export interface SettingsCard {
   id: string;
@@ -97,7 +97,13 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     id: 'notifications',
     column: 'machine',
     title: 'Notifications et son',
-    keywords: 'son notifications système navigateur muet',
+    keywords: 'son notifications système navigateur muet silence réunions',
+  },
+  {
+    id: 'agenda',
+    column: 'machine',
+    title: 'Agenda Outlook',
+    keywords: 'rappel réunion minutes avant bip notification message direct slack calendrier rendez-vous',
   },
   { id: 'advisor', column: 'machine', title: 'Advisor et Trust', keywords: 'advisor trust dossier approbation modèle' },
   { id: 'machines', column: 'machine', title: 'Machines', keywords: 'version cerebro compatibilité pairs' },

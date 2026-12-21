@@ -1,21 +1,33 @@
-import { LEGACY_CALENDAR_WINDOW_AFTER_MS, type CalendarEvent } from '../../shared/machine.ts';
+import { DEFAULT_REMINDER_MINUTES } from '../../shared/agenda-reminders.ts';
+import { LEGACY_CALENDAR_WINDOW_AFTER_MS, type CalendarEvent, type CalendarStatus } from '../../shared/machine.ts';
 
 // [SPEC: Calendrier Outlook > Widget] What the « Agenda » widget shows at `now`.
 
-export const ALERT_BEFORE_MS = 5 * 60_000;
+/** The lead of the reminders when the machine does not say (an older machine) or nobody chose: 5 minutes. */
+export const ALERT_BEFORE_MS = DEFAULT_REMINDER_MINUTES * 60_000;
+
+/** [SPEC-AG-4] The lead of the reminders of a machine in milliseconds: what `GET /api/calendar` says. */
+export function reminderLeadMs(status: Pick<CalendarStatus, 'reminderMinutes'> | null): number {
+  return (status?.reminderMinutes ?? DEFAULT_REMINDER_MINUTES) * 60_000;
+}
 
 export interface AgendaView {
   /** Started, not ended. */
   current: CalendarEvent[];
   /** The first upcoming start, with every event starting at that same instant. */
   next: CalendarEvent[];
-  /** The next start is at most 5 minutes away. */
+  /** The next start is at most the lead of the reminders away (5 minutes unless the machine says otherwise). */
   alert: boolean;
   /** Upcoming new events (keys in `fresh`) not already in `next`, shown until acknowledged. */
   later: CalendarEvent[];
 }
 
-export function agendaView(events: CalendarEvent[], now: number, fresh: ReadonlySet<string> = new Set()): AgendaView {
+export function agendaView(
+  events: CalendarEvent[],
+  now: number,
+  fresh: ReadonlySet<string> = new Set(),
+  leadMs: number = ALERT_BEFORE_MS,
+): AgendaView {
   const current = events.filter((event) => event.start <= now && event.end > now);
   const upcoming = events.filter((event) => event.start > now);
   const first = upcoming.reduce<number | null>(
@@ -24,7 +36,7 @@ export function agendaView(events: CalendarEvent[], now: number, fresh: Readonly
   );
   const next = first === null ? [] : upcoming.filter((event) => event.start === first);
   const later = upcoming.filter((event) => event.start !== first && fresh.has(alertKey(event)));
-  return { current, next, alert: first !== null && first - now <= ALERT_BEFORE_MS, later };
+  return { current, next, alert: first !== null && first - now <= leadMs, later };
 }
 
 /** Key of one occurrence, for signalling it once. */
@@ -32,11 +44,14 @@ export function alertKey(event: CalendarEvent): string {
   return `${event.start}|${event.title}`;
 }
 
-/** Events whose alert window [start − 5 min, start) contains `now` and not yet signalled. */
-export function dueAlerts(events: CalendarEvent[], now: number, signalled: ReadonlySet<string>): CalendarEvent[] {
-  return events.filter(
-    (event) => event.start > now && event.start - now <= ALERT_BEFORE_MS && !signalled.has(alertKey(event)),
-  );
+/** Events whose alert window [start − lead, start) contains `now` and not yet signalled. */
+export function dueAlerts(
+  events: CalendarEvent[],
+  now: number,
+  signalled: ReadonlySet<string>,
+  leadMs: number = ALERT_BEFORE_MS,
+): CalendarEvent[] {
+  return events.filter((event) => event.start > now && event.start - now <= leadMs && !signalled.has(alertKey(event)));
 }
 
 /** [SPEC: Calendrier Outlook > Widget] What this browser knows of one machine's feed. */

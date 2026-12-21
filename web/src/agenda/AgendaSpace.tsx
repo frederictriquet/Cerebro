@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
-import { alertKey, clock } from '../calendar.ts';
+import { alertKey, clock, reminderLeadMs } from '../calendar.ts';
 import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { plural } from '../format.ts';
 import { PLAN_AHEAD_MS } from '../home/model.ts';
@@ -45,8 +45,8 @@ function Row({
   );
 }
 
-function Inspector({ event, now }: { event: CalendarEvent; now: number }) {
-  const facts = meetingFacts(event, now);
+function Inspector({ event, now, leadMs }: { event: CalendarEvent; now: number; leadMs: number }) {
+  const facts = meetingFacts(event, now, leadMs);
   return (
     <aside className="space-inspector" aria-label="Rendez-vous">
       <div className="space-inspector-head">
@@ -150,7 +150,7 @@ export function AgendaView({
               </section>
             ))}
           </div>
-          <Inspector event={meeting} now={now} />
+          <Inspector event={meeting} now={now} leadMs={reminderLeadMs(status)} />
         </div>
       )}
     </section>

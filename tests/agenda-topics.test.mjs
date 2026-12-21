@@ -273,10 +273,12 @@ test('the Agenda lists the meetings day by day and shows the first one in the in
   assert.doesNotMatch(html, /form-error|Chargement|Aucun/);
 });
 
-test('the inspector gives the reminder of a meeting that has not started', () => {
+test('the inspector gives the reminder of a meeting that has not started, at the lead of the machine', () => {
   const html = renderAgenda(readable([event('Atelier', at(20, 15), at(20, 16))]));
   assert.match(html, /<dt>Rappel<\/dt><dd>14:55 \(5 min avant\)<\/dd>/);
   assert.doesNotMatch(html, /pill status/);
+  const longer = renderAgenda(readable([event('Atelier', at(20, 15), at(20, 16))], { reminderMinutes: 15 }));
+  assert.match(longer, /<dt>Rappel<\/dt><dd>14:45 \(15 min avant\)<\/dd>/);
 });
 
 test('the Agenda says when nothing is left today, when nothing is planned, loads, or has no calendar', () => {

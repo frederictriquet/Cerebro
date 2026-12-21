@@ -1,10 +1,13 @@
+import { useState } from 'react';
 import { AdvisorPanel } from '../AdvisorSettings.tsx';
 import { useMachineSettings } from '../frame/MachineSettings.tsx';
+import { readMeetingSilence, writeMeetingSilence } from '../meeting-state.ts';
 import { SlackPanel } from '../frame/SlackPanel.tsx';
 import { compatibilityText, useMachineInfo, versionLabel } from '../MachineSwitcher.tsx';
 import { useStore } from '../store.tsx';
 import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
 import { UsageDetail } from '../UsageGauges.tsx';
+import { SaveError } from './controls.tsx';
 
 // [SPEC-UI-9] The cards of the machine column. They show and change the settings the status bar reads (the frame holds
 // them once, `useMachineSettings`), so a change made here shows in the status bar at once.
@@ -35,6 +38,9 @@ export function SlackMachineCard() {
 
 export function NotificationsCard() {
   const { muted, setMuted, desktopNotif, setDesktopNotif } = useStore();
+  // [SPEC-AG-4] Read back from the browser after each write: a refused write puts the box back where it was.
+  const [silence, setSilence] = useState(readMeetingSilence);
+  const [silenceError, setSilenceError] = useState<string | null>(null);
   return (
     <>
       <label className="slack-toggle" title={muted ? 'Activer le son' : 'Couper le son'}>
@@ -48,7 +54,22 @@ export function NotificationsCard() {
         <input type="checkbox" checked={desktopNotif} onChange={(event) => setDesktopNotif(event.target.checked)} />
         Notifications système
       </label>
-      <p className="hint">Ces deux réglages valent pour ce navigateur.</p>
+      <label
+        className="slack-toggle"
+        title="Pendant une réunion Outlook en cours, ni bip ni toaster pour les sessions ; les alertes restent comptées"
+      >
+        <input
+          type="checkbox"
+          checked={silence}
+          onChange={(event) => {
+            setSilenceError(writeMeetingSilence(event.target.checked));
+            setSilence(readMeetingSilence());
+          }}
+        />
+        Silence pendant les réunions Outlook
+      </label>
+      <SaveError message={silenceError} />
+      <p className="hint">Ces trois réglages valent pour ce navigateur.</p>
     </>
   );
 }

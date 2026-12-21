@@ -59,19 +59,18 @@ export interface MeetingFacts {
   duration: string;
   /** « en cours », or the countdown within the hour. */
   phase: ReturnType<typeof eventPhase>;
-  /** « 14:55 (5 min avant) » for a meeting that has not started; null once it has. */
+  /** « 14:55 (5 min avant) », the lead being the one of the machine, for a meeting that has not started; null once it has. */
   reminder: string | null;
 }
 
-/** What the inspector says of a meeting: when, how long, the reminder that the top bar will give. */
-export function meetingFacts(event: CalendarEvent, now: number): MeetingFacts {
+/** What the inspector says of a meeting: when, how long, the reminder that the top bar will give `leadMs` before it. */
+export function meetingFacts(event: CalendarEvent, now: number, leadMs: number = ALERT_BEFORE_MS): MeetingFacts {
   return {
     title: event.title,
     day: dayName(event.start, now),
     hours: `${clock(event.start)}–${clock(event.end)}`,
     duration: formatDuration(event.end - event.start),
     phase: eventPhase(event, now),
-    reminder:
-      event.start > now ? `${clock(event.start - ALERT_BEFORE_MS)} (${ALERT_BEFORE_MS / 60_000} min avant)` : null,
+    reminder: event.start > now ? `${clock(event.start - leadMs)} (${leadMs / 60_000} min avant)` : null,
   };
 }

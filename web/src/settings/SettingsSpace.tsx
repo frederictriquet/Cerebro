@@ -13,6 +13,7 @@ import {
   SCOPE_LEVELS,
   type SettingsCard,
 } from './catalog.ts';
+import { AgendaCard } from './AgendaCard.tsx';
 import { AccountsCard, AdvisorTrustCard, MachinesCard, NotificationsCard, SlackMachineCard } from './MachineCards.tsx';
 import {
   AutomationCard,
@@ -84,6 +85,8 @@ function MachineCardBody({ card }: { card: SettingsCard }) {
       return <SlackMachineCard />;
     case 'notifications':
       return <NotificationsCard />;
+    case 'agenda':
+      return <AgendaCard />;
     case 'advisor':
       return <AdvisorTrustCard />;
     case 'machines':

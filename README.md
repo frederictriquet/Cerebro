@@ -126,7 +126,7 @@ le même contrôle d’accès que `/api/sessions`.
 | `CEREBRO_SLACK_USER_TOKEN` | non défini | Jeton utilisateur Slack `xoxp-…`, en lecture seule. Active la [surveillance de fils et canaux](#fils-et-canaux-surveillés) ; indépendant du jeton bot. |
 | `CEREBRO_SLACK_ALERTS` | `all` | Alertes automatiques par défaut : `all`, `waiting` (questions et confirmations seulement) ou `off`. Modifiable ensuite dans l'interface. |
 | `CEREBRO_SLACK_DELAY` | `30` | Délai par défaut en secondes avant une alerte automatique. Modifiable ensuite dans l'interface. |
-| `CEREBRO_CALENDAR_ICS_URL` | non défini | Lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Affiche la puce « prochaine réunion » de la barre du haut : réunion suivante ou en cours, liste au clic, alerte 5 minutes avant le début. L'espace **Agenda** du rail liste les mêmes réunions jour par jour. Le lien donne accès à tout l'agenda : placez-le dans `$CEREBRO_DATA_DIR/env`. Il n'est jamais transmis aux agents. Relu toutes les 5 minutes. |
+| `CEREBRO_CALENDAR_ICS_URL` | non défini | Lien ICS d'un calendrier publié depuis Outlook web (Paramètres, Calendriers partagés, Publier un calendrier). Affiche la puce « prochaine réunion » de la barre du haut : réunion suivante ou en cours, liste au clic, alerte avant le début (5 minutes, réglable dans Réglages › Machine › Agenda Outlook), aussi par message direct Slack depuis le serveur. L'espace **Agenda** du rail liste les mêmes réunions jour par jour. Le lien donne accès à tout l'agenda : placez-le dans `$CEREBRO_DATA_DIR/env`. Il n'est jamais transmis aux agents. Relu toutes les 5 minutes. |
 | `CEREBRO_MACHINE_NAME` | nom d'hôte | Nom de la machine dans le sélecteur multi-machines. |
 | `CEREBRO_PUBLIC_URL` | `http://${CEREBRO_HOST}:${CEREBRO_PORT}` | Base des liens « Ouvrir dans Cerebro » envoyés sur Slack ; origine acceptée pour les WebSockets et les requêtes de modification. |
 
@@ -1174,11 +1174,12 @@ Cartes de la machine :
 
 - Comptes LLM : jauges, réinitialisations, mises à jour des CLI.
 - Slack : alertes et fils surveillés.
-- Notifications et son : propres à ce navigateur.
+- Notifications et son : propres à ce navigateur, avec « Silence pendant les réunions Outlook » (ni bip ni notification pour les sessions pendant une réunion en cours ; les alertes restent comptées).
+- Agenda Outlook : minutes de rappel avant une réunion, bip et notification de ce navigateur, message direct Slack envoyé par le serveur une fois par réunion (décoché par défaut quand d'autres machines sont déclarées : à activer sur une seule machine).
 - Advisor et Trust.
 - Machines : version et compatibilité des pairs.
 
-Les cartes Planification, Topics, Automatisation, Agenda Outlook et Planificateur arrivent avec leur lot. Les encadrés « Portée » (la machine fixe les plafonds, le projet les valeurs par défaut, une tâche ses valeurs, le lancement le compte et les options Claude, jamais mémorisés) et « Rassemble ici » (où est passé chaque ancien écran) complètent le menu : sous lui quand l'espace est large, sous les colonnes sinon.
+La carte Topics arrive avec son lot. Les encadrés « Portée » (la machine fixe les plafonds, le projet les valeurs par défaut, une tâche ses valeurs, le lancement le compte et les options Claude, jamais mémorisés) et « Rassemble ici » (où est passé chaque ancien écran) complètent le menu : sous lui quand l'espace est large, sous les colonnes sinon.
 
 La barre d'état garde ses raccourcis (Slack, Son, Notif, Advisor, Trust, Extensions, jauges). Elle et les cartes de la machine lisent le même état : un réglage modifié dans une carte s'affiche aussitôt dans la barre d'état. Le modèle de l'advisor se choisit parmi les modèles Claude du catalogue ou par un champ libre, enregistré à la sortie du champ (Entrée, un clic hors de la fenêtre, un clic sur son bouton) ; la fenêtre Advisor de la barre d'état et la carte montrent le même contrôle, sans liste déroulante. Échap abandonne le texte tapé. Un clic sur un modèle après un texte non enregistré l'emporte : une seule requête part, celle du modèle. La fenêtre attend la fin de l'enregistrement avant de se fermer et reste ouverte, avec l'erreur, s'il est refusé.
 
@@ -1201,7 +1202,7 @@ Le cadre lit l'inventaire de toutes les copies toutes les 30 secondes tant que l
 L'espace **Agenda** du rail liste les réunions de l'agenda de la machine (`CEREBRO_CALENDAR_ICS_URL`, voir Configuration) jour par jour : Aujourd'hui, même sans réunion, puis Demain et chaque jour suivant qui en a une.
 Il montre les réunions qui commencent dans les 48 prochaines heures ; la machine en lit davantage (la semaine en cours depuis lundi, la suivante en entier, et le mois), avec leur lieu.
 Chaque ligne donne l'horaire, le titre et « en cours » ou le compte à rebours dans l'heure ; un clic la choisit, la première l'étant par défaut.
-L'inspecteur à droite donne le jour, l'horaire, la durée et le rappel prévu, 5 minutes avant le début comme la puce de la barre du haut ; une réunion commencée n'a plus de rappel.
+L'inspecteur à droite donne le jour, l'horaire, la durée et le rappel prévu, avant le début comme la puce de la barre du haut (5 minutes par défaut, réglable) ; une réunion commencée n'a plus de rappel.
 Une réunion n'appartient à aucun projet : la liste est la même pour « Tous » et pour chaque projet.
 Une lecture qui échoue s'écrit en haut de l'espace, avec les réunions de la dernière lecture réussie ; sans agenda configuré, l'espace le dit.
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useReminderChannels } from '../agenda/reminder-channels.ts';
 import { getCalendar } from '../api.ts';
 import {
   acknowledgeEvent,
@@ -10,23 +11,24 @@ import {
   dueAlerts,
   eventHours,
   parseAgendaSeen,
+  reminderLeadMs,
   trackNewEvents,
   type AgendaSeen,
   type AgendaView,
 } from '../calendar.ts';
 import { errorMessage } from '../format.ts';
+import { rememberMeetings } from '../meeting-state.ts';
 import { beepAgenda, showAgendaNotification } from '../notify.ts';
 import { usePolling } from '../polling.tsx';
-import { readJson, useStoredFlag, writeJson } from '../storage.ts';
+import { readJson, writeJson } from '../storage.ts';
 import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
 import { Popover } from './Popover.tsx';
 
-// [SPEC-UI-1] [SPEC-AG-4] Chip « next meeting » of the top bar: the reminder 5 minutes before a meeting (beep and system
-// notification), the new events to acknowledge, the two switches. [SPEC: Calendrier Outlook > Widget]
+// [SPEC-UI-1] [SPEC-AG-4] Chip « next meeting » of the top bar: the reminder before a meeting, at the lead of the machine
+// (beep and system notification), the new events to acknowledge, the two switches. The channels are those of the
+// Settings card « Agenda Outlook » (`useReminderChannels`). [SPEC: Calendrier Outlook > Widget]
 const REFRESH_MS = 60_000;
 const CLOCK_MS = 10_000;
-const NOTIF_KEY = 'cerebro.agendaNotif';
-const BEEP_KEY = 'cerebro.agendaBeep';
 
 function useClock(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -35,10 +37,6 @@ function useClock(): number {
     return () => window.clearInterval(timer);
   }, []);
   return now;
-}
-
-function notificationPermission(): NotificationPermission | 'unsupported' {
-  return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
 }
 
 function useAgenda(machine: string | null) {
@@ -59,9 +57,9 @@ function useAgenda(machine: string | null) {
   };
   const [status, setStatus] = useState<CalendarStatus | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [notify, setNotify] = useStoredFlag(NOTIF_KEY, true);
-  const [beep, setBeep] = useStoredFlag(BEEP_KEY, true);
-  const [permission, setPermission] = useState(notificationPermission);
+  const channels = useReminderChannels();
+  const { beep, notification: notify } = channels;
+  const lead = reminderLeadMs(status);
   const signalled = useRef(new Set<string>());
   const now = useClock();
   usePolling(getCalendar, REFRESH_MS, {
@@ -69,6 +67,8 @@ function useAgenda(machine: string | null) {
     onData: (value) => {
       setStatus(value);
       setFailure(null);
+      // [SPEC-AG-4] « Silence pendant les réunions Outlook » reads the meetings of the last reading.
+      rememberMeetings(value.enabled ? value.events : []);
       if (value.enabled && value.fetchedAt !== null) {
         saveSeen(trackNewEvents(storedSeen(), value.events, value.fetchedAt, value.windowEnd));
       }
@@ -79,7 +79,7 @@ function useAgenda(machine: string | null) {
   const events = status?.enabled ? status.events : null;
   useEffect(() => {
     if (events === null) return;
-    const due = dueAlerts(events, now, signalled.current);
+    const due = dueAlerts(events, now, signalled.current, lead);
     if (due.length === 0) return;
     for (const event of due) signalled.current.add(alertKey(event));
     if (beep) beepAgenda();
@@ -92,27 +92,33 @@ function useAgenda(machine: string | null) {
         );
       }
     }
-  }, [events, now, beep, notify]);
+  }, [events, now, beep, notify, lead]);
 
-  const toggleNotify = (): void => {
-    const next = !notify;
-    setNotify(next);
-    if (next && notificationPermission() === 'default') {
-      void Notification.requestPermission().then(setPermission);
-    }
+  return {
+    status,
+    failure,
+    storeError,
+    fresh,
+    acknowledge,
+    now,
+    lead,
+    notify,
+    toggleNotify: (): void => channels.setNotification(!notify),
+    beep,
+    setBeep: channels.setBeep,
+    permission: channels.permission,
+    channelError: channels.storeError,
   };
-
-  return { status, failure, storeError, fresh, acknowledge, now, notify, toggleNotify, beep, setBeep, permission };
 }
 
 type Agenda = ReturnType<typeof useAgenda>;
 
 export function NextMeetingChip({ machine }: { machine: string | null }) {
   const agenda = useAgenda(machine);
-  const { status, failure, fresh, now } = agenda;
+  const { status, failure, fresh, now, lead } = agenda;
   if (status === null && failure === null) return null;
   if (status !== null && !status.enabled) return null;
-  const view = agendaView(status?.events ?? [], now, fresh);
+  const view = agendaView(status?.events ?? [], now, fresh, lead);
   const summary = chipSummary(view, now);
   const failed = failure !== null || Boolean(status?.error);
   const label =
@@ -261,8 +267,20 @@ function EventLine({
 }
 
 function AgendaPanel({ agenda, view }: { agenda: Agenda; view: AgendaView }) {
-  const { status, failure, storeError, fresh, acknowledge, now, notify, toggleNotify, beep, setBeep, permission } =
-    agenda;
+  const {
+    status,
+    failure,
+    storeError,
+    channelError,
+    fresh,
+    acknowledge,
+    now,
+    notify,
+    toggleNotify,
+    beep,
+    setBeep,
+    permission,
+  } = agenda;
   return (
     <section className="popover-section agenda-panel" aria-live="polite">
       <h2>
@@ -284,6 +302,9 @@ function AgendaPanel({ agenda, view }: { agenda: Agenda; view: AgendaView }) {
             ? 'Notifications bloquées par le navigateur'
             : 'Notifications système non prises en charge par ce navigateur'}
         </p>
+      ) : null}
+      {channelError !== null ? (
+        <p className="form-error">Réglage des rappels non gardé par ce navigateur : {channelError}</p>
       ) : null}
       {failure !== null ? <p className="form-error">Agenda indisponible : {failure}</p> : null}
       {storeError !== null ? (

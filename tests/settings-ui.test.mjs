@@ -241,6 +241,7 @@ const controls = await (
   await compile('settings/controls')
 )({
   'react/jsx-runtime': jsx,
+  '../async-action.ts': asyncAction,
   '../ChoiceGroup.tsx': { ChoiceGroup },
   '../LlmSelector.tsx': { LlmSelector },
   '../store.tsx': { useStore },
@@ -999,6 +1000,15 @@ const advisorSettings = await (
   './store.tsx': { useStore },
 });
 
+// [SPEC-AG-4] « Silence pendant les réunions Outlook »: the browser keeps the box, the test says what it keeps.
+const meetingState = {
+  on: false,
+  readMeetingSilence: () => meetingState.on,
+  writeMeetingSilence: (value) => {
+    meetingState.on = value;
+    return null;
+  },
+};
 const machineCards = await (
   await compile('settings/MachineCards')
 )({
@@ -1006,6 +1016,8 @@ const machineCards = await (
   'react/jsx-runtime': jsx,
   '../AdvisorSettings.tsx': advisorSettings,
   '../frame/MachineSettings.tsx': { useMachineSettings: () => machineSettings },
+  '../meeting-state.ts': meetingState,
+  './controls.tsx': controls,
   '../frame/SlackPanel.tsx': {
     SlackPanel: ({ status }) => h('div', { 'data-stub': 'slack-panel', 'data-enabled': String(status.enabled) }),
   },
@@ -1041,6 +1053,10 @@ test('les cartes de la machine lisent les réglages que la barre d’état lit',
   assert.deepEqual(checkbox(quiet, 'Son des alertes'), { checked: false, disabled: false });
   assert.deepEqual(checkbox(quiet, 'Notifications système'), { checked: false, disabled: false });
   assert.match(quiet, /valent pour ce navigateur/);
+  assert.deepEqual(checkbox(quiet, 'Silence pendant les réunions Outlook'), { checked: false, disabled: false });
+  meetingState.on = true;
+  assert.equal(checkbox(html(h(machineCards.NotificationsCard)), 'Silence pendant les réunions Outlook').checked, true);
+  meetingState.on = false;
   store.muted = false;
   store.desktopNotif = true;
   const loud = html(h(machineCards.NotificationsCard));
@@ -1318,6 +1334,7 @@ const space = await (
   './SchedulerCard.tsx': { SchedulerCard: cardMarker('scheduler') },
   './ProjectExtensions.tsx': { ProjectExtensions: cardMarker('extensions') },
   './ProjectSlackCard.tsx': { ProjectSlackCard: cardMarker('slack-project') },
+  './AgendaCard.tsx': { AgendaCard: cardMarker('agenda') },
   './settings.css': {},
 });
 const cardsOf = (markup) =>
@@ -1343,9 +1360,11 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'machine:Planificateur',
     'machine:Slack',
     'machine:Notifications et son',
+    'machine:Agenda Outlook',
     'machine:Advisor et Trust',
     'machine:Machines',
   ]);
+  assert.match(markup, /data-card="agenda"/, 'the card of the agenda is the one of its body');
   assert.match(markup, /<h1 class="sr-only">Réglages<\/h1>/);
   assert.match(markup, /placeholder="Chercher un réglage…"/);
   assert.match(markup, /<h2>Projet · Fournil<\/h2>/);
@@ -1354,7 +1373,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /data-card="delete" data-protected="false"/);
   const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
   assert.match(guarded, /data-card="delete" data-protected="true"/);
-  for (const hidden of ['Topics', 'Agenda']) {
+  for (const hidden of ['Topics']) {
     assert.doesNotMatch(markup, new RegExp(`<h3[^>]*>${hidden}`), hidden);
   }
   // The two boxes of the menu.
@@ -1373,6 +1392,7 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
     'machine:Planificateur',
     'machine:Slack',
     'machine:Notifications et son',
+    'machine:Agenda Outlook',
     'machine:Advisor et Trust',
     'machine:Machines',
   ]);
@@ -1392,9 +1412,9 @@ test('la recherche garde les cartes concernées dans le menu et les colonnes, et
   spaceState.projects = [{ id: 'p1' }];
   spaceState.query = 'slack';
   const found = html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }));
-  assert.deepEqual(cardsOf(found), ['project:Slack du projet', 'machine:Slack']);
+  assert.deepEqual(cardsOf(found), ['project:Slack du projet', 'machine:Slack', 'machine:Agenda Outlook']);
   // The menu follows the search: one entry per card that stays.
-  assert.equal([...found.matchAll(/class="settings-menu-item"/g)].length, 2);
+  assert.equal([...found.matchAll(/class="settings-menu-item"/g)].length, 3);
   assert.doesNotMatch(found, /Aucun réglage ne correspond/);
 
   spaceState.query = 'introuvable';

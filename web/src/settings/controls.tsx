@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useAsyncAction } from '../async-action.ts';
 import { ChoiceGroup, type Choice } from '../ChoiceGroup.tsx';
 import { LlmSelector, type LlmSelection } from '../LlmSelector.tsx';
 import { useStore, type ProjectPatch } from '../store.tsx';
@@ -37,6 +38,51 @@ export function Setting({
       {hint ? <p className="hint">{hint}</p> : null}
       <SaveError message={error} />
     </div>
+  );
+}
+
+/** A number typed in a field, saved when the field is left; `parse` says null for what it refuses. */
+export function NumberSetting({
+  label,
+  field,
+  hint,
+  stored,
+  parse,
+  message,
+  save,
+}: {
+  label: string;
+  field: string;
+  hint: string;
+  stored: string;
+  parse: (text: string) => number | null;
+  message: string;
+  save: (value: number) => Promise<unknown>;
+}) {
+  const { run, busy, error, setError } = useAsyncAction(save, { fallback: 'Enregistrement impossible' });
+  const { draft, setDraft, leave } = useDraft(stored);
+  return (
+    <Setting label={label} hint={hint} error={error}>
+      <input
+        className="threshold-field"
+        aria-label={label}
+        data-field={field}
+        inputMode="decimal"
+        value={draft}
+        disabled={busy}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() =>
+          leave(async (text) => {
+            const value = parse(text);
+            if (value === null) {
+              setError(message);
+              return false;
+            }
+            return run(value);
+          })
+        }
+      />
+    </Setting>
   );
 }
 
