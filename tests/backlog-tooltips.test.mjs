@@ -37,7 +37,11 @@ test('the session of a task is named whole, with its status, in the tooltip of i
   const html = markup(h(TaskSessionLink, { session: { id: 's1', title: '  Fix the oven door  ', status: 'running' } }));
   assert.match(html, /^<a class="task-session" href="#\/s\/s1" title="Fix the oven door · /);
   assert.ok(html.includes(`title="Fix the oven door · ${STATUS_LABEL.running}"`));
-  assert.match(html, /<\/i>Fix the oven door<\/a>$/, 'the text of the link is the title, the dot comes first');
+  assert.match(
+    html,
+    /<\/i><span class="task-session-title">Fix the oven door<\/span><\/a>$/,
+    'the dot comes first, then the title in its own element: a narrow row cuts the title and keeps the dot',
+  );
 });
 
 test('a task handed to another project says where and how far, whole, in its tooltip [SPEC-DP-2]', () => {

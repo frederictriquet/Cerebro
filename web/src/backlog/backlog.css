@@ -228,10 +228,13 @@ li.task-line.selected {
   background: var(--bg-1);
 }
 
+/* [SPEC-DP-3] The columns State, Due date and Execution are as wide as their content (1 % is less than any of them, so
+   the content decides), the gutter, the code and the buttons have a width of their own, and « Tâche » takes what is
+   left. The cells that span the row and the content of « Tâche » add nothing to the width of the columns (`contain`):
+   their text is cut to the room the columns leave. */
 .task-table {
   width: 100%;
   border-collapse: collapse;
-  table-layout: fixed;
 }
 
 .task-table .col-gutter {
@@ -242,24 +245,31 @@ li.task-line.selected {
   width: 50px;
 }
 
-.task-table .col-state {
-  width: 100px;
-}
-
-.task-table .col-due {
-  width: 150px;
-}
-
+.task-table .col-state,
+.task-table .col-due,
 .task-table .col-execution {
-  width: 150px;
+  width: 1%;
 }
 
 .task-table .col-actions {
   width: 92px;
 }
 
+.task-table .task-line-main,
+.task-table .epic-line-body,
+.task-table .epic-note p {
+  contain: inline-size;
+}
+
+.task-table .task-state,
+.task-table .task-due,
+.task-table .task-execution {
+  white-space: nowrap;
+}
+
 .task-table th {
   padding: 6px 8px;
+  white-space: nowrap;
   border-bottom: 1px solid var(--line);
   color: var(--faint);
   font-size: 11px;
@@ -497,13 +507,6 @@ li.task-line.selected {
   display: none;
 }
 
-.task-cell .task-line-meta {
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  max-width: 60%;
-  overflow: hidden;
-}
-
 /* What comes with a title is cut to the width that is left; its tooltip holds the whole text. */
 .task-table .task-line-meta > * {
   flex: 0 1 auto;
@@ -513,21 +516,55 @@ li.task-line.selected {
   white-space: nowrap;
 }
 
-.task-cell .task-line-meta > * {
-  max-width: 16em;
-}
-
 .task-table .task-line-meta > .pill {
   display: inline-block;
 }
 
-.task-table .task-session {
-  display: inline-block;
+/* [SPEC-DP-3] The title first: what comes with it (epic, session, delegation, « Attend : … ») sits to its right as
+   items of the same line (the box of the group does not exist) and is cut before it. The shrink factors give the
+   order: the session first, down to its state dot (a link still, its title in the tooltip), then the others down to a
+   stub with its ellipsis, the title last. The factors are far apart so that the title gives up less than a hundredth of
+   a pixel while anything else can still shrink (a share of one in a hundred thousand of the deficit, on at most 150 px). */
+.task-cell .task-line-meta {
+  display: contents;
 }
 
-.task-table .task-session .dot {
-  margin-right: 6px;
-  vertical-align: middle;
+.task-cell .task-line-meta > * {
+  flex: 0 100000 auto;
+  min-width: 3em;
+  max-width: 16em;
+}
+
+.task-cell .task-line-meta > .task-blockers {
+  min-width: 4.5em;
+}
+
+/* The session is its state dot and, when the whole link fits, its title: the title cannot shrink, so it wraps under the
+   dot as soon as the link is narrower than the two together, and the link is one line high, which hides it. The link
+   stays (its tooltip has the title and the status), and its box shrinks down to the dot. */
+.task-cell .task-line-meta > .task-session {
+  display: flex;
+  flex-shrink: 10000000000;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0;
+  height: 1lh;
+  min-width: 14px;
+  max-width: none;
+}
+
+/* The first line is one line high even when only the dot is on it, so the dot stays centered and nothing of the second
+   line shows under it. */
+.task-cell .task-session::before {
+  content: '';
+  height: 1lh;
+}
+
+/* A long title is cut at the same width as the other tags; it is shown, cut or not, only when the link can hold it. */
+.task-cell .task-session-title {
+  flex: none;
+  max-width: 15em;
+  margin-left: 6px;
 }
 
 .task-state .pill,

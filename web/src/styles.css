@@ -2006,6 +2006,13 @@ a.btn:hover {
   white-space: nowrap;
 }
 
+/* The title of the session, apart from its dot, so that a narrow line can cut the one and keep the other. */
+.task-session-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .task-detail {
   flex-basis: 100%;
 }
