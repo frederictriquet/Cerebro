@@ -259,8 +259,12 @@ interface ProjectState {
 async function projectState(root: string): Promise<ProjectState> {
   const before = await workspaceManifest(root);
   const indexPath = resolve(root, await git(root, ['rev-parse', '--git-path', 'index']));
-  const index = await readFile(indexPath);
-  return { manifest: before, indexPath, index, ...(await localChanges(root)) };
+  // `git diff` rewrites the index when a tracked file was only touched (same content, new modification time): Git
+  // refreshes the stat data it stores. The index is read after localChanges, the only commands of the isolation that
+  // do so, because assertProjectUnchanged compares these bytes with the ones it reads at the end: a copy made from
+  // a project that was merely touched was refused at random with "Le projet a changé pendant son isolation".
+  const changes = await localChanges(root);
+  return { manifest: before, indexPath, index: await readFile(indexPath), ...changes };
 }
 
 /**

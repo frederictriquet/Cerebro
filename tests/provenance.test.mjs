@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -216,6 +217,98 @@ test('permissions Git does not track do not block the copy, an executable bit st
     ['shared'],
   );
 });
+const systemGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+/** A small repository registered as an isolated project, with an exited session of the same name. */
+function scratchProject(name) {
+  const path = join(root, name);
+  mkdirSync(path);
+  git(path, 'init', '-b', 'main');
+  git(path, 'config', 'user.name', 'Test');
+  git(path, 'config', 'user.email', 'test@example.com');
+  for (const file of ['tracked', 'other']) writeFileSync(join(path, file), `${file}\n`);
+  git(path, 'add', '.');
+  git(path, 'commit', '-m', 'base');
+  const created = db.createProject(name, path, 'isolated');
+  db.createSession(
+    {
+      id: name,
+      projectId: created.id,
+      agent: 'codex',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: name,
+      status: 'exited',
+      agentSessionId: name,
+    },
+    'token',
+  );
+  return { path, project: created };
+}
+/** Isolates the project, running the shell snippet `during` just before Git creates the copy: the project moves meanwhile. */
+async function isolateWhile(name, project, during) {
+  const bin = join(root, `bin-${name}`);
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\ncase " $* " in *" worktree add "*) ${during} ;; esac\nexec '${systemGit}' "$@"\n`,
+  );
+  chmodSync(join(bin, 'git'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    return await createWorkspace(db, name, project);
+  } finally {
+    process.env.PATH = path;
+  }
+}
+test('a project whose tracked files were only touched is isolated: the index Git refreshes meanwhile is not a change', async () => {
+  const { path, project: touched } = scratchProject('touched');
+  // Same content, another modification time, as after an editor saving without a change or a branch switch: the
+  // `git diff` that lists the local changes refreshes the stat data stored in the index and rewrites it. The index
+  // read before that diff then differed from the one compared afterwards, and the copy was refused at random.
+  utimesSync(join(path, 'tracked'), 946684800, 946684800);
+  const before = readFileSync(join(path, '.git/index'));
+  const workspace = await createWorkspace(db, 'touched', touched);
+  assert.equal(workspace.mode, 'isolated');
+  assert.equal(readFileSync(join(workspace.path, 'tracked'), 'utf8'), 'tracked\n');
+  assert.deepEqual(workspace.initialDirty, []);
+  assert.notDeepEqual(
+    readFileSync(join(path, '.git/index')),
+    before,
+    'Git no longer rewrites a stale index during the isolation: this test no longer reproduces the defect',
+  );
+});
+for (const [title, setup, during] of [
+  [
+    'a file indexed while the copy is created',
+    (path) => writeFileSync(join(path, 'late'), 'late\n'),
+    (path) => `'${systemGit}' -C '${path}' add late`,
+  ],
+  [
+    'a commit made while the copy is created',
+    () => {},
+    (path) =>
+      `moved=$('${systemGit}' -C '${path}' commit-tree -p HEAD -m moved 'HEAD^{tree}') && '${systemGit}' -C '${path}' update-ref HEAD "$moved"`,
+  ],
+  ['a tracked file edited while the copy is created', () => {}, (path) => `echo edited > '${path}/tracked'`],
+]) {
+  test(`${title} is a change of the project: the isolation is refused and leaves nothing behind`, async () => {
+    const name = title.replaceAll(' ', '-');
+    const { path, project: moving } = scratchProject(name);
+    setup(path);
+    await assert.rejects(isolateWhile(name, moving, during(path)), /Le projet a changé pendant son isolation/);
+    assert.equal(git(path, 'branch', '--list', `cerebro/session-${name}`), '');
+    assert.equal(
+      git(path, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((line) => line.startsWith('worktree ')).length,
+      1,
+    );
+    assert.equal(workspaceFor(db, name), null);
+  });
+}
 test('a project registered through a symbolic link runs inside its copy, never beside it or in the source', async () => {
   const nested = join(repo, 'packages', 'app');
   mkdirSync(nested, { recursive: true });
