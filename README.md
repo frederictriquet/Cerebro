@@ -95,7 +95,7 @@ fichier, une seule par fichier ; un nouveau fichier les écrit en anglais.
 
 ## Statistiques d’utilisation des LLM
 
-L’espace Stats (entrée « Stats » du rail) affiche une barre de répartition des sessions entre Claude, Codex, Grok et Gemini, avec des filtres sur 7 jours, 30 jours ou tout l’historique conservé. La période sélectionne les sessions par leur date de création ; les tokens affichés sont les cumuls de ces sessions principales, hors sous-agents.
+L’espace Stats (entrée « Stats » du rail) liste à gauche les périodes « 7 jours », « 30 jours » et « Tout », chacune avec son nombre de sessions, et, dans la portée « Tous » seulement, l’« Analyse hebdomadaire ». Le détail à droite montre, pour la période choisie, une barre de répartition des sessions entre Claude, Codex, Grok et Gemini. La période sélectionne les sessions par leur date de création ; les tokens affichés sont les cumuls de ces sessions principales, hors sous-agents.
 
 Les compteurs d’entrée et de sortie proviennent des journaux locaux des agents,
 rafraîchis toutes les 30 secondes. Les tokens de cache sont inclus dans l’entrée
@@ -1476,8 +1476,7 @@ passerelle pas encore mise à jour) garde les compositions de la portée.
 
 ### Lancer un council
 
-- **Depuis un projet** : bouton **Council** de l'en-tête du projet.
-- **Depuis l'accueil** : carte **Council**, pour une question hors projet.
+- **Depuis l'espace Council** (entrée « Council » du rail) : la ligne **Nouveau council** ouvre le formulaire. Dans un projet, la question porte sur ce projet ; dans la portée « Tous », elle est hors projet.
 - **Depuis une session** : bouton **Council** de l'en-tête de la session (voir
   [Soumettre une session à un council](#soumettre-une-session-à-un-council)).
 
@@ -1490,8 +1489,7 @@ et devient alors « Sélection personnalisée », et **Participants par défaut*
 aux personas cochées par défaut. Une persona supprimée du catalogue est ignorée. Le
 pied du formulaire rappelle le nombre de conseillers et d'appels LLM (2N + 1).
 **Convoquer** lance le council
-et ouvre son rapport ; la liste des councils précédents du projet (ou de l'accueil)
-figure sous le formulaire, avec suppression des runs terminés.
+et ouvre son rapport à droite de la liste. La liste, à gauche du formulaire, réunit les councils de la portée, le plus récent d'abord ; dans la portée « Tous », chaque ligne nomme son projet (ou « Hors projet »). Le rapport d'un council terminé a un bouton **Supprimer** dans son en-tête.
 
 Une image collée (Ctrl+V) ou déposée dans la question ou le contexte est envoyée
 aussitôt et désignée dans le texte par `[Image #n]` ; une miniature retirable
@@ -1534,9 +1532,9 @@ comme une instruction.
 
 ### Rapport et suites
 
-Le rapport s'ouvre sur `#/c/<id>`. Pendant l'exécution, il montre la phase en cours
+Le rapport s'ouvre dans l'espace Council ; l'adresse `#/c/<id>`, utilisée par les notifications, Slack et la vue mobile, l'ouvre dans la portée « Tous ». Pendant l'exécution, il montre la phase en cours
 et l'état de chaque conseiller ; **Annuler** arrête le council et **Continuer en
-arrière-plan** quitte la page sans l'interrompre. Le résultat est ensuite notifié
+arrière-plan** rouvre le formulaire sans l'interrompre (le council reste dans la liste). Le résultat est ensuite notifié
 comme les autres opérations (voir [Notifications factuelles](#notifications-factuelles)),
 avec un lien vers le rapport. Le rapport présente la synthèse, l'avis de chaque
 conseiller (lettre, persona, agent), les relectures croisées et le classement
