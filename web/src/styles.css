@@ -1084,35 +1084,6 @@ textarea {
   margin: 0 0 12px;
 }
 
-.project-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-height: 30px;
-  margin-bottom: 16px;
-}
-
-.project-panel-head h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-}
-
-.project-panel-count {
-  letter-spacing: normal;
-}
-
-.project-panel-head > .row-actions {
-  min-width: 0;
-}
-
-.project-panel-head .btn {
-  font-size: 12px;
-}
-
 label {
   display: flex;
   flex-direction: column;
@@ -1128,29 +1099,6 @@ label.block {
 .hint {
   color: var(--faint);
   font-size: 12px;
-}
-
-.task-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.task-row {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-1);
-}
-
-.task-row:last-child {
-  border-bottom: 0;
 }
 
 .pill {
@@ -2078,43 +2026,6 @@ a.btn:hover {
 }
 
 /* Backlog */
-.task-row.done .task-title {
-  color: var(--faint);
-  text-decoration: line-through;
-}
-
-.task-row-main {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.task-row-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  min-width: 0;
-  padding-left: 16px;
-}
-
-.task-title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  padding: 0;
-  background: none;
-  border: 0;
-  color: var(--text);
-  font: inherit;
-  font-weight: 550;
-  text-align: left;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
 .task-caret {
   color: var(--faint);
   flex-shrink: 0;
@@ -2215,41 +2126,6 @@ a.btn:hover {
   word-break: break-word;
 }
 
-.task-add {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.task-add textarea {
-  width: 100%;
-  min-width: 0;
-}
-
-.task-add-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.task-add-actions select {
-  flex: 1 1 140px;
-  min-width: 0;
-  font-size: 12px;
-}
-
-.task-add[hidden] {
-  display: none;
-}
-
-.task-composer {
-  margin: 0 0 16px;
-  padding: 0 0 16px;
-  border-bottom: 1px solid var(--line);
-}
-
 .task-composer-tabs {
   display: flex;
   width: fit-content;
@@ -2313,38 +2189,6 @@ a.btn:hover {
 }
 
 /* Epics : regroupement de tâches du backlog */
-.epic {
-  margin-bottom: 12px;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--bg-1);
-  overflow: hidden;
-}
-
-.epic-head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-}
-
-.epic-title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  padding: 0;
-  background: none;
-  border: 0;
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
 .epic-badge {
   flex: none;
   padding: 0 6px;
@@ -2499,29 +2343,12 @@ a.btn:hover {
   overflow-wrap: anywhere;
 }
 
-.epic > .task-list {
-  margin: 0;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-}
-
-.epic > .empty-hint {
-  margin: 0;
-  padding: 0 12px 10px;
-}
-
 .epic-form {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin-bottom: 12px;
   padding: 10px 12px;
-}
-
-.epic > .epic-form {
-  margin: 0;
-  padding-top: 0;
 }
 
 .task-index {
@@ -2945,8 +2772,7 @@ a.btn:hover {
 }
 
 .due-control input[type='date'],
-.epic-form-due input[type='date'],
-.task-add-actions input[type='date'] {
+.epic-form-due input[type='date'] {
   width: auto;
   min-width: 0;
   flex: 0 0 auto;

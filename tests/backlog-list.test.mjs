@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backlogList, firstSelection, pickSelection } from '../web/src/backlog/list-model.ts';
+import { backlogList, firstSelection, globalBacklogList, pickSelection } from '../web/src/backlog/list-model.ts';
 import { epicState, taskState } from '../web/src/backlog/task-state.ts';
 
 // [SPEC-UI-6] What the list of the Tâches space shows, and what each line and the inspector say about a task or an epic.
@@ -348,4 +348,69 @@ test('the session of an epic is the live one of a started task: a finished sessi
   assert.equal(reopened.start.disabled, false);
   const live = state([session('s', 'waiting')], [own({ status: 'started', sessionId: 's' })]);
   assert.equal(live.activeSession.id, 's');
+});
+
+const globalTask = (id, over = {}) => ({
+  id,
+  text: `Idea ${id}`,
+  epicId: null,
+  dueDate: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+const globalEpic = (id, over = {}) => ({
+  id,
+  title: `Epic ${id}`,
+  description: '',
+  dueDate: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+
+test('the global list has its epics by due date, each with its tasks by due date, then the tasks of no known epic', () => {
+  const tasks = [
+    globalTask('a', { epicId: 'late' }),
+    globalTask('b', { epicId: 'soon', dueDate: '2026-02-01' }),
+    globalTask('c'),
+    globalTask('d', { epicId: 'gone' }),
+    globalTask('e', { epicId: 'soon', dueDate: '2026-01-15' }),
+    globalTask('f', { dueDate: '2026-03-01' }),
+    globalTask('g', { epicId: 'soon' }),
+  ];
+  const epics = [globalEpic('late'), globalEpic('soon', { dueDate: '2026-01-01' }), globalEpic('empty')];
+  const snapshot = JSON.stringify([tasks, epics]);
+  const list = globalBacklogList(tasks, epics);
+  assert.deepEqual(
+    list.groups.map((group) => [group.epic.id, ids(group.shown)]),
+    [
+      ['soon', ['e', 'b', 'g']],
+      ['late', ['a']],
+      ['empty', []],
+    ],
+    'an epic without task stays, so that tasks can be put into it',
+  );
+  assert.deepEqual(ids(list.loose), ['f', 'c', 'd'], 'an unknown epic counts as no epic');
+  assert.equal(list.total, 7, 'every task waits for a dispatch');
+  assert.equal(JSON.stringify([tasks, epics]), snapshot, 'the data of the server is not reordered in place');
+  const none = globalBacklogList([], []);
+  assert.deepEqual([none.groups, none.loose, none.total], [[], [], 0]);
+});
+
+test('the selection works on the global list as on a project list', () => {
+  const list = globalBacklogList(
+    [globalTask('in', { epicId: 'e' }), globalTask('loose')],
+    [globalEpic('e'), globalEpic('empty')],
+  );
+  assert.deepEqual(firstSelection(list), { kind: 'epic', id: 'e' });
+  assert.deepEqual(firstSelection(globalBacklogList([globalTask('loose')], [])), { kind: 'task', id: 'loose' });
+  assert.equal(firstSelection(globalBacklogList([], [])), null);
+  const task = { kind: 'task', id: 'in' };
+  assert.equal(pickSelection(list, task), task, 'a task under an epic');
+  assert.deepEqual(pickSelection(list, { kind: 'task', id: 'loose' }), { kind: 'task', id: 'loose' });
+  assert.deepEqual(pickSelection(list, { kind: 'epic', id: 'empty' }), { kind: 'epic', id: 'empty' });
+  assert.deepEqual(pickSelection(list, { kind: 'task', id: 'gone' }), { kind: 'epic', id: 'e' }, 'a task that left');
+  assert.deepEqual(pickSelection(list, { kind: 'epic', id: 'gone' }), { kind: 'epic', id: 'e' }, 'an epic that left');
+  assert.deepEqual(pickSelection(list, null), { kind: 'epic', id: 'e' });
 });

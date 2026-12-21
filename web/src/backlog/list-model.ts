@@ -1,3 +1,4 @@
+import type { GlobalEpic, GlobalTask } from '../../../shared/backlog.ts';
 import type { Epic, Task } from '../../../shared/types.ts';
 import { byDueDate } from './due.ts';
 import { dependencyOrder } from './tasks.ts';
@@ -6,6 +7,12 @@ import { dependencyOrder } from './tasks.ts';
 // of them the inspector is on.
 
 export type Selection = { kind: 'task'; id: string } | { kind: 'epic'; id: string };
+
+/** What the selection needs of a list, whether it is the one of a project or the global one. */
+interface Listed {
+  groups: readonly { epic: { id: string }; shown: readonly { id: string }[] }[];
+  loose: readonly { id: string }[];
+}
 
 export interface EpicGroup {
   epic: Epic;
@@ -57,14 +64,14 @@ export function backlogList(tasks: readonly Task[], epics: readonly Epic[], show
 }
 
 /** The first row of the list: the first epic, else the first task without epic. */
-export function firstSelection(list: BacklogList): Selection | null {
+export function firstSelection(list: Listed): Selection | null {
   const group = list.groups[0];
   if (group !== undefined) return { kind: 'epic', id: group.epic.id };
   const task = list.loose[0];
   return task === undefined ? null : { kind: 'task', id: task.id };
 }
 
-function isListed(list: BacklogList, selection: Selection): boolean {
+function isListed(list: Listed, selection: Selection): boolean {
   if (selection.kind === 'epic') return list.groups.some((group) => group.epic.id === selection.id);
   return (
     list.loose.some((task) => task.id === selection.id) ||
@@ -73,6 +80,35 @@ function isListed(list: BacklogList, selection: Selection): boolean {
 }
 
 /** The selection while its row is still in the list, else the first row: the inspector is never left on a gone item. */
-export function pickSelection(list: BacklogList, selection: Selection | null): Selection | null {
+export function pickSelection(list: Listed, selection: Selection | null): Selection | null {
   return selection !== null && isListed(list, selection) ? selection : firstSelection(list);
+}
+
+export interface GlobalGroup {
+  epic: GlobalEpic;
+  /** Its tasks, by due date. */
+  shown: GlobalTask[];
+}
+
+export interface GlobalList {
+  groups: GlobalGroup[];
+  /** The tasks that belong to no epic of the global backlog, by due date. */
+  loose: GlobalTask[];
+  /** Every task waiting for a dispatch. */
+  total: number;
+}
+
+/**
+ * The list of the global backlog: its epics as groups, then the tasks without epic, each by due date. Nothing is
+ * finished or hidden here: an item leaves the list when it is dispatched or deleted.
+ */
+export function globalBacklogList(tasks: readonly GlobalTask[], epics: readonly GlobalEpic[]): GlobalList {
+  const epicIds = new Set(epics.map((epic) => epic.id));
+  return {
+    groups: [...epics]
+      .sort(byDueDate)
+      .map((epic) => ({ epic, shown: tasks.filter((task) => task.epicId === epic.id).sort(byDueDate) })),
+    loose: tasks.filter((task) => task.epicId === null || !epicIds.has(task.epicId)).sort(byDueDate),
+    total: tasks.length,
+  };
 }

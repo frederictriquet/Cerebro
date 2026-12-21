@@ -1,0 +1,906 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTree, fakeReact, findAll, h, provide, settle, textOf } from './fixtures/component-harness.mjs';
+import { SUBMIT_HINT } from '../web/src/keys.ts';
+
+// [SPEC-UI-6] The global backlog of the scope « Tous » in the list-and-inspector schema: lines, epic headers, the
+// inspector of a task and of an epic, the one-line entry and the space that holds them. Nothing of the former
+// screen is lost: « Dispatcher », « Dispatcher l'epic », the target project, edition, deletion, due dates, epics.
+// The real components run; the network, the store, the storage and the polling are replaced.
+
+const TARGET_KEY = 'cerebro.global-backlog-target';
+const world = {
+  rawFailure: false,
+  data: null,
+  projects: [],
+  stored: new Map(),
+  collapsed: new Set(),
+  asked: [],
+  calls: [],
+  fail: null,
+  polling: null,
+};
+const record =
+  (name) =>
+  async (...args) => {
+    world.calls.push([name, ...args]);
+    if (world.fail) throw world.rawFailure ? world.fail : new Error(world.fail);
+  };
+const stubs = {
+  'api.ts': {
+    getGlobalBacklog: async () => {
+      world.calls.push(['getGlobalBacklog']);
+      return world.data;
+    },
+    createGlobalTask: record('createGlobalTask'),
+    createGlobalEpic: record('createGlobalEpic'),
+    updateGlobalTask: record('updateGlobalTask'),
+    updateGlobalEpic: record('updateGlobalEpic'),
+    deleteGlobalTask: record('deleteGlobalTask'),
+    deleteGlobalEpic: record('deleteGlobalEpic'),
+    dispatchGlobalItem: record('dispatchGlobalItem'),
+  },
+  'store.tsx': { useStore: () => ({ projects: world.projects }) },
+  'polling.tsx': {
+    usePolling: (fetcher, interval, options) => {
+      world.polling = { fetcher, interval, options };
+      return async () => {
+        world.calls.push(['reload']);
+      };
+    },
+  },
+  'storage.ts': {
+    readStored: (key) => world.stored.get(key) ?? null,
+    writeStored: (key, value) => {
+      world.calls.push(['writeStored', key, value]);
+      return null;
+    },
+    useStoredFlag: (key, fallback) => {
+      world.asked.push(key);
+      return [world.collapsed.has(key) || fallback, (next) => world.calls.push(['collapse', key, next])];
+    },
+  },
+  'PickerField.tsx': {
+    PickerField: function PickerField(props) {
+      return h('button', { type: 'button', 'data-fn': 'picker', 'data-label': props.label }, props.label);
+    },
+  },
+  'DelayedActionButton.tsx': {
+    DelayedActionButton: function DelayedActionButton({ children }) {
+      return h('button', { type: 'button', 'data-fn': 'delayed' }, children);
+    },
+  },
+};
+
+const gtask = (id, over = {}) => ({
+  id,
+  text: `Idea ${id}\nDetails of ${id}`,
+  epicId: null,
+  dueDate: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+const gepic = (id, over = {}) => ({
+  id,
+  title: `Epic ${id}`,
+  description: '',
+  dueDate: null,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+const projects = [
+  { id: 'a', name: 'Atelier', path: '/work/atelier', color: '#112233', paused: false },
+  { id: 'b', name: 'Labo', path: '/work/labo', color: '#445566', paused: true },
+  { id: 'c', name: 'Fournil', path: '/work/fournil', color: '#778899', paused: false },
+];
+
+function reset(over = {}) {
+  Object.assign(world, {
+    data: null,
+    projects,
+    stored: new Map(),
+    collapsed: new Set(),
+    asked: [],
+    calls: [],
+    fail: null,
+    rawFailure: false,
+    polling: null,
+    ...over,
+  });
+}
+
+// What the lines, the entry and the inspectors get from the space.
+const scope = (over = {}) => ({
+  epics: [],
+  target: 'a',
+  act: (fn, fallback) => {
+    world.calls.push(['act', fallback]);
+    void fn();
+  },
+  reload: async () => {
+    world.calls.push(['reload']);
+  },
+  reportError: (message) => {
+    world.calls.push(['reportError', message]);
+  },
+  ...over,
+});
+
+const real = createTree(stubs);
+const { GlobalBacklogContext: RealContext } = await real.load('backlog/global-context.ts');
+const { GlobalTaskLine, GlobalEpicGroup } = await real.load('backlog/GlobalLines.tsx');
+const { GlobalTaskInspector, GlobalEpicInspector } = await real.load('backlog/GlobalInspectors.tsx');
+const { GlobalComposer } = await real.load('backlog/GlobalComposer.tsx');
+const { DispatchButton } = await real.load('backlog/DispatchButton.tsx');
+const render = (element, over) => renderToStaticMarkup(h(RealContext.Provider, { value: scope(over) }, element));
+
+// A component run as a plain function, to read its tree and call its handlers: `states` feed its useState calls in
+// order, and the context of the global backlog holds a scope.
+async function plain(path, states = [], over) {
+  const fake = fakeReact(states);
+  const fresh = createTree(stubs, fake.react);
+  const { GlobalBacklogContext: Context } = await fresh.load('backlog/global-context.ts');
+  provide(Context, scope(over));
+  return { ...(await fresh.load(path)), updates: fake.updates };
+}
+
+const noop = () => {};
+const buttons = (html) =>
+  [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((match) =>
+    match[1].replace(/<[^>]*>/g, '').replaceAll('&#x27;', "'"),
+  );
+const byComponent = (name) => (node) => typeof node.type === 'function' && node.type.name === name;
+const byClass = (name) => (node) =>
+  String(node.props?.className ?? '')
+    .split(' ')
+    .includes(name);
+const byLabel = (label) => (node) => node.type === 'button' && textOf(node) === label;
+const click = (rendered, predicate) => {
+  const [node] = findAll(rendered, predicate);
+  assert.ok(node, 'the control exists');
+  return (node.props.onClick ?? node.props.onAction)();
+};
+const names = (updates, order) => updates.map(({ index, value }) => [order[index], value]);
+
+test('a line shows the first line of the idea, its due date and « Dispatcher »; the selected one says so', () => {
+  reset();
+  const idea = gtask('a', { text: '\n First line\nSecond line', dueDate: '2000-01-01' });
+  const html = render(h(GlobalTaskLine, { task: idea, selected: false, onSelect: noop }));
+  assert.match(
+    html,
+    /^<li class="task-line todo"><button type="button" class="task-line-title"><span>First line<\/span><\/button>/,
+  );
+  assert.match(html, /Échéance .*en retard/);
+  assert.deepEqual(buttons(html), ['First line', 'Dispatcher']);
+  assert.doesNotMatch(html, /aria-current/);
+  const selected = render(h(GlobalTaskLine, { task: idea, selected: true, onSelect: noop }));
+  assert.match(selected, /^<li class="task-line todo selected"><button[^>]* aria-current="true"/);
+  assert.doesNotMatch(render(h(GlobalTaskLine, { task: gtask('b'), selected: false, onSelect: noop })), /Échéance/);
+});
+
+test('a click on the title of a line selects it, and its button dispatches that idea', async () => {
+  reset();
+  const picks = [];
+  const { GlobalTaskLine: Line } = await plain('backlog/GlobalLines.tsx');
+  const tree = Line({ task: gtask('a'), selected: false, onSelect: () => picks.push('a') });
+  click(tree, byClass('task-line-title'));
+  assert.deepEqual(picks, ['a']);
+  const [dispatch] = findAll(tree, byComponent('DispatchButton'));
+  assert.deepEqual([dispatch.props.kind, dispatch.props.id, dispatch.props.label], ['tasks', 'a', 'Dispatcher']);
+});
+
+test("an epic header shows its title, its number of tasks, its due date and « Dispatcher l'epic »; its tasks are lines", () => {
+  reset();
+  const group = {
+    epic: gepic('e', { title: 'Plan', dueDate: '2000-01-01' }),
+    shown: [gtask('a', { epicId: 'e' }), gtask('b', { epicId: 'e' })],
+  };
+  const html = render(h(GlobalEpicGroup, { group, selection: null, onSelect: noop }));
+  assert.match(html, /<span class="epic-badge">Epic<\/span><span>Plan<\/span>/);
+  assert.match(html, /<span class="pill task-status">2 tâches<\/span>/);
+  assert.match(html, /<div class="epic-line-actions"><button type="button" class="btn primary"/);
+  assert.match(html, /Échéance .*en retard/);
+  assert.deepEqual(buttons(html), [
+    '▾',
+    'EpicPlan',
+    "Dispatcher l'epic",
+    'Idea a',
+    'Dispatcher',
+    'Idea b',
+    'Dispatcher',
+  ]);
+  assert.match(html, /aria-expanded="true" aria-label="Replier l&#x27;epic Plan"/);
+  assert.match(html, /title="Déplace l&#x27;epic et ses tâches dans le projet"/);
+  assert.match(html, /<ul class="task-lines">/);
+  assert.deepEqual(world.asked, ['cerebro.epicCollapsed.e'], 'the collapsed state is kept for this epic');
+  const count = (n) =>
+    render(
+      h(GlobalEpicGroup, {
+        group: { epic: gepic('e'), shown: Array.from({ length: n }, (_, i) => gtask(`t${i}`)) },
+        selection: null,
+        onSelect: noop,
+      }),
+    ).match(/task-status">([^<]*)</)[1];
+  assert.deepEqual([count(0), count(1), count(5)], ['0 tâche', '1 tâche', '5 tâches']);
+});
+
+test('a collapsed epic hides its tasks; an empty one says so, and the epic or its task can be the selected row', () => {
+  reset({ collapsed: new Set(['cerebro.epicCollapsed.e']) });
+  const group = { epic: gepic('e', { title: 'Plan' }), shown: [gtask('a', { epicId: 'e' })] };
+  const folded = render(h(GlobalEpicGroup, { group, selection: null, onSelect: noop }));
+  assert.deepEqual(buttons(folded), ['▸', 'EpicPlan', "Dispatcher l'epic"]);
+  assert.match(folded, /aria-expanded="false" aria-label="Déplier l&#x27;epic Plan"/);
+  assert.doesNotMatch(folded, /task-lines/);
+  reset();
+  const empty = render(h(GlobalEpicGroup, { group: { epic: gepic('e'), shown: [] }, selection: null, onSelect: noop }));
+  assert.match(
+    empty,
+    /<p class="empty-hint">Epic vide : rangez-y des tâches \(champ « Epic » d’une tâche ou de la saisie\)\.<\/p>/,
+  );
+  assert.doesNotMatch(empty, /task-lines/);
+  reset({ collapsed: new Set(['cerebro.epicCollapsed.e']) });
+  assert.doesNotMatch(
+    render(h(GlobalEpicGroup, { group: { epic: gepic('e'), shown: [] }, selection: null, onSelect: noop })),
+    /empty-hint/,
+  );
+  reset();
+  const onEpic = render(h(GlobalEpicGroup, { group, selection: { kind: 'epic', id: 'e' }, onSelect: noop }));
+  assert.match(onEpic, /class="epic-line selected"/);
+  assert.match(onEpic, /class="epic-line-title" aria-current="true"/);
+  assert.doesNotMatch(onEpic, /task-line todo selected/);
+  const onTask = render(h(GlobalEpicGroup, { group, selection: { kind: 'task', id: 'a' }, onSelect: noop }));
+  assert.match(onTask, /class="task-line todo selected"/);
+  assert.doesNotMatch(onTask, /epic-line selected/);
+  const sameId = render(h(GlobalEpicGroup, { group, selection: { kind: 'task', id: 'e' }, onSelect: noop }));
+  assert.doesNotMatch(sameId, /selected/, 'a task and an epic with the same id are not mixed up');
+  const sameTaskId = render(h(GlobalEpicGroup, { group, selection: { kind: 'epic', id: 'a' }, onSelect: noop }));
+  assert.doesNotMatch(sameTaskId, /selected/, 'nor an epic and a task with the same id');
+  const elsewhere = render(h(GlobalEpicGroup, { group, selection: { kind: 'epic', id: 'other' }, onSelect: noop }));
+  assert.doesNotMatch(elsewhere, /selected/, 'the header of another epic is the selected row');
+  const two = { epic: gepic('e'), shown: [gtask('a', { epicId: 'e' }), gtask('b', { epicId: 'e' })] };
+  const one = render(h(GlobalEpicGroup, { group: two, selection: { kind: 'task', id: 'b' }, onSelect: noop }));
+  assert.equal(one.match(/task-line todo selected/g)?.length, 1, 'one line only');
+  assert.match(one, /<li class="task-line todo"><button[^>]*><span>Idea a<\/span>/);
+});
+
+test('the caret folds and unfolds the epic, its title and its tasks select their row', async () => {
+  reset();
+  const group = { epic: gepic('e'), shown: [gtask('a', { epicId: 'e' })] };
+  const picks = [];
+  const open = await plain('backlog/GlobalLines.tsx');
+  const tree = open.GlobalEpicGroup({ group, selection: null, onSelect: (selection) => picks.push(selection) });
+  click(tree, byClass('epic-line-caret'));
+  click(tree, byClass('epic-line-title'));
+  const [line] = findAll(tree, byComponent('GlobalTaskLine'));
+  line.props.onSelect();
+  const [dispatch] = findAll(tree, byComponent('DispatchButton'));
+  assert.deepEqual(
+    [dispatch.props.kind, dispatch.props.id, dispatch.props.label, dispatch.props.hint],
+    ['epics', 'e', "Dispatcher l'epic", "Déplace l'epic et ses tâches dans le projet"],
+  );
+  assert.deepEqual(picks, [
+    { kind: 'epic', id: 'e' },
+    { kind: 'task', id: 'a' },
+  ]);
+  assert.deepEqual(world.calls, [['collapse', 'cerebro.epicCollapsed.e', true]]);
+  reset({ collapsed: new Set(['cerebro.epicCollapsed.e']) });
+  const folded = await plain('backlog/GlobalLines.tsx');
+  click(folded.GlobalEpicGroup({ group, selection: null, onSelect: noop }), byClass('epic-line-caret'));
+  assert.deepEqual(world.calls, [['collapse', 'cerebro.epicCollapsed.e', false]]);
+});
+
+test('« Dispatcher » needs a target project and says so; with one it moves the item there and reloads', async () => {
+  reset();
+  const none = render(h(DispatchButton, { kind: 'tasks', id: 'a', label: 'Dispatcher' }), { target: '' });
+  assert.match(none, /disabled="" title="Choisissez un projet cible"/);
+  const hinted = render(h(DispatchButton, { kind: 'epics', id: 'e', label: "Dispatcher l'epic", hint: 'Hint' }), {
+    target: '',
+  });
+  assert.match(hinted, /title="Choisissez un projet cible"/, 'the reason replaces the hint');
+  const ready = render(h(DispatchButton, { kind: 'epics', id: 'e', label: "Dispatcher l'epic", hint: 'Hint' }));
+  assert.match(ready, /title="Hint"/);
+  assert.match(ready, /class="btn primary"/);
+  assert.doesNotMatch(ready, /disabled/);
+  assert.doesNotMatch(render(h(DispatchButton, { kind: 'tasks', id: 'a', label: 'Dispatcher' })), /title=|disabled/);
+  const loaded = await plain('backlog/DispatchButton.tsx', [], { target: 'c' });
+  click(
+    loaded.DispatchButton({ kind: 'epics', id: 'e', label: "Dispatcher l'epic" }),
+    (node) => node.type === 'button',
+  );
+  await settle();
+  assert.deepEqual(world.calls, [
+    ['act', 'Dispatch impossible'],
+    ['dispatchGlobalItem', 'epics', 'e', 'c'],
+  ]);
+});
+
+test('the inspector of an idea offers « Dispatcher », deletion, its text, its due date, its epic and its edition', () => {
+  reset();
+  const idea = gtask('a', { text: 'Title\nBody', dueDate: '2099-01-01' });
+  const html = render(h(GlobalTaskInspector, { task: idea }), { epics: [gepic('e')] });
+  assert.deepEqual(buttons(html), [
+    'Dispatcher',
+    'Supprimer',
+    'Effacer',
+    '+1 jour',
+    '+1 semaine',
+    '+1 mois',
+    'Epic',
+    'Éditer',
+  ]);
+  assert.match(html, /<strong>Title<\/strong>/);
+  assert.match(html, /<pre class="task-text">Title\nBody<\/pre>/);
+  assert.match(html, /aria-label="Échéance"/);
+  assert.match(html, /data-label="Epic"/);
+  const bare = render(h(GlobalTaskInspector, { task: gtask('b') }));
+  assert.deepEqual(buttons(bare), ['Dispatcher', 'Supprimer', '+1 jour', '+1 semaine', '+1 mois', 'Éditer']);
+  assert.doesNotMatch(bare, /data-label="Epic"/, 'no epic field without epic');
+  assert.doesNotMatch(bare, /Échéance \w/, 'no due pill without due date');
+  assert.match(html, /Échéance \w/);
+});
+
+test('an idea is edited in place: « Éditer », « Enregistrer » sends the text, « Annuler » restores it, a blank text is not sent', async () => {
+  reset();
+  const idea = gtask('a', { text: 'Original' });
+  const view = await plain('backlog/GlobalInspectors.tsx', [false, 'Original']);
+  click(view.GlobalTaskInspector({ task: idea }), byLabel('Éditer'));
+  assert.deepEqual(view.updates, [
+    { index: 1, value: 'Original' },
+    { index: 0, value: true },
+  ]);
+  const editing = await plain('backlog/GlobalInspectors.tsx', [true, 'New text']);
+  const tree = editing.GlobalTaskInspector({ task: idea });
+  const [field] = findAll(tree, (node) => node.type === 'textarea');
+  assert.equal(field.props.value, 'New text');
+  assert.equal(field.props.rows, 10);
+  field.props.onChange({ target: { value: 'Typed' } });
+  assert.deepEqual(editing.updates, [{ index: 1, value: 'Typed' }]);
+  assert.equal(findAll(tree, byLabel('Enregistrer'))[0].props.disabled, false);
+  click(tree, byLabel('Enregistrer'));
+  await settle();
+  assert.deepEqual(world.calls, [
+    ['act', 'Modification impossible'],
+    ['updateGlobalTask', 'a', { text: 'New text' }],
+  ]);
+  assert.deepEqual(editing.updates.slice(1), [{ index: 0, value: false }], 'the edition closes once saved');
+  const cancelling = await plain('backlog/GlobalInspectors.tsx', [true, 'Changed']);
+  click(cancelling.GlobalTaskInspector({ task: idea }), byLabel('Annuler'));
+  assert.deepEqual(cancelling.updates, [
+    { index: 1, value: 'Original' },
+    { index: 0, value: false },
+  ]);
+  reset();
+  const blank = await plain('backlog/GlobalInspectors.tsx', [true, '   ']);
+  const blankTree = blank.GlobalTaskInspector({ task: idea });
+  assert.equal(findAll(blankTree, byLabel('Enregistrer'))[0].props.disabled, true);
+  click(blankTree, byLabel('Enregistrer'));
+  await settle();
+  assert.deepEqual(world.calls, [], 'nothing is sent');
+});
+
+test('the epic of an idea, its due date and its deletion go through the space; a refusal of the due date is shown', async () => {
+  reset();
+  const idea = gtask('a', { epicId: 'e', dueDate: '2031-05-06' });
+  const view = await plain('backlog/GlobalInspectors.tsx', [false, ''], { epics: [gepic('e'), gepic('f')] });
+  const tree = view.GlobalTaskInspector({ task: idea });
+  const [dispatch] = findAll(tree, byComponent('DispatchButton'));
+  assert.deepEqual([dispatch.props.kind, dispatch.props.id, dispatch.props.label], ['tasks', 'a', 'Dispatcher']);
+  const [choice] = findAll(tree, byComponent('EpicChoice'));
+  assert.deepEqual([choice.props.value, choice.props.maxTitle, choice.props.epics.length], ['e', 80, 2]);
+  choice.props.onChange('f');
+  choice.props.onChange('');
+  await settle();
+  assert.deepEqual(world.calls, [
+    ['act', "Changement d'epic impossible"],
+    ['updateGlobalTask', 'a', { epicId: 'f' }],
+    ['act', "Changement d'epic impossible"],
+    ['updateGlobalTask', 'a', { epicId: null }],
+  ]);
+  const loose = await plain('backlog/GlobalInspectors.tsx', [false, ''], { epics: [gepic('e')] });
+  assert.equal(findAll(loose.GlobalTaskInspector({ task: gtask('b') }), byComponent('EpicChoice'))[0].props.value, '');
+  reset();
+  const [due] = findAll(tree, byComponent('DueControl'));
+  assert.equal(due.props.dueDate, '2031-05-06');
+  await due.props.onChange('2032-01-01');
+  assert.deepEqual(
+    world.calls,
+    [['updateGlobalTask', 'a', { dueDate: '2032-01-01' }], ['reload']],
+    'reloaded once sent',
+  );
+  due.props.onError('Cannot change');
+  assert.deepEqual(world.calls.at(-1), ['reportError', 'Cannot change']);
+  reset({ fail: 'Refused by the server' });
+  await assert.rejects(due.props.onChange(null), /Refused by the server/);
+  assert.deepEqual(world.calls, [['updateGlobalTask', 'a', { dueDate: null }]], 'no reload after a refusal');
+  reset();
+  click(tree, byComponent('DelayedActionButton'));
+  await settle();
+  assert.deepEqual(world.calls, [
+    ['act', 'Suppression impossible'],
+    ['deleteGlobalTask', 'a'],
+  ]);
+});
+
+test("the inspector of an epic offers « Dispatcher l'epic », its edition and deletion, its description and its due date", () => {
+  reset();
+  const group = gepic('e', { title: 'Plan', description: 'Context of the plan', dueDate: '2099-01-01' });
+  const html = render(h(GlobalEpicInspector, { epic: group, taskCount: 3 }));
+  assert.deepEqual(buttons(html), [
+    "Dispatcher l'epic",
+    'Éditer',
+    "Supprimer l'epic",
+    'Effacer',
+    '+1 jour',
+    '+1 semaine',
+    '+1 mois',
+  ]);
+  assert.match(
+    html,
+    /<span class="epic-badge">Epic<\/span><strong>Plan<\/strong><span class="pill task-status">3 tâches<\/span>/,
+  );
+  assert.match(html, /<p class="epic-description">Context of the plan<\/p>/);
+  assert.match(html, /title="Déplace l&#x27;epic et ses tâches dans le projet"/);
+  assert.match(html, /Échéance \w/);
+  const bare = render(h(GlobalEpicInspector, { epic: gepic('f'), taskCount: 1 }));
+  assert.doesNotMatch(bare, /epic-description/);
+  assert.doesNotMatch(bare, /Échéance \w/);
+  assert.match(bare, /1 tâche</);
+});
+
+test('an epic is edited in a form with its title, description and due date; saving reloads the list, cancelling closes it', async () => {
+  reset();
+  const epic = gepic('e', { title: 'Plan', description: 'Context', dueDate: '2031-01-01' });
+  const toggle = await plain('backlog/GlobalInspectors.tsx', [false]);
+  click(toggle.GlobalEpicInspector({ epic, taskCount: 0 }), byLabel('Éditer'));
+  assert.deepEqual(toggle.updates, [{ index: 0, value: true }]);
+  const open = await plain('backlog/GlobalInspectors.tsx', [true]);
+  const tree = open.GlobalEpicInspector({ epic, taskCount: 0 });
+  click(tree, byLabel('Éditer'));
+  assert.deepEqual(open.updates, [{ index: 0, value: false }], 'the button also closes the form');
+  const [form] = findAll(tree, byComponent('EpicForm'));
+  assert.deepEqual(
+    [
+      form.props.initialTitle,
+      form.props.initialDescription,
+      form.props.initialDueDate,
+      form.props.withDueDate,
+      form.props.submitLabel,
+    ],
+    ['Plan', 'Context', '2031-01-01', true, 'Enregistrer'],
+  );
+  assert.equal(
+    findAll(tree, (node) => node.props?.className === 'epic-description').length,
+    0,
+    'the form replaces the description',
+  );
+  await form.props.onSubmit('New title', 'New context', null);
+  assert.deepEqual(world.calls, [
+    ['updateGlobalEpic', 'e', { title: 'New title', description: 'New context', dueDate: null }],
+    ['reload'],
+  ]);
+  assert.deepEqual(open.updates.slice(1), [{ index: 0, value: false }]);
+  const cancelling = await plain('backlog/GlobalInspectors.tsx', [true]);
+  findAll(cancelling.GlobalEpicInspector({ epic, taskCount: 0 }), byComponent('EpicForm'))[0].props.onCancel();
+  assert.deepEqual(cancelling.updates, [{ index: 0, value: false }]);
+  reset({ fail: 'Refused by the server' });
+  const refused = await plain('backlog/GlobalInspectors.tsx', [true]);
+  const [refusedForm] = findAll(refused.GlobalEpicInspector({ epic, taskCount: 0 }), byComponent('EpicForm'));
+  await assert.rejects(refusedForm.props.onSubmit('t', 'd', null), /Refused by the server/);
+  assert.deepEqual(refused.updates, [], 'the form stays open and shows the refusal itself');
+  assert.deepEqual(world.calls, [['updateGlobalEpic', 'e', { title: 't', description: 'd', dueDate: null }]]);
+});
+
+test('the due date and the deletion of an epic go through the space', async () => {
+  reset();
+  const epic = gepic('e', { dueDate: '2031-01-01' });
+  const view = await plain('backlog/GlobalInspectors.tsx', [false]);
+  const tree = view.GlobalEpicInspector({ epic, taskCount: 0 });
+  const [due] = findAll(tree, byComponent('DueControl'));
+  assert.equal(due.props.dueDate, '2031-01-01');
+  await due.props.onChange('2032-02-02');
+  assert.deepEqual(world.calls, [['updateGlobalEpic', 'e', { dueDate: '2032-02-02' }], ['reload']]);
+  due.props.onError('Cannot change');
+  assert.deepEqual(world.calls.at(-1), ['reportError', 'Cannot change']);
+  reset();
+  click(tree, byComponent('DelayedActionButton'));
+  await settle();
+  assert.deepEqual(world.calls, [
+    ['act', 'Suppression impossible'],
+    ['deleteGlobalEpic', 'e'],
+  ]);
+  const [dispatch] = findAll(tree, byComponent('DispatchButton'));
+  assert.deepEqual(
+    [dispatch.props.kind, dispatch.props.id, dispatch.props.label, dispatch.props.hint],
+    ['epics', 'e', "Dispatcher l'epic", "Déplace l'epic et ses tâches dans le projet"],
+  );
+});
+
+const CSTATES = ['draft', 'draftEpic', 'draftDue', 'creatingEpic', 'busy', 'error'];
+async function entry(named = {}, over) {
+  const loaded = await plain(
+    'backlog/GlobalComposer.tsx',
+    CSTATES.map((name) => named[name]),
+    over,
+  );
+  return { tree: loaded.GlobalComposer(), updates: loaded.updates };
+}
+const form = (tree) => findAll(tree, (node) => node.type === 'form' && byClass('backlog-entry-form')(node))[0];
+const field = (tree) => findAll(tree, (node) => node.type === 'textarea')[0];
+const submit = (tree) => {
+  let prevented = 0;
+  form(tree).props.onSubmit({ preventDefault: () => prevented++ });
+  return prevented;
+};
+const shortcut = { key: 'Enter', ctrlKey: true, metaKey: false, nativeEvent: { isComposing: false } };
+
+test('the entry is one line: text, due date, epic, « Nouvel epic » and « Ajouter », with the hint of the shortcut', () => {
+  reset();
+  const html = render(h(GlobalComposer), { epics: [gepic('e')] });
+  assert.match(
+    html,
+    /^<div class="backlog-entry"><form class="backlog-entry-form"><textarea class="backlog-entry-text" rows="1" placeholder="Nouvelle tâche \(/,
+  );
+  assert.ok(html.includes(`placeholder="Nouvelle tâche (${SUBMIT_HINT} pour ajouter)"`));
+  assert.deepEqual(buttons(html), ['Epic', 'Nouvel epic', 'Ajouter']);
+  assert.ok(
+    html.indexOf('<textarea') < html.indexOf('type="date"') &&
+      html.indexOf('type="date"') < html.indexOf('data-label="Epic"'),
+  );
+  assert.match(html, /<input type="date" aria-label="Échéance de la tâche"/);
+  assert.match(html, /<button type="submit" class="btn primary" disabled="">Ajouter<\/button>/);
+  assert.doesNotMatch(render(h(GlobalComposer)), /data-label="Epic"/, 'no epic field without epic');
+  assert.doesNotMatch(html, /role="tab/, 'one mode only: no tab');
+});
+
+test('an idea is added with its epic and its due date, the entry is emptied and the list reloaded', async () => {
+  reset();
+  const { tree, updates } = await entry(
+    { draft: 'New idea', draftEpic: 'e', draftDue: '2031-01-02' },
+    { epics: [gepic('e')] },
+  );
+  assert.equal(submit(tree), 1, 'the browser does not submit the form itself');
+  await settle();
+  assert.deepEqual(world.calls, [
+    ['reportError', null],
+    ['createGlobalTask', 'New idea', 'e', '2031-01-02'],
+    ['reload'],
+  ]);
+  assert.deepEqual(names(updates, CSTATES), [
+    ['busy', true],
+    ['draft', ''],
+    ['draftDue', ''],
+    ['busy', false],
+  ]);
+  reset();
+  const loose = await entry({ draft: 'Loose', draftEpic: 'gone' }, { epics: [gepic('e')] });
+  submit(loose.tree);
+  await settle();
+  assert.deepEqual(
+    world.calls[1],
+    ['createGlobalTask', 'Loose', null, null],
+    'an epic that is gone and no date are sent as null',
+  );
+});
+
+test('nothing is added while the text is blank or an addition is running; a refusal is shown and keeps the text', async () => {
+  reset();
+  const blank = await entry({ draft: '  ' });
+  submit(blank.tree);
+  const busy = await entry({ draft: 'Text', busy: true });
+  submit(busy.tree);
+  await settle();
+  assert.deepEqual(world.calls, []);
+  assert.deepEqual([blank.updates, busy.updates], [[], []]);
+  assert.equal(findAll(blank.tree, (node) => node.props?.type === 'submit')[0].props.disabled, true);
+  assert.equal(findAll(busy.tree, (node) => node.props?.type === 'submit')[0].props.disabled, true);
+  assert.equal(field(busy.tree).props.disabled, true);
+  reset({ fail: 'Refused by the server' });
+  const refused = await entry({ draft: 'Text' });
+  submit(refused.tree);
+  await settle();
+  assert.deepEqual(world.calls, [
+    ['reportError', null],
+    ['createGlobalTask', 'Text', null, null],
+    ['reportError', 'Refused by the server'],
+  ]);
+  assert.deepEqual(names(refused.updates, CSTATES), [
+    ['busy', true],
+    ['busy', false],
+  ]);
+  reset({ fail: 'plain text', rawFailure: true });
+  const unknown = await entry({ draft: 'Text' });
+  submit(unknown.tree);
+  await settle();
+  assert.deepEqual(world.calls.at(-1), ['reportError', 'Ajout impossible'], 'the action names what failed');
+  reset();
+  const ready = await entry({ draft: 'Text' });
+  assert.equal(findAll(ready.tree, (node) => node.props?.type === 'submit')[0].props.disabled, false);
+  assert.equal(field(ready.tree).props.disabled, false);
+});
+
+test('the shortcut adds the idea, a plain Enter does not, and the fields change the entry', async () => {
+  reset();
+  const { tree, updates } = await entry({ draft: 'Text', creatingEpic: false }, { epics: [gepic('e')] });
+  let prevented = 0;
+  field(tree).props.onKeyDown({ ...shortcut, key: 'Enter', ctrlKey: false, preventDefault: () => prevented++ });
+  field(tree).props.onKeyDown({ ...shortcut, key: 'a', preventDefault: () => prevented++ });
+  await settle();
+  assert.deepEqual([world.calls, prevented], [[], 0]);
+  field(tree).props.onKeyDown({ ...shortcut, preventDefault: () => prevented++ });
+  await settle();
+  assert.deepEqual(world.calls[1], ['createGlobalTask', 'Text', null, null]);
+  assert.equal(prevented, 1);
+  field(tree).props.onChange({ target: { value: 'Typed' } });
+  findAll(tree, (node) => node.props?.type === 'date')[0].props.onChange({ target: { value: '2032-02-03' } });
+  findAll(tree, byComponent('EpicChoice'))[0].props.onChange('e');
+  assert.deepEqual(names(updates, CSTATES).slice(-3), [
+    ['draft', 'Typed'],
+    ['draftDue', '2032-02-03'],
+    ['draftEpic', 'e'],
+  ]);
+  const stale = await entry({ draftEpic: 'gone' }, { epics: [gepic('e')] });
+  const [choice] = findAll(stale.tree, byComponent('EpicChoice'));
+  assert.deepEqual([choice.props.value, choice.props.epics.length], ['', 1]);
+  const chosen = await entry({ draftEpic: 'e' }, { epics: [gepic('e')] });
+  assert.equal(findAll(chosen.tree, byComponent('EpicChoice'))[0].props.value, 'e');
+});
+
+test('« Nouvel epic » opens and closes the epic form, which creates an epic of the global backlog and reloads', async () => {
+  reset();
+  const closed = await entry({});
+  click(closed.tree, byLabel('Nouvel epic'));
+  assert.deepEqual(names(closed.updates, CSTATES), [['creatingEpic', true]]);
+  assert.equal(findAll(closed.tree, byLabel('Nouvel epic'))[0].props['aria-expanded'], false);
+  assert.equal(findAll(closed.tree, byComponent('EpicForm')).length, 0);
+  const open = await entry({ creatingEpic: true });
+  click(open.tree, byLabel('Nouvel epic'));
+  assert.deepEqual(names(open.updates, CSTATES), [['creatingEpic', false]]);
+  assert.equal(findAll(open.tree, byLabel('Nouvel epic'))[0].props['aria-expanded'], true);
+  const [epicForm] = findAll(open.tree, byComponent('EpicForm'));
+  assert.deepEqual([epicForm.props.submitLabel, epicForm.props.withDueDate], ["Créer l'epic", true]);
+  await epicForm.props.onSubmit('Title', 'Context', '2031-01-01');
+  assert.deepEqual(world.calls, [['createGlobalEpic', 'Title', 'Context', '2031-01-01'], ['reload']]);
+  assert.deepEqual(names(open.updates, CSTATES).slice(1), [['creatingEpic', false]]);
+  const cancelling = await entry({ creatingEpic: true });
+  findAll(cancelling.tree, byComponent('EpicForm'))[0].props.onCancel();
+  assert.deepEqual(names(cancelling.updates, CSTATES), [['creatingEpic', false]]);
+  reset({ fail: 'Refused by the server' });
+  const refused = await entry({ creatingEpic: true });
+  await assert.rejects(
+    findAll(refused.tree, byComponent('EpicForm'))[0].props.onSubmit('t', '', null),
+    /Refused by the server/,
+  );
+  assert.deepEqual(refused.updates, [], 'the form stays open');
+  assert.deepEqual(world.calls, [['createGlobalEpic', 't', '', null]]);
+});
+
+const SSTATES = ['data', 'error', 'storedTarget', 'picked'];
+async function space(named = {}) {
+  const fake = fakeReact(SSTATES.map((name) => named[name]));
+  const fresh = createTree(stubs, fake.react);
+  const { GlobalBacklog } = await fresh.load('backlog/GlobalBacklog.tsx');
+  const tree = GlobalBacklog();
+  return { tree, updates: fake.updates, scope: tree.props.value };
+}
+const backlog = () => ({
+  epics: [gepic('late'), gepic('soon', { dueDate: '2026-01-01' })],
+  tasks: [
+    gtask('a', { epicId: 'late' }),
+    gtask('b', { epicId: 'soon', dueDate: '2026-02-01' }),
+    gtask('c'),
+    gtask('d', { dueDate: '2026-03-01' }),
+  ],
+});
+
+test('the space is « Tâches » with the number of ideas waiting and the target project to dispatch to', async () => {
+  reset({ data: backlog() });
+  const loaded = await space({ data: backlog() });
+  const [section] = findAll(loaded.tree, (node) => node.type === 'section');
+  assert.equal(section.props['aria-label'], 'Backlog global');
+  assert.equal(textOf(findAll(loaded.tree, (node) => node.type === 'h1')[0]), 'Tâches');
+  assert.equal(textOf(findAll(loaded.tree, byClass('space-count'))[0]), '4 tâches en attente de dispatch');
+  const count = async (tasks) =>
+    textOf(findAll((await space({ data: { epics: [], tasks } })).tree, byClass('space-count'))[0]);
+  assert.equal(await count([gtask('a')]), '1 tâche en attente de dispatch');
+  assert.equal(await count([]), '0 tâche en attente de dispatch');
+  assert.equal(
+    textOf(findAll((await space()).tree, byClass('space-count'))[0]),
+    '0 tâche en attente de dispatch',
+    'before the first answer',
+  );
+  const [picker] = findAll(loaded.tree, byComponent('PickerField'));
+  assert.deepEqual(
+    [picker.props.label, picker.props.value, picker.props.placeholder],
+    ['Projet cible', 'Choisir un projet…', 'Rechercher un projet…'],
+  );
+  assert.deepEqual(
+    picker.props.items.map((item) => item.label),
+    ['Atelier', 'Fournil', 'Labo (en pause)'],
+    'paused projects come last',
+  );
+});
+
+test('the target project is the stored one while it exists; choosing another one stores it', async () => {
+  reset({ data: backlog() });
+  const named = await space({ data: backlog(), storedTarget: 'c' });
+  assert.equal(findAll(named.tree, byComponent('PickerField'))[0].props.value, 'Fournil');
+  assert.equal(named.scope.target, 'c');
+  const gone = await space({ data: backlog(), storedTarget: 'removed' });
+  assert.equal(findAll(gone.tree, byComponent('PickerField'))[0].props.value, 'Choisir un projet…');
+  assert.equal(gone.scope.target, '', 'a project that no longer exists is no target');
+  world.stored.set(TARGET_KEY, 'a');
+  const fromStorage = await space({ data: backlog() });
+  assert.equal(fromStorage.scope.target, 'a', 'read from this browser at the first display');
+  findAll(named.tree, byComponent('PickerField'))[0].props.onPick({ id: 'b' });
+  assert.deepEqual(names(named.updates, SSTATES), [['storedTarget', 'b']]);
+  assert.deepEqual(world.calls, [['writeStored', TARGET_KEY, 'b']]);
+});
+
+test('the backlog is read every 15 seconds; an answer replaces it and clears the error, a failure is shown', async () => {
+  reset({ data: backlog() });
+  const loaded = await space();
+  assert.equal(world.polling.interval, 15_000);
+  assert.equal(await world.polling.fetcher(), world.data);
+  assert.deepEqual(world.calls, [['getGlobalBacklog']]);
+  world.polling.options.onData(world.data);
+  world.polling.options.onError(new Error('Server down'));
+  world.polling.options.onError('not an error object');
+  assert.deepEqual(names(loaded.updates, SSTATES), [
+    ['data', world.data],
+    ['error', null],
+    ['error', 'Server down'],
+    ['error', 'Chargement impossible'],
+  ]);
+});
+
+test('a change runs, then reloads; a refusal is shown with the message of the server or the one of the action', async () => {
+  reset({ data: backlog() });
+  const loaded = await space({ data: backlog() });
+  let ran = 0;
+  loaded.scope.act(async () => {
+    ran++;
+  }, 'Fallback');
+  await settle();
+  assert.deepEqual([ran, world.calls, names(loaded.updates, SSTATES)], [1, [['reload']], [['error', null]]]);
+  reset({ data: backlog() });
+  const failing = await space({ data: backlog() });
+  failing.scope.act(async () => {
+    throw new Error('Refused by the server');
+  }, 'Fallback');
+  failing.scope.act(() => Promise.reject('plain text'), 'Fallback');
+  await settle();
+  assert.deepEqual(world.calls, [], 'no reload after a refusal');
+  assert.deepEqual(names(failing.updates, SSTATES), [
+    ['error', null],
+    ['error', null],
+    ['error', 'Refused by the server'],
+    ['error', 'Fallback'],
+  ]);
+  failing.scope.reportError('From a child');
+  assert.deepEqual(names(failing.updates, SSTATES).at(-1), ['error', 'From a child']);
+  assert.equal(failing.scope.reload.name === '' || typeof failing.scope.reload === 'function', true);
+  await failing.scope.reload();
+  assert.deepEqual(world.calls, [['reload']]);
+});
+
+test('the list has the epics by due date with their tasks, « Sans epic », then the loose tasks; the first row is selected', async () => {
+  reset({ data: backlog() });
+  const loaded = await space({ data: backlog() });
+  const groups = findAll(loaded.tree, byComponent('GlobalEpicGroup'));
+  assert.deepEqual(
+    groups.map((node) => [node.props.group.epic.id, node.props.group.shown.map((t) => t.id)]),
+    [
+      ['soon', ['b']],
+      ['late', ['a']],
+    ],
+  );
+  assert.deepEqual(groups[0].props.selection, { kind: 'epic', id: 'soon' }, 'the first row is selected');
+  const lines = findAll(loaded.tree, byComponent('GlobalTaskLine'));
+  assert.deepEqual(
+    lines.map((node) => [node.props.task.id, node.props.selected]),
+    [
+      ['d', false],
+      ['c', false],
+    ],
+  );
+  assert.deepEqual(findAll(loaded.tree, (node) => node.type === 'h2').map(textOf), ['Sans epic']);
+  const onlyLoose = await space({ data: { epics: [], tasks: [gtask('c')] } });
+  assert.equal(findAll(onlyLoose.tree, (node) => node.type === 'h2').length, 0, 'no heading without epic');
+  assert.deepEqual(
+    findAll(onlyLoose.tree, byComponent('GlobalTaskLine')).map((node) => node.props.selected),
+    [true],
+  );
+  const onlyEpics = await space({ data: { epics: [gepic('e')], tasks: [] } });
+  assert.equal(findAll(onlyEpics.tree, (node) => node.type === 'h2').length, 0, 'no heading without loose task');
+  assert.equal(findAll(onlyEpics.tree, byComponent('GlobalEpicGroup')).length, 1);
+  assert.equal(findAll(onlyEpics.tree, byClass('backlog-loose')).length, 0, 'no empty block for the loose tasks');
+  assert.equal(findAll(loaded.tree, byClass('backlog-loose')).length, 1);
+  assert.equal(findAll(loaded.tree, byClass('space-split')).length, 1, 'the list and its inspector share the width');
+  assert.equal(
+    findAll(onlyEpics.tree, byClass('empty-hint')).length,
+    0,
+    'an epic without task is not an empty backlog',
+  );
+  groups[0].props.onSelect({ kind: 'task', id: 'a' });
+  lines[1].props.onSelect();
+  assert.deepEqual(names(loaded.updates, SSTATES), [
+    ['picked', { kind: 'task', id: 'a' }],
+    ['picked', { kind: 'task', id: 'c' }],
+  ]);
+});
+
+test('the inspector is the one of the selected row, with its own state; a row that left gives way to the first one', async () => {
+  reset({ data: backlog() });
+  const first = await space({ data: backlog() });
+  const [aside] = findAll(first.tree, (node) => node.type === 'aside');
+  assert.equal(aside.props['aria-label'], 'Epic');
+  const [epicView] = findAll(first.tree, byComponent('GlobalEpicInspector'));
+  assert.deepEqual([epicView.key, epicView.props.epic.id, epicView.props.taskCount], ['soon', 'soon', 1]);
+  assert.equal(findAll(first.tree, byComponent('GlobalTaskInspector')).length, 0);
+  const onTask = await space({ data: backlog(), picked: { kind: 'task', id: 'c' } });
+  assert.equal(findAll(onTask.tree, (node) => node.type === 'aside')[0].props['aria-label'], 'Tâche');
+  const [taskView] = findAll(onTask.tree, byComponent('GlobalTaskInspector'));
+  assert.deepEqual([taskView.key, taskView.props.task.id], ['c', 'c']);
+  assert.equal(findAll(onTask.tree, byComponent('GlobalEpicInspector')).length, 0);
+  assert.deepEqual(
+    findAll(onTask.tree, byComponent('GlobalTaskLine')).map((node) => [node.props.task.id, node.props.selected]),
+    [
+      ['d', false],
+      ['c', true],
+    ],
+  );
+  const underEpic = await space({ data: backlog(), picked: { kind: 'task', id: 'a' } });
+  assert.equal(findAll(underEpic.tree, byComponent('GlobalTaskInspector'))[0].props.task.id, 'a');
+  const gone = await space({ data: backlog(), picked: { kind: 'task', id: 'dispatched' } });
+  assert.equal(findAll(gone.tree, byComponent('GlobalEpicInspector'))[0].props.epic.id, 'soon');
+  // An idea and an epic that share an id are two rows: only the one picked is selected.
+  const shared = { epics: [gepic('x')], tasks: [gtask('x'), gtask('y')] };
+  const epicPicked = await space({ data: shared, picked: { kind: 'epic', id: 'x' } });
+  assert.deepEqual(
+    findAll(epicPicked.tree, byComponent('GlobalTaskLine')).map((node) => [node.props.task.id, node.props.selected]),
+    [
+      ['x', false],
+      ['y', false],
+    ],
+  );
+  const taskPicked = await space({ data: shared, picked: { kind: 'task', id: 'x' } });
+  assert.deepEqual(
+    findAll(taskPicked.tree, byComponent('GlobalTaskLine')).map((node) => [node.props.task.id, node.props.selected]),
+    [
+      ['x', true],
+      ['y', false],
+    ],
+  );
+  const emptyEpic = await space({ data: { epics: [gepic('e')], tasks: [] }, picked: { kind: 'epic', id: 'e' } });
+  assert.deepEqual(findAll(emptyEpic.tree, byComponent('GlobalEpicInspector'))[0].props.taskCount, 0);
+});
+
+test('an empty backlog says so once it is read, never before; an error is announced', async () => {
+  reset();
+  const empty = await space({ data: { epics: [], tasks: [] } });
+  assert.match(
+    textOf(findAll(empty.tree, byClass('empty-hint'))[0]),
+    /^Aucune idée en attente\. Notez-les ici, puis dispatchez-les dans le projet qui doit les traiter\.$/,
+  );
+  assert.equal(findAll(empty.tree, (node) => node.type === 'aside').length, 0);
+  const waiting = await space();
+  assert.equal(findAll(waiting.tree, byClass('empty-hint')).length, 0, 'nothing is claimed before the first answer');
+  assert.equal(findAll(waiting.tree, (node) => node.type === 'aside').length, 0);
+  assert.equal(findAll(waiting.tree, (node) => node.props?.role === 'alert').length, 0);
+  const failed = await space({ data: backlog(), error: 'Boom' });
+  const [alert] = findAll(failed.tree, (node) => node.props?.role === 'alert');
+  assert.deepEqual([alert.props.className, textOf(alert)], ['form-error space-error', 'Boom']);
+});
+
+test('the space shares the epics, the target and the means to act with its children', async () => {
+  reset({ data: backlog() });
+  const loaded = await space({ data: backlog(), storedTarget: 'a' });
+  assert.deepEqual(loaded.scope.epics, backlog().epics);
+  assert.equal(loaded.scope.target, 'a');
+  const none = await space();
+  assert.deepEqual(none.scope.epics, [], 'no epic before the first answer');
+  assert.ok(findAll(loaded.tree, byComponent('GlobalComposer')).length === 1);
+});

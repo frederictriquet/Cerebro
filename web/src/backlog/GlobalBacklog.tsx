@@ -1,245 +1,31 @@
-import { useCallback, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { GlobalBacklog as GlobalBacklogData, GlobalEpic, GlobalTask } from '../../../shared/backlog.ts';
-import {
-  createGlobalEpic,
-  createGlobalTask,
-  deleteGlobalEpic,
-  deleteGlobalTask,
-  dispatchGlobalItem,
-  getGlobalBacklog,
-  updateGlobalEpic,
-  updateGlobalTask,
-} from '../api.ts';
-import { DelayedActionButton } from '../DelayedActionButton.tsx';
-import { errorMessage } from '../format.ts';
-import { isSubmitShortcut, SUBMIT_HINT } from '../keys.ts';
+import { useCallback, useMemo, useState } from 'react';
+import type { GlobalBacklog as GlobalBacklogData } from '../../../shared/backlog.ts';
+import { getGlobalBacklog } from '../api.ts';
+import { errorMessage, plural } from '../format.ts';
 import { projectPickerItems } from '../picker.ts';
 import { PickerField } from '../PickerField.tsx';
 import { usePolling } from '../polling.tsx';
 import { readStored, writeStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
-import { byDueDate } from './due.ts';
-import { DueControl, DuePill } from './DueControl.tsx';
-import { EpicChoice } from './EpicChoice.tsx';
-import { EpicForm } from './EpicForm.tsx';
-import { taskTitle } from './tasks.ts';
+import { GlobalBacklogContext, type GlobalScope } from './global-context.ts';
+import { GlobalComposer } from './GlobalComposer.tsx';
+import { GlobalEpicInspector, GlobalTaskInspector } from './GlobalInspectors.tsx';
+import { GlobalEpicGroup, GlobalTaskLine } from './GlobalLines.tsx';
+import { globalBacklogList, pickSelection, type Selection } from './list-model.ts';
+import './backlog.css';
 
 const TARGET_KEY = 'cerebro.global-backlog-target';
 const REFRESH_MS = 15_000;
 
-type Act = (fn: () => Promise<unknown>, fallback: string) => void;
-
-// Ce que partagent les lignes : rechargement du backlog et zone d'erreur commune, pour les modifications d'échéance.
-interface Refresh {
-  reload: () => Promise<void>;
-  onError: (message: string | null) => void;
-}
-
-function GlobalTaskRow({
-  task,
-  epics,
-  target,
-  act,
-  refresh,
-}: {
-  task: GlobalTask;
-  epics: GlobalEpic[];
-  target: string;
-  act: Act;
-  refresh: Refresh;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(task.text);
-  const save = (): void => {
-    if (draft.trim() === '') return;
-    act(async () => {
-      await updateGlobalTask(task.id, { text: draft });
-      setEditing(false);
-    }, 'Modification impossible');
-  };
-  return (
-    <li className="task-row todo">
-      <div className="task-row-main">
-        <button type="button" className="task-title" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-          <span className="task-caret">{expanded ? '▾' : '▸'}</span>
-          <span>{taskTitle(task.text)}</span>
-        </button>
-        <div className="task-row-meta">
-          <DuePill dueDate={task.dueDate} done={false} />
-        </div>
-      </div>
-      <div className="row-actions">
-        <button
-          type="button"
-          className="btn primary"
-          disabled={target === ''}
-          title={target === '' ? 'Choisissez un projet cible' : undefined}
-          onClick={() => act(() => dispatchGlobalItem('tasks', task.id, target), 'Dispatch impossible')}
-        >
-          Dispatcher
-        </button>
-        <DelayedActionButton onAction={() => act(() => deleteGlobalTask(task.id), 'Suppression impossible')}>
-          Supprimer
-        </DelayedActionButton>
-      </div>
-      {expanded ? (
-        <div className="task-detail">
-          {editing ? (
-            <>
-              <textarea rows={10} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
-              <div className="row-actions">
-                <button type="button" className="btn primary" disabled={draft.trim() === ''} onClick={save}>
-                  Enregistrer
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setDraft(task.text);
-                    setEditing(false);
-                  }}
-                >
-                  Annuler
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <pre className="task-text">{task.text}</pre>
-              <DueControl
-                dueDate={task.dueDate}
-                onChange={(dueDate) => updateGlobalTask(task.id, { dueDate }).then(refresh.reload)}
-                onError={refresh.onError}
-              />
-              {epics.length > 0 ? (
-                <div className="task-deps">
-                  <span className="meta">Epic :</span>
-                  <EpicChoice
-                    epics={epics}
-                    value={task.epicId ?? ''}
-                    onChange={(id) =>
-                      act(
-                        () => updateGlobalTask(task.id, { epicId: id === '' ? null : id }),
-                        "Changement d'epic impossible",
-                      )
-                    }
-                  />
-                </div>
-              ) : null}
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setDraft(task.text);
-                    setEditing(true);
-                  }}
-                >
-                  Éditer
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
-function GlobalEpicBlock({
-  epic,
-  tasks,
-  epics,
-  target,
-  act,
-  refresh,
-}: {
-  epic: GlobalEpic;
-  tasks: GlobalTask[];
-  epics: GlobalEpic[];
-  target: string;
-  act: Act;
-  refresh: Refresh;
-}) {
-  const [editing, setEditing] = useState(false);
-  return (
-    <div className="epic">
-      <div className="epic-head">
-        <div className="epic-title">
-          <span className="epic-badge">Epic</span>
-          <span>{epic.title}</span>
-        </div>
-        <div className="task-row-meta">
-          <span className="pill task-status">{tasks.length} tâche(s)</span>
-          <DuePill dueDate={epic.dueDate} done={false} />
-        </div>
-        <div className="row-actions">
-          <button
-            type="button"
-            className="btn primary"
-            disabled={target === ''}
-            title={target === '' ? 'Choisissez un projet cible' : "Déplace l'epic et ses tâches dans le projet"}
-            onClick={() => act(() => dispatchGlobalItem('epics', epic.id, target), 'Dispatch impossible')}
-          >
-            Dispatcher l'epic
-          </button>
-          <button type="button" className="btn" onClick={() => setEditing((v) => !v)}>
-            Éditer
-          </button>
-          <DelayedActionButton onAction={() => act(() => deleteGlobalEpic(epic.id), 'Suppression impossible')}>
-            Supprimer l'epic
-          </DelayedActionButton>
-        </div>
-      </div>
-      {editing ? (
-        <EpicForm
-          initialTitle={epic.title}
-          initialDescription={epic.description}
-          initialDueDate={epic.dueDate}
-          withDueDate
-          submitLabel="Enregistrer"
-          onCancel={() => setEditing(false)}
-          onSubmit={async (title, description, dueDate) => {
-            await updateGlobalEpic(epic.id, { title, description, dueDate });
-            setEditing(false);
-          }}
-        />
-      ) : epic.description !== '' ? (
-        <p className="epic-description">{epic.description}</p>
-      ) : null}
-      <DueControl
-        dueDate={epic.dueDate}
-        onChange={(dueDate) => updateGlobalEpic(epic.id, { dueDate }).then(refresh.reload)}
-        onError={refresh.onError}
-      />
-      {tasks.length === 0 ? (
-        <p className="empty-hint">
-          Epic vide : rangez-y des tâches (menu « Epic » d'une tâche, ou sélecteur du champ d'ajout).
-        </p>
-      ) : (
-        <ul className="task-list">
-          {tasks.map((task) => (
-            <GlobalTaskRow key={task.id} task={task} epics={epics} target={target} act={act} refresh={refresh} />
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-// Backlog sans projet : on y note des idées, puis on les dispatche dans le projet de son choix, où elles
-// deviennent tâches (ou epic avec ses tâches) du backlog de ce projet.
+// [SPEC-UI-6] The Tâches space of the scope « Tous »: the global backlog, ideas without project, as a list with an
+// inspector like the one of a project. « Dispatcher » moves an idea, or an epic with its tasks, into the backlog of
+// the project chosen in « Projet cible », where it becomes a task (or an epic and its tasks).
 export function GlobalBacklog() {
   const { projects } = useStore();
   const [data, setData] = useState<GlobalBacklogData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [storedTarget, setStoredTarget] = useState(() => readStored(TARGET_KEY) ?? '');
-  const [draft, setDraft] = useState('');
-  const [draftEpic, setDraftEpic] = useState('');
-  const [draftDue, setDraftDue] = useState('');
-  const [creatingEpic, setCreatingEpic] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState<Selection | null>(null);
 
   const fetchBacklog = useCallback(() => getGlobalBacklog(), []);
   const reload = usePolling(fetchBacklog, REFRESH_MS, {
@@ -250,7 +36,7 @@ export function GlobalBacklog() {
     onError: (err) => setError(errorMessage(err, 'Chargement impossible')),
   });
 
-  const act: Act = (fn, fallback) => {
+  const act: GlobalScope['act'] = (fn, fallback) => {
     setError(null);
     void fn()
       .then(reload)
@@ -260,122 +46,84 @@ export function GlobalBacklog() {
   const target = projects.some((p) => p.id === storedTarget) ? storedTarget : '';
   const activeProjects = projects.filter((project) => !project.paused);
   const pausedProjects = projects.filter((project) => project.paused);
-  const epics = data?.epics ?? [];
-  const tasks = data?.tasks ?? [];
-  const epicIds = new Set(epics.map((e) => e.id));
-  const loose = tasks.filter((t) => t.epicId === null || !epicIds.has(t.epicId)).sort(byDueDate);
-  const refresh: Refresh = { reload, onError: setError };
-  const selectedEpic = epicIds.has(draftEpic) ? draftEpic : '';
-
-  const add = async (): Promise<void> => {
-    if (adding || draft.trim() === '') return;
-    setAdding(true);
-    setError(null);
-    try {
-      await createGlobalTask(draft, selectedEpic === '' ? null : selectedEpic, draftDue === '' ? null : draftDue);
-      setDraft('');
-      setDraftDue('');
-      await reload();
-    } catch (err) {
-      setError(errorMessage(err, 'Ajout impossible'));
-    } finally {
-      setAdding(false);
-    }
-  };
+  const epics = useMemo(() => data?.epics ?? [], [data]);
+  const tasks = useMemo(() => data?.tasks ?? [], [data]);
+  const list = useMemo(() => globalBacklogList(tasks, epics), [tasks, epics]);
+  const selection = pickSelection(list, picked);
+  const selectedGroup = selection?.kind === 'epic' ? list.groups.find((g) => g.epic.id === selection.id) : undefined;
+  const selectedTask = selection?.kind === 'task' ? tasks.find((t) => t.id === selection.id) : undefined;
+  const scope: GlobalScope = { epics, target, act, reload, reportError: setError };
 
   return (
-    <section className="card project-panel backlog" aria-label="Backlog global">
-      <div className="project-panel-head">
-        <h2>
-          Backlog global{' '}
-          <span className="pill project-panel-count" title="Tâches en attente de dispatch">
-            {tasks.length}
+    <GlobalBacklogContext.Provider value={scope}>
+      <section className="backlog-space" aria-label="Backlog global">
+        <header className="space-head">
+          <h1>Tâches</h1>
+          <span className="space-count">
+            {plural(list.total, 'tâche en attente de dispatch', 'tâches en attente de dispatch')}
           </span>
-        </h2>
-        <PickerField
-          label="Projet cible"
-          value={projects.find((project) => project.id === target)?.name ?? 'Choisir un projet…'}
-          items={projectPickerItems([...activeProjects, ...pausedProjects])}
-          placeholder="Rechercher un projet…"
-          onPick={(item) => {
-            setStoredTarget(item.id);
-            writeStored(TARGET_KEY, item.id);
-          }}
-        />
-      </div>
-      <form
-        className="task-add"
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          void add();
-        }}
-      >
-        <textarea
-          rows={2}
-          value={draft}
-          disabled={adding}
-          placeholder={`Nouvelle tâche (${SUBMIT_HINT} pour ajouter)`}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
-            if (isSubmitShortcut(e)) {
-              e.preventDefault();
-              void add();
-            }
-          }}
-        />
-        <div className="task-add-actions">
-          <EpicChoice epics={epics} value={selectedEpic} onChange={setDraftEpic} />
-          <input
-            type="date"
-            value={draftDue}
-            aria-label="Échéance de la tâche"
-            title="Échéance (facultative) : les tâches se présentent par échéance croissante"
-            onChange={(e) => setDraftDue(e.target.value)}
+          <PickerField
+            label="Projet cible"
+            value={projects.find((project) => project.id === target)?.name ?? 'Choisir un projet…'}
+            items={projectPickerItems([...activeProjects, ...pausedProjects])}
+            placeholder="Rechercher un projet…"
+            onPick={(item) => {
+              setStoredTarget(item.id);
+              writeStored(TARGET_KEY, item.id);
+            }}
           />
-          <button type="submit" className="btn primary" disabled={adding || draft.trim() === ''}>
-            Ajouter
-          </button>
-          <button type="button" className="btn" onClick={() => setCreatingEpic((v) => !v)} aria-expanded={creatingEpic}>
-            Nouvel epic
-          </button>
-        </div>
-      </form>
-      {creatingEpic ? (
-        <EpicForm
-          submitLabel="Créer l'epic"
-          onCancel={() => setCreatingEpic(false)}
-          withDueDate
-          onSubmit={async (title, description, dueDate) => {
-            await createGlobalEpic(title, description, dueDate);
-            setCreatingEpic(false);
-            await reload();
-          }}
-        />
-      ) : null}
-      {[...epics].sort(byDueDate).map((epic) => (
-        <GlobalEpicBlock
-          key={epic.id}
-          epic={epic}
-          tasks={tasks.filter((t) => t.epicId === epic.id).sort(byDueDate)}
-          epics={epics}
-          target={target}
-          act={act}
-          refresh={refresh}
-        />
-      ))}
-      {epics.length > 0 && loose.length > 0 ? <h3 className="backlog-loose">Sans epic</h3> : null}
-      {data !== null && tasks.length === 0 && epics.length === 0 ? (
-        <p className="empty-hint">
-          Aucune idée en attente. Notez-les ici, puis dispatchez-les dans le projet qui doit les traiter.
-        </p>
-      ) : loose.length > 0 ? (
-        <ul className="task-list">
-          {loose.map((task) => (
-            <GlobalTaskRow key={task.id} task={task} epics={epics} target={target} act={act} refresh={refresh} />
-          ))}
-        </ul>
-      ) : null}
-      {error ? <p className="form-error">{error}</p> : null}
-    </section>
+        </header>
+        <GlobalComposer />
+        {error ? (
+          <p className="form-error space-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {data !== null && list.groups.length === 0 && list.loose.length === 0 ? (
+          <p className="empty-hint">
+            Aucune idée en attente. Notez-les ici, puis dispatchez-les dans le projet qui doit les traiter.
+          </p>
+        ) : (
+          <div className="space-split">
+            <ul className="backlog-list">
+              {list.groups.map((group) => (
+                <GlobalEpicGroup key={group.epic.id} group={group} selection={selection} onSelect={setPicked} />
+              ))}
+              {list.groups.length > 0 && list.loose.length > 0 ? (
+                <li className="backlog-loose-head">
+                  <h2>Sans epic</h2>
+                </li>
+              ) : null}
+              {list.loose.length > 0 ? (
+                <li className="backlog-loose">
+                  <ul className="task-lines">
+                    {list.loose.map((task) => (
+                      <GlobalTaskLine
+                        key={task.id}
+                        task={task}
+                        selected={selection?.kind === 'task' && selection.id === task.id}
+                        onSelect={() => setPicked({ kind: 'task', id: task.id })}
+                      />
+                    ))}
+                  </ul>
+                </li>
+              ) : null}
+            </ul>
+            {selectedGroup || selectedTask ? (
+              <aside className="space-inspector" aria-label={selectedGroup ? 'Epic' : 'Tâche'}>
+                {selectedGroup ? (
+                  <GlobalEpicInspector
+                    key={selectedGroup.epic.id}
+                    epic={selectedGroup.epic}
+                    taskCount={selectedGroup.shown.length}
+                  />
+                ) : null}
+                {selectedTask ? <GlobalTaskInspector key={selectedTask.id} task={selectedTask} /> : null}
+              </aside>
+            ) : null}
+          </div>
+        )}
+      </section>
+    </GlobalBacklogContext.Provider>
   );
 }

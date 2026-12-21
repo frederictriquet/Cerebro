@@ -570,6 +570,8 @@ L'espace **Tâches** d'un projet liste les epics comme des groupes, puis les tâ
 
 « Traiter » ouvre le formulaire de nouvelle session pré-rempli avec le texte de la tâche. La tâche passe alors « En cours » et affiche un lien vers sa session. Marquez-la « Terminée » une fois le travail validé ; les tâches terminées sont masquées par défaut, le filtre « Avec les terminées (N) » les montre et propose « Supprimer toutes les terminées ».
 
+Avec la portée « Tous », l'espace **Tâches** montre le backlog global dans le même schéma : la saisie d'une idée sur une ligne, les epics en groupes, les idées sans epic, et l'inspecteur de la ligne choisie. « Dispatcher » (une idée) et « Dispatcher l'epic » (l'epic et ses tâches) les déplacent dans le projet choisi dans « Projet cible » ; tant qu'aucun projet n'est choisi, les deux boutons restent grisés.
+
 ### Epics
 
 Un epic regroupe des tâches liées à un même sujet : elles s'affichent sous l'en-tête de l'epic (replié ou déplié, choix mémorisé par navigateur), numérotées dans l'ordre de leurs dépendances, avec l'avancement. L'en-tête porte « Traiter l'epic » et « Déléguer » ; le cliquer ouvre l'inspecteur de l'epic : description et « Éditer », échéance, suivi de l'exécution, « Supprimer l'epic » et les boutons de review ci-dessous.
