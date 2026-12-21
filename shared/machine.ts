@@ -241,6 +241,8 @@ export interface CalendarStatus {
    * a machine that reads 48 h ahead (`LEGACY_CALENDAR_WINDOW_AFTER_MS`).
    */
   windowEnd?: number | null;
+  /** [SPEC-AG-4] Minutes before a meeting at which it is announced; absent from a machine that always says 5. */
+  reminderMinutes?: number;
   /** Last read failed: events are those of the last successful read. */
   error: string | null;
 }
@@ -484,6 +486,7 @@ export const parseCalendarStatus = parser(
     events: array(calendarEventSchema),
     fetchedAt: nullable(number),
     windowEnd: optional(nullable(number)),
+    reminderMinutes: optional(number),
     error: nullableString,
   }),
 );

@@ -42,9 +42,10 @@ import { createRouteContext, sendSocket } from './route-context.ts';
 import { registerProjectRoutes } from './project-routes.ts';
 import { registerSessionRoutes } from './session-routes.ts';
 import { registerAnalysisRoutes } from './analysis-routes.ts';
+import { AgendaReminders, ReminderSettingsStore, type AgendaRemindersOptions } from './agenda-reminders.ts';
 import { registerAgendaRoutes } from './agenda-routes.ts';
 import { CalendarFeed } from './calendar.ts';
-import { CALENDAR_ICS_URL } from './config.ts';
+import { CALENDAR_ICS_URL, loadRemotes, MACHINE_NAME } from './config.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { registerExecutionRoutes } from './execution-routes.ts';
@@ -108,6 +109,8 @@ function requestQueryToken(query: unknown): string | undefined {
  * ones). Absent, nothing listens to the tasks and no analysis starts: the tests build the server that way.
  * `scheduler`: start the tasks that are ready, every second ([SPEC-PL-6]). Absent, only « Lancer » starts a task.
  * `calendar`: the feed of meetings; absent, the one of CEREBRO_CALENDAR_ICS_URL.
+ * `reminders`: send the meeting reminders in Slack, every ten seconds ([SPEC-AG-4]), with these dependencies (`{}`: the
+ * real ones). Absent, nothing is sent by itself: the tests build the server that way.
  * `now`: the clock of the agenda routes ([SPEC-AG-7]); absent, the system clock.
  */
 export async function buildServer(
@@ -118,6 +121,7 @@ export async function buildServer(
     analyzer?: AnalyzerOptions;
     scheduler?: Partial<SchedulerOptions>;
     calendar?: CalendarFeed;
+    reminders?: Partial<AgendaRemindersOptions>;
     now?: () => number;
   } = {},
 ): Promise<FastifyInstance> {
@@ -390,6 +394,19 @@ export async function buildServer(
           ...options.analyzer,
         });
   analyzer?.start();
+  const calendar =
+    options.calendar ?? new CalendarFeed(CALENDAR_ICS_URL, { onError: (message) => app.log.warn(message) });
+  const reminders = new AgendaReminders(db, new ReminderSettingsStore(), calendar, {
+    send: (text) => notifier.agendaMessage(text),
+    slackConfigured: () => notifier.status().enabled,
+    otherMachines: () => loadRemotes().length,
+    machineName: MACHINE_NAME,
+    ...(options.now === undefined ? {} : { now: options.now }),
+    log: (cause, message) => app.log.error(cause, message),
+    ...options.reminders,
+  });
+  if (options.reminders !== undefined) reminders.start();
+  app.addHook('onClose', async () => reminders.stop());
   const schedulerSettings = new SchedulerSettingsStore();
   const scheduler = new Scheduler(
     db,
@@ -412,6 +429,7 @@ export async function buildServer(
       epicRuns: (epicId) => epicRunner.list(epicId),
       commandRuns: (taskId) => commands.listRuns(taskId),
       onAgendaChange: () => broadcast({ type: 'agenda' }),
+      notify: (text) => reminders.notice(text),
       log: (cause, message) => app.log.error(cause, message),
       ...options.scheduler,
     },
@@ -483,7 +501,8 @@ export async function buildServer(
     reviews,
     sessionGit,
     epicWorkspaces,
-    calendar: options.calendar ?? new CalendarFeed(CALENDAR_ICS_URL, { onError: (message) => app.log.warn(message) }),
+    calendar,
+    reminders,
     broadcast,
   });
   registerSessionTaskRoutes(app, db, context.sessionTokenValid, (sessionId) => {
@@ -542,7 +561,7 @@ export async function buildServer(
 
 export async function startServer(): Promise<FastifyInstance> {
   await assertLoopbackPortFree(HOST, PORT, 'Serveur Cerebro');
-  const app = await buildServer({ refreshCatalog: true, analyzer: {}, scheduler: {} });
+  const app = await buildServer({ refreshCatalog: true, analyzer: {}, scheduler: {}, reminders: {} });
   await app.listen({ host: HOST, port: PORT });
   return app;
 }

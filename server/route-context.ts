@@ -2,6 +2,7 @@ import { listClaudeAccounts } from './claude-accounts.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type WebSocket from 'ws';
 import type { CommandExecutor } from './commands.ts';
+import type { AgendaReminders } from './agenda-reminders.ts';
 import type { CalendarFeed } from './calendar.ts';
 import type { Catalog } from './catalog.ts';
 import { CouncilError } from './council-runner.ts';
@@ -74,6 +75,8 @@ export interface RouteServices {
   epicWorkspaces: EpicWorkspaces;
   /** The published calendar of this machine, read every five minutes ([SPEC-AG-1]). */
   calendar: CalendarFeed;
+  /** [SPEC-AG-4] The meeting reminders and the notices of the agenda in Slack. */
+  reminders: AgendaReminders;
   broadcast: (event: unknown) => void;
 }
 

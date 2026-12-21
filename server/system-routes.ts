@@ -89,10 +89,14 @@ export function registerSystemRoutes(ctx: RouteContext): void {
   app.get('/api/usage/tokens', async () => tokenUsage.get(db.listSessions()));
 
   // [SPEC: Calendrier Outlook > Route]
-  const { calendar } = ctx;
+  const { calendar, reminders } = ctx;
   calendar.start();
   app.addHook('onClose', async () => calendar.stop());
-  app.get('/api/calendar', async () => calendar.status());
+  // [SPEC-AG-4] The chip and the agenda announce a meeting at the lead the machine is set to.
+  app.get('/api/calendar', async () => ({
+    ...calendar.status(),
+    reminderMinutes: reminders.settings().reminderMinutes,
+  }));
 
   const updates = new UpdateManager();
   updates.start();

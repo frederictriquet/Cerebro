@@ -209,6 +209,16 @@ export class SlackNotifier {
   }
 
   /**
+   * [SPEC-AG-4] A message of the agenda (a meeting reminder, a notice of a run) in the direct message of the owner.
+   * It rejects when Slack is not set up or refuses: whoever sends keeps the refusal where the owner can read it.
+   */
+  agendaMessage(text: string): Promise<void> {
+    if (!SLACK_ENABLED) return Promise.reject(new Error("Slack n'est pas configuré"));
+    if (this.client.stopped) return Promise.reject(new Error('Le serveur s’arrête'));
+    return this.client.serial('agenda', () => this.client.postToDm(text));
+  }
+
+  /**
    * Queues an agent message without waiting for Slack (`POST /api/notify`): true when a 429 window delays it.
    * `onGivenUp` hears of a message that is finally not sent.
    */

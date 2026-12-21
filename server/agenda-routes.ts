@@ -43,7 +43,7 @@ function instant(value: string | undefined): number | null {
  * rows that say when and how, and tell the clients with `{ type: 'agenda' }`. `now` is the clock of the routes.
  */
 export function registerAgendaRoutes(context: RouteContext, now: () => number = Date.now): void {
-  const { app, db, calendar, broadcast } = context;
+  const { app, db, calendar, reminders, broadcast } = context;
   const store = new ScheduledStore(db);
   const changed = (): void => broadcast({ type: 'agenda' });
 
@@ -118,6 +118,13 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
       });
     }),
   );
+
+  // [SPEC-AG-4] The reminders of the meetings: the lead, and whether Slack carries them.
+  app.get('/api/agenda/reminders', async () => reminders.view());
+  app.patch('/api/agenda/reminders', async (request, reply) => {
+    const updated = reminders.update(request.body);
+    return 'error' in updated ? error(reply, 400, updated.error) : updated.view;
+  });
 
   app.get('/api/scheduled-items', async () => store.listItems().map(labelled));
 
