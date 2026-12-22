@@ -1,4 +1,4 @@
-import { parseWorktreeInventory, type WorktreeInventory } from '../../../shared/worktrees.ts';
+import { parseWorktreeInventory, withoutSharedTargets, type WorktreeInventory } from '../../../shared/worktrees.ts';
 
 /**
  * Last inventory per machine and scope, shown on mount so the panel keeps its height while it refreshes. Kept in
@@ -22,7 +22,8 @@ function readStorage(key: string): WorktreeInventory | null {
 
 function writeStorage(key: string, inventory: WorktreeInventory): void {
   try {
-    sessionStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(inventory));
+    // The lists of targets a repository shares are kept once, not in each of its copies.
+    sessionStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(withoutSharedTargets(inventory)));
   } catch {
     // Memory still holds it for this page.
   }
@@ -53,6 +54,7 @@ export function cachedInventory(machineBase: string, path: string, projectId?: s
   if (!global) return null;
   return {
     worktrees: global.worktrees.filter((view) => view.projectId === projectId),
+    ...(global.repositories === undefined ? {} : { repositories: global.repositories }),
     cleaned: global.cleaned.filter((copy) => copy.projectId === projectId),
     errors: global.errors,
   };

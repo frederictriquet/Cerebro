@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -56,6 +56,20 @@ test('push sets origin upstream, publishes each remote, preserves HEAD, index an
     assert.deepEqual(integrity(repo), before);
     git(repo, 'config', 'push.default', 'nothing');
     assert.equal((await wait(await pushes.start(repo))).status, 'succeeded');
+  }));
+
+test('[SPEC-WS-2] the push in progress or done is that of one worktree, not of the others of its repository', async () =>
+  fixture(async ({ repo, remote }) => {
+    remote('origin');
+    const copy = join(repo, '..', 'copy');
+    git(repo, 'worktree', 'add', '-b', 'copy', copy);
+    const alias = join(repo, '..', 'alias');
+    symlinkSync(repo, alias);
+    assert.equal(await pushes.current(repo), null, 'nothing yet');
+    const op = await wait(await pushes.start(repo));
+    assert.equal((await pushes.current(repo)).id, op.id);
+    assert.equal((await pushes.current(alias)).id, op.id, 'a path through a link is the same worktree');
+    assert.equal(await pushes.current(copy), null, 'the linked worktree has its own operations');
   }));
 
 test('sole remote becomes upstream; ambiguous remotes and missing remotes are explicit failures', async () =>

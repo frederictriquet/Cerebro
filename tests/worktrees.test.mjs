@@ -217,6 +217,179 @@ test('[SPEC-WS-2] an inventory reads the worktrees of a repository once for all 
     }
   }));
 
+/** Runs `read` with a `git` that logs the subcommand and the folder of each call; returns the calls as `sub path`. */
+async function gitCallsDuring(read, failing = '') {
+  const bin = mkdtempSync(join(root, 'git-shim-'));
+  const calls = join(bin, 'calls');
+  const real = execFileSync('which', ['git']).toString().trim();
+  const script = `#!/bin/sh
+folder="$2"; shift 2
+sub=""; skip=0
+for a in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$a" in -c) skip=1 ;; -*) ;; *) sub="$a"; break ;; esac
+done
+echo "$sub $folder" >> '${calls}'
+${failing}
+exec '${real}' -C "$folder" "$@"
+`;
+  writeFileSync(join(bin, 'git'), script, { mode: 0o755 });
+  const previous = process.env.PATH;
+  process.env.PATH = `${bin}:${previous}`;
+  try {
+    await read();
+    return existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean) : [];
+  } finally {
+    process.env.PATH = previous;
+  }
+}
+const countOf = (calls, sub) => calls.filter((call) => call.startsWith(`${sub} `)).length;
+
+test('[SPEC-WS-2] a cold reading of 8 copies asks Git once per repository, and twice per copy', async () =>
+  fixture(async (f) => {
+    for (let i = 0; i < 7; i++) git(f.repo, 'worktree', 'add', '-b', `extra-${i}`, join(root, `${randomUUID()} extra`));
+    await f.manager.list(f.project.id);
+    let inventory;
+    const calls = await gitCallsDuring(async () => {
+      inventory = await f.manager.list(f.project.id);
+    });
+    assert.equal(inventory.worktrees.filter((view) => !view.primary).length, 8);
+    assert.equal(inventory.worktrees.length, 9, 'the copies and the primary worktree');
+    for (const view of inventory.worktrees) assert.equal(view.error, null, view.path);
+    // Per worktree: its status and its ignored files. Nothing else: its directories come from its `.git` file, its
+    // head and its target from the listing and the branches of the repository, read once.
+    assert.equal(countOf(calls, 'rev-parse'), 0, calls.join('\n'));
+    assert.equal(countOf(calls, 'rev-list'), 0, 'copies at the target commit have nothing ahead or behind');
+    assert.equal(countOf(calls, 'ls-files'), 9);
+    assert.equal(countOf(calls, 'status'), 9 + 1, 'each worktree, and the target folder once for all of them');
+    assert.equal(countOf(calls, 'for-each-ref') <= 2, true, 'the branches once, the merge refs once');
+    assert.equal(countOf(calls, 'worktree') <= 3, true);
+    assert.equal(
+      calls.some((call) => call.startsWith('symbolic-ref ')),
+      false,
+    );
+  }));
+
+test('[SPEC-WS-2] when the branches of the repository cannot be read at once, each copy asks Git for its own', async () =>
+  fixture(async (f) => {
+    for (let i = 0; i < 3; i++) git(f.repo, 'worktree', 'add', '-b', `extra-${i}`, join(root, `${randomUUID()} extra`));
+    f.commit('ahead');
+    await f.manager.list(f.project.id);
+    await f.manager.forecastQueue;
+    let inventory;
+    const calls = await gitCallsDuring(async () => {
+      inventory = await f.manager.list(f.project.id);
+    }, `for a in "$@"; do last="$a"; done\nif [ "$sub" = for-each-ref ] && [ "$last" = refs/heads/ ]; then echo 'fatal: simulated' >&2; exit 128; fi`);
+    for (const view of inventory.worktrees) assert.equal(view.error, null, `${view.path}: ${view.error}`);
+    const own = inventory.worktrees.find((view) => view.sessionId === f.id);
+    assert.equal(own.targetHead, git(f.repo, 'rev-parse', 'refs/heads/main'), 'the target head, asked to Git');
+    assert.equal(own.ahead, 1);
+    assert.equal(countOf(calls, 'rev-parse') >= 5, true, 'one question per worktree for its target');
+  }));
+
+test('[SPEC-WS-2] the views of an inventory keep the order of the records, whichever copy is read first', async () =>
+  fixture(async (f) => {
+    for (let i = 0; i < 12; i++)
+      git(f.repo, 'worktree', 'add', '-b', `order-${i}`, join(root, `${randomUUID()} extra`));
+    await f.manager.list(f.project.id);
+    const inventory = await f.manager.list(f.project.id);
+    const recorded = f.db.connection
+      .prepare('SELECT data FROM worktree_inventory ORDER BY rowid')
+      .all()
+      .map((row) => JSON.parse(row.data))
+      .filter((record) => !record.removedAt)
+      .map((record) => record.id);
+    assert.deepEqual(
+      inventory.worktrees.map((view) => view.id),
+      recorded,
+    );
+    assert.ok(recorded.length >= 13);
+  }));
+
+test('[SPEC-WS-2] the inventory lists the targets of a repository once, and the views of a pass carry none', async () =>
+  fixture(async (f) => {
+    const external = join(root, `${randomUUID()} external`);
+    git(f.repo, 'worktree', 'add', '-b', 'external', external);
+    const inventory = await f.manager.list(f.project.id);
+    const own = inventory.worktrees.find((view) => view.sessionId === f.id);
+    assert.deepEqual(own.targets, [], 'no list of its own on the wire');
+    const shared = inventory.repositories[own.commonDir];
+    assert.deepEqual(
+      shared.map((target) => target.branch).sort(),
+      ['refs/heads/external', 'refs/heads/main', own.branch].sort(),
+    );
+    assert.equal(shared.find((target) => target.branch === 'refs/heads/external').path, external);
+    // What a view of the detail has inline: the same, without the copy itself.
+    const detail = await f.manager.get(own.id);
+    assert.deepEqual(
+      detail.targets,
+      shared.filter((target) => target.path !== own.path),
+    );
+  }));
+
+/** The views of the inventory and of the detail say the same, whatever they are: a list read is not a lesser read. */
+async function assertListedLikeDetailed(f, label) {
+  await f.manager.list(f.project.id);
+  // The conflict forecast is computed in the background: null until it is done, the same for a list and a detail.
+  await f.manager.forecastQueue;
+  const inventory = await f.manager.list(f.project.id);
+  assert.ok(inventory.worktrees.length >= 2, label);
+  for (const listed of inventory.worktrees) {
+    const detailed = await f.manager.get(listed.id);
+    const { targets: listedTargets, ...listedRest } = listed;
+    const { targets: detailedTargets, ...detailedRest } = detailed;
+    assert.deepEqual(listedRest, detailedRest, `${label}: ${listed.path}`);
+    assert.deepEqual(listedTargets, []);
+    assert.deepEqual(
+      detailedTargets,
+      inventory.repositories[listed.commonDir].filter((target) => target.path !== listed.path),
+      label,
+    );
+  }
+  return inventory;
+}
+
+test('[SPEC-WS-2] a listed view equals the detailed one: clean, ahead, behind, dirty, dirty target', async () =>
+  fixture(async (f) => {
+    let inventory = await assertListedLikeDetailed(f, 'clean');
+    const clean = inventory.worktrees.find((view) => view.sessionId === f.id);
+    assert.equal(clean.integration, 'integrated');
+    f.commit('ahead');
+    inventory = await assertListedLikeDetailed(f, 'ahead');
+    const ahead = inventory.worktrees.find((view) => view.sessionId === f.id);
+    assert.equal(ahead.ahead, 1);
+    assert.equal(ahead.integration, 'pending');
+    git(f.repo, 'config', 'user.email', 'test@example.com');
+    writeFileSync(join(f.repo, 'other'), 'target work\n');
+    git(f.repo, 'add', 'other');
+    git(f.repo, 'commit', '-m', 'target moves');
+    inventory = await assertListedLikeDetailed(f, 'ahead and behind');
+    const both = inventory.worktrees.find((view) => view.sessionId === f.id);
+    assert.deepEqual([both.ahead, both.behind], [1, 1]);
+    writeFileSync(join(f.workspace.path, 'dirty'), 'uncommitted\n');
+    await assertListedLikeDetailed(f, 'dirty copy');
+    writeFileSync(join(f.repo, 'dirty-target'), 'uncommitted in the target\n');
+    inventory = await assertListedLikeDetailed(f, 'dirty target');
+    assert.equal(inventory.worktrees.find((view) => view.sessionId === f.id).targetDirty, 1);
+  }));
+
+test('[SPEC-WS-2] a listed view equals the detailed one for an integrated copy, before and after the target is pushed', async () =>
+  fixture(async (f) => {
+    const remote = join(f.repo, '..', 'remote.git');
+    git(f.repo, 'init', '--bare', remote);
+    git(f.repo, 'remote', 'add', 'origin', remote);
+    git(f.repo, 'push', '-u', 'origin', 'main');
+    let inventory = await assertListedLikeDetailed(f, 'at the pushed target');
+    assert.equal(inventory.worktrees.find((view) => view.sessionId === f.id).published, true);
+    f.commit();
+    assert.equal((await f.merge()).status, 'succeeded');
+    inventory = await assertListedLikeDetailed(f, 'integrated, not pushed');
+    assert.equal(inventory.worktrees.find((view) => view.sessionId === f.id).published, false);
+    git(f.repo, 'push', 'origin', 'main');
+    inventory = await assertListedLikeDetailed(f, 'pushed');
+    assert.equal(inventory.worktrees.find((view) => view.sessionId === f.id).published, true);
+  }));
+
 test('[SPEC-WS-2] a copy whose folder is gone does not fail the inventory of the others, whichever comes first', async () =>
   fixture(async (f) => {
     const folders = [];

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Catalog } from './catalog.ts';
 import type { CerebroDatabase } from './db.ts';
+import { directoriesOf } from './git-directories.ts';
 import { assertNoGitOperation, GitOperationInProgress } from './git-plan.ts';
 import { GitOutputLimitError, runGit as runGitProcess } from './git-process.ts';
 import {
@@ -41,7 +42,7 @@ export async function currentBranch(path: string): Promise<string | null> {
 
 /** Canonical worktree identity also serializes aliases of the same project path. */
 export async function keyFor(path: string): Promise<string> {
-  return git(path, ['rev-parse', '--absolute-git-dir']);
+  return (await directoriesOf(path)).gitDir;
 }
 
 export interface PushOptions {

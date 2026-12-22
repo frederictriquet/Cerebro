@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symli
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { CerebroDatabase } from './db.ts';
+import { directoriesOf, type GitDirectories } from './git-directories.ts';
 import { runGit } from './git-process.ts';
 import { sharedDependencyLinks } from './git-plan.ts';
 import { mergeCommitReflog } from './git-reflog.ts';
@@ -118,9 +119,10 @@ function store(db: CerebroDatabase, record: WorktreeRecord): void {
     .run(record.id, JSON.stringify(record));
 }
 const CLEANED_SHOWN = 20;
+const INSPECTED_AT_ONCE = 8;
 const worktreeId = (common: string, path: string): string => hash(`${common}\0${path}`).slice(0, 32);
 async function commonDirectory(path: string): Promise<string> {
-  return realpath(resolve(path, (await git(path, ['rev-parse', '--git-common-dir'])).trim()));
+  return (await directoriesOf(path)).commonDir;
 }
 /**
  * Persist identity while the session/project still exist. No foreign key cascades this record. A copy already
@@ -294,16 +296,41 @@ function decodePath(path: string): string {
   }
   return Buffer.concat(pieces).toString('utf8');
 }
-/** The worktrees of a repository as one inventory pass read them, by common directory. */
-type RegisteredListings = Map<string, Promise<RegisteredWorktree[]>>;
+/** What the copies of a repository share, read once by an inventory pass and not once per copy. */
+interface PassReading {
+  /** `git worktree list`, by common directory (it takes 190 ms with 200 copies, and is the same whichever copy asks). */
+  listings: Map<string, Promise<RegisteredWorktree[]>>;
+  /** The branches with their commit and upstream, by common directory. */
+  refs: Map<string, Promise<Map<string, BranchReading>>>;
+  /** The state of a target folder (its status and pending operations), by path: every copy of a project targets it. */
+  targets: Map<string, Promise<TargetReading>>;
+}
+interface BranchReading {
+  commit: string;
+  upstream: string;
+}
+interface TargetReading {
+  /** `git status` of the target folder. */
+  status: string;
+  /** Operations in progress there (merge, rebase, lock). */
+  pending: string[];
+}
+const newPass = (): PassReading => ({ listings: new Map(), refs: new Map(), targets: new Map() });
+function once<T>(cache: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+  let found = cache.get(key);
+  if (found === undefined) {
+    found = read();
+    cache.set(key, found);
+  }
+  return found;
+}
 /**
- * `git worktree list` of the repository of a copy, read once per pass for all its copies (it takes 190 ms with 200
- * of them, and is the same whichever copy asks). A reading that failed is not shared: each copy then reads for itself
- * and raises its own error.
+ * `git worktree list` of the repository of a copy, read once per pass for all its copies. A reading that failed is
+ * not shared: each copy then reads for itself and raises its own error.
  */
-async function registeredOnce(record: WorktreeRecord, listings?: RegisteredListings): Promise<RegisteredWorktree[]> {
-  if (listings === undefined) return registered(record.path);
-  const shared = listings.get(record.commonDir);
+async function registeredOnce(record: WorktreeRecord, pass?: PassReading): Promise<RegisteredWorktree[]> {
+  if (pass === undefined) return registered(record.path);
+  const shared = pass.listings.get(record.commonDir);
   if (shared !== undefined) {
     try {
       return await shared;
@@ -312,9 +339,36 @@ async function registeredOnce(record: WorktreeRecord, listings?: RegisteredListi
     }
   }
   const own = registered(record.path);
-  listings.set(record.commonDir, own);
+  pass.listings.set(record.commonDir, own);
   return own;
 }
+async function readBranches(path: string): Promise<Map<string, BranchReading>> {
+  const output = await git(path, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream)', 'refs/heads/']);
+  const branches = new Map<string, BranchReading>();
+  for (const line of output.split('\n')) {
+    if (line === '') continue;
+    const [name, commit, upstream] = line.split('\0');
+    if (name === undefined || commit === undefined || upstream === undefined)
+      throw new WorktreeError('Liste des branches illisible.');
+    branches.set(name, { commit, upstream });
+  }
+  return branches;
+}
+/**
+ * The branches of the repository of a copy, read once per pass. Null without a pass, or when that reading failed:
+ * the caller then asks Git about the one branch it needs, and raises its own error.
+ */
+async function branchesOnce(record: WorktreeRecord, pass?: PassReading): Promise<Map<string, BranchReading> | null> {
+  if (pass === undefined) return null;
+  try {
+    return await once(pass.refs, record.commonDir, () => readBranches(record.path));
+  } catch {
+    return null;
+  }
+}
+/** A commit name as `git worktree list` prints a head; unborn branches show zeros. */
+const isCommit = (name: string | null): name is string =>
+  name !== null && /^[0-9a-f]{40,64}$/.test(name) && !/^0+$/.test(name);
 async function registered(path: string): Promise<RegisteredWorktree[]> {
   const output = await git(path, ['-c', 'core.quotePath=false', 'worktree', 'list', '--porcelain']);
   return output
@@ -434,34 +488,70 @@ const underShared = (path: string, shared: Iterable<string>): boolean =>
 async function inspectIdentity(
   record: WorktreeRecord,
   view: WorktreeView,
-  listings?: RegisteredListings,
+  directories: GitDirectories,
+  pass?: PassReading,
 ): Promise<RegisteredWorktree> {
-  const common = await commonDirectory(record.path);
-  if (common !== record.commonDir) throw new WorktreeError('Le chemin désigne un autre dépôt : gestion refusée.');
-  const listing = await registeredOnce(record, listings);
+  if (directories.commonDir !== record.commonDir)
+    throw new WorktreeError('Le chemin désigne un autre dépôt : gestion refusée.');
+  const listing = await registeredOnce(record, pass);
   const entry = listing.find((w) => resolve(w.path) === record.path);
   if (!entry) throw new WorktreeError('Ce chemin n’est plus enregistré comme worktree Git.');
-  view.primary =
-    (await realpath((await git(record.path, ['rev-parse', '--absolute-git-dir'])).trim())) === record.commonDir;
+  view.primary = directories.gitDir === record.commonDir;
   view.branch = entry.branch;
-  view.head = (await git(record.path, ['rev-parse', '--verify', 'HEAD'])).trim();
-  view.targets = listing
-    .filter((w) => w.branch !== null && resolve(w.path) !== record.path && !w.prunable)
-    .map((w) => ({ branch: w.branch!, path: resolve(w.path) }));
+  // A pass takes the head from the listing it already holds, and leaves the targets to the inventory (once per
+  // repository: a copy's own list grew the inventory with the square of the copies).
+  view.head =
+    pass !== undefined && isCommit(entry.head)
+      ? entry.head
+      : (await git(record.path, ['rev-parse', '--verify', 'HEAD'])).trim();
+  if (pass === undefined) view.targets = repositoryTargets(listing, record.path);
   const target = listing.find(
     (w) => w.branch === record.targetBranch && resolve(w.path) !== record.path && !w.prunable,
   );
   view.targetPath = target ? resolve(target.path) : null;
-  view.targetHead = await targetHead(record);
+  view.targetHead = await targetHead(record, pass);
   return entry;
 }
-async function targetHead(record: WorktreeRecord): Promise<string | null> {
-  return record.targetBranch
-    ? git(record.path, ['rev-parse', '--verify', record.targetBranch]).then(
-        (text) => text.trim(),
-        () => null,
-      )
-    : null;
+/** The status of a target folder and the operations in progress there. */
+async function readTarget(path: string): Promise<TargetReading> {
+  const status = await git(path, STATUS);
+  const { gitDir } = await directoriesOf(path);
+  const pending = [
+    'MERGE_HEAD',
+    'CHERRY_PICK_HEAD',
+    'REVERT_HEAD',
+    'rebase-merge',
+    'rebase-apply',
+    'index.lock',
+  ].filter((name) => existsSync(join(gitDir, name)));
+  return { status, pending };
+}
+/** The branches open in a worktree of each repository of an inventory, by common directory. */
+async function repositoriesOf(
+  views: WorktreeView[],
+  pass: PassReading,
+): Promise<Record<string, { branch: string; path: string }[]>> {
+  const repositories: Record<string, { branch: string; path: string }[]> = {};
+  for (const commonDir of new Set(views.map((view) => view.commonDir))) {
+    const listing = await pass.listings.get(commonDir)?.catch(() => undefined);
+    if (listing !== undefined) repositories[commonDir] = repositoryTargets(listing, null);
+  }
+  return repositories;
+}
+/** The branches open in a worktree of the repository other than `own`: what a copy can be merged into. */
+function repositoryTargets(listing: RegisteredWorktree[], own: string | null): { branch: string; path: string }[] {
+  return listing
+    .filter((w) => w.branch !== null && resolve(w.path) !== own && !w.prunable)
+    .map((w) => ({ branch: w.branch!, path: resolve(w.path) }));
+}
+async function targetHead(record: WorktreeRecord, pass?: PassReading): Promise<string | null> {
+  if (!record.targetBranch) return null;
+  const branches = record.targetBranch.startsWith('refs/heads/') ? await branchesOnce(record, pass) : null;
+  if (branches !== null) return branches.get(record.targetBranch)?.commit ?? null;
+  return git(record.path, ['rev-parse', '--verify', record.targetBranch]).then(
+    (text) => text.trim(),
+    () => null,
+  );
 }
 /**
  * Ignored entries of the copy, outside the dependency directories shared with the project: those with nothing to
@@ -605,8 +695,10 @@ async function mergeSide(path: string, base: string, revision: string): Promise<
   return { commits, changes };
 }
 /** Whether the integrated commits are in the target's upstream branch, when it has one. */
-async function inspectPublication(record: WorktreeRecord, view: WorktreeView): Promise<void> {
-  const upstream = (await git(record.path, ['for-each-ref', '--format=%(upstream)', record.targetBranch!])).trim();
+async function inspectPublication(record: WorktreeRecord, view: WorktreeView, pass?: PassReading): Promise<void> {
+  const known = (await branchesOnce(record, pass))?.get(record.targetBranch!);
+  const upstream =
+    known?.upstream ?? (await git(record.path, ['for-each-ref', '--format=%(upstream)', record.targetBranch!])).trim();
   if (
     upstream &&
     (await git(record.path, ['rev-parse', '--verify', '--quiet', `${upstream}^{commit}`]).then(
@@ -1023,7 +1115,9 @@ export class WorktreeManager {
     }
     const known = records(this.db);
     const projects = this.db.listProjects();
-    const paths = [...new Set([...projects.map((p) => p.path), ...known.flatMap((r) => [r.path, r.source])])];
+    // The folders of the projects and the sources of the copies: few. The folder of a copy is read only when its
+    // repository was not found through them (the copy was kept after its project or source went).
+    const paths = [...new Set([...projects.map((p) => p.path), ...known.map((r) => r.source)])];
     const anchors = new Map<string, string>();
     // Isolated copies still in use, by canonical path: resolved once per discovery, only if a copy needs attributing.
     let isolated: Map<string, Workspace> | undefined;
@@ -1038,16 +1132,16 @@ export class WorktreeManager {
       }
       return isolated;
     };
-    await Promise.all(
-      paths.map(async (path) => {
-        try {
-          const common = await commonDirectory(path);
-          if (!anchors.has(common)) anchors.set(common, path);
-        } catch {
-          /* Retained records below expose unavailable directories. */
-        }
-      }),
-    );
+    const anchorOf = async (path: string): Promise<void> => {
+      try {
+        const common = await commonDirectory(path);
+        if (!anchors.has(common)) anchors.set(common, path);
+      } catch {
+        /* Retained records below expose unavailable directories. */
+      }
+    };
+    await Promise.all(paths.map(anchorOf));
+    await Promise.all([...new Set(known.filter((r) => !anchors.has(r.commonDir)).map((r) => r.path))].map(anchorOf));
     for (const [commonDir, anchor] of anchors) {
       try {
         await this.purgeMergeRefs(commonDir, anchor);
@@ -1217,12 +1311,19 @@ export class WorktreeManager {
     const inProject = (record: WorktreeRecord): boolean =>
       !projectId || record.projectId === projectId || record.commonDir === common;
     const selected = inventory.filter((r) => !r.removedAt && inProject(r));
-    const worktrees: WorktreeView[] = [];
-    const listings: RegisteredListings = new Map();
-    for (let i = 0; i < selected.length; i += 8)
-      worktrees.push(
-        ...(await Promise.all(selected.slice(i, i + 8).map((record) => this.inspect(record, undefined, listings)))),
-      );
+    const pass = newPass();
+    // Eight copies at a time, the next one starting as soon as one is done (a batch waited for its slowest copy).
+    const worktrees = new Array<WorktreeView>(selected.length);
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(INSPECTED_AT_ONCE, selected.length) }, async () => {
+        while (next < selected.length) {
+          const index = next++;
+          worktrees[index] = await this.inspect(selected[index]!, undefined, pass);
+        }
+      }),
+    );
+    const repositories = await repositoriesOf(worktrees, pass);
     // A copy credited to no project of its shared repository is shown as belonging to each of them.
     const unattributed = worktrees.filter((view) => view.projectId === null);
     if (project)
@@ -1256,7 +1357,7 @@ export class WorktreeManager {
           removedAt: record.removedAt!,
         };
       });
-    return { worktrees, cleaned, errors };
+    return { worktrees, repositories, cleaned, errors };
   }
   deleteHistory(ids: unknown): void {
     if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string'))
@@ -1277,26 +1378,25 @@ export class WorktreeManager {
     await this.sync();
     return this.inspect(this.record(id));
   }
-  private async inspect(
-    record: WorktreeRecord,
-    ownOperation?: string,
-    listings?: RegisteredListings,
-  ): Promise<WorktreeView> {
+  private async inspect(record: WorktreeRecord, ownOperation?: string, pass?: PassReading): Promise<WorktreeView> {
     const view = this.blankView(record);
     try {
-      const entry = await inspectIdentity(record, view, listings);
+      const directories = await directoriesOf(record.path);
+      const entry = await inspectIdentity(record, view, directories, pass);
       const workspace = record.sessionId ? this.workspaceOf(record.sessionId) : null;
       const { files, ignored } = await inspectStatus(record, workspace, view, this.declaredRegenerable(record));
       if (workspace?.mode === 'isolated' && canonicalWorktreePath(workspace.root) === record.path)
         await this.inspectStartingContent(record, workspace, files, view);
-      const gitDir = (await git(record.path, ['rev-parse', '--absolute-git-dir'])).trim();
+      const { gitDir } = directories;
       await inspectMergeInProgress(record.path, gitDir, view);
       view.resolver = await this.inspectResolver(record, gitDir, view);
-      await this.inspectIntegration(record, view);
+      await this.inspectIntegration(record, view, pass);
       await this.inspectBlockers(record, view, entry, gitDir, ownOperation);
-      const targetState = await this.inspectTarget(view);
+      const targetState = await this.inspectTarget(view, pass);
       view.fingerprint = await inspectFingerprint(record, view, entry, gitDir, files, ignored, targetState);
-      await assertStableReferences(record, view);
+      // The values of a pass come from one reading of the repository, which they cannot contradict: what an action
+      // relies on is read again by `get`, whose fingerprint the action checks.
+      if (pass === undefined) await assertStableReferences(record, view);
     } catch (cause) {
       view.error = errorMessage(cause);
       view.integration = 'unknown';
@@ -1401,14 +1501,16 @@ export class WorktreeManager {
     view.startingContent = starting;
   }
   /** Commits ahead of and behind the target, the conflicts their integration would leave, and its publication. */
-  private async inspectIntegration(record: WorktreeRecord, view: WorktreeView): Promise<void> {
+  private async inspectIntegration(record: WorktreeRecord, view: WorktreeView, pass?: PassReading): Promise<void> {
     if (!view.targetHead || record.targetBranch === view.branch) return;
-    const counts = (
-      await git(record.path, ['rev-list', '--left-right', '--count', `${view.targetHead}...${view.head}`])
-    )
-      .trim()
-      .split(/\s+/)
-      .map(Number);
+    // The same commit on both sides has nothing ahead or behind: no need to ask Git.
+    const counts =
+      view.targetHead === view.head
+        ? [0, 0]
+        : (await git(record.path, ['rev-list', '--left-right', '--count', `${view.targetHead}...${view.head}`]))
+            .trim()
+            .split(/\s+/)
+            .map(Number);
     view.behind = counts[0];
     view.ahead = counts[1];
     view.integration = view.ahead === 0 && view.dirty === 0 ? 'integrated' : 'pending';
@@ -1416,7 +1518,7 @@ export class WorktreeManager {
       view.integrationConflicts = this.forecast(view);
       view.integrationNote = (await mergeTreeAvailable()) ? null : APPROXIMATE_FORECAST;
     }
-    if (view.integration === 'integrated') await inspectPublication(record, view);
+    if (view.integration === 'integrated') await inspectPublication(record, view, pass);
   }
   /** What prevents a removal or a merge of the copy itself; the target worktree is checked by `inspectTarget`. */
   private async inspectBlockers(
@@ -1461,18 +1563,12 @@ export class WorktreeManager {
    * What prevents a merge into the target worktree: uncommitted files, an operation in progress or a session at
    * work there. Returns the target's state for the fingerprint, empty without a target worktree.
    */
-  private async inspectTarget(view: WorktreeView): Promise<string> {
+  private async inspectTarget(view: WorktreeView, pass?: PassReading): Promise<string> {
     if (!view.targetPath) return '';
-    const dirty = await git(view.targetPath, STATUS);
-    const targetGitDir = (await git(view.targetPath, ['rev-parse', '--absolute-git-dir'])).trim();
-    const pending = [
-      'MERGE_HEAD',
-      'CHERRY_PICK_HEAD',
-      'REVERT_HEAD',
-      'rebase-merge',
-      'rebase-apply',
-      'index.lock',
-    ].filter((name) => existsSync(join(targetGitDir, name)));
+    const path = view.targetPath;
+    // Every copy of a project has the same target folder: a pass reads it once.
+    const reading = pass === undefined ? readTarget(path) : once(pass.targets, path, () => readTarget(path));
+    const { status: dirty, pending } = await reading;
     view.targetDirty = parseStatusZ(dirty).length;
     if (view.targetDirty)
       view.mergeBlockers.push(

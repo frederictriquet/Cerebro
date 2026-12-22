@@ -8,8 +8,10 @@ import {
   object,
   optional,
   parser,
+  record,
   string,
   variant,
+  type Parser,
   type Schema,
 } from './parse.ts';
 import { commitSettingsSchema } from './git.ts';
@@ -173,6 +175,12 @@ export interface PreparedWorktreeOperation {
 }
 export interface WorktreeInventory {
   worktrees: WorktreeView[];
+  /**
+   * The branches open in a worktree of each repository, by common directory. The views of a listing carry no list of
+   * their own on the wire (200 copies of one repository made it 200 lists of 200 entries, 4.6 MB): the parser gives
+   * each view `targets` back, from here, without its own folder. Absent from older servers, whose views carry theirs.
+   */
+  repositories?: Record<string, WorktreeView['targets']>;
   cleaned: CleanedWorktree[];
   errors: string[];
 }
@@ -293,9 +301,10 @@ const targetUpdate = nullable(
   object<NonNullable<StartingContentPlan['targetUpdate']>>({ branch: string, commits: number }),
 );
 
-export const parseWorktreeInventory = parser(
+const parseInventoryOnTheWire = parser(
   object<WorktreeInventory>({
     worktrees: array(worktreeView),
+    repositories: optional(record(array(object<WorktreeView['targets'][number]>({ branch: string, path: string })))),
     cleaned: array(
       object<CleanedWorktree>({
         id: string,
@@ -312,6 +321,32 @@ export const parseWorktreeInventory = parser(
     errors: strings,
   }),
 );
+/** The inventory as the page uses it: every view has its `targets`, from the list of its repository. */
+export const parseWorktreeInventory: Parser<WorktreeInventory> = (value) => {
+  const wire = parseInventoryOnTheWire(value);
+  const repositories = wire?.repositories;
+  if (wire === null || repositories === undefined) return wire;
+  return {
+    ...wire,
+    worktrees: wire.worktrees.map((view) => {
+      const shared = repositories[view.commonDir];
+      return view.targets.length > 0 || shared === undefined
+        ? view
+        : { ...view, targets: shared.filter((target) => target.path !== view.path) };
+    }),
+  };
+};
+/** The inventory as it goes on the wire or into storage: the `targets` of its views, which `repositories` holds, left out. */
+export function withoutSharedTargets(inventory: WorktreeInventory): WorktreeInventory {
+  const repositories = inventory.repositories;
+  if (repositories === undefined) return inventory;
+  return {
+    ...inventory,
+    worktrees: inventory.worktrees.map((view) =>
+      repositories[view.commonDir] === undefined ? view : { ...view, targets: [] },
+    ),
+  };
+}
 export const parseStartingContentPlan = parser(object<StartingContentPlan>({ targetUpdate, steps: array(step) }));
 export const parseStartingContentDiscard = parser(
   object<StartingContentDiscard>({
