@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { currentOpener, returnFocus } from './focus-return.ts';
 import { useLatest } from './use-latest.ts';
 import { NewSessionForm } from './NewSessionForm.tsx';
 import { projectPickerItems } from './picker.ts';
@@ -44,6 +45,8 @@ export function Modal({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
+    // [SPEC-UI-1] The control that opened the window gets the focus back, the main content when there is none.
+    const opener = currentOpener();
     dialog.showModal();
     const onCancel = (event: Event): void => {
       event.preventDefault();
@@ -53,6 +56,7 @@ export function Modal({
     return () => {
       dialog.removeEventListener('cancel', onCancel);
       dialog.close();
+      returnFocus(opener, dialog);
     };
   }, [onCloseRef]);
 

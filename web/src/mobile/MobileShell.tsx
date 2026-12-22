@@ -141,7 +141,7 @@ export function MobileShell() {
           {projectActionError}
         </p>
       )}
-      <main className="m-main">
+      <main className="m-main" tabIndex={-1}>
         {route.kind === 'home' ? (
           <HomeScreen tab={homeTab} onTab={setHomeTab} />
         ) : route.kind === 'project' ? (

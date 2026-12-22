@@ -374,6 +374,7 @@ const { Popover } = await (
   react,
   'react/jsx-runtime': jsx,
   './close-guard.ts': { CloseGuardContext: react.createContext(null), settleThenClose() {} },
+  '../focus-return.ts': { FOCUSABLE: 'button', returnFocus() {} },
 });
 
 test('un panneau flottant fermé n’affiche que son bouton', () => {

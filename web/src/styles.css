@@ -1005,6 +1005,11 @@ textarea {
   margin: 0;
 }
 
+/* The content takes the focus a closed window cannot give back to its opener ([SPEC-UI-1]); it shows no ring for it. */
+main:focus {
+  outline: none;
+}
+
 .main {
   flex: 1;
   min-width: 0;

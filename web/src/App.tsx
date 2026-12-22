@@ -173,7 +173,7 @@ function Shell() {
           <ErrorBoundary zone="Rail des espaces" className="error-boundary-rail">
             <Rail route={route} projectId={projectId} onNavigate={() => setNavOpen(false)} />
           </ErrorBoundary>
-          <main className="main">
+          <main className="main" tabIndex={-1}>
             <ErrorBoundary zone="Bandeaux">
               <MachineCompatNotice />
               <PeerNotices />

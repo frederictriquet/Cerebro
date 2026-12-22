@@ -223,7 +223,7 @@ test('the panel puts it in each row and saves a new status of that subtask', asy
   const source = await readFile(new URL('../web/src/SessionTasks.tsx', import.meta.url), 'utf8');
   assert.match(
     source,
-    /<TaskStatus\s+title=\{task\.title\}\s+status=\{task\.status\}\s+disabled=\{busy\}\s+onChange=\{\(status\) => void mutate\(\(\) => save\(task\.id, \{ status \}\)\)\}/,
+    /<TaskStatus\s+title=\{task\.title\}\s+status=\{task\.status\}\s+disabled=\{busy\}\s+onChange=\{\(status\) => \{[\s\S]*?void mutate\(\(\) => save\(task\.id, \{ status \}\)\);/,
   );
   assert.doesNotMatch(source, /<select|<datalist/);
 });

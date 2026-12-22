@@ -5,6 +5,7 @@ import { DelayedActionButton } from './DelayedActionButton.tsx';
 import { errorMessage, plural, pluralize, SESSION_TASK_STATUS_LABEL } from './format.ts';
 import { usePolling } from './polling.tsx';
 import { readJson, writeJson } from './storage.ts';
+import { neighbourAfterHiding } from './session-task-focus.ts';
 import './session-tasks.css';
 import {
   parseSessionTasks,
@@ -210,6 +211,9 @@ export function SessionTasksPanel({
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // [SPEC-UI-5] The subtask whose new status the filter hides, and the row that takes the focus when it is gone.
+  const leaving = useRef<{ id: string; to: string | null } | null>(null);
   const draggedId = useRef<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; side: 'before' | 'after' } | null>(null);
@@ -243,6 +247,18 @@ export function SessionTasksPanel({
     return plural(count, label, INVARIABLE.includes(status) ? label : undefined);
   });
   const visibleTasks = tasks.filter((task) => !hidden.has(task.status));
+  useEffect(() => {
+    const pending = leaving.current;
+    if (pending === null || busy) return;
+    leaving.current = null;
+    if (visibleTasks.some((task) => task.id === pending.id)) return;
+    const root = panel.current;
+    const next =
+      pending.to === null
+        ? null
+        : root?.querySelector<HTMLElement>(`[data-task-id="${pending.to}"] .session-task-status`);
+    (next ?? root?.querySelector<HTMLElement>('.session-task-eye, .session-tasks-tools button'))?.focus();
+  }, [busy, visibleTasks]);
   const clearDrag = (): void => {
     draggedId.current = null;
     setDragging(null);
@@ -279,7 +295,7 @@ export function SessionTasksPanel({
     if (failure) setSaveError(`Choix d’affichage non mémorisé : ${failure}`);
   };
   return (
-    <div className="session-tasks">
+    <div className="session-tasks" ref={panel}>
       <div className="session-tasks-toolbar">
         <h2>Sous-tâches</h2>
         {loaded ? (
@@ -448,6 +464,7 @@ export function SessionTasksPanel({
               .filter(Boolean)
               .join(' ')}
             data-state={task.status}
+            data-task-id={task.id}
             onDragOver={(event) => {
               if (draggedId.current === null) return;
               event.preventDefault();
@@ -505,7 +522,18 @@ export function SessionTasksPanel({
                 title={task.title}
                 status={task.status}
                 disabled={busy}
-                onChange={(status) => void mutate(() => save(task.id, { status }))}
+                onChange={(status) => {
+                  if (hidden.has(status)) {
+                    leaving.current = {
+                      id: task.id,
+                      to: neighbourAfterHiding(
+                        visibleTasks.map((row) => row.id),
+                        task.id,
+                      ),
+                    };
+                  }
+                  void mutate(() => save(task.id, { status }));
+                }}
               />
               {task.note ? (
                 <button

@@ -64,11 +64,14 @@ test('the Popover asks its panel before every way of closing it, except the butt
     source,
     /const requestClose = useCallback\(\(\): void => settleThenClose\(settle\.current, \(\) => setOpen\(false\)\), \[\]\)/,
   );
-  assert.match(source, /if \(event\.key === 'Escape'\) requestClose\(\);/);
-  assert.match(source, /!wrap\.current\.contains\(event\.target\)\) requestClose\(\);/);
-  assert.match(source, /toggle: \(\) => \(open \? requestClose\(\) : setOpen\(true\)\)/);
+  assert.match(source, /if \(event\.key !== 'Escape'\) return;\s*giveFocusBack\.current = true;\s*requestClose\(\);/);
   assert.match(
     source,
-    /<CloseGuardContext value=\{settle\}>\{children\(\(\) => setOpen\(false\)\)\}<\/CloseGuardContext>/,
+    /!wrap\.current\.contains\(event\.target\)\) \{\s*giveFocusBack\.current = false;\s*requestClose\(\);/,
   );
+  assert.match(
+    source,
+    /toggle: \(\) => \{\s*if \(!open\) setOpen\(true\);\s*else \{\s*giveFocusBack\.current = true;\s*requestClose\(\);/,
+  );
+  assert.match(source, /children\(\(\) => \{\s*giveFocusBack\.current = true;\s*setOpen\(false\);\s*\}\)/);
 });
