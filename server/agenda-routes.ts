@@ -11,6 +11,7 @@ import {
   RUN_STATUS_LABELS,
   parseItemInput,
   parseItemPatch,
+  type ItemHistory,
   type LabelledItem,
   type ScheduledExecution,
   type ScheduledItem,
@@ -48,7 +49,13 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
   const changed = (): void => broadcast({ type: 'agenda' });
 
   const labelOf = (item: ScheduledItem): string => itemLabel(db, item);
-  const labelled = (item: ScheduledItem): LabelledItem => ({ ...item, label: labelOf(item) });
+  const NO_HISTORY: ItemHistory = { succeeded: 0, total: 0 };
+  /** The item as the clients read it: with its name and how its finished runs went ([SPEC-AG-6]). */
+  const labelled = (item: ScheduledItem, histories = store.histories()): LabelledItem => ({
+    ...item,
+    label: labelOf(item),
+    history: histories.get(item.id) ?? NO_HISTORY,
+  });
   const stored = (run: ScheduledRun): AgendaOccurrence => ({ ...run, stored: true });
 
   const guarded = async <T>(reply: FastifyReply, run: () => Promise<T> | T): Promise<T | FastifyReply> => {
@@ -107,6 +114,7 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
       const runs = new Map<string, ScheduledRun>();
       for (const run of [...store.runsDueBetween(from, to), ...store.runsPlannedBetween(from, to)])
         runs.set(run.id, run);
+      const histories = store.histories();
       return buildAgenda({
         from,
         to,
@@ -114,6 +122,7 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
         items: store.listItems(),
         runs: [...runs.values()],
         labelOf,
+        historyOf: (item) => histories.get(item.id) ?? NO_HISTORY,
         todos: db.listTodos(),
       });
     }),
@@ -126,7 +135,10 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
     return 'error' in updated ? error(reply, 400, updated.error) : updated.view;
   });
 
-  app.get('/api/scheduled-items', async () => store.listItems().map(labelled));
+  app.get('/api/scheduled-items', async () => {
+    const histories = store.histories();
+    return store.listItems().map((item) => labelled(item, histories));
+  });
 
   app.post('/api/scheduled-items', async (request, reply) =>
     guarded(reply, () => {

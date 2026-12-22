@@ -27,6 +27,7 @@ const { PeerSync } = await import('../server/peers.ts');
 const { buildServer } = await import('../server/index.ts');
 const { AGENDA_MAX_SPAN_MS, parseAgenda, virtualOccurrenceId } = await import('../shared/agenda.ts');
 const { parseLabelledItem, parseScheduledRun } = await import('../shared/scheduled.ts');
+const editor = await import('../web/src/agenda/editor-model.ts');
 mock.method(UpdateManager.prototype, 'start', () => {});
 mock.method(PeerSync.prototype, 'sync', async function () {
   this.markReady();
@@ -604,6 +605,33 @@ test('deleting an item takes its runs with it and leaves the sessions they start
   assert.equal(again.json().error, 'Élément planifié introuvable');
 });
 
+test('[SPEC-AG-6] an item says how the runs that are over went, in the list, in a period and when it is written', async (t) => {
+  const { call, store } = await serve(t);
+  const item = (await call('POST', '/api/scheduled-items', template())).json();
+  const other = (await call('POST', '/api/scheduled-items', template({ title: 'Autre' }))).json();
+  assert.deepEqual(item.history, { succeeded: 0, total: 0 }, 'a new item has no history');
+  const times = [8, 9, 10, 11, 12, 13, 14];
+  const statuses = ['succeeded', 'succeeded', 'failed', 'missed', 'skipped', 'cancelled', 'pending'];
+  times.forEach((day, index) => {
+    const at = local(day, 8, 30);
+    const run = store.insertRun({ itemId: item.id, dueAt: at, originalDueAt: at, status: 'pending' });
+    store.updateRun(run.id, { status: statuses[index] });
+  });
+  const second = local(9, 18);
+  const later = store.insertRun({ itemId: other.id, dueAt: second, originalDueAt: second, status: 'pending' });
+  store.updateRun(later.id, { status: 'succeeded' });
+
+  const listed = (await call('GET', '/api/scheduled-items')).json();
+  // Succeeded, failed and not launched are over; skipped, cancelled and waiting runs say nothing about the item.
+  assert.deepEqual(listed.find((each) => each.id === item.id).history, { succeeded: 2, total: 4 });
+  assert.deepEqual(listed.find((each) => each.id === other.id).history, { succeeded: 1, total: 1 });
+  const agenda = (await call('GET', `/api/agenda?from=${local(15)}&to=${local(16)}`)).json();
+  assert.deepEqual(agenda.items.find((each) => each.id === item.id).history, { succeeded: 2, total: 4 });
+  const patched = (await call('PATCH', `/api/scheduled-items/${item.id}`, { title: 'Revue' })).json();
+  assert.deepEqual(patched.history, { succeeded: 2, total: 4 });
+  for (const body of [listed[0], agenda.items[0], patched]) assert.notEqual(parseLabelledItem(body), null);
+});
+
 test('a « Lancer maintenant » is not moved to another hour, it is skipped', async (t) => {
   const { call, store } = await serve(t);
   const created = (await call('POST', '/api/scheduled-items', template())).json();
@@ -910,3 +938,103 @@ test(
     }
   },
 );
+
+test('[SPEC-AG-6] what the editor says is what the routes read: a new model, a task, and the change of a model, a task and an epic', async (t) => {
+  const { db, project, call } = await serve(t);
+  const at = clock.at + HOUR;
+  const sent = (payload) => {
+    assert.ok(!('error' in payload), JSON.stringify(payload));
+    return payload;
+  };
+  const post = (payload) => call('POST', '/api/scheduled-items', sent(payload));
+  const patch = (item, payload) => call('PATCH', `/api/scheduled-items/${item.id}`, sent(payload));
+  const read = (response) => {
+    assert.ok([200, 201].includes(response.statusCode), response.body);
+    return parseLabelledItem(response.json());
+  };
+
+  // A new model, from the form as « Planifier » opens it: once, in a new session of the project.
+  const fresh = read(
+    await post(editor.inputOf({ ...editor.newDraft(at, project.id), title: 'Revue', instructions: 'Lire' })),
+  );
+  assert.deepEqual(
+    [fresh.kind, fresh.title, fresh.recurrence, fresh.maxMinutes],
+    ['template', 'Revue', { kind: 'once', at }, 30],
+  );
+  // The same model changed from the form of the stored item: weekly, on two days, in the session of its own settings.
+  const weekly = {
+    ...editor.draftOfItem(fresh),
+    recurrence: 'weekly',
+    days: [3, 1],
+    time: '18:00',
+    end: '2027-06-30',
+    ownSettings: true,
+    agent: 'codex',
+    maxMinutes: '',
+  };
+  const changed = read(await patch(fresh, editor.patchOf(weekly)));
+  assert.deepEqual(changed.recurrence, { kind: 'weekly', time: '18:00', days: [1, 3], end: '2027-06-30' });
+  assert.deepEqual(
+    [changed.maxMinutes, changed.execution.type, changed.execution.agent],
+    [null, 'new-session', 'codex'],
+  );
+  // The form read back from the machine is the one that was written.
+  assert.deepEqual(editor.draftOfItem(changed), { ...weekly, days: [1, 3], label: '' });
+
+  // A model that types into a session, with its guards.
+  const own = session(db, project.id);
+  const imposed = read(
+    await post(
+      editor.inputOf({
+        ...editor.newDraft(at, null),
+        title: 'Relance',
+        instructions: 'Continuer',
+        execution: 'imposed-session',
+        sessionId: own.id,
+        guards: { ...editor.newDraft(at, null).guards, confirmBefore: true, oneAtATime: false },
+      }),
+    ),
+  );
+  assert.deepEqual(
+    [imposed.execution, imposed.guards.confirmBefore, imposed.guards.oneAtATime],
+    [{ type: 'imposed-session', sessionId: own.id }, true, false],
+  );
+  assert.equal(imposed.projectId, project.id, 'a model without a project takes the one of its session');
+
+  // A task put on the grid: it keeps its own text and settings, the form gives the hour.
+  const task = db.createTask(project.id, 'Huiler les gonds', null);
+  const planned = read(await post(editor.inputOf(editor.taskDraft(task, at))));
+  assert.deepEqual(
+    [planned.kind, planned.taskId, planned.recurrence, planned.execution],
+    ['task', task.id, { kind: 'once', at }, { type: 'backlog' }],
+  );
+  assert.notEqual(db.getTask(task.id).validatedAt, null, 'an hour posed in the editor validates the task');
+  const later = read(
+    await patch(
+      planned,
+      editor.patchOf({
+        ...editor.draftOfItem(planned),
+        time: '15:30',
+        guards: { ...planned.guards, notifyOnFailure: false },
+      }),
+    ),
+  );
+  assert.equal(later.recurrence.kind, 'once');
+  assert.equal(later.guards.notifyOnFailure, false);
+
+  // An epic of the project: its hour and its guards change, nothing else is sent.
+  const epic = db.createEpic(project.id, 'Poser les étagères', '', null);
+  const entrusted = read(
+    await post({
+      kind: 'epic',
+      epicId: epic.id,
+      recurrence: once(at),
+      execution: { type: 'imposed-session', sessionId: own.id },
+    }),
+  );
+  const form = { ...editor.draftOfItem(entrusted), time: '16:45', enabled: false };
+  const moved = read(await patch(entrusted, editor.patchOf(form)));
+  assert.equal(moved.enabled, false);
+  assert.equal(moved.recurrence.kind, 'once');
+  assert.equal(moved.title, entrusted.title);
+});

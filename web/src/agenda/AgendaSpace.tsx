@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { LabelledItem, ScheduledItemInput, ScheduledItemPatch } from '../../../shared/scheduled.ts';
 import type { TodoItem } from '../../../shared/todos.ts';
-import type { Project, Session } from '../../../shared/types.ts';
+import type { Epic, Project, Session } from '../../../shared/types.ts';
 import { ALERT_BEFORE_MS, clock } from '../calendar.ts';
 import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { plural } from '../format.ts';
 import { startOfDay } from '../home/model.ts';
+import { useMachineInfo } from '../MachineSwitcher.tsx';
 import { useNow } from '../polling.tsx';
+import { useMachine } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { useTodos } from '../todos-state.tsx';
+import { updateTodo } from '../todos.ts';
 import '../frame/space.css';
 import './agenda.css';
 import { AgendaBar } from './AgendaBar.tsx';
+import { AgendaEditor, type EditorActions } from './AgendaEditor.tsx';
 import { AgendaGrid } from './AgendaGrid.tsx';
-import { AgendaInspector } from './AgendaInspector.tsx';
+import { AgendaInspector, type InspectorActions } from './AgendaInspector.tsx';
 import { AgendaList } from './AgendaList.tsx';
 import { AgendaMonth } from './AgendaMonth.tsx';
 import { AgendaSide } from './AgendaSide.tsx';
@@ -26,15 +31,46 @@ import {
   viewItems,
   type AgendaFilter,
 } from './grid-model.ts';
+import {
+  draftOfItem,
+  horizonPeriod,
+  inputOf,
+  newDraft,
+  nextRuns,
+  patchOf,
+  planStart,
+  type EditorDraft,
+} from './editor-model.ts';
 import { periodOf, shiftAnchor, type AgendaMode, type Period } from './period.ts';
 import { readingNotes } from './reading-notes.ts';
+import { confirmRun, createItem, deleteItem, runItemNow, skipRun, updateItem } from './schedule-api.ts';
 import { contextPeriod, missedRows, templateRows, todoRows, upcomingRows } from './side-model.ts';
 import { useAgendaReading, type AgendaReading } from './useAgendaReading.ts';
 import { useReminders, type Reminders } from './use-reminders.ts';
 
+/** The stored item with that id, from the readings that list the items; null for a new one or one that is gone. */
+function storedItem(id: string | null, ...lists: (readonly LabelledItem[] | undefined)[]): LabelledItem | null {
+  if (id === null) return null;
+  for (const list of lists) {
+    const found = list?.find((item) => item.id === id);
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
+/** The editor that is open: the form to start from, and a key that tells one opening from another. */
+export interface EditorState {
+  key: string;
+  draft: EditorDraft;
+}
+
+/** Everything the screen writes: the inspector's buttons and the editor's, each rejecting with the message to show. */
+export type ScreenActions = InspectorActions & EditorActions;
+
 /**
  * [SPEC-UI-7] [SPEC-AG-6] The Agenda screen of a period: the bar, what the reading says, the left column, the week, day,
- * month or list, and the inspector of what is picked. It draws what it is given: `AgendaSpace` reads and keeps the choices.
+ * month or list, and the inspector of what is picked (or the editor of an item). It draws what it is given:
+ * `AgendaSpace` reads, writes and keeps the choices.
  */
 export function AgendaScreen({
   period,
@@ -44,10 +80,15 @@ export function AgendaScreen({
   reminders,
   projects,
   sessions,
+  epics,
+  machineName,
   todos,
   todosFailure,
   filters,
   selected,
+  editing,
+  horizon,
+  actions,
   onSelect,
   onToday,
   onShift,
@@ -56,6 +97,10 @@ export function AgendaScreen({
   onAnchor,
   onOpenDay,
   onGoTo,
+  onPlan,
+  onEdit,
+  onDuplicate,
+  onCloseEditor,
 }: {
   period: Period;
   now: number;
@@ -63,14 +108,22 @@ export function AgendaScreen({
   /** The reading of the days around today, for the left column: what comes next, what was missed, the models. */
   context: AgendaReading;
   reminders: Reminders;
-  projects: readonly Pick<Project, 'id' | 'name'>[];
+  projects: readonly Project[];
   /** The sessions of the machine: those that no item started are « non planifiées ». */
   sessions: readonly Session[];
+  epics: readonly Epic[];
+  /** The machine the screen is on, named in the editor. */
+  machineName: string;
   /** The to-do list of the machine; null before it is read. */
   todos: readonly TodoItem[] | null;
   todosFailure: string | null;
   filters: ReadonlySet<AgendaFilter>;
   selected: string | null;
+  /** The editor, when it is open: it takes the place of the inspector. */
+  editing: EditorState | null;
+  /** The reading of the days to come, read while the editor is open: the runs of the item it changes. */
+  horizon: AgendaReading;
+  actions: ScreenActions;
   onSelect: (key: string | null) => void;
   onToday: () => void;
   onShift: (direction: -1 | 1) => void;
@@ -82,6 +135,13 @@ export function AgendaScreen({
   onOpenDay: (day: number) => void;
   /** A row of the left column picks an entry: the screen goes to its day and picks it. */
   onGoTo: (key: string, at: number) => void;
+  /** « Planifier »: a new item in the editor. */
+  onPlan: () => void;
+  /** A model of the left column opens in the editor. */
+  onEdit: (itemId: string) => void;
+  /** « Dupliquer »: the copy of a model, as a new form. */
+  onDuplicate: (draft: EditorDraft) => void;
+  onCloseEditor: () => void;
 }) {
   const { view } = reading;
   const nameOf = (id: string | null): string | null => projects.find((project) => project.id === id)?.name ?? null;
@@ -122,6 +182,7 @@ export function AgendaScreen({
         onShift={onShift}
         onMode={onMode}
         onFilter={onFilter}
+        onPlan={onPlan}
         reminders={reminders}
       />
       {notes.map((note) =>
@@ -155,6 +216,8 @@ export function AgendaScreen({
           todosFailure={todosFailure}
           onPickDay={onAnchor}
           onGoTo={onGoTo}
+          onEdit={onEdit}
+          onRunNow={actions.runNow}
         />
         {period.mode === 'month' ? (
           <AgendaMonth columns={columns} anchor={period.anchor} onPickDay={onOpenDay} />
@@ -163,7 +226,24 @@ export function AgendaScreen({
         ) : (
           <AgendaGrid columns={columns} selected={picked?.key ?? null} onSelect={onSelect} />
         )}
-        <AgendaInspector item={picked} now={now} leadMs={lead} />
+        {editing === null ? (
+          <AgendaInspector item={picked} now={now} leadMs={lead} actions={actions} />
+        ) : (
+          <AgendaEditor
+            key={editing.key}
+            initial={editing.draft}
+            item={storedItem(editing.draft.itemId, view?.items, context.view?.items)}
+            now={now}
+            machineName={machineName}
+            projects={projects}
+            sessions={sessions}
+            epics={epics}
+            next={editing.draft.itemId === null ? [] : nextRuns(horizon.view, editing.draft.itemId, now)}
+            actions={actions}
+            onClose={onCloseEditor}
+            onDuplicate={onDuplicate}
+          />
+        )}
       </div>
     </section>
   );
@@ -171,18 +251,33 @@ export function AgendaScreen({
 
 export function AgendaSpace() {
   const now = useNow();
-  const { projects, sessions } = useStore();
+  const { projects, sessions, epics } = useStore();
   const todos = useTodos();
+  const machine = useMachine();
+  const machineInfo = useMachineInfo();
+  const machineName =
+    machine === null
+      ? (machineInfo?.local.name ?? 'Cette machine')
+      : (machineInfo?.remotes.find((remote) => remote.id === machine)?.name ?? machine);
   const [mode, setMode] = useState<AgendaMode>('week');
   const [anchor, setAnchor] = useState(() => startOfDay(Date.now()));
   const [selected, setSelected] = useState<string | null>(null);
   const [filters, setFilters] = useState<ReadonlySet<AgendaFilter>>(ALL_FILTERS);
+  const [editing, setEditing] = useState<EditorState | null>(null);
+  const openings = useRef(0);
+  const open = (draft: EditorDraft): void => {
+    openings.current += 1;
+    setEditing({ key: `${draft.itemId ?? 'new'}#${openings.current}`, draft });
+  };
   const period = useMemo(() => periodOf(mode, anchor), [mode, anchor]);
   const reading = useAgendaReading(period);
   // The left column reads its own days, so that « À venir » and « Non lancées » do not follow the period of the screen.
   const today = startOfDay(now);
   const around = useMemo(() => contextPeriod(today), [today]);
   const context = useAgendaReading(around);
+  // The runs to come of the item that is changed: read while the editor holds a stored item, not otherwise.
+  const horizonDays = useMemo(() => horizonPeriod(today), [today]);
+  const horizon = useAgendaReading(horizonDays, editing !== null && editing.draft.itemId !== null);
   const reminders = useReminders();
   // [SPEC-UI-11] « Open » on a meeting of the palette: the screen goes to the day of the meeting and picks it. A meeting
   // belongs to no project, so this screen holds it whatever the scope; the grid shows it as soon as it is read.
@@ -196,6 +291,46 @@ export function AgendaSpace() {
     setSelected(meetingKeyOf(focus.key));
   }, [focus]);
 
+  // What the screen writes. The machine tells the readings that the agenda changed; a refusal rejects with its message,
+  // which the button or the editor that asked shows beside itself.
+  const actions: ScreenActions = {
+    edit: (item) => {
+      const draft = draftOfItem(item);
+      if (draft !== null) open(draft);
+    },
+    runNow: async (itemId) => {
+      await runItemNow(itemId);
+    },
+    skip: async (runId) => {
+      await skipRun(runId);
+    },
+    confirm: async (runId) => {
+      await confirmRun(runId);
+    },
+    unplace: async (todoId) => {
+      await updateTodo(todoId, { plannedAt: null });
+      await todos.refresh();
+    },
+    resize: async (todoId, minutes) => {
+      await updateTodo(todoId, { plannedMinutes: minutes });
+      await todos.refresh();
+    },
+    save: async (draft) => {
+      if (draft.itemId === null) {
+        const input: ScheduledItemInput | { error: string } = inputOf(draft);
+        if ('error' in input) throw new Error(input.error);
+        await createItem(input);
+        return;
+      }
+      const patch: ScheduledItemPatch | { error: string } = patchOf(draft);
+      if ('error' in patch) throw new Error(patch.error);
+      await updateItem(draft.itemId, patch);
+    },
+    remove: async (itemId) => {
+      await deleteItem(itemId);
+    },
+  };
+
   return (
     <AgendaScreen
       period={period}
@@ -205,11 +340,28 @@ export function AgendaSpace() {
       reminders={reminders}
       projects={projects}
       sessions={sessions}
+      epics={epics}
+      machineName={machineName}
       todos={todos.items}
       todosFailure={todos.loadError}
       filters={filters}
       selected={selected}
-      onSelect={setSelected}
+      editing={editing}
+      horizon={horizon}
+      actions={actions}
+      onSelect={(key) => {
+        setSelected(key);
+        // Another entry takes the inspector: what was written in the editor and not saved is dropped.
+        setEditing(null);
+      }}
+      onPlan={() => open(newDraft(planStart(anchor, now), projects.length === 1 ? projects[0]!.id : null))}
+      onEdit={(itemId) => {
+        const item = storedItem(itemId, reading.view?.items, context.view?.items);
+        const draft = item === null ? null : draftOfItem(item);
+        if (draft !== null) open(draft);
+      }}
+      onDuplicate={open}
+      onCloseEditor={() => setEditing(null)}
       onToday={() => setAnchor(startOfDay(Date.now()))}
       onShift={(direction) => setAnchor((current) => shiftAnchor(mode, current, direction))}
       onMode={setMode}
@@ -228,6 +380,7 @@ export function AgendaSpace() {
       onGoTo={(key, at) => {
         setAnchor(startOfDay(at));
         setSelected(key);
+        setEditing(null);
         // The month shows counts only: a week shows the entry that was asked for.
         setMode((current) => (current === 'month' ? 'week' : current));
       }}

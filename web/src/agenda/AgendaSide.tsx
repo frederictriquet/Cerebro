@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { AgendaCalendar } from '../../../shared/agenda.ts';
+import { useAsyncAction } from '../async-action.ts';
 import { dayTitle, todoKey } from './grid-model.ts';
 import { addMonths, startOfMonth, type Period } from './period.ts';
 import { feedState, miniMonth, type EntryRow, type TemplateRow, type TodoRow } from './side-model.ts';
@@ -78,25 +79,61 @@ function MiniCalendar({
   );
 }
 
-function Rows({ rows, empty, onGoTo }: { rows: EntryRow[]; empty: string; onGoTo: (key: string, at: number) => void }) {
+/**
+ * The entries of a section: a click goes to the entry. With `onRunNow`, a row that belongs to an item also has
+ * « Lancer maintenant » ([SPEC-AG-3]: an occurrence that was not launched is started by the owner); a refusal is
+ * written under the rows.
+ */
+function Rows({
+  rows,
+  empty,
+  onGoTo,
+  onRunNow,
+}: {
+  rows: EntryRow[];
+  empty: string;
+  onGoTo: (key: string, at: number) => void;
+  onRunNow?: (itemId: string) => Promise<void>;
+}) {
+  const launch = useAsyncAction((itemId: string) => onRunNow?.(itemId) ?? Promise.resolve(), {
+    fallback: 'Lancement impossible',
+  });
   if (rows.length === 0) return <p className="empty-hint as-empty">{empty}</p>;
   return (
-    <ul className="as-rows">
-      {rows.map((row) => (
-        <li key={row.key}>
-          <button
-            type="button"
-            className={`as-row ${row.tone}`}
-            title={row.meta === '' ? row.title : `${row.title} · ${row.meta}`}
-            onClick={() => onGoTo(row.key, row.at)}
-          >
-            <span className="as-when">{row.when}</span>
-            <span className="as-name">{row.title}</span>
-            {row.meta === '' ? null : <span className="as-meta">{row.meta}</span>}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="as-rows">
+        {rows.map((row) => (
+          <li key={row.key} className={onRunNow !== undefined && row.itemId !== null ? 'as-acting' : undefined}>
+            <button
+              type="button"
+              className={`as-row ${row.tone}`}
+              title={row.meta === '' ? row.title : `${row.title} · ${row.meta}`}
+              onClick={() => onGoTo(row.key, row.at)}
+            >
+              <span className="as-when">{row.when}</span>
+              <span className="as-name">{row.title}</span>
+              {row.meta === '' ? null : <span className="as-meta">{row.meta}</span>}
+            </button>
+            {onRunNow === undefined || row.itemId === null ? null : (
+              <button
+                type="button"
+                className="btn as-act"
+                disabled={launch.busy}
+                title={`Démarre « ${row.title} » tout de suite`}
+                onClick={() => void launch.run(row.itemId!)}
+              >
+                Lancer maintenant
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {launch.error === null ? null : (
+        <p className="form-error as-failure" role="alert">
+          {launch.error}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -113,6 +150,8 @@ export function AgendaSide({
   todosFailure,
   onPickDay,
   onGoTo,
+  onEdit,
+  onRunNow,
 }: {
   period: Pick<Period, 'anchor' | 'from' | 'to'>;
   now: number;
@@ -130,6 +169,10 @@ export function AgendaSide({
   todosFailure: string | null;
   onPickDay: (day: number) => void;
   onGoTo: (key: string, at: number) => void;
+  /** A model of the list opens in the editor. */
+  onEdit: (itemId: string) => void;
+  /** « Lancer maintenant » of a row of « Non lancées »; rejects with the message to show. */
+  onRunNow: (itemId: string) => Promise<void>;
 }) {
   const feed = feedState(calendar);
   // Never read, and refused: the message stands where the three sections that hang on that reading would be.
@@ -160,7 +203,9 @@ export function AgendaSide({
       )}
       {hung ? null : (
         <Section title="Non lancées" count={ready ? missed.length : undefined}>
-          {wait(<Rows rows={missed} empty="Aucune exécution manquée cette semaine." onGoTo={onGoTo} />)}
+          {wait(
+            <Rows rows={missed} empty="Aucune exécution manquée cette semaine." onGoTo={onGoTo} onRunNow={onRunNow} />,
+          )}
         </Section>
       )}
       <Section title="Ma todo-list" count={todos?.filter((todo) => !todo.done).length}>
@@ -208,13 +253,28 @@ export function AgendaSide({
               <ul className="as-rows">
                 {templates.map((template) => (
                   <li key={template.id}>
-                    <div className={`as-row template${template.enabled ? '' : ' past'}`} title={template.title}>
-                      <span className="as-name">{template.title}</span>
-                      <span className="as-meta">
-                        {template.problem === null ? template.when : `Illisible : ${template.problem}`}
-                        {template.enabled ? '' : ' · désactivé'}
-                      </span>
-                    </div>
+                    {template.problem === null ? (
+                      <button
+                        type="button"
+                        className={`as-row template${template.enabled ? '' : ' past'}`}
+                        title={`Modifier « ${template.title} »`}
+                        onClick={() => onEdit(template.id)}
+                      >
+                        <span className="as-name">{template.title}</span>
+                        <span className="as-meta">
+                          {template.when}
+                          {template.enabled ? '' : ' · désactivé'}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="as-row template past" title={template.title}>
+                        <span className="as-name">{template.title}</span>
+                        <span className="as-meta">
+                          Illisible : {template.problem}
+                          {template.enabled ? '' : ' · désactivé'}
+                        </span>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

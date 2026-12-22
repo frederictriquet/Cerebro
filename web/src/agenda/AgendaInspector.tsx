@@ -1,11 +1,31 @@
 import { Fragment, type ReactNode } from 'react';
+import { MOVABLE_STATUSES, type LabelledItem, type ScheduledRunStatus } from '../../../shared/scheduled.ts';
+import { DEFAULT_PLANNED_MINUTES } from '../../../shared/todos.ts';
+import { useAsyncAction } from '../async-action.ts';
+import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { href } from '../route.ts';
 import { runFacts, sessionFacts, todoFacts, type GridItem, type GridTone } from './grid-model.ts';
 import { meetingFacts } from './model.ts';
 
 // [SPEC-AG-6] The inspector of the Agenda screen: what the picked entry says. A meeting is read from the calendar of the
-// machine, so it is read-only; a run says when it is due and how it went; a to-do item says where it was placed; a
-// session that no item started says who it is and from when to when it was active.
+// machine, so it is read-only; a run says when it is due and how it went, and offers to change its item, to start it
+// now, to confirm or to skip it; a to-do item says where it was placed and offers to take it off the grid; a session
+// that no item started says who it is and from when to when it was active.
+
+/** What the inspector asks of the screen; each rejects with the message to show beside the button. */
+export interface InspectorActions {
+  edit: (item: LabelledItem) => void;
+  runNow: (itemId: string) => Promise<void>;
+  skip: (runId: string) => Promise<void>;
+  confirm: (runId: string) => Promise<void>;
+  /** Takes a to-do item off the grid. */
+  unplace: (todoId: string) => Promise<void>;
+  /** Gives a placed to-do item another length, in minutes. */
+  resize: (todoId: string, minutes: number) => Promise<void>;
+}
+
+/** The lengths a placed to-do item is offered, in minutes. */
+export const TODO_LENGTHS = [15, 30, 45, 60, 90, 120] as const;
 
 const PILL: Record<GridTone, string> = {
   meeting: 'status idle',
@@ -62,7 +82,70 @@ function MeetingDetail({ item, now, leadMs }: { item: GridItem; now: number; lea
   );
 }
 
-function RunDetail({ item, now }: { item: GridItem; now: number }) {
+function RunActions({
+  runId,
+  status,
+  scheduled,
+  actions,
+}: {
+  runId: string;
+  status: ScheduledRunStatus;
+  scheduled: LabelledItem | null;
+  actions: InspectorActions;
+}) {
+  const act = useAsyncAction((fn: () => Promise<void>) => fn(), { fallback: 'Action impossible' });
+  const readable = scheduled !== null && scheduled.problem === null;
+  return (
+    <>
+      <div className="ae-actions">
+        {readable ? (
+          <button type="button" className="btn" disabled={act.busy} onClick={() => actions.edit(scheduled)}>
+            Modifier l’élément
+          </button>
+        ) : null}
+        {readable ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={act.busy || !scheduled.enabled}
+            title="Démarre une exécution de cet élément tout de suite, hors de sa récurrence"
+            onClick={() => void act.run(() => actions.runNow(scheduled.id))}
+          >
+            Lancer maintenant
+          </button>
+        ) : null}
+        {status === 'waiting-confirm' ? (
+          <button
+            type="button"
+            className="btn primary"
+            disabled={act.busy}
+            onClick={() => void act.run(() => actions.confirm(runId))}
+          >
+            Confirmer le lancement
+          </button>
+        ) : null}
+        {MOVABLE_STATUSES.includes(status) ? (
+          <button
+            type="button"
+            className="btn danger-ghost"
+            disabled={act.busy}
+            title="Cette occurrence ne part pas ; les suivantes restent"
+            onClick={() => void act.run(() => actions.skip(runId))}
+          >
+            Sauter cette exécution
+          </button>
+        ) : null}
+      </div>
+      {act.error === null ? null : (
+        <p className="form-error" role="alert">
+          {act.error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function RunDetail({ item, now, actions }: { item: GridItem; now: number; actions: InspectorActions }) {
   if (item.source.kind !== 'run') return null;
   const { occurrence, item: scheduled, project } = item.source;
   const facts = runFacts(occurrence, scheduled, project, now);
@@ -98,11 +181,55 @@ function RunDetail({ item, now }: { item: GridItem; now: number }) {
           ],
         ]}
       />
+      <RunActions runId={occurrence.id} status={occurrence.status} scheduled={scheduled} actions={actions} />
     </aside>
   );
 }
 
-function TodoDetail({ item, now }: { item: GridItem; now: number }) {
+function TodoActions({
+  todoId,
+  minutes,
+  actions,
+}: {
+  todoId: string;
+  minutes: number | null | undefined;
+  actions: InspectorActions;
+}) {
+  const act = useAsyncAction((fn: () => Promise<void>) => fn(), { fallback: 'Action impossible' });
+  return (
+    <>
+      <div className="ae-field">
+        <span className="field-label">Changer la durée</span>
+        <ChoiceGroup
+          compact
+          label="Durée de la tâche"
+          value={String(minutes ?? DEFAULT_PLANNED_MINUTES)}
+          disabled={act.busy}
+          options={TODO_LENGTHS.map((length) => ({ value: String(length), label: `${length} min` }))}
+          onChange={(value) => void act.run(() => actions.resize(todoId, Number(value)))}
+        />
+      </div>
+      <div className="ae-actions">
+        <button
+          type="button"
+          className="btn"
+          disabled={act.busy}
+          title="La tâche reste dans la todo-list, sans heure"
+          onClick={() => void act.run(() => actions.unplace(todoId))}
+        >
+          Retirer de la grille
+        </button>
+      </div>
+      {act.error === null ? null : (
+        <p className="form-error" role="alert">
+          {act.error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function TodoDetail({ item, now, actions }: { item: GridItem; now: number; actions: InspectorActions }) {
   if (item.source.kind !== 'todo') return null;
   const facts = todoFacts(item.source.todo, now);
   return (
@@ -118,6 +245,7 @@ function TodoDetail({ item, now }: { item: GridItem; now: number }) {
           ['Durée', facts.duration],
         ]}
       />
+      <TodoActions todoId={item.source.todo.id} minutes={item.source.todo.plannedMinutes} actions={actions} />
       <p className="hint">Élément de la todo-list de cette machine, placé dans la grille.</p>
     </aside>
   );
@@ -157,7 +285,17 @@ function SessionDetail({ item, now }: { item: GridItem; now: number }) {
   );
 }
 
-export function AgendaInspector({ item, now, leadMs }: { item: GridItem | null; now: number; leadMs: number }) {
+export function AgendaInspector({
+  item,
+  now,
+  leadMs,
+  actions,
+}: {
+  item: GridItem | null;
+  now: number;
+  leadMs: number;
+  actions: InspectorActions;
+}) {
   if (item === null)
     return (
       <aside className="space-inspector" aria-label="Détail">
@@ -168,9 +306,9 @@ export function AgendaInspector({ item, now, leadMs }: { item: GridItem | null; 
     case 'meeting':
       return <MeetingDetail item={item} now={now} leadMs={leadMs} />;
     case 'run':
-      return <RunDetail item={item} now={now} />;
+      return <RunDetail item={item} now={now} actions={actions} />;
     case 'todo':
-      return <TodoDetail item={item} now={now} />;
+      return <TodoDetail item={item} now={now} actions={actions} />;
     case 'session':
       return <SessionDetail item={item} now={now} />;
   }

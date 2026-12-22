@@ -339,6 +339,22 @@ test('an interface reads an item, a run, an agenda and the event as the server w
   assert.deepEqual(parseLabelledItem({ ...good, label: 'Nom' }), { ...good, label: 'Nom' });
   assert.equal(parseLabelledItem(good), null, 'the label is needed');
   assert.equal(parseLabelledItem({ ...good, label: 4 }), null);
+  // [SPEC-AG-6] The history of an item is optional (an earlier machine has none) and, when given, counts.
+  assert.deepEqual(parseLabelledItem({ ...good, label: 'Nom', history: { succeeded: 3, total: 4 } })?.history, {
+    succeeded: 3,
+    total: 4,
+  });
+  assert.equal('history' in parseLabelledItem({ ...good, label: 'Nom' }), false);
+  for (const history of [
+    null,
+    3,
+    {},
+    { succeeded: 1 },
+    { succeeded: 5, total: 4 },
+    { succeeded: -1, total: 2 },
+    { succeeded: 1.5, total: 2 },
+  ])
+    assert.equal(parseLabelledItem({ ...good, label: 'Nom', history }), null, JSON.stringify(history));
 
   assert.deepEqual(parseScheduledRun(run()), run());
   assert.equal(parseScheduledRun({ ...run(), status: 'done' }), null);

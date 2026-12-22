@@ -496,11 +496,32 @@ export const scheduledRunShape: { [K in keyof ScheduledRun & string]: Schema<Sch
 };
 export const parseScheduledRun = parser(object<ScheduledRun>(scheduledRunShape));
 
+/**
+ * [SPEC-AG-6] How the runs of an item that are over went (« 3 sur 4 réussies »): `total` counts the runs that succeeded,
+ * failed or were not launched, `succeeded` those that succeeded. A machine of an earlier version does not say.
+ */
+export interface ItemHistory {
+  succeeded: number;
+  total: number;
+}
+
 /** An item with the name the grid shows: its title, or the text of its task, or the title of its epic. */
-export type LabelledItem = ScheduledItem & { label: string };
+export type LabelledItem = ScheduledItem & { label: string; history?: ItemHistory };
+
+function parseHistory(value: unknown): ItemHistory | null {
+  if (!isRecord(value)) return null;
+  const { succeeded, total } = value;
+  if (!Number.isSafeInteger(succeeded) || !Number.isSafeInteger(total)) return null;
+  const ok = succeeded as number;
+  const all = total as number;
+  return ok >= 0 && ok <= all ? { succeeded: ok, total: all } : null;
+}
 
 export const parseLabelledItem: Parser<LabelledItem> = (value) => {
   const item = parseScheduledItem(value);
   const label = isRecord(value) ? asString(value.label) : null;
-  return item === null || label === null ? null : { ...item, label };
+  if (item === null || label === null) return null;
+  if (!isRecord(value) || value.history === undefined) return { ...item, label };
+  const history = parseHistory(value.history);
+  return history === null ? null : { ...item, label, history };
 };

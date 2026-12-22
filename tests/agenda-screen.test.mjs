@@ -137,15 +137,44 @@ const reminders = {
   },
 };
 const store = { projects: [{ id: 'p1', name: 'Fournil' }], sessions: [], agendaVersion: 0, connected: true };
-const todosState = { items: null, loadError: null };
+const todosState = {
+  items: null,
+  loadError: null,
+  refresh: async () => {
+    calls.push(['refresh']);
+  },
+};
 const focus = { request: null };
 const consumed = [];
 const polls = [];
 const asked = [];
 const reading = { current: { view: null, planningUnavailable: false, failure: null } };
+// [SPEC-AG-6] What the screen writes: every call is noted, and the next one fails with `writing.failure` when it is set.
+const writes = [];
+const writing = { failure: null };
+const written =
+  (name) =>
+  async (...args) => {
+    writes.push([name, ...args]);
+    if (writing.failure !== null) throw new Error(writing.failure);
+    return { id: 'x' };
+  };
+const machine = { current: null, info: { local: { name: 'Poste de test' }, remotes: [{ id: 'm2', name: 'Serveur' }] } };
 const stubs = {
   'store.tsx': { useStore: () => store },
   'todos-state.tsx': { useTodos: () => todosState },
+  'todos.ts': { updateTodo: written('updateTodo') },
+  'MachineSwitcher.tsx': { useMachineInfo: () => machine.info },
+  'LlmSelector.tsx': { LlmSelector: () => null },
+  'agenda/schedule-api.ts': {
+    createItem: written('createItem'),
+    updateItem: written('updateItem'),
+    deleteItem: written('deleteItem'),
+    runItemNow: written('runItemNow'),
+    moveRun: written('moveRun'),
+    skipRun: written('skipRun'),
+    confirmRun: written('confirmRun'),
+  },
   'polling.tsx': {
     useNow: () => now,
     usePolling: (fetcher, intervalMs, options) => {
@@ -156,12 +185,12 @@ const stubs = {
   'agenda/reminder-channels.ts': { useReminderChannels: () => channels },
   'agenda/use-reminders.ts': { useReminders: () => reminders },
   'agenda/useAgendaReading.ts': {
-    useAgendaReading: (period) => {
-      asked.push(period);
+    useAgendaReading: (period, enabled = true) => {
+      asked.push({ ...period, enabled });
       return reading.current;
     },
   },
-  'route.ts': { href: (path) => path },
+  'route.ts': { href: (path) => path, useMachine: () => machine.current },
   'focus-request.ts': {
     usePendingFocus: () => focus.request,
     consumeFocus: (seq) => consumed.push(seq),
@@ -608,7 +637,12 @@ test('the day is the same grid on one column', async () => {
 // ---- The inspector
 
 const inspect = async (item, lead = 300_000) => {
-  const html = await markup('agenda/AgendaInspector.tsx', 'AgendaInspector', { item, now, leadMs: lead });
+  const html = await markup('agenda/AgendaInspector.tsx', 'AgendaInspector', {
+    item,
+    now,
+    leadMs: lead,
+    actions: actionsOf(),
+  });
   return html;
 };
 const withItem = async (key) => (await itemsOf()).find((item) => item.key === key);
@@ -712,6 +746,18 @@ test('the inspector has a word for each state of a run and for nothing picked', 
 
 // ---- The screen
 
+/** What the screen and the inspector write, noted in `writes`; a refusal rejects like the server's would. */
+const actionsOf = () => ({
+  edit: (item) => calls.push(['edit', item.id]),
+  runNow: written('runNow'),
+  skip: written('skip'),
+  confirm: written('confirm'),
+  unplace: written('unplace'),
+  resize: written('resize'),
+  save: written('save'),
+  remove: written('remove'),
+});
+
 const screenProps = (patch = {}) => ({
   period: undefined,
   now,
@@ -720,10 +766,19 @@ const screenProps = (patch = {}) => ({
   reminders,
   projects: store.projects,
   sessions: [],
+  epics: [],
+  machineName: 'Poste de test',
   todos: [],
   todosFailure: null,
   filters: ALL,
   selected: null,
+  editing: null,
+  horizon: { view: null, planningUnavailable: false, failure: null },
+  actions: actionsOf(),
+  onPlan: () => calls.push(['plan']),
+  onEdit: (id) => calls.push(['edit-model', id]),
+  onDuplicate: (draft) => calls.push(['duplicate', draft.title]),
+  onCloseEditor: () => calls.push(['close']),
   onSelect: (key) => calls.push(['select', key]),
   onToday: () => calls.push(['today']),
   onShift: (direction) => calls.push(['shift', direction]),
@@ -902,7 +957,8 @@ test('the space starts on the week of today and moves with the bar', async () =>
       return factory();
     };
     (await createTree(stubs, memo.react).load('agenda/AgendaSpace.tsx')).AgendaSpace();
-    assert.deepEqual(memos, [['week', at(12, 7)], [at(12, 21)]]);
+    // The period; the days around today of the left column; the days to come of the editor.
+    assert.deepEqual(memos, [['week', at(12, 7)], [at(12, 21)], [at(12, 21)]]);
 
     props.onShift(1);
     props.onShift(-1);
@@ -915,6 +971,8 @@ test('the space starts on the week of today and moves with the bar', async () =>
       { index: 1, value: at(12, 16) },
       { index: 0, value: 'day' },
       { index: 2, value: 'run:r1' },
+      // Another entry takes the inspector: the editor, if it was open, closes.
+      { index: 4, value: null },
       { index: 1, value: at(12, 23) },
     ]);
     // In day mode the arrows move by a day.
@@ -1416,7 +1474,15 @@ const sideProps = (patch = {}) => ({
   failure: null,
   templates: [{ id: 'i1', title: 'Sauvegarde', when: 'Tous les jours à 09:00', enabled: true, problem: null }],
   upcoming: [
-    { key: 'run:r3', at: at(12, 21, 21, 30), when: '21:30', title: 'Sauvegarde', meta: 'Fournil', tone: 'planned' },
+    {
+      key: 'run:r3',
+      at: at(12, 21, 21, 30),
+      when: '21:30',
+      title: 'Sauvegarde',
+      meta: 'Fournil',
+      tone: 'planned',
+      itemId: 'i1',
+    },
   ],
   missed: [
     {
@@ -1426,6 +1492,7 @@ const sideProps = (patch = {}) => ({
       title: 'Nettoyage',
       meta: 'non lancée · machine en veille',
       tone: 'missed',
+      itemId: 'i2',
     },
   ],
   todos: [
@@ -1436,6 +1503,8 @@ const sideProps = (patch = {}) => ({
   todosFailure: null,
   onPickDay: (day) => calls.push(['pick', day]),
   onGoTo: (key, when) => calls.push(['goto', key, when]),
+  onEdit: (id) => calls.push(['edit-model', id]),
+  onRunNow: written('runNow'),
   ...patch,
 });
 
@@ -1519,6 +1588,7 @@ test('a click on a row or a day of the column moves the screen', async () => {
     ['goto', 'run:r3', at(12, 21, 21, 30)],
     ['goto', 'run:r9', at(12, 20, 9)],
     ['goto', 'todo:t1', at(12, 21, 14)],
+    ['edit-model', 'i1'],
   ]);
 });
 
@@ -1666,6 +1736,7 @@ test('the filters, the mini-calendar, the month and the column move the space', 
       { index: 0, value: 'day' },
       { index: 1, value: at(12, 22) },
       { index: 2, value: 'todo:t1' },
+      { index: 4, value: null },
       { index: 0, value: 'week' },
     ],
   );
@@ -1770,4 +1841,438 @@ test('the space gives the screen the to-do list of the machine and why it could 
     todosState.items = null;
     todosState.loadError = null;
   }
+});
+
+// ---- Writing: the inspector, the left column, the bar and the space
+
+const inspectorTree = async (item, patch = {}, states = []) =>
+  render(
+    'agenda/AgendaInspector.tsx',
+    'AgendaInspector',
+    { item, now, leadMs: 300_000, actions: actionsOf(), ...patch },
+    states,
+  );
+const runWith = async (status, itemPatch, runPatch = {}) => {
+  const model = await createTree({}).load('agenda/grid-model.ts');
+  const stored = itemPatch === null ? null : scheduled(itemPatch);
+  return model.runItem(run({ id: 'r7', status, ...runPatch }), stored, null, now);
+};
+const labelsOfButtons = (tree) => findAll(tree, (node) => node.type === 'button').map(textOf);
+
+test('the inspector of a run offers what can still be done with it: change its item, start it, confirm it, skip it', async () => {
+  const states = {
+    pending: ['Modifier l’élément', 'Lancer maintenant', 'Sauter cette exécution'],
+    'waiting-confirm': ['Modifier l’élément', 'Lancer maintenant', 'Confirmer le lancement', 'Sauter cette exécution'],
+    'waiting-place': ['Modifier l’élément', 'Lancer maintenant', 'Sauter cette exécution'],
+    launching: ['Modifier l’élément', 'Lancer maintenant'],
+    running: ['Modifier l’élément', 'Lancer maintenant'],
+    succeeded: ['Modifier l’élément', 'Lancer maintenant'],
+    failed: ['Modifier l’élément', 'Lancer maintenant'],
+    missed: ['Modifier l’élément', 'Lancer maintenant'],
+    skipped: ['Modifier l’élément', 'Lancer maintenant'],
+    cancelled: ['Modifier l’élément', 'Lancer maintenant'],
+  };
+  for (const [status, expected] of Object.entries(states))
+    assert.deepEqual(
+      labelsOfButtons((await inspectorTree(await runWith(status, {}))).tree).filter(
+        (label) => label !== 'Ouvrir la session',
+      ),
+      expected,
+      status,
+    );
+  // An item that cannot be read, or that is gone, has nothing to change or start; the run can still be skipped.
+  const broken = (await inspectorTree(await runWith('pending', { problem: 'récurrence illisible' }))).tree;
+  assert.deepEqual(labelsOfButtons(broken), ['Sauter cette exécution']);
+  const gone = (await inspectorTree(await runWith('pending', null))).tree;
+  assert.deepEqual(labelsOfButtons(gone), ['Sauter cette exécution']);
+  // An item that is turned off is not started by hand either.
+  const off = (await inspectorTree(await runWith('pending', { enabled: false }))).tree;
+  assert.equal(
+    findAll(off, (node) => node.type === 'button' && textOf(node) === 'Lancer maintenant')[0].props.disabled,
+    true,
+  );
+  assert.match(
+    await inspect(await runWith('pending', {})),
+    /<div class="ae-actions">.*Sauter cette exécution<\/button><\/div>/s,
+  );
+});
+
+test('the buttons of a run ask the screen for the item, the run and nothing else, and a refusal is written beside them', async () => {
+  const actions = actionsOf();
+  writes.length = 0;
+  calls.length = 0;
+  writing.failure = null;
+  const item = await runWith('waiting-confirm', { id: 'i1' }, { id: 'r2' });
+  const { tree } = await inspectorTree(item, { actions });
+  const press = (label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label)[0].props.onClick();
+  press('Modifier l’élément');
+  press('Lancer maintenant');
+  press('Confirmer le lancement');
+  press('Sauter cette exécution');
+  await settle();
+  assert.deepEqual(calls, [['edit', 'i1']]);
+  assert.deepEqual(writes, [
+    ['runNow', 'i1'],
+    ['confirm', 'r2'],
+    ['skip', 'r2'],
+  ]);
+  // The occurrence of a recurrence that was never written has the id that stands for it: the machine reads that one.
+  writes.length = 0;
+  const virtual = await runWith('pending', {}, { id: 'i1@1766304000000', stored: false });
+  findAll(
+    (await inspectorTree(virtual, { actions })).tree,
+    (node) => node.type === 'button' && textOf(node) === 'Sauter cette exécution',
+  )[0].props.onClick();
+  await settle();
+  assert.deepEqual(writes, [['skip', 'i1@1766304000000']]);
+
+  writing.failure = 'Cette exécution est en cours : elle ne peut plus être sautée';
+  const failing = await inspectorTree(item, { actions });
+  findAll(
+    failing.tree,
+    (node) => node.type === 'button' && textOf(node) === 'Sauter cette exécution',
+  )[0].props.onClick();
+  await settle();
+  assert.deepEqual(failing.updates.at(-1), { index: 0, value: false }, 'the buttons are free again');
+  assert.deepEqual(failing.updates.filter((update) => update.index === 1).at(-1), {
+    index: 1,
+    value: 'Cette exécution est en cours : elle ne peut plus être sautée',
+  });
+  writing.failure = null;
+  const shown = await inspectorTree(item, { actions }, [
+    false,
+    'Cette exécution est en cours : elle ne peut plus être sautée',
+  ]);
+  assert.equal(
+    textOf(findAll(shown.tree, (node) => node.props?.role === 'alert')[0]),
+    'Cette exécution est en cours : elle ne peut plus être sautée',
+  );
+});
+
+test('the inspector of a to-do item gives it another length or takes it off the grid', async () => {
+  const model = await createTree({}).load('agenda/grid-model.ts');
+  const placed = model.todoItem(todoOf({ plannedMinutes: 45 }), now);
+  const html = await inspect(placed);
+  assert.match(
+    html,
+    /<span class="field-label">Changer la durée<\/span><div class="choice-group compact" role="radiogroup" aria-label="Durée de la tâche">/,
+  );
+  assert.deepEqual(
+    [...html.matchAll(/aria-checked="(true|false)" class="choice[^"]*">(\d+ min)</g)].map((m) => [m[2], m[1]]),
+    [
+      ['15 min', 'false'],
+      ['30 min', 'false'],
+      ['45 min', 'true'],
+      ['60 min', 'false'],
+      ['90 min', 'false'],
+      ['120 min', 'false'],
+    ],
+  );
+  assert.match(html, /Retirer de la grille<\/button>/);
+  // An item without a length (placed by a client that gave none) is shown at the length the machine gives it.
+  const plain = await inspect(model.todoItem(todoOf({ plannedMinutes: null }), now));
+  assert.match(plain, /aria-checked="true" class="choice checked">30 min</);
+
+  writes.length = 0;
+  const { tree } = await inspectorTree(placed);
+  const lengths = findAll(tree, (node) => node.type === 'button' && node.props.role === 'radio');
+  lengths[4].props.onClick();
+  findAll(tree, (node) => node.type === 'button' && textOf(node) === 'Retirer de la grille')[0].props.onClick();
+  await settle();
+  assert.deepEqual(writes, [
+    ['resize', 't1', 90],
+    ['unplace', 't1'],
+  ]);
+  writing.failure = 'Tâche introuvable';
+  const failing = await inspectorTree(placed);
+  findAll(failing.tree, (node) => node.type === 'button' && textOf(node) === 'Retirer de la grille')[0].props.onClick();
+  await settle();
+  assert.deepEqual(failing.updates.filter((update) => update.index === 1).at(-1), {
+    index: 1,
+    value: 'Tâche introuvable',
+  });
+  writing.failure = null;
+});
+
+test('a row of « Non lancées » can be started now, a model of the list opens in the editor, a row that cannot be read does not', async () => {
+  const html = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps()));
+  const section = (title) =>
+    new RegExp(`<section class="as-section" aria-label="${title}">.*?</section>`, 's').exec(html)[0];
+  assert.match(
+    section('Non lancées'),
+    /<button type="button" class="btn as-act" title="Démarre « Nettoyage » tout de suite">Lancer maintenant<\/button>/,
+  );
+  assert.doesNotMatch(section('À venir'), /as-act/, 'what has not come due is not started by hand');
+  assert.match(
+    section('Modèles récurrents'),
+    /<button type="button" class="as-row template" title="Modifier « Sauvegarde »">/,
+  );
+
+  writes.length = 0;
+  calls.length = 0;
+  const { tree } = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps());
+  findAll(tree, (node) => node.type === 'button' && textOf(node) === 'Lancer maintenant')[0].props.onClick();
+  findAll(tree, (node) => node.type === 'button' && node.props.title === 'Modifier « Sauvegarde »')[0].props.onClick();
+  await settle();
+  assert.deepEqual(writes, [['runNow', 'i2']]);
+  assert.deepEqual(calls, [['edit-model', 'i1']]);
+
+  const broken = sideOf(
+    await markup(
+      'agenda/AgendaSide.tsx',
+      'AgendaSide',
+      sideProps({
+        templates: [{ id: 'i3', title: 'Cassé', when: 'Illisible', enabled: false, problem: 'récurrence illisible' }],
+      }),
+    ),
+  );
+  assert.match(
+    broken,
+    /<div class="as-row template past" title="Cassé"><span class="as-name">Cassé<\/span><span class="as-meta">Illisible : récurrence illisible · désactivé<\/span><\/div>/,
+  );
+  assert.doesNotMatch(broken, /title="Modifier « Cassé »"/);
+
+  // The machine refuses: the reason is under the rows, and the button is free again.
+  writing.failure = 'Cet élément est illisible : récurrence illisible';
+  const failing = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps(), [0]);
+  findAll(failing.tree, (node) => node.type === 'button' && textOf(node) === 'Lancer maintenant')[0].props.onClick();
+  await settle();
+  // The states in the order of the page: the mini-calendar, then each list of rows (busy, error).
+  assert.deepEqual(failing.updates.filter((update) => update.index === 4).at(-1), {
+    index: 4,
+    value: 'Cet élément est illisible : récurrence illisible',
+  });
+  writing.failure = null;
+  const shown = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps(), [
+    0,
+    false,
+    null,
+    false,
+    'Cet élément est illisible : récurrence illisible',
+  ]);
+  assert.equal(
+    textOf(
+      findAll(
+        shown.tree,
+        (node) => node.props?.role === 'alert' && String(node.props.className).includes('as-failure'),
+      )[0],
+    ),
+    'Cet élément est illisible : récurrence illisible',
+  );
+});
+
+test('« Planifier » is a button of the bar', async () => {
+  const handlers = {
+    filters: ALL,
+    onToday() {},
+    onShift() {},
+    onMode() {},
+    onFilter() {},
+    onPlan: () => calls.push(['plan']),
+  };
+  const { tree } = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
+    period: await periodOf('week', at(12, 21)),
+    reminders,
+    ...handlers,
+  });
+  const [plan] = buttons(tree, 'Planifier');
+  assert.match(plan.props.className, /\bprimary\b/);
+  calls.length = 0;
+  plan.props.onClick();
+  assert.deepEqual(calls, [['plan']]);
+  // After the display, before the filters.
+  const labels = findAll(tree, (node) => node.type === 'button' && textOf(node) !== '').map(textOf);
+  assert.ok(
+    labels.indexOf('Liste') < labels.indexOf('Planifier') && labels.indexOf('Planifier') < labels.indexOf('Bip'),
+    labels.join('|'),
+  );
+});
+
+test('the editor takes the place of the inspector, with the runs to come of its item read over the days ahead', async () => {
+  const model = await createTree({}).load('agenda/editor-model.ts');
+  const item = scheduled({ id: 'i1' });
+  const draft = model.draftOfItem(item);
+  const horizon = {
+    view: viewOf({
+      items: [item],
+      occurrences: [run({ id: 'n1', dueAt: at(12, 22, 9), originalDueAt: at(12, 22, 9) })],
+    }),
+    planningUnavailable: false,
+    failure: null,
+  };
+  const html = await screen({ editing: { key: 'i1#1', draft }, horizon, reading: readingOf({ items: [item] }) });
+  assert.match(html, /<aside class="space-inspector agenda-editor" aria-label="Éditeur d’un élément planifié">/);
+  assert.doesNotMatch(html, /aria-label="Détail"/);
+  assert.match(html, /<ul class="ae-next" aria-label="Prochaines exécutions"><li>Dem\. 09:00<\/li><\/ul>/);
+  assert.match(html, /<span class="ae-value">Poste de test<\/span>/);
+  // Without it, the inspector.
+  assert.doesNotMatch(await screen(), /agenda-editor/);
+  // A new item has no runs to come, whatever the reading says; an item that is not in a reading has no history.
+  const fresh = await screen({ editing: { key: 'new#1', draft: model.newDraft(at(12, 22, 9), 'p1') }, horizon });
+  assert.doesNotMatch(fresh, /Prochaines exécutions|Historique/);
+  const unread = await screen({ editing: { key: 'i1#1', draft }, horizon, reading: noReading, context: noReading });
+  assert.doesNotMatch(unread, /Historique/);
+  // The item is the one of the context when the period does not list it (a model of the left column).
+  const viaContext = await screen({
+    editing: { key: 'i1#1', draft },
+    horizon,
+    reading: noReading,
+    context: readingOf({ items: [{ ...item, history: { succeeded: 3, total: 4 } }] }),
+  });
+  assert.match(viaContext, /3 sur 4 réussies/);
+});
+
+test('the space opens the editor from « Planifier », a model of the column or a run, and closes it on any other pick', async () => {
+  const item = scheduled({ id: 'i1' });
+  reading.current = { view: viewOf({ items: [item] }), planningUnavailable: false, failure: null };
+  asked.length = 0;
+  try {
+    const states = ['week', at(12, 21)];
+    const { exports, updates } = await load('agenda/AgendaSpace.tsx', stubs, states);
+    const { props } = exports.AgendaSpace();
+    assert.equal(props.editing, null);
+    assert.equal(props.machineName, 'Poste de test');
+    // The runs to come are not read while no stored item is open.
+    assert.deepEqual([asked[2].enabled, asked[2].from, asked[2].to], [false, at(12, 21), at(2, 19, 0, 0, 2027)]);
+
+    props.onPlan();
+    // The only project there is: the new model is in it, from the next quarter of an hour.
+    const opened = updates[0].value;
+    assert.equal(updates[0].index, 4);
+    assert.equal(opened.key, 'new#1');
+    assert.deepEqual(
+      [opened.draft.itemId, opened.draft.projectId, opened.draft.date, opened.draft.time],
+      [null, 'p1', '2026-12-21', '10:45'],
+    );
+    props.onEdit('i1');
+    assert.equal(updates[1].value.draft.itemId, 'i1');
+    assert.equal(updates[1].value.draft.title, 'Sauvegarde');
+    props.onEdit('inconnu');
+    props.actions.edit(item);
+    props.onDuplicate({ ...updates[1].value.draft, itemId: null, title: 'Sauvegarde (copie)' });
+    assert.deepEqual(
+      updates.slice(2).map((update) => [update.index, update.value?.draft.title, update.value?.draft.itemId]),
+      [
+        [4, 'Sauvegarde', 'i1'],
+        [4, 'Sauvegarde (copie)', null],
+      ],
+    );
+    props.onCloseEditor();
+    props.onSelect('run:r1');
+    props.onGoTo('run:r1', at(12, 22, 9));
+    assert.deepEqual(
+      updates.slice(4).map((update) => [update.index, update.value]),
+      [
+        [4, null],
+        [2, 'run:r1'],
+        [4, null],
+        [1, at(12, 22)],
+        [2, 'run:r1'],
+        [4, null],
+        [0, 'week'],
+      ],
+    );
+    // « Planifier » from a day to come starts at 9 h of that day; with several projects, none is chosen.
+    const later = await load('agenda/AgendaSpace.tsx', stubs, ['day', at(12, 24)]);
+    later.exports.AgendaSpace().props.onPlan();
+    assert.deepEqual([later.updates[0].value.draft.date, later.updates[0].value.draft.time], ['2026-12-24', '09:00']);
+    const many = store.projects;
+    store.projects = [...many, { id: 'p2', name: 'Atelier' }];
+    try {
+      const two = await load('agenda/AgendaSpace.tsx', stubs, ['week', at(12, 21)]);
+      two.exports.AgendaSpace().props.onPlan();
+      assert.equal(two.updates[0].value.draft.projectId, null);
+    } finally {
+      store.projects = many;
+    }
+    // With a stored item open, the days ahead are read.
+    const editing = await load('agenda/AgendaSpace.tsx', stubs, [
+      'week',
+      at(12, 21),
+      null,
+      ALL,
+      { key: 'i1#1', draft: updates[1].value.draft },
+    ]);
+    asked.length = 0;
+    editing.exports.AgendaSpace();
+    assert.equal(asked[2].enabled, true);
+    const unsaved = await load('agenda/AgendaSpace.tsx', stubs, [
+      'week',
+      at(12, 21),
+      null,
+      ALL,
+      { key: 'new#1', draft: opened.draft },
+    ]);
+    asked.length = 0;
+    unsaved.exports.AgendaSpace();
+    assert.equal(asked[2].enabled, false);
+  } finally {
+    reading.current = { view: null, planningUnavailable: false, failure: null };
+  }
+});
+
+test('the space writes what the screen asks for: the item, the occurrence, the to-do item, and refuses what the form cannot say', async () => {
+  const model = await createTree({}).load('agenda/editor-model.ts');
+  const item = scheduled({ id: 'i1', instructions: 'Copier la base' });
+  const { exports } = await load('agenda/AgendaSpace.tsx', stubs, ['week', at(12, 21)]);
+  const { actions } = exports.AgendaSpace().props;
+  writes.length = 0;
+  calls.length = 0;
+  writing.failure = null;
+  await actions.runNow('i1');
+  await actions.skip('r1');
+  await actions.confirm('r2');
+  await actions.unplace('t1');
+  await actions.resize('t1', 45);
+  await actions.remove('i1');
+  assert.deepEqual(writes, [
+    ['runItemNow', 'i1'],
+    ['skipRun', 'r1'],
+    ['confirmRun', 'r2'],
+    ['updateTodo', 't1', { plannedAt: null }],
+    ['updateTodo', 't1', { plannedMinutes: 45 }],
+    ['deleteItem', 'i1'],
+  ]);
+  assert.deepEqual(calls, [['refresh'], ['refresh']], 'the to-do list is read again after a change of a to-do item');
+
+  writes.length = 0;
+  const fresh = { ...model.newDraft(at(12, 22, 9), 'p1'), title: 'Revue', instructions: 'Lire' };
+  await actions.save(fresh);
+  await actions.save({ ...model.draftOfItem(item), title: 'Sauvegarde du soir' });
+  assert.deepEqual(
+    writes.map(([name, id, body]) => [
+      name,
+      name === 'createItem' ? id.title : id,
+      name === 'updateItem' ? Object.keys(body).sort() : undefined,
+    ]),
+    [
+      ['createItem', 'Revue', undefined],
+      [
+        'updateItem',
+        'i1',
+        ['enabled', 'execution', 'guards', 'instructions', 'maxMinutes', 'projectId', 'recurrence', 'title'],
+      ],
+    ],
+  );
+  assert.equal(writes[1][2].title, 'Sauvegarde du soir');
+  // A form that says nothing the machine can read is refused where it is written, without a call.
+  writes.length = 0;
+  await assert.rejects(actions.save({ ...fresh, title: '' }), { message: 'Nom : un texte est attendu' });
+  await assert.rejects(actions.save({ ...model.draftOfItem(item), recurrence: 'weekly', days: [] }), {
+    message: 'Hebdomadaire : choisir au moins un jour',
+  });
+  assert.deepEqual(writes, []);
+  // The machine's refusal comes back as it is said.
+  writing.failure = 'Cette tâche est déjà planifiée';
+  for (const act of [
+    actions.runNow('i1'),
+    actions.skip('r1'),
+    actions.confirm('r1'),
+    actions.unplace('t1'),
+    actions.resize('t1', 15),
+    actions.remove('i1'),
+    actions.save(fresh),
+  ])
+    await assert.rejects(act, { message: 'Cette tâche est déjà planifiée' });
+  writing.failure = null;
 });

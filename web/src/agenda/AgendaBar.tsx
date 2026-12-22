@@ -8,7 +8,8 @@ import { notificationProblem, slackFailure, slackHint } from './reminder-texts.t
 import type { Reminders } from './use-reminders.ts';
 
 // [SPEC-AG-6] The bar of the Agenda screen: the period (« 14 – 20 décembre 2026, semaine 51 »), « Aujourd'hui », the
-// arrows, the display (Jour, Semaine, Mois, Liste), the filters of what is shown and the reminders (bip, notif, Slack).
+// arrows, the display (Jour, Semaine, Mois, Liste), « Planifier » (a new item, in the editor), the filters of what is
+// shown and the reminders (bip, notif, Slack).
 
 type Channel = 'beep' | 'notification' | 'slack';
 
@@ -91,6 +92,7 @@ export function AgendaBar({
   onShift,
   onMode,
   onFilter,
+  onPlan,
   reminders,
 }: {
   period: Period;
@@ -100,6 +102,8 @@ export function AgendaBar({
   onShift: (direction: -1 | 1) => void;
   onMode: (mode: AgendaMode) => void;
   onFilter: (filter: AgendaFilter) => void;
+  /** « Planifier »: opens the editor on a new item. */
+  onPlan: () => void;
   reminders: Reminders;
 }) {
   const unit = UNITS[period.mode];
@@ -134,6 +138,14 @@ export function AgendaBar({
         {week === null ? null : <span className="agenda-week">, {week}</span>}
       </h2>
       <ChoiceGroup compact label="Affichage" value={period.mode} options={MODES} onChange={onMode} />
+      <button
+        type="button"
+        className="btn primary"
+        title="Planifier un modèle récurrent ou une exécution unique"
+        onClick={onPlan}
+      >
+        Planifier
+      </button>
       <RemindersGroup reminders={reminders} />
       <div className="agenda-filters">
         <span className="agenda-reminders-label">Afficher</span>

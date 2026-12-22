@@ -149,6 +149,8 @@ export interface EntryRow {
   /** What more it says: the project and state of a run, the reason of a run that was not launched. */
   meta: string;
   tone: GridTone;
+  /** The item a run belongs to, for the actions of the row (« Lancer maintenant »); null for the other entries. */
+  itemId: string | null;
 }
 
 const entryRow = (item: GridItem, now: number): EntryRow => ({
@@ -158,6 +160,7 @@ const entryRow = (item: GridItem, now: number): EntryRow => ({
   title: item.title,
   meta: item.meta,
   tone: item.tone,
+  itemId: item.source.kind === 'run' ? item.source.occurrence.itemId : null,
 });
 
 /** What comes next, all projects: the entries that have not started, the next ones first. Sessions are not scheduled. */

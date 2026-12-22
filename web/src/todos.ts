@@ -10,7 +10,11 @@ export const createTodo = (text: string): Promise<TodoItem> =>
     body: JSON.stringify({ text }),
   });
 
-export const updateTodo = (id: string, patch: Partial<Pick<TodoItem, 'text' | 'done'>>): Promise<TodoItem> =>
+/** `plannedAt` and `plannedMinutes` place the item in the agenda grid, null takes it off ([SPEC-AG-7]). */
+export const updateTodo = (
+  id: string,
+  patch: Partial<Pick<TodoItem, 'text' | 'done' | 'plannedAt' | 'plannedMinutes'>>,
+): Promise<TodoItem> =>
   apiParsed(apiPath`/api/todos/${id}`, parseTodoItem, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },

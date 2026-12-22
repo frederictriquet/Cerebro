@@ -220,8 +220,10 @@ test('what comes next: the entries that have not started, the next ones first, e
     title: 'Sauvegarde',
     meta: 'Fournil',
     tone: 'planned',
+    itemId: 'i1',
   });
   assert.deepEqual([rows[2].when, rows[2].tone, rows[3].when], ['Dem. 09:00', 'meeting', 'Dem. 11:00']);
+  assert.deepEqual([rows[2].itemId, rows[3].itemId], [null, null], 'a meeting or a to-do item has no item to run');
   const many = Array.from({ length: 12 }, (_, index) =>
     grid.meetingItem(
       meeting(`Réunion ${index}`, at(12, 22, 9 + (index % 10), index), at(12, 22, 10 + (index % 10))),
@@ -260,6 +262,7 @@ test('what was not launched: the runs of the last week that missed their time, t
     title: 'Sauvegarde',
     meta: 'Fournil · non lancée · machine en veille',
     tone: 'missed',
+    itemId: 'i1',
   });
   assert.equal(rows[1].when, 'Ven. 18 09:00');
   assert.deepEqual(side.missedRows([], now), []);

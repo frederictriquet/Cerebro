@@ -23,9 +23,10 @@ export interface AgendaReading {
 /**
  * [SPEC-AG-6] [SPEC-AG-7] The meetings, the scheduled items and their runs over `period` (`GET /api/agenda`), read again
  * when the period changes or the server says that the agenda changed (`agendaVersion` of the store). A reading of
- * another period is not drawn: it would show the wrong days.
+ * another period is not drawn: it would show the wrong days. `enabled: false` stops the readings (the editor reads the
+ * runs to come only while it is open).
  */
-export function useAgendaReading(period: Pick<Period, 'from' | 'to'>): AgendaReading {
+export function useAgendaReading(period: Pick<Period, 'from' | 'to'>, enabled = true): AgendaReading {
   const { agendaVersion, connected } = useStore();
   const { from, to } = period;
   const [loaded, setLoaded] = useState<{ from: number; to: number; view: AgendaView | null } | null>(null);
@@ -36,7 +37,7 @@ export function useAgendaReading(period: Pick<Period, 'from' | 'to'>): AgendaRea
     [from, to, agendaVersion],
   );
   usePolling(read, AGENDA_REFRESH_MS, {
-    enabled: connected,
+    enabled: connected && enabled,
     onData: (reading) => {
       setLoaded(reading);
       setFailure(null);

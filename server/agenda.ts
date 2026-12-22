@@ -1,7 +1,7 @@
 import { OCCURRENCES_PER_ITEM, virtualOccurrenceId, type AgendaOccurrence, type AgendaView } from '../shared/agenda.ts';
 import { taskExcerpt } from '../shared/analysis.ts';
 import { occurrencesBetween } from '../shared/recurrence.ts';
-import type { LabelledItem, ScheduledItem, ScheduledRun } from '../shared/scheduled.ts';
+import type { ItemHistory, LabelledItem, ScheduledItem, ScheduledRun } from '../shared/scheduled.ts';
 import { DEFAULT_PLANNED_MINUTES, type TodoItem } from '../shared/todos.ts';
 import type { CalendarPeriod } from './calendar.ts';
 import type { CerebroDatabase } from './db.ts';
@@ -57,6 +57,8 @@ export interface AgendaSource {
   runs: ScheduledRun[];
   /** The name an item is shown with: its title, or that of its task or its epic. */
   labelOf: (item: ScheduledItem) => string;
+  /** How the runs of an item that are over went; without it, the items say nothing about their history. */
+  historyOf?: (item: ScheduledItem) => ItemHistory;
   todos: TodoItem[];
 }
 
@@ -96,7 +98,11 @@ export function buildAgenda(source: AgendaSource): AgendaView {
   }
   occurrences.sort((a, b) => a.dueAt - b.dueAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
-  const items: LabelledItem[] = source.items.map((item) => ({ ...item, label: source.labelOf(item) }));
+  const items: LabelledItem[] = source.items.map((item) => ({
+    ...item,
+    label: source.labelOf(item),
+    ...(source.historyOf === undefined ? {} : { history: source.historyOf(item) }),
+  }));
   const todos = source.todos
     .filter((todo) => plannedOverlaps(todo, from, to))
     .sort((a, b) => a.plannedAt! - b.plannedAt! || a.createdAt - b.createdAt);

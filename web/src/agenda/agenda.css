@@ -777,3 +777,133 @@ button.as-row:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* [SPEC-AG-6] The editor of a scheduled item, in the place of the inspector: a field is its caption and its control. */
+/* The editor is taller than the inspector: it goes with the page, and its footer stays at the bottom of the window. */
+.agenda-editor {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: none;
+  overflow: visible;
+}
+
+.ae-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ae-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.ae-row > .ae-field {
+  flex: 1 1 6rem;
+}
+
+/* The date field shows « 21/12/2026 » and its icon whole. */
+.ae-row input[type='date'] {
+  min-width: 10rem;
+}
+
+.ae-row input[type='time'],
+.ae-row input[type='number'] {
+  min-width: 0;
+}
+
+.ae-value {
+  overflow-wrap: anywhere;
+}
+
+.ae-hint {
+  display: block;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ae-cases,
+.ae-next {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.ae-cases {
+  color: var(--muted);
+}
+
+.ae-guards {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ae-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* The pane has no padding under the editor, so that the sticky footer rests on the bottom edge of the window. */
+.pane.padded:has(.agenda-editor) {
+  padding-bottom: 0;
+}
+
+/* The refusal and the buttons of the editor stay at the bottom of the window while its fields scroll. */
+.ae-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 4px;
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.ae-footer .form-error,
+.ae-footer .hint {
+  margin: 0;
+}
+
+.ae-footer .ae-actions {
+  margin-top: 6px;
+}
+
+/* A row of « Non lancées » with its button under it, in the width of the column. */
+.as-rows li.as-acting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-bottom: 4px;
+}
+
+.as-act {
+  margin-left: 9px;
+  padding: 1px 8px;
+  font-size: 10.5px;
+}
+
+/* In the narrow inspector the choices go to a second line instead of scrolling sideways. */
+.ae-field .choice-group.compact {
+  flex-wrap: wrap;
+  gap: 4px;
+  overflow-x: visible;
+  border: 0;
+}
+
+.ae-field .choice-group.compact .choice,
+.ae-field .choice-group.compact .choice + .choice {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.ae-field .choice-group.compact .choice.checked {
+  border-color: var(--accent);
+}

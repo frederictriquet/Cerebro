@@ -5,6 +5,7 @@ import {
   MOVABLE_STATUSES,
   parseExecution,
   parseGuards,
+  type ItemHistory,
   type ScheduledItem,
   type ScheduledItemInput,
   type ScheduledItemPatch,
@@ -245,6 +246,20 @@ export class ScheduledStore {
       .prepare('SELECT MAX(original_due_at) AS last FROM scheduled_runs WHERE item_id = ?')
       .get(itemId) as unknown as { last: number | null };
     return row.last;
+  }
+
+  /**
+   * [SPEC-AG-6] How the runs that are over went, per item that has some: those that succeeded, failed or were not
+   * launched count; a run that was skipped or cancelled says nothing about the item.
+   */
+  histories(): Map<string, ItemHistory> {
+    const rows = this.sql
+      .prepare(
+        `SELECT item_id, COUNT(*) AS total, SUM(status = 'succeeded') AS succeeded FROM scheduled_runs
+         WHERE status IN ('succeeded', 'failed', 'missed') GROUP BY item_id`,
+      )
+      .all() as unknown as { item_id: string; total: number; succeeded: number }[];
+    return new Map(rows.map((row) => [row.item_id, { succeeded: Number(row.succeeded), total: Number(row.total) }]));
   }
 
   /** The runs that wait for their hour or for a place and are due at `now`, oldest first. */
