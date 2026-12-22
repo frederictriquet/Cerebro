@@ -727,6 +727,8 @@ export type TermServerMessage =
   | { type: 'snapshot'; data: string }
   | { type: 'output'; data: string }
   | { type: 'exit'; exitCode: number | null }
+  // The server could not write an `input` message: `reason` says why, for the person who typed it ([SPEC-UI-5]).
+  | { type: 'input-refused'; reason: string }
   // Size of the shared PTY: every client renders at exactly this size, whatever its window.
   | { type: 'size'; cols: number; rows: number };
 
@@ -1594,6 +1596,10 @@ export function parseTermServerMessage(v: unknown): TermServerMessage | null {
     const data = asString(v.data);
     if (data === null) return null;
     return { type: v.type, data };
+  }
+  if (v.type === 'input-refused') {
+    const reason = asString(v.reason);
+    return reason === null || reason === '' ? null : { type: 'input-refused', reason };
   }
   if (v.type === 'size') {
     const { cols, rows } = v;

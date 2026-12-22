@@ -429,8 +429,9 @@ export function registerSessionRoutes(ctx: RouteContext): void {
     const { typed, commit } = prompt
       ? withNews(sessions, session.id, body.data)
       : { typed: body.data, commit: () => {} };
-    if (session.status === 'exited' || !sessions.writeUserInput(session.id, typed)) {
-      return error(reply, 409, "La session n'est pas active");
+    if (session.status === 'exited') return error(reply, 409, "La session n'est pas active");
+    if (!sessions.writeUserInput(session.id, typed)) {
+      return error(reply, 409, `Non envoyé : ${sessions.inputRefusal(session.id)}.`);
     }
     commit();
     if (prompt) topics.sessionPrompt(session.id, body.data);
@@ -575,11 +576,13 @@ export function registerSessionRoutes(ctx: RouteContext): void {
           const { typed, commit } = prompt
             ? withNews(sessions, id, record.data)
             : { typed: record.data, commit: () => {} };
-          // A message that was not written is not a prompt: the route answers 409 and collects nothing, the socket has
-          // no answer to give and collects nothing either.
+          // A message that was not written is not a prompt: the route answers 409 and collects nothing, the socket
+          // collects nothing either and tells the client why ([SPEC-UI-5]).
           if (sessions.writeUserInput(id, typed)) {
             commit();
             if (prompt) topics.sessionPrompt(id, record.data);
+          } else {
+            sendSocket(socket, { type: 'input-refused', reason: sessions.inputRefusal(id) });
           }
         } else if (record?.type === 'resize' && typeof record.cols === 'number' && typeof record.rows === 'number') {
           sessions.resize(id, record.cols, record.rows, record.force === true);

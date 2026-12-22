@@ -27,6 +27,7 @@ import { SessionTopics } from './topics/SessionTopics.tsx';
 import { useTopicList } from './topics/useTopicList.ts';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Term, type TermApi } from './Term.tsx';
+import { nextRefusal, type InputRefusal } from './input-refusal.ts';
 import { removedCopyNotice } from './WorktreeLabel.tsx';
 import { parseSavedReports, type SavedReport } from '../../shared/backlog.ts';
 
@@ -68,6 +69,17 @@ export function SessionView({ sessionId }: { sessionId: string }) {
     return api.sendInput(data, options);
   }, []);
   const [hasSelection, setHasSelection] = useState(false);
+  // [SPEC-UI-5] The last text the server refused to write, told next to the field « Envoyer un message ».
+  const [refused, setRefused] = useState<{ sessionId: string; refusal: InputRefusal } | null>(null);
+  const refusal = refused?.sessionId === sessionId ? refused.refusal : null;
+  const onInputRefused = useCallback(
+    (reason: string) =>
+      setRefused((last) => ({
+        sessionId,
+        refusal: nextRefusal(last?.sessionId === sessionId ? last.refusal : null, reason),
+      })),
+    [sessionId],
+  );
   const [filesOpen, setFilesOpen] = useStoredFlag('cerebro.sessionFilesOpen', false);
   const [quoteInsert, setQuoteInsert] = useState<string | null>(null);
   const clearQuoteInsert = useCallback(() => setQuoteInsert(null), []);
@@ -243,6 +255,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
               onSelectionChange={setHasSelection}
               onEscape={() => go(project ? `#/p/${project.id}` : '#/')}
               onExit={live ? () => void refreshSession(session.id) : undefined}
+              onInputRefused={onInputRefused}
             />
             {hasSelection ? (
               // preventDefault au mousedown : le clic ne doit pas effacer la sélection du terminal.
@@ -264,6 +277,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
           key={session.id}
           sessionId={session.id}
           disabled={!live}
+          refusal={refusal}
           send={send}
           insert={quoteInsert}
           onInserted={clearQuoteInsert}

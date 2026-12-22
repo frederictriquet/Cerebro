@@ -57,6 +57,7 @@ export function Term({
   onSelectionChange,
   onEscape,
   onExit,
+  onInputRefused,
 }: {
   sessionId: string;
   onApi?: (api: TermApi | null) => void;
@@ -64,12 +65,15 @@ export function Term({
   onEscape?: () => void;
   // Le serveur signale la fin de la session sur ce flux, même quand /ws/events s'est tu.
   onExit?: () => void;
+  // [SPEC-UI-5] The server could not write what was typed: the cause, for the person who typed it.
+  onInputRefused?: (reason: string) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const onApiRef = useLatest(onApi);
   const onSelectionRef = useLatest(onSelectionChange);
   const onEscapeRef = useLatest(onEscape);
   const onExitRef = useLatest(onExit);
+  const onInputRefusedRef = useLatest(onInputRefused);
   const [link, setLink] = useState<LinkState>(LINK_OPEN);
   // Taille imposée par un autre poste qui affiche la même session, null quand c'est la nôtre.
   const [borrowed, setBorrowed] = useState<{ cols: number; rows: number } | null>(null);
@@ -340,6 +344,8 @@ export function Term({
           term.write(msg.data);
         } else if (msg.type === 'exit') {
           onExitRef.current?.();
+        } else if (msg.type === 'input-refused') {
+          onInputRefusedRef.current?.(msg.reason);
         }
       },
       onClose: () => {
@@ -370,7 +376,7 @@ export function Term({
       link?.close();
       term.dispose();
     };
-  }, [sessionId, onApiRef, onEscapeRef, onExitRef, onSelectionRef]);
+  }, [sessionId, onApiRef, onEscapeRef, onExitRef, onInputRefusedRef, onSelectionRef]);
 
   return (
     <>

@@ -1237,6 +1237,16 @@ export class SessionManager {
     return (this.draftLength.get(id) ?? 0) > 0;
   }
 
+  /**
+   * [SPEC-UI-5] Why `writeInput` answers false, in a clause for the person who typed (« Non envoyé : … »): no terminal
+   * is held for the session, or the link to the process that holds it is down.
+   */
+  inputRefusal(id: string): string {
+    return this.runtimes.get(id) === undefined
+      ? 'le terminal de la session n’est plus actif (processus arrêté, session terminée ou serveur redémarré)'
+      : 'le lien avec le processus du terminal est coupé';
+  }
+
   writeInput(id: string, data: string): boolean {
     const runtime = this.runtimes.get(id);
     if (runtime === undefined) return false;

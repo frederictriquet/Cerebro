@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { uploadImage } from './api.ts';
 import { AttachmentStrip, useAttachedField } from './attachments.tsx';
+import { fieldAfterRefusal, refusalNote, type InputRefusal } from './input-refusal.ts';
 import { appendToMessage } from './session-files.ts';
 import type { InputOptions } from './session-input.ts';
 import { useLatest } from './use-latest.ts';
@@ -29,15 +30,27 @@ function ImageIcon() {
   );
 }
 
+function RefusalNote({ refusal, dismissed }: { refusal: InputRefusal | null; dismissed: number }) {
+  const text = refusalNote(refusal, dismissed);
+  return text === null ? null : (
+    <p className="form-error" role="alert">
+      {text}
+    </p>
+  );
+}
+
 export function QuickReply({
   sessionId,
   disabled,
+  refusal,
   send,
   insert,
   onInserted,
 }: {
   sessionId: string;
   disabled: boolean;
+  // [SPEC-UI-5] The server could not write what was typed: its cause is told under the field, the message comes back.
+  refusal: InputRefusal | null;
   send: (data: string, options?: InputOptions) => boolean;
   // Text appended by the « Fichiers » panel, consumed at once: `onInserted` clears it.
   insert: string | null;
@@ -46,6 +59,10 @@ export function QuickReply({
   const [text, setText] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // The last refusal the person has gone past by typing again, and the message sent last that a refusal gives back.
+  const [dismissed, setDismissed] = useState(0);
+  const lost = useRef<string | null>(null);
+  const refusalRef = useLatest(refusal);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
@@ -72,6 +89,14 @@ export function QuickReply({
     };
   }, []);
 
+  const refusalCount = refusal?.count ?? 0;
+  useEffect(() => {
+    if (refusalCount === 0) return;
+    const back = lost.current;
+    lost.current = null;
+    if (back !== null) setText((current) => fieldAfterRefusal(current, back));
+  }, [refusalCount]);
+
   // « [Image #N] » est inséré au curseur ; le chemin réel est substitué à l'envoi.
   const { images, attach, fieldProps, stripProps } = useAttachedField({
     upload: (image) => uploadImage(sessionId, image),
@@ -79,6 +104,7 @@ export function QuickReply({
     setText: (change) => {
       setText(change);
       setNote(null);
+      setDismissed(refusalRef.current?.count ?? 0);
     },
     onError: (message) => {
       if (mounted.current) setNote(message);
@@ -90,11 +116,13 @@ export function QuickReply({
     if (disabled || sending || images.pending || text.trim().length === 0) return;
     const value = images.expand(text);
     setNote(null);
+    setDismissed(refusalRef.current?.count ?? 0);
     // [SPEC-TP-2] The message is a prompt of the user, the Enter that follows is not.
     if (!send(value, { prompt: true })) {
       setNote('Terminal non connecté');
       return;
     }
+    lost.current = value;
     setText('');
     images.reset();
     setSending(true);
@@ -148,6 +176,7 @@ export function QuickReply({
       </form>
       <AttachmentStrip {...stripProps} />
       {note ? <p className="form-error">{note}</p> : null}
+      {note ? null : <RefusalNote refusal={refusal} dismissed={dismissed} />}
       <p className="quick-keys-hint">
         <kbd>Échap</kbd> retour au projet · <kbd>Maj</kbd>+<kbd>Échap</kbd> envoie Échap à l’agent
       </p>
