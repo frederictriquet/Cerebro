@@ -910,9 +910,7 @@ Serveur : `scheduler.ts`, `scheduler-settings.ts`, `scheduler-routes.ts`, `task-
 
 # Calendrier Outlook
 
-Avertit l'utilisateur de ses rendez-vous Outlook dans la puce « prochaine réunion » de la barre du haut, 5 minutes avant leur début, et les liste dans l'espace Agenda du rail.
-
-Refonte : l'espace Agenda montre depuis le lot 6 (étapes 6a, 6b, 6c-1 et 6c-2) le jour et la semaine en grille, le mois, la liste, la colonne de gauche (avec « Planifiables ») et les filtres, avec les réunions, les exécutions des éléments planifiés, les éléments de la todo-list placés, les sessions non planifiées, l'inspecteur et ses actions, l'éditeur d'un élément (« Planifier », « Modifier l'élément », « Lancer maintenant »), le glisser-déposer dans la grille et les rappels dans sa barre ; les étapes précédentes ont donné la fenêtre de lecture élargie, le lieu, `windowEnd`, le calcul des occurrences, les routes de l'agenda, l'exécution des éléments, les rappels par message direct Slack et la carte « Agenda Outlook ». La barre d'état et le bandeau de l'accueil donnent depuis l'étape 7a « Planificateur : N exécutions restantes aujourd'hui » et le panneau « Aujourd'hui » de l'accueil liste depuis l'étape 7b les réunions et les exécutions d'aujourd'hui et de demain. Reste au lot 6 ([SPEC-AG-6], `docs/refonte/spec-agenda.md`) : la réécriture du passage « Calendrier Outlook ».
+Lit l'agenda Outlook de la machine (un lien ICS) et le montre, avec les éléments planifiés de Cerebro, dans l'espace Agenda du rail ([SPEC-AG-6], `docs/refonte/spec-agenda.md`). Un rendez-vous prévient l'utilisateur dans la puce « prochaine réunion » de la barre du haut, N minutes avant son début (5 par défaut), et par un message direct Slack quand la machine en envoie ; ceux du jour et du lendemain sont aussi dans le panneau « Aujourd'hui » de l'accueil. Un élément planifié (modèle récurrent, tâche ou epic à heure posée) laisse des exécutions : le planificateur les démarre à leur heure, et l'Agenda les montre avec les rendez-vous, les éléments de la todo-list placés et les sessions non planifiées. La barre d'état écrit « Planificateur : N exécutions restantes aujourd'hui » et l'accueil le répète dans son bandeau.
 
 ## Source
 
@@ -989,7 +987,7 @@ Le serveur envoie le rappel d'une réunion par message direct Slack, navigateur 
 
 ## Éléments planifiés : modèle de données (lot 6)
 
-Tables créées par `CerebroDatabase.migrateAgenda` (`CREATE TABLE IF NOT EXISTS`, [SPEC-AG-8], `docs/refonte/spec-agenda.md`). Les routes écrivent `scheduled_items` et `scheduled_runs` depuis l'étape 3 du lot (voir « Éléments planifiés : routes ») ; l'exécution vient à l'étape suivante.
+Tables créées par `CerebroDatabase.migrateAgenda` (`CREATE TABLE IF NOT EXISTS`, [SPEC-AG-8], `docs/refonte/spec-agenda.md`). Les routes écrivent `scheduled_items` et `scheduled_runs` depuis l'étape 3 du lot (voir « Éléments planifiés : routes ») ; `AgendaRunner` les exécute (voir « Éléments planifiés : exécution »).
 - `scheduled_items` : un élément à lancer à une heure. `kind` (`template`, `task`, `epic`), `project_id` (cascade, null pour un modèle sans projet), `task_id` et `epic_id` (cascade ; un élément de sorte `task` ou `epic` désigne sa tâche ou son epic, `CHECK`), `title`, `instructions`, `recurrence`, `execution` et `guards` (JSON, obligatoires), `max_minutes` (null : aucune durée maximale), `enabled` (1 par défaut), `created_at`, `updated_at`.
 - Index uniques partiels sur `task_id` et sur `epic_id` : une tâche ou un epic n'a qu'un élément, qui change d'heure (choix de l'implémentation, réversible : la spec ne le dit pas).
 - `scheduled_runs` : une exécution d'un élément. `item_id` (cascade), `due_at`, `original_due_at` (heure prévue par la récurrence, gardée quand l'occurrence est déplacée, vide pour « Lancer maintenant »), `status` (`pending`, `waiting-confirm`, `waiting-place`, `launching`, `running`, `succeeded`, `failed`, `missed`, `skipped`, `cancelled`), `reason`, `session_id` et `task_run_id` (`SET NULL`), `started_at`, `finished_at`, `summary`.
@@ -1052,6 +1050,10 @@ Tables créées par `CerebroDatabase.migrateAgenda` (`CREATE TABLE IF NOT EXISTS
 - Notifications (garde `notifyOnFailure`, vraie par défaut) : « <élément> a échoué : <raison> », « n’a pas été lancée : <raison> », « attend une confirmation avant de se lancer », « s’exécute dans une nouvelle session : <raison> ». Elles partent par `SchedulerOptions.notify`, que le message direct Slack des rappels ([SPEC-AG-4]) branchera à l'étape suivante du lot : jusque-là la raison se lit sur l'exécution, dans l'agenda.
 - Instance verrouillée : avec `scheduler.json` à `{"maxSessions": 0, "suspended": true}` (`scripts/hold-launches.mjs`), aucun élément planifié ne part seul, même à son heure, même si l'heure posée vaut validation. `tests/scheduler-agenda.test.mjs` le montre avec un élément de chaque sorte (modèle en nouvelle session, modèle en session imposée, tâche à heure posée, epic, tâche de commande) et l'horloge simulée, puis lance les mêmes éléments sans verrou pour prouver que le test peut échouer. Seul un « Lancer maintenant » du moment passe le verrou, comme « Lancer » : sur cette instance, appeler `run-now` d'un modèle, d'un epic ou d'une tâche de commande ouvre une vraie session ou lance la commande.
 - Tests : `tests/agenda-runner.test.mjs` (exécuteur seul, sessions simulées), `tests/scheduler-agenda.test.mjs` (le vrai `Scheduler.tick()`, heure posée, verrou), `tests/agenda-routes.test.mjs`, `tests/scheduled-store.test.mjs`.
+
+## Fichiers du lot 6
+
+Serveur : `agenda.ts`, `scheduled-store.ts`, `agenda-routes.ts`, `agenda-runner.ts`, `agenda-reminders.ts` ; partagé : `shared/agenda.ts`, `shared/scheduled.ts`, `shared/recurrence.ts`, `shared/calendar-window.ts`, `shared/agenda-reminders.ts` ; interface : `web/src/agenda/`, `web/src/frame/PlannerItem.tsx`, `web/src/home/{TodayPanel.tsx,today-model.ts}`, `web/src/settings/AgendaCard.tsx`, `web/src/meeting-state.ts` ; outillage : `scripts/hold-launches.mjs` (le verrou pose aussi la suspension).
 
 # Comptes Claude
 

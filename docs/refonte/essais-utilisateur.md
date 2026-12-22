@@ -2,7 +2,7 @@
 
 Ce que les tests automatiques et les captures de la branche `refonte` ne peuvent pas vérifier, lot par lot. Chaque lot ajoute ses points à sa clôture.
 
-Ces essais se font sur l'instance de test permanente (interface sur le port 5174, API sur le port 4318), jamais sur l'instance principale. Aucun ne lance de session réelle, sauf les essais du lot 5 qui le disent : là où un bouton de lancement existe, la procédure dit de ne pas cliquer dessus.
+Ces essais se font sur l'instance de test permanente (interface sur le port 5174, API sur le port 4318), jamais sur l'instance principale. Aucun ne lance de session réelle, sauf les essais des lots 5 et 6 qui le disent : là où un bouton de lancement existe, la procédure dit de ne pas cliquer dessus.
 
 Un résultat attendu qui n'a pas été observé dans Chrome porte la mention « déduit, non vérifié ».
 
@@ -206,7 +206,7 @@ Constaté sur une instance jetable avec douze modules modifiés d'un coup. À es
 
 ### Premier lancement automatique, sur l'instance de test
 
-Lever le verrou : `node --disable-warning=ExperimentalWarning scripts/refonte-test-base.mjs --add-caps` (plafond de machine 1, `parallel` 1 par projet). Les projets d'exemple restent en « après ma validation » : rien ne part avant un geste.
+Lever le verrou : `node --disable-warning=ExperimentalWarning scripts/refonte-test-base.mjs --add-caps` (plafond de machine 1, `parallel` 1 par projet), puis Réglages › Machine › Planificateur, « Lancement automatique » sur « actif » : depuis le lot 6 le verrou pose aussi la suspension, que `--add-caps` laisse. Les projets d'exemple restent en « après ma validation » : rien ne part avant un geste.
 
 Le bouton « Lancer » de l'inspecteur démarre la tâche tout de suite, hors plafonds : ce n'est pas le départ par la file, ne pas l'utiliser pour cet essai. La réponse « Lancer » à la question de confirmation de la tâche (« À trancher », sur l'accueil ou dans l'écran Pipeline) valide la tâche sans la démarrer : c'est le planificateur qui la prend ensuite dans la file.
 
@@ -229,3 +229,99 @@ Une tâche dont la consigne demande de poser une question par `cerebro-notify --
 
 Sur un epic de projet d'exemple, « Confier à une session… » avec une session vivante du même projet. Attendu : la session reçoit une sous-tâche après l'autre, avec `--step-done` ; arrêter l'exécution ne tue pas la session.
 
+
+## Lot 6 · agenda, éléments planifiés et rappels
+
+L'instance de test de l'utilisateur est verrouillée par `scripts/hold-launches.mjs` (plafond de machine à 0, planificateur suspendu, lancement « après ma validation »). Tant que le verrou tient, aucun élément planifié ne part seul, même à son heure : l'exécution d'un modèle, d'un epic ou d'une tâche de commande dont l'heure vient sous la suspension est écrite « non lancée » (« Planificateur suspendu ») et ne part pas à la reprise ; une tâche à heure posée reste dans la file, retenue (« En retard : Planificateur suspendu »), et part dès que le verrou est levé. « Lancer maintenant » ignore le verrou : c'est un geste de l'utilisateur et il lance une vraie session.
+
+Les sections « Premier départ d'un élément planifié », « Garde de confirmation », « Machine en veille » et « Lancer maintenant » lancent de vraies sessions et consomment du quota. Les autres ne lancent rien. Après ces essais, reposer le verrou : `cd /Users/fred/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check`.
+
+Rien de ce qui suit n'a été essayé par une personne : les captures ont été faites dans Chrome sans interface, avec des réponses du serveur simulées, des événements de glisser simulés et des données inventées.
+
+Constaté avec un agent factice (sans modèle), sur une instance jetable le 22/12/2026, pas sur l'instance de test de l'utilisateur : trois éléments « nouvelle session » d'un projet d'exemple. Départ à l'heure : « en attente », « lancement » puis « en cours » dans la seconde, « réussie » à la fin du tour avec la dernière phrase de l'agent pour résumé, la session reste ouverte au repos. Garde de confirmation : l'exécution attend dix secondes sans partir, la route de confirmation (`POST /api/scheduled-runs/:id/confirm`, appelée par le script, le bouton n'a pas été cliqué) la fait partir. Agent qui sort avec le code 3 : « échouée » (« Session sortie avec le code 3 »). Les chronologies sont dans [SPEC-AG-10].
+
+Non vérifié, même avec l'agent factice ; à essayer avant de compter dessus :
+- Vrai modèle : une consigne réelle, avec son compte et son quota. Voir « Premier départ d'un élément planifié ».
+- Session imposée (une session existante reçoit la consigne), epic et tâche à heure posée : seuls les tests les jouent.
+- Veille réelle de la machine : seuls les tests jouent le rattrapage, avec une horloge simulée. Voir « Machine en veille ».
+- Message direct Slack : aucun vrai message n'est parti. Voir « Rappels par message direct Slack ».
+- Flux Outlook réel : seules des données inventées ont été lues. Voir « Flux Outlook réel ».
+- Seconde machine : les routes de l'agenda sont relayées, jamais essayées sur une vraie seconde machine. Voir « Seconde machine ».
+- Souris, clavier et navigateurs autres que Chrome. Voir « Glisser-déposer à la souris », « Firefox et Safari » et « Clavier physique ».
+
+### Glisser-déposer à la souris
+
+1. Espace Agenda, affichage Semaine, un jour à venir. Saisir une ligne de « Planifiables » (colonne de gauche) et la porter sur une colonne. Attendu : une ligne trace l'heure où le dépôt tomberait, avec l'heure écrite, au quart d'heure entre 9 h et 19 h 45 ; au dépôt, le bloc de la tâche apparaît à cette heure et le résultat s'écrit en gris sous la grille (« Tâche planifiée et validée : … »). Sous le verrou rien ne part ; une fois le verrou levé la file lance la tâche à cette heure. Pour défaire : ouvrir le bloc, « Modifier l'élément », « Supprimer », « Confirmer la suppression ».
+2. Même geste avec un élément non fait de la todo-list. Attendu : il prend l'heure déposée, même passée, et apparaît en gris ; « Retirer de la grille » dans l'inspecteur l'enlève.
+3. Porter un bloc d'exécution qui n'a pas commencé sur un autre jour. Attendu : seule cette exécution change d'heure, l'inspecteur dit l'heure d'origine ; l'élément garde sa récurrence.
+4. Déposer une tâche ou une exécution sur une heure passée, puis sur une bande « Nuit » ou « Soirée ». Attendu : refus écrit en rouge sous la grille, sans écriture.
+5. Tenter de saisir une réunion, une session ou une exécution commencée. Attendu : elles ne se glissent pas.
+
+### Firefox et Safari
+
+Seul Chrome a été essayé. Un bloc de la grille est un `<button draggable>` : Firefox ne démarre pas toujours un glisser depuis un bouton (bug 568313 de Mozilla : déduit, non vérifié).
+
+1. Refaire les essais 1 à 3 de « Glisser-déposer à la souris » dans Firefox puis dans Safari. Attendu : même résultat. Si un bloc ne se saisit pas, noter le navigateur : l'éditeur (« Modifier l'élément ») et le clic sur une ligne de « Planifiables » restent les chemins sans glisser.
+
+### Clavier physique
+
+1. Tab depuis la barre de l'Agenda : « Aujourd'hui », les flèches, le groupe Jour | Semaine | Mois | Liste, « Planifier », « Rappels », « Afficher ». Attendu : chaque contrôle prend le focus, visible, et s'active par Entrée ou Espace.
+2. Tab jusqu'à un bloc de la grille, Entrée. Attendu : l'inspecteur s'ouvre avec l'entrée choisie ; Tab mène à ses boutons, qui s'activent par Entrée.
+3. « Planifier », remplir l'éditeur au clavier (Tab entre les champs et les groupes de boutons), « Enregistrer ». Attendu : l'élément est enregistré, la ligne « Prochaines exécutions » donne son heure ; un refus de la machine s'écrit dans l'éditeur et la saisie reste.
+4. Au clavier, planifier une tâche : cliquer une ligne de « Planifiables » ouvre l'éditeur à l'heure suivante. Attendu : « Enregistrer » la planifie, sans glisser.
+
+### Flux Outlook réel
+
+Le lien du flux est dans `~/.cerebro-refonte/env` (`CEREBRO_CALENDAR_ICS_URL`) ; ne le copier nulle part.
+
+1. Agenda, semaine en cours, comparée à Outlook. Attendu : « Agendas » dit « lu à HH:MM » ; les réunions sont celles d'Outlook, aux bonnes heures et avec leur lieu dans l'inspecteur ; une série récurrente figure à chaque occurrence sauf les occurrences supprimées, une occurrence déplacée figure à ses nouvelles dates ; les réunions annulées et les journées entières n'y sont pas.
+2. Une réunion qui franchit minuit, puis la semaine d'un changement d'heure. Attendu : la première figure sur les deux jours ; les heures restent justes.
+3. Couper le réseau de la machine et attendre la lecture suivante (5 minutes). Attendu : la ligne rouge « Lecture du calendrier impossible… » sous la barre, les réunions de la dernière lecture réussie restent affichées avec l'heure de cette lecture.
+
+### Rappels par message direct Slack
+
+Slack doit être configuré sur la machine (jeton du bot et utilisateur).
+
+1. Réglages › Machine › Agenda Outlook : « Rappel » à 5 minutes, Slack actif (sur une seule machine quand plusieurs lisent le même agenda). Attendre une réunion qui commence dans 10 minutes, navigateur fermé. Attendu : à 5 minutes du début, un message direct « Rendez-vous dans 5 min · 14:30–15:00 · titre · lieu » arrive une seule fois.
+2. Déplacer la réunion de quelques minutes dans Outlook et attendre la lecture suivante. Attendu : un nouveau message l'annonce à sa nouvelle heure.
+3. Décocher Slack. Attendu : aucun message ; « Bip » et « Notification système » (propres au navigateur) continuent.
+4. Une exécution qui échoue, garde « Notifier en cas d'échec » cochée. Attendu : un message direct avec la raison, quels que soient les réglages des rappels.
+
+### Premier départ d'un élément planifié, sur l'instance de test
+
+Lever le verrou : `node --disable-warning=ExperimentalWarning scripts/refonte-test-base.mjs --add-caps`, puis Réglages › Machine › Planificateur, « Lancement automatique » sur « actif ». Avant de le lever, regarder le Pipeline : une tâche à heure posée déjà passée (« En retard : Planificateur suspendu ») partirait à la levée.
+
+1. Agenda, « Planifier » : « Une fois », dans cinq minutes, le projet d'exemple, exécution « nouvelle session » avec le modèle le moins cher, consigne « Réponds seulement : ok », garde-fous par défaut, « Enregistrer ». Attendu : « Prochaines exécutions » donne l'heure ; le nombre de la barre d'état (« Planificateur : N exécutions restantes aujourd'hui ») et celui du bandeau de l'accueil augmentent de 1.
+2. À l'heure. Attendu : l'exécution passe à « lancement » puis « en cours » ; une session s'ouvre dans le projet ; à la fin du tour l'exécution est « réussie » avec le résumé de l'agent, la session reste ouverte ; le nombre de la barre d'état redescend de 1.
+3. Contrôler le quota des comptes avant et après : une consigne d'une ligne consomme peu.
+4. Reposer le verrou.
+
+### Garde de confirmation
+
+1. Un élément « Une fois » dans cinq minutes avec « Demander confirmation avant de lancer » coché. Attendu : à l'heure l'exécution est « à valider » (orange), rien ne part ; le propriétaire est prévenu une fois par message direct Slack quand Slack est configuré.
+2. « Confirmer le lancement » dans l'inspecteur. Attendu : l'exécution part au passage suivant du planificateur.
+3. Sur un élément quotidien, ne pas confirmer et attendre l'occurrence suivante. Attendu : l'exécution devient « non lancée » (« Non confirmée avant l'occurrence suivante ») ; une occurrence unique n'expire jamais (déduit, non vérifié).
+
+### Machine en veille
+
+1. Un élément quotidien à une heure proche. Fermer le couvercle du Mac avant l'heure et le rouvrir moins de deux heures plus tard. Attendu : l'exécution part au réveil, avec son retard visible (début après l'heure prévue dans l'inspecteur).
+2. Même essai avec plus de deux heures de veille. Attendu : « non lancée » (« Machine en veille depuis plus de 2 h »). Plusieurs heures échues d'un coup : seule la dernière est rattrapée, les autres sont « non lancées ».
+
+### Lancer maintenant
+
+1. Dans « Non lancées » (colonne de gauche), « Lancer maintenant » sur une exécution. Attendu : une vraie session part tout de suite, verrou ignoré ; l'exécution passe à « en cours » ; un refus de la machine s'écrit sous les lignes.
+
+### Seconde machine
+
+Les préfixes `agenda`, `scheduled-items` et `scheduled-runs` sont relayés ; une réponse simulée seulement a été vue (déduit, non vérifié sur une vraie seconde machine).
+
+1. Afficher la seconde machine (sélecteur de machine de la barre du haut). Attendu : l'Agenda montre ses réunions et ses exécutions ; le champ « Machine » de l'éditeur porte son nom ; un élément créé alors est dans sa base.
+2. Une machine d'une version antérieure, sans route `agenda`. Attendu : l'écran dit « Planification indisponible sur cette machine » et liste ses réunions ; la barre d'état n'écrit pas « Planificateur ».
+3. Deux machines qui lisent le même agenda. Attendu : un seul rappel Slack par réunion (celle dont `slack` est coché, ou la seule quand aucune autre n'est déclarée).
+
+### Densité avec des données réelles
+
+1. Agenda en Semaine puis en Mois, sur une semaine réelle chargée (au moins six réunions un jour, des chevauchements). Attendu : les titres se lisent à 1440 px, aucun bloc n'en cache un autre, les chevauchements s'affichent côte à côte, les bandes « Nuit » et « Soirée » portent ce qui sort de 9 h à 20 h.
+2. Colonne de gauche avec une dizaine de modèles récurrents et une todo-list longue. Attendu : chaque section défile sans cacher les autres.
+3. Accueil le même jour : panneau « Aujourd'hui », barre d'état et bandeau. Attendu : les titres longs des exécutions passent à la ligne, ceux des réunions sont coupés par « … » (le titre entier est dans l'infobulle), le panneau défile ; le nombre de la barre est celui des exécutions d'aujourd'hui qui n'ont pas démarré dans le panneau de « Tous ».
+4. Laisser l'onglet ouvert au passage de minuit. Attendu : sans recharger, « Aujourd'hui » devient le nouveau jour et le compte de la barre se refait (déduit, non vérifié).
