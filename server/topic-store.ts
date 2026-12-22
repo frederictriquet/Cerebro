@@ -18,6 +18,7 @@ import {
   type TopicStatus,
 } from '../shared/topics.ts';
 import type { TopicItemsPage } from '../shared/topic-api.ts';
+import { parseAdditions, type SynthesisBuild, type SynthesisVersion } from '../shared/topic-synthesis.ts';
 import type { CerebroDatabase } from './db.ts';
 
 interface TopicRow {
@@ -575,7 +576,8 @@ export class TopicStore {
   mergeTopics(fromId: string, intoId: string, now = Date.now()): Topic {
     return this.db.transaction(() => {
       const target = this.getTopic(intoId) as Topic;
-      this.sql.prepare('UPDATE topic_items SET topic_id = ? WHERE topic_id = ?').run(intoId, fromId);
+      // What passes to the topic that receives is a contribution it has not read: its synthesis is made again.
+      this.sql.prepare('UPDATE topic_items SET topic_id = ?, synthesized = 0 WHERE topic_id = ?').run(intoId, fromId);
       this.sql.prepare('UPDATE topic_items SET nearest_topic_id = ? WHERE nearest_topic_id = ?').run(intoId, fromId);
       this.sql
         .prepare(
@@ -768,6 +770,80 @@ export class TopicStore {
     );
   }
 
+  // Synthesis ([SPEC-TP-4])
+
+  /** The active topics that hold a contribution no synthesis has read, the one waiting the longest first. */
+  topicsToSynthesize(limit: number): Topic[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT topics.id AS id FROM topics JOIN topic_items ON topic_items.topic_id = topics.id
+         WHERE topics.status = 'active' AND topic_items.synthesized = 0
+         GROUP BY topics.id
+         ORDER BY MIN(COALESCE(topic_items.attached_at, topic_items.collected_at)), topics.created_at, topics.rowid
+         LIMIT ?`,
+      )
+      .all(limit) as { id: string }[];
+    return rows.map((row) => this.getTopic(row.id) as Topic);
+  }
+
+  /** The contributions of a topic no synthesis has read, in the order they happened. */
+  unreadItems(topicId: string, limit: number): TopicItem[] {
+    return (
+      this.sql
+        .prepare('SELECT * FROM topic_items WHERE topic_id = ? AND synthesized = 0 ORDER BY occurred_at, rowid LIMIT ?')
+        .all(topicId, limit) as unknown as ItemRow[]
+    ).map(itemFromRow);
+  }
+
+  /**
+   * Keeps a synthesis as the next version of the topic and marks the contributions it read, in one transaction. A
+   * contribution edited since it was read stays unread, so the next synthesis reads it again. Null, and nothing
+   * written, when the topic was deleted or archived while the agent worked.
+   */
+  saveSynthesis(topicId: string, build: SynthesisBuild, read: TopicItem[], now = Date.now()): number | null {
+    return this.db.transaction(() => {
+      const topic = this.getTopic(topicId);
+      if (topic === null || topic.status !== 'active') return null;
+      const mark = this.sql.prepare(
+        'UPDATE topic_items SET synthesized = 1 WHERE id = ? AND topic_id = ? AND text = ?',
+      );
+      for (const item of read) mark.run(item.id, topicId, item.text);
+      const covered = (
+        this.sql
+          .prepare('SELECT COUNT(*) AS n FROM topic_items WHERE topic_id = ? AND synthesized = 1')
+          .get(topicId) as { n: number }
+      ).n;
+      const version = topic.synthesisVersion + 1;
+      const content = JSON.stringify(build.synthesis);
+      this.sql
+        .prepare(
+          'INSERT INTO topic_syntheses (topic_id, version, content, added, contributions, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(topicId, version, content, JSON.stringify(build.added), covered, now);
+      this.sql
+        .prepare('UPDATE topics SET synthesis = ?, synthesis_version = ?, updated_at = ? WHERE id = ?')
+        .run(content, version, now, topicId);
+      return version;
+    });
+  }
+
+  /** The versions of the synthesis of a topic, the latest first. */
+  synthesisVersions(topicId: string): SynthesisVersion[] {
+    return (
+      this.sql
+        .prepare(
+          'SELECT version, added, contributions, created_at FROM topic_syntheses WHERE topic_id = ? ORDER BY version DESC',
+        )
+        .all(topicId) as { version: number; added: string; contributions: number; created_at: number }[]
+    ).map((row) => ({
+      topicId,
+      version: row.version,
+      added: parseAdditions(row.added),
+      contributions: row.contributions,
+      createdAt: row.created_at,
+    }));
+  }
+
   /** The item a source stored under `ref`, if any. */
   findItem(source: ItemSource, ref: string): TopicItem | null {
     const row = this.sql
@@ -783,8 +859,10 @@ export class TopicStore {
   setItemText(id: string, text: string, now = Date.now()): boolean {
     return this.db.transaction(() => {
       const changed =
-        Number(this.sql.prepare('UPDATE topic_items SET text = ? WHERE id = ?').run(clipItemText(text), id).changes) >
-        0;
+        Number(
+          this.sql.prepare('UPDATE topic_items SET text = ?, synthesized = 0 WHERE id = ?').run(clipItemText(text), id)
+            .changes,
+        ) > 0;
       if (changed)
         this.sql
           .prepare(

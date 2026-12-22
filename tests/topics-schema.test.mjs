@@ -355,3 +355,29 @@ test('a note is kept once for a meeting and takes the time it was written', () =
     db.close();
   }
 });
+
+test('a contribution is unread by default, and a table written without the column gets it with every contribution unread', () => {
+  const file = join(root, 'synthesized.db');
+  const first = topics('synthesized.db');
+  try {
+    const id = first.topic();
+    first.sql
+      .prepare(
+        "INSERT INTO topic_items (id, source, text, occurred_at, collected_at, topic_id) VALUES ('i1', 'slack', 't', 1, 1, ?)",
+      )
+      .run(id);
+    assert.equal(first.sql.prepare("SELECT synthesized AS s FROM topic_items WHERE id = 'i1'").get().s, 0);
+    first.sql.prepare("UPDATE topic_items SET synthesized = 1 WHERE id = 'i1'").run();
+    first.sql.exec('DROP INDEX topic_items_unread; ALTER TABLE topic_items DROP COLUMN synthesized');
+  } finally {
+    first.db.close();
+  }
+  assert.equal(columnsOf(file, 'topic_items').includes('synthesized'), false);
+  new CerebroDatabase(file).close();
+  assert.equal(columnsOf(file, 'topic_items').includes('synthesized'), true);
+  assert.equal(rowsOf(file, "SELECT synthesized AS s FROM topic_items WHERE id = 'i1'")[0].s, 0);
+  assert.equal(
+    rowsOf(file, "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'topic_items_unread'").length,
+    1,
+  );
+});

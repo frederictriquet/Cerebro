@@ -948,3 +948,172 @@ test('the proposals are listed newest first, of one status or of all, and settle
     db.close();
   }
 });
+
+// [SPEC-TP-4] What the synthesis reads and writes.
+const built = (text = 'Synthèse', added = []) => ({
+  synthesis: { text, decisions: [], questions: [], facts: [], actions: [] },
+  added,
+});
+
+test('the topics to synthesize are the active ones that hold an unread contribution, the one that waited longest first', () => {
+  const { db, store } = setup();
+  try {
+    const late = store.createTopic({ title: 'Tard' }, 1);
+    const early = store.createTopic({ title: 'Tôt' }, 2);
+    const read = store.createTopic({ title: 'Lu' }, 3);
+    const archived = store.createTopic({ title: 'Rangé' }, 4);
+    const empty = store.createTopic({ title: 'Vide' }, 5);
+    const add = (topic, ref, at) =>
+      store.addItem(message({ sourceRef: ref, topicId: topic.id, attachMode: 'thread' }), at).item;
+    add(late, 'l', 300);
+    add(early, 'e', 100);
+    const done = add(read, 'r', 50);
+    add(archived, 'a', 10);
+    store.updateTopic(archived.id, { status: 'archived' }, 20);
+    store.saveSynthesis(read.id, built(), [done], 60);
+    assert.deepEqual(
+      store.topicsToSynthesize(10).map((topic) => topic.title),
+      ['Tôt', 'Tard'],
+    );
+    assert.deepEqual(
+      store.topicsToSynthesize(1).map((topic) => topic.title),
+      ['Tôt'],
+    );
+    assert.equal(empty.synthesisVersion, 0);
+    const attached = store.addItem(message({ sourceRef: 'x' }), 10).item;
+    store.attachItem(attached.id, late.id, 'classified', 0.9, 40);
+    assert.deepEqual(
+      store.topicsToSynthesize(10).map((topic) => topic.title),
+      ['Tard', 'Tôt'],
+      'the arrival in the topic counts, not the collection: the oldest unread arrival comes first',
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('the topic that waits longest is the one whose oldest unread contribution arrived first, whatever the date it was collected', () => {
+  const { db, store } = setup();
+  try {
+    const classifiedLate = store.createTopic({ title: 'Classé tard' }, 1);
+    const ruled = store.createTopic({ title: 'Par règle' }, 2);
+    const old = store.addItem(message({ sourceRef: 'old' }), 10).item;
+    store.attachItem(old.id, classifiedLate.id, 'classified', 0.9, 500);
+    store.addItem(message({ sourceRef: 'rule', topicId: ruled.id, attachMode: 'thread' }), 100);
+    assert.deepEqual(
+      store.topicsToSynthesize(10).map((topic) => topic.title),
+      ['Par règle', 'Classé tard'],
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('the unread contributions of a topic come in the order they happened, limited, and an edit or a merge makes one unread again', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const other = store.createTopic({ title: 'Autre' }, 2);
+    const add = (ref, at, owner = topic) =>
+      store.addItem(message({ sourceRef: ref, topicId: owner.id, attachMode: 'thread', occurredAt: at, text: ref }), 10)
+        .item;
+    const second = add('second', 20);
+    const first = add('first', 10);
+    const third = add('third', 30);
+    const foreign = add('foreign', 5, other);
+    assert.deepEqual(
+      store.unreadItems(topic.id, 10).map((item) => item.text),
+      ['first', 'second', 'third'],
+    );
+    assert.deepEqual(
+      store.unreadItems(topic.id, 2).map((item) => item.text),
+      ['first', 'second'],
+    );
+    store.saveSynthesis(topic.id, built(), [first, second], 50);
+    assert.deepEqual(
+      store.unreadItems(topic.id, 10).map((item) => item.text),
+      ['third'],
+    );
+    assert.equal(store.setItemText(first.id, 'first, edited', 60), true);
+    assert.deepEqual(
+      store.unreadItems(topic.id, 10).map((item) => item.text),
+      ['first, edited', 'third'],
+    );
+    store.saveSynthesis(topic.id, built(), store.unreadItems(topic.id, 10), 70);
+    store.saveSynthesis(other.id, built(), [foreign], 70);
+    assert.equal(store.topicsToSynthesize(10).length, 0);
+    store.mergeTopics(other.id, topic.id, 80);
+    assert.deepEqual(
+      store.unreadItems(topic.id, 10).map((item) => item.text),
+      ['foreign'],
+      'what passed to the topic that receives is unread there',
+    );
+    assert.equal(store.unreadItems(third.topicId, 10).length, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('a synthesis is kept as the next version in one write, with what it added and the contributions read so far', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const a = store.addItem(message({ sourceRef: 'a', topicId: topic.id, attachMode: 'thread' }), 10).item;
+    const b = store.addItem(message({ sourceRef: 'b', topicId: topic.id, attachMode: 'thread' }), 11).item;
+    const c = store.addItem(message({ sourceRef: 'c', topicId: topic.id, attachMode: 'thread' }), 12).item;
+    const added = [{ kind: 'decision', ref: 'D1', text: 'Flux ICS' }];
+    assert.equal(store.saveSynthesis(topic.id, built('Un', added), [a, b], 100), 1);
+    assert.equal(store.saveSynthesis(topic.id, built('Deux'), [c], 200), 2);
+    const stored = store.getTopic(topic.id);
+    assert.deepEqual([stored.synthesisVersion, JSON.parse(stored.synthesis).text, stored.updatedAt], [2, 'Deux', 200]);
+    assert.deepEqual(
+      store.synthesisVersions(topic.id).map((v) => [v.topicId, v.version, v.added, v.contributions, v.createdAt]),
+      [
+        [topic.id, 2, [], 3, 200],
+        [topic.id, 1, added, 2, 100],
+      ],
+    );
+    assert.deepEqual(store.synthesisVersions('nobody'), []);
+    const row = db.connection
+      .prepare('SELECT content FROM topic_syntheses WHERE topic_id = ? AND version = 1')
+      .get(topic.id);
+    assert.equal(JSON.parse(row.content).text, 'Un', 'every version keeps its content');
+  } finally {
+    db.close();
+  }
+});
+
+test('a synthesis marks only the contributions as they were read, and writes nothing for a topic that is gone or archived', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const kept = store.addItem(
+      message({ sourceRef: 'k', topicId: topic.id, attachMode: 'thread', text: 'avant' }),
+      10,
+    ).item;
+    const edited = store.addItem(
+      message({ sourceRef: 'e', topicId: topic.id, attachMode: 'thread', text: 'avant' }),
+      11,
+    ).item;
+    const moved = store.addItem(message({ sourceRef: 'm', text: 'libre' }), 12).item;
+    store.setItemText(edited.id, 'après', 20);
+    assert.equal(store.saveSynthesis(topic.id, built(), [kept, edited, moved], 30), 1);
+    assert.deepEqual(
+      store.unreadItems(topic.id, 10).map((item) => item.text),
+      ['après'],
+      'the edited one was read as it was, it is read again',
+    );
+    assert.equal(
+      db.connection.prepare('SELECT synthesized FROM topic_items WHERE id = ?').get(moved.id).synthesized,
+      0,
+    );
+    assert.equal(store.synthesisVersions(topic.id)[0].contributions, 1);
+    store.updateTopic(topic.id, { status: 'archived' }, 40);
+    assert.equal(store.saveSynthesis(topic.id, built('Rangé'), [edited], 50), null);
+    assert.equal(store.getTopic(topic.id).synthesisVersion, 1);
+    assert.equal(store.synthesisVersions(topic.id).length, 1);
+    assert.equal(store.saveSynthesis('nobody', built(), [], 60), null);
+  } finally {
+    db.close();
+  }
+});

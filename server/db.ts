@@ -1017,7 +1017,8 @@ export class CerebroDatabase {
         score REAL,
         nearest_topic_id TEXT REFERENCES topics(id) ON DELETE SET NULL,
         nearest_score REAL,
-        lot_id INTEGER REFERENCES topic_lots(id) ON DELETE SET NULL
+        lot_id INTEGER REFERENCES topic_lots(id) ON DELETE SET NULL,
+        synthesized INTEGER NOT NULL DEFAULT 0
       );
       CREATE UNIQUE INDEX IF NOT EXISTS topic_items_ref ON topic_items(source, source_ref) WHERE source_ref IS NOT NULL;
       CREATE INDEX IF NOT EXISTS topic_items_topic ON topic_items(topic_id, occurred_at);
@@ -1062,6 +1063,11 @@ export class CerebroDatabase {
     `);
     this.addColumnIfMissing('projects', 'topic_settings', 'TEXT');
     this.addColumnIfMissing('topic_sources', 'created_at', 'INTEGER NOT NULL DEFAULT 0');
+    // [SPEC-TP-4] 1 once a synthesis has read the contribution as it stands; an edit or a merge sets it back to 0.
+    this.addColumnIfMissing('topic_items', 'synthesized', 'INTEGER NOT NULL DEFAULT 0');
+    this.connection.exec(
+      'CREATE INDEX IF NOT EXISTS topic_items_unread ON topic_items(topic_id) WHERE synthesized = 0 AND topic_id IS NOT NULL',
+    );
   }
 
   private hasColumn(table: string, column: string): boolean {

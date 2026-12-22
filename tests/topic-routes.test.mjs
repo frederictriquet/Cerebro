@@ -815,6 +815,30 @@ test('a proposal whose items were forgotten cannot become a topic, one whose ite
   assert.equal(store.getProposal(proposal.id).status, 'attached');
 });
 
+test('the versions of the synthesis of a topic are listed, the latest first, with what each added', async () => {
+  const topic = await create({ title: 'Agenda' });
+  assert.deepEqual((await call('GET', `/api/topics/${topic.id}/versions`)).body, []);
+  const a = item({ sourceRef: 'va', topicId: topic.id, attachMode: 'thread' });
+  const empty = { text: 'Un', decisions: [], questions: [], facts: [], actions: [] };
+  store.saveSynthesis(
+    topic.id,
+    { synthesis: empty, added: [{ kind: 'decision', ref: 'D1', text: 'Flux ICS' }] },
+    [a],
+    100,
+  );
+  store.saveSynthesis(topic.id, { synthesis: { ...empty, text: 'Deux' }, added: [] }, [], 200);
+  const versions = (await call('GET', `/api/topics/${topic.id}/versions`)).body;
+  assert.deepEqual(
+    versions.map((v) => [v.version, v.createdAt, v.contributions, v.added]),
+    [
+      [2, 200, 1, []],
+      [1, 100, 1, [{ kind: 'decision', ref: 'D1', text: 'Flux ICS' }]],
+    ],
+  );
+  assert.equal((await call('GET', '/api/topics/inconnu/versions')).status, 404);
+  assert.equal(JSON.parse((await call('GET', `/api/topics/${topic.id}`)).body.synthesis).text, 'Deux');
+});
+
 test('the errors of the collection and of the batches make one list, the latest first, thirty at most', () => {
   const entry = (source, at) => ({ source, message: `${source} ${at}`, at });
   assert.deepEqual(mergeErrors([], []), []);

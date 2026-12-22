@@ -186,6 +186,12 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
     return result.ok ? reply.send(result.value) : result.reply;
   });
 
+  /** « Versions de la synthèse »: what each version added and how many contributions it had read, the latest first. */
+  app.get<{ Params: { id: string } }>('/api/topics/:id/versions', async (request, reply) => {
+    const result = await orError(reply, () => store.synthesisVersions(topicOf(request.params.id).id));
+    return result.ok ? reply.send(result.value) : result.reply;
+  });
+
   app.patch<{ Params: { id: string } }>('/api/topics/:id', async (request, reply) => {
     const parsed = parseTopicPatch(request.body);
     if ('error' in parsed) return error(reply, 400, parsed.error);
