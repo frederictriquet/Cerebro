@@ -38,10 +38,11 @@ function SlackWatchesSection({ sessions }: { sessions: Session[] }) {
 
 /**
  * [SPEC-UI-7] [SPEC-TP-7] The Topics space of a scope: on the left the list of the topics, what waits « À classer » and
- * « Collecte et classement »; on the right the topic chosen (or the hint to choose one), then the Slack threads and the
- * pipelines that the sessions of the scope watch, which take the width of that pane (the table of the pipelines has six
- * columns). `project`: the scope of one project, else « Tous ». A machine older than the topics keeps the two watch
- * sections and says that the topics are not available on it.
+ * « Collecte et classement », then the Slack threads and the pipelines that the sessions of the scope watch, folded (the
+ * mockup has no place for them); on the right the topic chosen (or the hint to choose one), in three columns: its
+ * synthesis, its chronology, and its links, feed and history. Wide, each panel scrolls by itself. `project`: the scope of
+ * one project, else « Tous ». A machine older than the topics keeps the two watch sections and says that the topics are
+ * not available on it.
  */
 export function TopicsSpace({ project }: { project?: Project }) {
   const { sessions, projects } = useStore();
@@ -124,6 +125,10 @@ export function TopicsSpace({ project }: { project?: Project }) {
                 sources={project === undefined ? CLASSIFIED_SOURCES : project.topicSettings.sources}
               />
             </ErrorBoundary>
+            <details className="topic-watches">
+              <summary>Surveillances des sessions : fils Slack et pipelines</summary>
+              {watchSections}
+            </details>
           </div>
           <div className="topics-main">
             {selected === null ? (
@@ -141,7 +146,6 @@ export function TopicsSpace({ project }: { project?: Project }) {
                 />
               </ErrorBoundary>
             )}
-            {watchSections}
           </div>
         </div>
       )}

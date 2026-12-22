@@ -8,11 +8,10 @@ import { versionLine } from './topic-detail-model.ts';
 
 // [SPEC-TP-7] The inspector of a topic: what a session reads of it, what it is linked to, and what happened to it.
 
-export type InspectorTab = 'timeline' | 'links' | 'feed' | 'history';
+export type InspectorTab = 'links' | 'feed' | 'history';
 
-/** The tabs of the right pane of the detail, « Chronologie » first. */
+/** The tabs of the right panel of the detail; the chronology has a column of its own. */
 export const INSPECTOR_TABS: readonly { value: InspectorTab; label: string }[] = [
-  { value: 'timeline', label: 'Chronologie' },
   { value: 'links', label: 'Liens' },
   { value: 'feed', label: 'Alimentation' },
   { value: 'history', label: 'Historique' },

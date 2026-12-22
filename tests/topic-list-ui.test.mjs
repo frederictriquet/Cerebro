@@ -339,7 +339,7 @@ const markup = async (file, name, props) => {
   const tree = await createTree(stubs).load(file);
   return renderToStaticMarkup(h(tree[name], props)).replaceAll('<!-- -->', '');
 };
-const buttons = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label);
+const buttons = (tree, label) => findAll(tree, (node) => isButton(node, label));
 
 test('the list shows each topic with what is new, its contributions by source, its project and its last contribution', async () => {
   reset();
@@ -546,6 +546,16 @@ test('an item « À classer » is attached to a topic of its project or of none,
     ['a', 'b', 'c'],
     'an item of no project may join any active topic',
   );
+  // The card is compact: the buttons are icons, their words are the tooltip and the accessible name.
+  for (const label of ['Créer un topic', 'Ignorer']) {
+    const [gesture] = buttons(tree, label);
+    assert.equal(gesture.props.title, label);
+    assert.match(gesture.props.className, /icon-gesture/);
+    assert.equal(textOf(gesture), '', `${label}: no words on the button`);
+  }
+  assert.ok(pick.props.onClick().openerIcon, '« Rattacher à… » is an icon too');
+  assert.equal(findAll(tree, (node) => node.props?.className === 'topic-unclassified-line').length, 1);
+  assert.equal(findAll(tree, (node) => node.props?.className === 'topic-unclassified-foot').length, 1);
   buttons(tree, 'Créer un topic')[0].props.onClick();
   await settle();
   assert.deepEqual(calls, [
@@ -882,20 +892,24 @@ test('the space lists the topics of the scope, what waits for it and how it is r
   assert.match(everything, /h1 class="sr-only">Topics/);
 });
 
-test('the Slack threads and the pipelines watched sit in the right pane, under the topic or the hint, not across the whole width', async () => {
+test('the Slack threads and the pipelines watched are folded at the foot of the list panel, and stay in the pane while there is no list', async () => {
   reset();
   Object.assign(listState, { topics: [entry({ id: 'a' })], items: [], missing: false, error: null, loaded: true });
-  const stubsInPane = (markup) => {
+  const folded = (markup) => {
+    const side = markup.indexOf('class="topics-side"');
+    const details = markup.indexOf('<details class="topic-watches">');
     const pane = markup.indexOf('class="topics-main"');
-    assert.ok(pane > markup.indexOf('class="topics-side"'), 'the pane comes after the list');
-    assert.ok(markup.indexOf('data-stub="slack"') > pane && markup.indexOf('data-stub="pipelines"') > pane);
-    assert.match(markup, /data-stub="pipelines"><\/div><\/div><\/div><\/section>$/, 'nothing is left under the layout');
+    assert.ok(side < details && details < pane, 'folded in the list panel, before the pane of the topic');
+    assert.match(markup, /<summary>Surveillances des sessions : fils Slack et pipelines<\/summary>/);
+    assert.ok(markup.indexOf('data-stub="slack"') > details && markup.indexOf('data-stub="slack"') < pane);
+    assert.ok(markup.indexOf('data-stub="pipelines"') > details && markup.indexOf('data-stub="pipelines"') < pane);
+    assert.doesNotMatch(markup.slice(pane), /data-stub="(slack|pipelines)"/, 'none left in the pane of the topic');
   };
   const hint = await space({});
-  stubsInPane(hint);
-  assert.ok(hint.indexOf('Choisissez un topic') < hint.indexOf('data-stub="slack"'));
+  folded(hint);
+  assert.match(hint, /Choisissez un topic pour lire sa synthèse et sa chronologie\./);
   Object.assign(listState, { topics: [] });
-  stubsInPane(await space({}));
+  folded(await space({}));
   // The reading and the machine without topics keep the two sections, in the same pane.
   Object.assign(listState, { loaded: false });
   const reading = await space({});
@@ -961,11 +975,9 @@ test('the space shows the detail of the topic picked, a hint while none is, and 
   assert.equal(findAll(picked, (node) => node.props?.['data-detail-names'] === 'Atelier').length, 1);
   const pane = findAll(picked, (node) => node.props?.className === 'topics-main')[0];
   assert.deepEqual(
-    pane.props.children
-      .flat(Infinity)
-      .map((child) => (child === null ? null : (child.props?.['data-detail'] ?? 'watches'))),
-    ['b', 'watches'],
-    'the sections of the watches follow the topic in the same pane',
+    [pane.props.children].flat(Infinity).map((child) => child?.props?.['data-detail']),
+    ['b'],
+    'the pane holds the topic alone: the watches are folded in the list panel',
   );
   const outOfScope = fakeReact(['b']);
   const scoped = await createTree(spaceStubs, outOfScope.react).load('topics/TopicsSpace.tsx');
@@ -1009,3 +1021,8 @@ test('a request of the palette or a link picks the topic once the space reads it
   const none = await run(null);
   assert.deepEqual([none.calls, none.updates], [[], []]);
 });
+
+// A button is found by its words or, for an icon, by its accessible name.
+function isButton(node, label) {
+  return node.type === 'button' && (textOf(node) === label || node.props?.['aria-label'] === label);
+}

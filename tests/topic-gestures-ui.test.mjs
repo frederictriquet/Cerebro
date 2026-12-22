@@ -254,10 +254,7 @@ test('the task form of the row starts from the title of the topic, and waits for
     { topic, hasSynthesis: true, gestures: gesturesProps({ busy: true }) },
     { states: [true] },
   );
-  assert.equal(
-    findAll(busy.tree, (node) => node.type === 'button' && textOf(node) === 'Créer')[0].props.disabled,
-    true,
-  );
+  assert.equal(findAll(busy.tree, (node) => isButton(node, 'Créer'))[0].props.disabled, true);
 });
 
 const picker = (rendered) =>
@@ -296,18 +293,30 @@ test('« Résumer sur Slack » is there only for a topic that has a synthesis, a
   const asked = [];
   const gestures = gesturesProps({ summarize: async () => void asked.push('summary') });
   const without = await mountRow({ topic, hasSynthesis: false, gestures });
-  assert.equal(
-    findAll(without.tree, (node) => node.type === 'button' && textOf(node) === 'Résumer sur Slack').length,
-    0,
-  );
+  assert.equal(findAll(without.tree, (node) => isButton(node, 'Résumer sur Slack')).length, 0);
   const row = await mountRow({ topic, hasSynthesis: true, gestures });
-  const [summary] = findAll(row.tree, (node) => node.type === 'button' && textOf(node) === 'Résumer sur Slack');
+  const [summary] = findAll(row.tree, (node) => isButton(node, 'Résumer sur Slack'));
   assert.equal(summary.props.disabled, false);
   summary.props.onClick();
   assert.deepEqual(asked, ['summary']);
   const busy = await mountRow({ topic, hasSynthesis: true, gestures: gesturesProps({ busy: true }) });
-  const [waiting] = findAll(busy.tree, (node) => node.type === 'button' && textOf(node) === 'Résumer sur Slack');
+  const [waiting] = findAll(busy.tree, (node) => isButton(node, 'Résumer sur Slack'));
   assert.equal(waiting.props.disabled, true);
+});
+
+test('the gestures of the header are icons: their words are the tooltip and the accessible name, not the text', async () => {
+  reset();
+  const row = await mountRow({ topic, hasSynthesis: true, gestures: gesturesProps() });
+  const [picker] = findAll(row.tree, (node) => node.props?.['data-picker'] !== undefined);
+  assert.equal(picker.props['data-picker'], 'Injecter dans une session…');
+  assert.ok(picker.props.onClick().openerIcon, 'the opener is given an icon');
+  for (const label of ['Créer une tâche', 'Résumer sur Slack']) {
+    const [gesture] = findAll(row.tree, (node) => isButton(node, label));
+    assert.equal(gesture.props.title, label);
+    assert.equal(gesture.props['aria-label'], label);
+    assert.match(gesture.props.className, /icon-gesture/);
+    assert.equal(textOf(gesture), '', `${label}: no words on the button`);
+  }
 });
 
 const mountForm = async (props, { states = [] } = {}) => {
@@ -320,7 +329,7 @@ const mountForm = async (props, { states = [] } = {}) => {
     updates: fake.updates,
   };
 };
-const button = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label)[0];
+const button = (tree, label) => findAll(tree, (node) => isButton(node, label))[0];
 
 test('« Créer une tâche » opens a line of text that starts from the title of the topic', async () => {
   const closed = await mountForm({});
@@ -432,3 +441,8 @@ test('the buttons of the questions and of the actions wait for a gesture under w
   const markup = renderToStaticMarkup(h('div', {}, 'x'));
   assert.doesNotMatch(markup, /select/);
 });
+
+// A button is found by its words or, for an icon, by its accessible name.
+function isButton(node, label) {
+  return node.type === 'button' && (textOf(node) === label || node.props?.['aria-label'] === label);
+}

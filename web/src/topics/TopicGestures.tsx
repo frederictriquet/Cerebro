@@ -3,9 +3,10 @@ import { sessionPickerItems } from '../backlog/pickers.ts';
 import { PickAndConfirm } from '../PickerField.tsx';
 import { useStore } from '../store.tsx';
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
+import { InjectIcon, SlackIcon, TaskIcon } from './TopicIcons.tsx';
 import type { TopicGestures } from './useTopicGestures.ts';
 
-// [SPEC-TP-7] The row of gestures in the header of a topic.
+// [SPEC-TP-7] The row of gestures in the header of a topic: icons, the words are their tooltip and their accessible name.
 
 /** « Créer une tâche »: a line of text, the title of the topic to start from, then « Créer ». */
 export function TopicTaskForm({
@@ -21,8 +22,14 @@ export function TopicTaskForm({
   const [text, setText] = useState(defaultText);
   if (!open)
     return (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
-        Créer une tâche
+      <button
+        type="button"
+        className="btn icon-gesture"
+        aria-label="Créer une tâche"
+        title="Créer une tâche"
+        onClick={() => setOpen(true)}
+      >
+        <TaskIcon />
       </button>
     );
   const submit = async (event: FormEvent): Promise<void> => {
@@ -74,6 +81,7 @@ export function TopicGesturesRow({
     <div className="topic-detail-actions">
       <PickAndConfirm
         opener="Injecter dans une session…"
+        openerIcon={<InjectIcon />}
         label="Session à abonner"
         items={sessionPickerItems(open)}
         confirmLabel="Abonner"
@@ -84,8 +92,15 @@ export function TopicGesturesRow({
       />
       <TopicTaskForm defaultText={topic.title} busy={gestures.busy} onCreate={gestures.createTask} />
       {hasSynthesis ? (
-        <button type="button" className="btn" disabled={gestures.busy} onClick={() => void gestures.summarize()}>
-          Résumer sur Slack
+        <button
+          type="button"
+          className="btn icon-gesture"
+          aria-label="Résumer sur Slack"
+          title="Résumer sur Slack"
+          disabled={gestures.busy}
+          onClick={() => void gestures.summarize()}
+        >
+          <SlackIcon />
         </button>
       ) : null}
     </div>

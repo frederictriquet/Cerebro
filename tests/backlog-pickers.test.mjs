@@ -174,6 +174,20 @@ const confirmProps = (overrides = {}) => ({
   ...overrides,
 });
 
+test('PickAndConfirm: an opener given an icon shows the icon and keeps its words as tooltip and accessible name', async () => {
+  const closed = await load('PickerField.tsx', pickerFieldModules, [false, null, false]);
+  const icon = closed.PickAndConfirm(confirmProps({ openerIcon: 'ICON' }));
+  assert.equal(icon.type, 'button');
+  assert.equal(icon.props['aria-label'], 'Rattacher à une session…');
+  assert.equal(icon.props.title, 'Rattacher à une session…');
+  assert.equal(icon.props.className, 'btn icon-gesture');
+  assert.equal(textOf(icon), 'ICON');
+  const words = closed.PickAndConfirm(confirmProps());
+  assert.equal(words.props.className, 'btn');
+  assert.equal(words.props['aria-label'], undefined);
+  assert.equal(words.props.title, undefined);
+});
+
 test('PickAndConfirm: nothing without choices, the opener closed, the search field open, the pick beside its button', async () => {
   const none = await load('PickerField.tsx', pickerFieldModules, [false, null, false]);
   assert.equal(none.PickAndConfirm(confirmProps({ items: [] })), null);

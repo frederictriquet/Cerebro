@@ -509,7 +509,7 @@ const mountDetail = async (props, { states = [], connected = true, unmount = fal
 const tabs = (mounted) => findAll(mounted.tree, (node) => node.props?.['aria-label'] === 'Inspecteur du topic')[0];
 const part2 = (mounted) =>
   findAll(mounted.tree, (node) => node.props?.['data-synthesis'] !== undefined)[0].props.onClick();
-const buttons = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label);
+const buttons = (tree, label) => findAll(tree, (node) => isButton(node, label));
 
 test('[SPEC-TP-7] a decision is dated by day and month, the full date in its tooltip; anything but a date stays as it is', () => {
   assert.equal(model.decisionDay('2026-12-18'), '18/12');
@@ -529,6 +529,30 @@ test('the gestures stand in the header, between the title and the button to foll
   const follow = kids.findIndex((node) => node?.type === 'button' && /suivre/i.test(textOf(node)));
   assert.ok(gestures > 0, 'the gestures row is a child of the header');
   assert.ok(follow > gestures, 'the button to follow comes after the gestures');
+});
+
+test('the detail is a header over two columns, then the synthesis, the chronology and the panel of the links in this order', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  gesturesStub.value = quietGestures;
+  const mounted = await mountDetail({});
+  const [top] = findAll(mounted.tree, (node) => node.props?.className === 'topic-detail-top');
+  assert.equal(findAll(top, (node) => node.type === 'header').length, 1, 'the header is in the top block');
+  const [cols] = findAll(mounted.tree, (node) => node.props?.className === 'topic-detail-cols');
+  const names = [cols.props.children]
+    .flat()
+    .map((child) =>
+      child.props['data-synthesis'] !== undefined
+        ? 'synthesis'
+        : child.props['data-timeline'] !== undefined
+          ? 'timeline'
+          : child.props.className,
+    );
+  assert.deepEqual(names, ['synthesis', 'timeline', 'topic-inspector']);
+  const [panel] = findAll(cols, (node) => node.props?.className === 'topic-inspector');
+  const [body] = findAll(panel, (node) => node.props?.className === 'topic-inspector-body');
+  assert.equal(findAll(body, (node) => node.props?.['data-links'] !== undefined).length, 1, 'the tab is in the body');
+  assert.equal(findAll(body, (node) => node.props?.['aria-label'] === 'Inspecteur du topic').length, 0);
 });
 
 test('the header of a topic names its project, its sessions and the way to follow it or not', async () => {
@@ -947,6 +971,18 @@ test('the chronology says it is reading, or that nothing came from the source as
   assert.match(filtered, /Aucune contribution de cette source\.<\/p>/);
 });
 
+test('the chronology is a column: its bar holds the title and the filters, its body the contributions', async () => {
+  const html = await markup('topics/TopicTimeline.tsx', 'TopicTimeline', timelineProps());
+  assert.match(
+    html,
+    /^<section class="topic-timeline" aria-label="Chronologie"><div class="topic-timeline-bar"><h3>Chronologie<\/h3>/,
+  );
+  const bar = html.indexOf('class="topic-timeline-bar"');
+  const body = html.indexOf('class="topic-timeline-body"');
+  assert.ok(bar < html.indexOf('Sources de la chronologie') && html.indexOf('Sources de la chronologie') < body);
+  assert.ok(body < html.indexOf('Aucune contribution'), 'the contributions are in the body');
+});
+
 test('the filters of the chronology are buttons that ask for one source, or for all of them', async () => {
   const asked = [];
   const { tree } = await mount(
@@ -1034,7 +1070,7 @@ test('the route of a topic asks the Topics space to pick it, only in that space 
   assert.deepEqual(focusDeps.at(-1), [undefined, 't1'], 'asked again when the space or the topic of the route changes');
 });
 
-test('the right pane has the chronology, the links and the history as tabs, the chronology first', async () => {
+test('the right panel has the links, the feed and the history as tabs, the links first; the chronology is a column of its own', async () => {
   reset();
   detailStub.value = { ...detailDefaults, versions: [version()] };
   const first = await mountDetail({});
@@ -1042,19 +1078,18 @@ test('the right pane has the chronology, the links and the history as tabs, the 
   assert.deepEqual(
     radios.map((node) => [textOf(node), node.props['aria-checked']]),
     [
-      ['Chronologie', true],
-      ['Liens', false],
+      ['Liens', true],
       ['Alimentation', false],
       ['Historique', false],
     ],
   );
   assert.equal(findAll(first.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 1);
+  assert.equal(findAll(first.tree, (node) => node.props?.['data-links'] !== undefined).length, 1);
   assert.equal(findAll(first.tree, (node) => node.props?.['data-feed'] !== undefined).length, 0);
-  assert.equal(findAll(first.tree, (node) => node.props?.['data-links'] !== undefined).length, 0);
   assert.equal(findAll(first.tree, (node) => node.props?.['data-history'] !== undefined).length, 0);
+  radios[0].props.onClick();
   radios[1].props.onClick();
   radios[2].props.onClick();
-  radios[3].props.onClick();
   assert.deepEqual(
     first.updates.filter((update) => update.index === 5),
     [
@@ -1065,7 +1100,7 @@ test('the right pane has the chronology, the links and the history as tabs, the 
   );
 });
 
-test('the links tab gets the topic, its versions and the setting of its project, and the timeline is not mounted', async () => {
+test('the links tab gets the topic, its versions and the setting of its project, and the chronology stays in its column', async () => {
   reset();
   detailStub.value = { ...detailDefaults, versions: [version(), version({ version: 1 })] };
   store.projects = [
@@ -1078,7 +1113,7 @@ test('the links tab gets the topic, its versions and the setting of its project,
     [part.props['data-links'], part.props['data-inject'], part.props['data-versions']],
     ['t1', 'false', '2'],
   );
-  assert.equal(findAll(links.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 0);
+  assert.equal(findAll(links.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 1);
   assert.equal(
     findAll(
       (
@@ -1127,10 +1162,10 @@ test('the history tab gets the topics of the machine to name the merges', async 
   assert.equal(findAll(read.tree, (node) => node.props?.['data-history'] !== undefined)[0].props['data-versions'], '1');
   assert.deepEqual(
     findAll(tabs(read), (node) => node.props?.role === 'radio').map((node) => node.props['aria-checked']),
-    [false, false, false, true],
+    [false, false, true],
     'the tab shown is the one that is checked',
   );
-  assert.equal(findAll(history.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 0);
+  assert.equal(findAll(history.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 1);
 });
 
 test('the feed tab gets the topic, the retention of its project, the archiving of the machine and the clock', async () => {
@@ -1148,7 +1183,7 @@ test('the feed tab gets the topic, the retention of its project, the archiving o
     [part.props['data-feed'], part.props['data-keep'], part.props['data-archive'], part.props['data-now']],
     ['t1', '14', '21', String(NOW)],
   );
-  assert.equal(findAll(feed, (node) => node.props?.['data-timeline'] !== undefined).length, 0);
+  assert.equal(findAll(feed, (node) => node.props?.['data-timeline'] !== undefined).length, 1);
   const other = await mountDetail({ topic: topic({ projectId: 'p2' }) }, { states });
   assert.equal(findAll(other.tree, (node) => node.props?.['data-feed'] !== undefined)[0].props['data-keep'], '90');
   const bare = await mountDetail({ topic: topic({ projectId: null }) }, { states });
@@ -1161,7 +1196,12 @@ test('the feed tab gets the topic, the retention of its project, the archiving o
   );
   assert.deepEqual(
     findAll(tabs(unread), (node) => node.props?.role === 'radio').map((node) => node.props['aria-checked']),
-    [false, false, true, false],
+    [false, true, false],
     'the tab shown is the one that is checked',
   );
 });
+
+// A button is found by its words or, for an icon, by its accessible name.
+function isButton(node, label) {
+  return node.type === 'button' && (textOf(node) === label || node.props?.['aria-label'] === label);
+}

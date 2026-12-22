@@ -30,6 +30,49 @@
   max-height: calc(100vh - 80px);
 }
 
+/* With the inspector in its own column (1361 px and more), the pane gives the space the whole height: the three sections
+   scroll in their column and the inspector in its own. Narrower, the page scrolls as it always did. */
+.pane.padded:has(.git-split > .git-side) {
+  padding: 8px;
+  overflow: hidden;
+}
+
+.view-tab-panel:has(> .git-space > .git-split > .git-side) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.git-space:has(> .git-split > .git-side) {
+  flex: 1;
+  min-height: 0;
+}
+
+.git-split:has(> .git-side) {
+  flex: 1;
+  align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.git-split > .git-main {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.git-split > .git-side {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.git-split > .git-side .git-inspector {
+  position: static;
+  height: 100%;
+  max-height: none;
+}
+
 .git-space {
   display: flex;
   flex-direction: column;

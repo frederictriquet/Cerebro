@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { errorMessage } from './format.ts';
 import './picker-field.css';
 import type { PickerItem } from './picker.ts';
@@ -87,6 +87,7 @@ export function PickerField<T extends PickerItem>({
  */
 export function PickAndConfirm<T extends PickerItem>({
   opener,
+  openerIcon,
   label,
   items,
   confirmLabel,
@@ -98,6 +99,8 @@ export function PickAndConfirm<T extends PickerItem>({
 }: {
   /** Button that opens the search field: « Rattacher à une session… ». */
   opener: string;
+  /** An icon that stands for the words of the button: they stay in its tooltip and its accessible name. */
+  openerIcon?: ReactNode;
   /** Accessible name of the search field. */
   label: string;
   items: readonly T[];
@@ -134,8 +137,14 @@ export function PickAndConfirm<T extends PickerItem>({
   };
   if (!open)
     return (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
-        {opener}
+      <button
+        type="button"
+        className={openerIcon === undefined ? 'btn' : 'btn icon-gesture'}
+        aria-label={openerIcon === undefined ? undefined : opener}
+        title={openerIcon === undefined ? undefined : opener}
+        onClick={() => setOpen(true)}
+      >
+        {openerIcon ?? opener}
       </button>
     );
   return (

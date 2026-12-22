@@ -5,13 +5,15 @@ import { PickAndConfirm } from '../PickerField.tsx';
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
 import type { TopicItem } from '../../../shared/topics.ts';
 import type { TopicChoice } from '../../../shared/topic-views.ts';
+import { AttachIcon, CreateIcon, IgnoreIcon } from './TopicIcons.tsx';
 import { ProposalItem } from './TopicProposals.tsx';
 import { useTopicProposals } from './useTopicProposals.ts';
 import { attachItem, createTopic, ignoreItem } from './topic-api.ts';
 import { itemExcerpt, itemHeading, nearestLine, titleFromItem } from './topic-list-model.ts';
 
 // [SPEC-TP-3] [SPEC-TP-7] « À classer »: the topics a batch proposes and the items it could not place, each with the
-// nearest topic and its score, and the three ways to settle them. Whatever fails is told under the card.
+// nearest topic and its score, and the three ways to settle them. A proposed topic keeps its words on its buttons; an
+// item is a compact card, its buttons icons with their words in the tooltip. Whatever fails is told under the card.
 
 function UnclassifiedItem({
   item,
@@ -56,27 +58,48 @@ function UnclassifiedItem({
     }));
   return (
     <li className="topic-unclassified">
-      <div className="topic-unclassified-head">{itemHeading(item)}</div>
-      <p className="topic-unclassified-text">{itemExcerpt(item)}</p>
-      <div className="meta">{nearestLine(item, titleOf)}</div>
-      <div className="row-actions">
-        <PickAndConfirm
-          opener="Rattacher à…"
-          label="Topic"
-          items={choices}
-          confirmLabel="Rattacher"
-          failure="Rattachement impossible"
-          placeholder="Chercher un topic…"
-          emptyText="Aucun topic ne correspond."
-          onConfirm={(topic) => attachItem(item.id, topic.id)}
-          onError={setAttachError}
-        />
-        <button type="button" className="btn" disabled={busy} onClick={() => void create.run()}>
-          Créer un topic
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => void ignore.run()}>
-          Ignorer
-        </button>
+      <div className="topic-unclassified-line">
+        <span className="topic-unclassified-head">{itemHeading(item)}</span>
+        <span className="topic-unclassified-text" title={itemExcerpt(item)}>
+          {itemExcerpt(item)}
+        </span>
+      </div>
+      <div className="topic-unclassified-foot">
+        <span className="meta topic-unclassified-nearest">{nearestLine(item, titleOf)}</span>
+        <div className="row-actions">
+          <PickAndConfirm
+            opener="Rattacher à…"
+            openerIcon={<AttachIcon />}
+            label="Topic"
+            items={choices}
+            confirmLabel="Rattacher"
+            failure="Rattachement impossible"
+            placeholder="Chercher un topic…"
+            emptyText="Aucun topic ne correspond."
+            onConfirm={(topic) => attachItem(item.id, topic.id)}
+            onError={setAttachError}
+          />
+          <button
+            type="button"
+            className="btn icon-gesture"
+            aria-label="Créer un topic"
+            title="Créer un topic"
+            disabled={busy}
+            onClick={() => void create.run()}
+          >
+            <CreateIcon />
+          </button>
+          <button
+            type="button"
+            className="btn icon-gesture"
+            aria-label="Ignorer"
+            title="Ignorer"
+            disabled={busy}
+            onClick={() => void ignore.run()}
+          >
+            <IgnoreIcon />
+          </button>
+        </div>
       </div>
       {error === null ? null : (
         <p className="form-error" role="alert">

@@ -151,7 +151,7 @@
   display: grid;
   align-content: start;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--bg-1);
@@ -994,9 +994,12 @@ button.as-row:focus-visible {
   margin-top: 8px;
 }
 
-/* The pane has no padding under the editor, so that the sticky footer rests on the bottom edge of the window. */
-.pane.padded:has(.agenda-editor) {
-  padding-bottom: 0;
+/* Stacked (the page scrolls), the pane has no padding under the editor, so that the sticky footer rests on the bottom
+   edge of the window. Side by side, the editor is a panel with its own scroll: see the end of this file. */
+@media (max-width: 1100px) {
+  .pane.padded:has(.agenda-editor) {
+    padding-bottom: 0;
+  }
 }
 
 /* The refusal and the buttons of the editor stay at the bottom of the window while its fields scroll. */
@@ -1122,4 +1125,54 @@ button.as-row:focus-visible {
 .ag-folded-hour {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* Side by side (1101 px and more), the pane gives the space the whole height and each panel scrolls by itself: the left
+   column, the grid under its bar with the day heads kept at the top, and the inspector or the editor. Stacked, the page
+   scrolls as it always did. */
+@media (min-width: 1101px) {
+  .pane.padded:has(.agenda-space) {
+    padding: 8px;
+    overflow: hidden;
+  }
+
+  .view-tab-panel:has(> .agenda-space) {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .agenda-space {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .agenda-space .space-split {
+    flex: 1;
+    align-items: stretch;
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .agenda-space .space-split > .agenda-side,
+  .agenda-space .space-split > .agenda-main,
+  .agenda-space .space-split > .space-inspector {
+    position: static;
+    max-height: none;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  /* The heads of the days stay at the top of the panel while the hours scroll under them. */
+  .agenda-main .ag-corner,
+  .agenda-main .ag-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-1);
+  }
 }

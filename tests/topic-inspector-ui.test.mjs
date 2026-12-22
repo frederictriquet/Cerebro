@@ -41,11 +41,10 @@ const version = (over = {}) => ({
   ...over,
 });
 
-test('the tabs of the right pane are the chronology first, then the links, the feed and the history', () => {
+test('the tabs of the right panel are the links, the feed and the history: the chronology has a column of its own', () => {
   assert.deepEqual(
     model.INSPECTOR_TABS.map((tab) => [tab.value, tab.label]),
     [
-      ['timeline', 'Chronologie'],
       ['links', 'Liens'],
       ['feed', 'Alimentation'],
       ['history', 'Historique'],

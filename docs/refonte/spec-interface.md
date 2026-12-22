@@ -90,6 +90,7 @@ Lot 2 du plan (`docs/refonte/PLAN.md`) pour le cadre et les écrans réorganisé
 
 - Agenda : [SPEC-AG-6]. Avant le lot 6, l'espace Agenda montre les réunions lues par `GET /api/calendar` sur la fenêtre actuelle.
 - Topics : [SPEC-TP-7]. Avant le lot 7, l'espace Topics montre les surveillances Slack et de pipelines existantes (`SlackWatches`, surveillances de pipelines).
+- Défilement (alignement du 23/12/2026 sur `maquettes.html`) : dans l'Agenda à partir de 1 101 px, dans Topics et dans Git à partir de 1 361 px, la zone de la page donne à l'espace toute sa hauteur et la page ne défile pas ; chaque panneau défile seul, comme les Réglages. Agenda : la colonne de gauche, la grille (les en-têtes des jours restent en haut) et l'inspecteur ou l'éditeur. Git : les trois sections dans une colonne, l'inspecteur dans la sienne. Topics : voir [SPEC-TP-7]. Plus étroit, les colonnes s'empilent et la page défile comme avant.
 
 ## [SPEC-UI-8] Git
 
