@@ -149,10 +149,10 @@ test('the grok folder trust dialog makes the session wait', async () => {
   const { session, alerted } = await inspect(
     'running',
     [
-      ' master ~/C/Karine/Proj-Classe',
+      ' master ~/C/Atelier/Projet-Demo',
       '',
       'Do you trust the contents of this directory?',
-      '/Users/fred/Code/Karine/Proj-Classe',
+      '/Users/demo/Code/Atelier/Projet-Demo',
       'Grok Build may run or modify contents in this directory,',
       'posing security risks.',
       '',

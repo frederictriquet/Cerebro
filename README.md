@@ -387,7 +387,7 @@ Une session qui attend la fin d'un pipeline n'a pas à relire son état avec `gl
 | `https://github.com/<owner>/<repo>/actions/runs/<id>` | ce run |
 | `https://github.com/<owner>/<repo>/pull/<n>` | tous les runs du dernier commit de la PR |
 
-`glab` et `gh` doivent être installés et connectés (`glab auth login --hostname <hôte>`, `gh auth login`) pour l'utilisateur qui fait tourner Cerebro. Quand les liens web GitLab utilisent un autre hôte que celui où `glab` est connecté (`esturgeon-ci.btgroup.io` pour `esturgeon.btgroup.io`), Cerebro retrouve l'hôte connecté qui sert le projet.
+`glab` et `gh` doivent être installés et connectés (`glab auth login --hostname <hôte>`, `gh auth login`) pour l'utilisateur qui fait tourner Cerebro. Quand les liens web GitLab utilisent un autre hôte que celui où `glab` est connecté (`ci.forge.example` pour `forge.example`), Cerebro retrouve l'hôte connecté qui sert le projet.
 
 L'ajout lit le pipeline tout de suite : URL non reconnue, outil absent ou non connecté, pipeline introuvable sont refusés avec un message. Un pipeline déjà terminé est résumé sans créer de surveillance. Trois lectures en échec de suite sont signalées une fois à la session, et la lecture continue. Une surveillance s'arrête à la fin du pipeline, ou au bout de 24 h avec un message.
 

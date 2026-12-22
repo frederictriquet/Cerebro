@@ -60,7 +60,7 @@ test('sans jeton utilisateur Slack, les routes de surveillance répondent 503 ex
         ...(payload === undefined ? {} : { payload }),
       });
     for (const response of [
-      await send('POST', '', { channel: 'C0C7TN7UBKL', threadTs: '1700000000.000100' }),
+      await send('POST', '', { channel: 'C0ATELIER01', threadTs: '1700000000.000100' }),
       // Le jeton manquant est signalé d'abord, même pour un corps invalide.
       await send('POST', '', {}),
       await send('GET', ''),

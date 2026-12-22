@@ -82,7 +82,7 @@ after(async () => {
 
 test('une session crée, renouvelle, liste et retire ses surveillances', async () => {
   const before = Date.now() / 1000;
-  const created = await send('POST', '', { channel: 'C0C7TN7UBKL', threadTs: '1700000000.000100', label: 'G54' });
+  const created = await send('POST', '', { channel: 'C0ATELIER01', threadTs: '1700000000.000100', label: 'G54' });
   assert.equal(created.statusCode, 201);
   const { watch, renewed } = created.json();
   assert.equal(renewed, false);
@@ -96,7 +96,7 @@ test('une session crée, renouvelle, liste et retire ses surveillances', async (
 
   // Même fil : la surveillance est renouvelée, pas dupliquée ; `since` antérieur fait relire depuis là.
   const again = await send('POST', '', {
-    channel: 'C0C7TN7UBKL',
+    channel: 'C0ATELIER01',
     threadTs: '1700000000.000100',
     deliver: ['dm', 'inject'],
     since: '1690000000.000000',
@@ -110,7 +110,7 @@ test('une session crée, renouvelle, liste et retire ses surveillances', async (
   assert.equal(renewedWatch.lastTs, '1690000000.000000');
   assert.ok(renewedWatch.expiresAt >= watch.expiresAt);
 
-  const channel = (await send('POST', '', { channel: 'C0C7TN7UBKL', since: '1700000001.000000' })).json().watch;
+  const channel = (await send('POST', '', { channel: 'C0ATELIER01', since: '1700000001.000000' })).json().watch;
   assert.equal(channel.threadTs, null);
   assert.equal(channel.lastTs, '1700000001.000000');
 
@@ -122,7 +122,7 @@ test('une session crée, renouvelle, liste et retire ses surveillances', async (
 
   assert.equal((await send('DELETE', '/1700000000.000100')).json().removed[0].id, watch.id);
   assert.equal((await send('DELETE', `/${watch.id}`)).statusCode, 404);
-  assert.equal((await send('DELETE', '/C0C7TN7UBKL')).json().removed[0].id, channel.id);
+  assert.equal((await send('DELETE', '/C0ATELIER01')).json().removed[0].id, channel.id);
   assert.deepEqual((await send('GET', '')).json().watches, []);
   assert.equal(savedWatches()[session.id], undefined);
 });
@@ -147,24 +147,24 @@ test('les demandes invalides et les jetons étrangers sont refusés', async () =
 });
 
 test('un permalien Slack donne le canal et le fil', () => {
-  assert.deepEqual(parseSlackPermalink('https://blacktiger.slack.com/archives/C0C7TN7UBKL/p1700000000000100'), {
-    channel: 'C0C7TN7UBKL',
+  assert.deepEqual(parseSlackPermalink('https://atelier.slack.com/archives/C0ATELIER01/p1700000000000100'), {
+    channel: 'C0ATELIER01',
     threadTs: '1700000000.000100',
   });
   // Réponse dans un fil : le fil est celui de thread_ts.
   assert.deepEqual(
     parseSlackPermalink(
-      'https://blacktiger.slack.com/archives/C0C7TN7UBKL/p1700000500000200?thread_ts=1700000000.000100&cid=C0C7TN7UBKL',
+      'https://atelier.slack.com/archives/C0ATELIER01/p1700000500000200?thread_ts=1700000000.000100&cid=C0ATELIER01',
     ),
-    { channel: 'C0C7TN7UBKL', threadTs: '1700000000.000100' },
+    { channel: 'C0ATELIER01', threadTs: '1700000000.000100' },
   );
   assert.deepEqual(parseSlackPermalink('https://app.slack.com/archives/D012ABC'), {
     channel: 'D012ABC',
     threadTs: null,
   });
-  assert.equal(parseSlackPermalink('C0C7TN7UBKL'), null);
-  assert.equal(parseSlackPermalink('https://example.com/archives/C0C7TN7UBKL/p1700000000000100'), null);
-  assert.equal(parseSlackPermalink('https://x.slack.com/messages/C0C7TN7UBKL'), null);
+  assert.equal(parseSlackPermalink('C0ATELIER01'), null);
+  assert.equal(parseSlackPermalink('https://example.com/archives/C0ATELIER01/p1700000000000100'), null);
+  assert.equal(parseSlackPermalink('https://x.slack.com/messages/C0ATELIER01'), null);
 });
 
 function runCli(args, url) {
@@ -184,22 +184,22 @@ function runCli(args, url) {
 
 test('cerebro-slack-watch ajoute depuis un permalien, liste et retire', async () => {
   const url = await app.listen({ host: '127.0.0.1', port: 0 });
-  const link = 'https://blacktiger.slack.com/archives/C0C7TN7UBKL/p1700000500000200?thread_ts=1700000000.000100';
+  const link = 'https://atelier.slack.com/archives/C0ATELIER01/p1700000500000200?thread_ts=1700000000.000100';
   const added = await runCli(['add', link, '--label', 'Objectif G54', '--deliver', 'inject,notify'], url);
   assert.equal(added.code, 0, added.stderr);
   assert.match(
     added.stdout,
-    /Surveillance ajoutée : \w+ {2}fil C0C7TN7UBKL 1700000000\.000100 « Objectif G54 » remise inject,notify/,
+    /Surveillance ajoutée : \w+ {2}fil C0ATELIER01 1700000000\.000100 « Objectif G54 » remise inject,notify/,
   );
   assert.match((await runCli(['add', link], url)).stdout, /Surveillance renouvelée/);
 
   const listed = await runCli(['list', '--json'], url);
   assert.equal(listed.code, 0, listed.stderr);
   const [watch] = JSON.parse(listed.stdout);
-  assert.equal(watch.channel, 'C0C7TN7UBKL');
+  assert.equal(watch.channel, 'C0ATELIER01');
   assert.deepEqual(watch.deliver, ['inject', 'notify']);
 
-  const invalid = await runCli(['add', 'C0C7TN7UBKL', '--deliver', 'email'], url);
+  const invalid = await runCli(['add', 'C0ATELIER01', '--deliver', 'email'], url);
   assert.equal(invalid.code, 1);
   assert.match(invalid.stderr, /^cerebro-slack-watch : deliver invalide/);
 
@@ -215,7 +215,7 @@ const connectorResponse = (channel, ts, threadTs) => [
   {
     type: 'text',
     text: JSON.stringify({
-      message_link: `https://blacktiger.slack.com/archives/${channel}/p${ts.replace('.', '')}${
+      message_link: `https://atelier.slack.com/archives/${channel}/p${ts.replace('.', '')}${
         threadTs === undefined ? '' : `?thread_ts=${threadTs}&cid=${channel}`
       }`,
       message_context: { message_ts: ts, channel_id: channel },
@@ -243,12 +243,12 @@ test('un post Slack de la session fait surveiller son fil', async () => {
 
   // Réponse dans un fil : le fil lui-même est surveillé, à partir du message posté.
   const inThread = await sendMessage(
-    { channel_id: 'C0C7TN7UBKL', thread_ts: '1791814714.374869', message: 'TYPE: status' },
-    connectorResponse('C0C7TN7UBKL', '1792072444.259979', '1791814714.374869'),
+    { channel_id: 'C0ATELIER01', thread_ts: '1791814714.374869', message: 'TYPE: status' },
+    connectorResponse('C0ATELIER01', '1792072444.259979', '1791814714.374869'),
   );
   assert.equal(inThread.statusCode, 204);
   let [watch] = await watchesNow();
-  assert.equal(watch.channel, 'C0C7TN7UBKL');
+  assert.equal(watch.channel, 'C0ATELIER01');
   assert.equal(watch.threadTs, '1791814714.374869');
   assert.equal(watch.lastTs, '1792072444.259979');
   // Libellée par le début du message posté.
@@ -256,8 +256,8 @@ test('un post Slack de la session fait surveiller son fil', async () => {
 
   // Second post dans le même fil : renouvelée, pas dupliquée, et son libellé reste celui du premier post.
   await sendMessage(
-    { channel_id: 'C0C7TN7UBKL', thread_ts: '1791814714.374869', message: 'suite' },
-    connectorResponse('C0C7TN7UBKL', '1792072959.696299', '1791814714.374869'),
+    { channel_id: 'C0ATELIER01', thread_ts: '1791814714.374869', message: 'suite' },
+    connectorResponse('C0ATELIER01', '1792072959.696299', '1791814714.374869'),
   );
   assert.deepEqual(
     (await watchesNow()).map(({ label }) => label),
@@ -320,10 +320,10 @@ test('le libellé automatique garde le texte de la première ligne du message', 
 
 test('un post dans un fil déjà libellé par cerebro-slack-watch garde ce libellé', async () => {
   for (const watch of await watchesNow()) await send('DELETE', `/${watch.id}`);
-  await send('POST', '', { channel: 'C0C7TN7UBKL', threadTs: '1791814714.374869', label: 'Statut PMO' });
+  await send('POST', '', { channel: 'C0ATELIER01', threadTs: '1791814714.374869', label: 'Statut PMO' });
   await sendMessage(
-    { channel_id: 'C0C7TN7UBKL', thread_ts: '1791814714.374869', message: 'TYPE: status' },
-    connectorResponse('C0C7TN7UBKL', '1792072444.259979', '1791814714.374869'),
+    { channel_id: 'C0ATELIER01', thread_ts: '1791814714.374869', message: 'TYPE: status' },
+    connectorResponse('C0ATELIER01', '1792072444.259979', '1791814714.374869'),
   );
   assert.deepEqual(
     (await watchesNow()).map(({ label }) => label),
@@ -334,16 +334,16 @@ test('un post dans un fil déjà libellé par cerebro-slack-watch garde ce libel
 test("l'interface web ajoute une surveillance à partir d'un lien Slack", async () => {
   for (const watch of await watchesNow()) await send('DELETE', `/${watch.id}`);
   const add = (payload, id = session.id) => app.inject({ method: 'POST', url: `/api/slack/watches/${id}`, payload });
-  const link = 'https://acme.slack.com/archives/C0C7TN7UBKL/p1791814714374869';
+  const link = 'https://acme.slack.com/archives/C0ATELIER01/p1791814714374869';
 
   const created = await add({ link: ` ${link} `, label: ' Statut PMO ' });
   assert.equal(created.statusCode, 201);
-  assert.equal(created.json().watch.channel, 'C0C7TN7UBKL');
+  assert.equal(created.json().watch.channel, 'C0ATELIER01');
   assert.equal(created.json().watch.threadTs, '1791814714.374869');
   assert.equal(created.json().watch.label, 'Statut PMO');
   // Le même lien renouvelle la surveillance ; un lien de canal surveille son niveau principal.
   assert.equal((await add({ link })).statusCode, 200);
-  const channel = await add({ link: 'https://acme.slack.com/archives/C0C7TN7UBKL' });
+  const channel = await add({ link: 'https://acme.slack.com/archives/C0ATELIER01' });
   assert.equal(channel.statusCode, 201);
   assert.equal(channel.json().watch.threadTs, null);
   assert.deepEqual(
@@ -354,7 +354,7 @@ test("l'interface web ajoute une surveillance à partir d'un lien Slack", async 
     ],
   );
 
-  for (const payload of [{}, { link: 'C0C7TN7UBKL' }, { link: 'https://example.com/archives/C1/p1700000000000100' }])
+  for (const payload of [{}, { link: 'C0ATELIER01' }, { link: 'https://example.com/archives/C1/p1700000000000100' }])
     assert.equal((await add(payload)).statusCode, 400);
   assert.equal((await add({ link, label: 'x'.repeat(201) })).statusCode, 400);
   assert.equal((await add({ link }, randomUUID())).statusCode, 404);
@@ -365,12 +365,12 @@ test('watchAutoOnPost désactivé : un post Slack ne surveille rien', async () =
   await setAutoOnPost(false);
   try {
     await sendMessage(
-      { channel_id: 'C0C7TN7UBKL', thread_ts: '1791814714.374869', message: 'TYPE: status' },
-      connectorResponse('C0C7TN7UBKL', '1792072444.259979', '1791814714.374869'),
+      { channel_id: 'C0ATELIER01', thread_ts: '1791814714.374869', message: 'TYPE: status' },
+      connectorResponse('C0ATELIER01', '1792072444.259979', '1791814714.374869'),
     );
     await sendMessage(
-      { channel_id: 'C0C7TN7UBKL', message: 'nouveau' },
-      connectorResponse('C0C7TN7UBKL', '1792080000.000100'),
+      { channel_id: 'C0ATELIER01', message: 'nouveau' },
+      connectorResponse('C0ATELIER01', '1792080000.000100'),
     );
     assert.deepEqual(await watchesNow(), []);
   } finally {
@@ -416,7 +416,7 @@ test("l'interface web règle la surveillance, liste toutes les surveillances et 
   });
 
   for (const watch of (await send('GET', '')).json().watches) await send('DELETE', `/${watch.id}`);
-  const { watch } = (await send('POST', '', { channel: 'C0C7TN7UBKL', threadTs: '1700000000.000200' })).json();
+  const { watch } = (await send('POST', '', { channel: 'C0ATELIER01', threadTs: '1700000000.000200' })).json();
   const listed = (await app.inject({ method: 'GET', url: '/api/slack/watches' })).json();
   assert.equal(listed.enabled, true);
   assert.deepEqual(listed.watches, [watch]);
