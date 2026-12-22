@@ -181,6 +181,16 @@ Non vérifié, même avec un agent factice (21/12/2026) ; à essayer avant de co
 2. Au clavier, Tab jusqu'à une carte puis « Passer devant la carte précédente » et « Passer derrière la carte suivante ». Attendu : même résultat que la souris ; la carte « Réponse à taper dans la session » reste en tête et ne bouge pas.
 3. Déposer une carte dans la colonne « En file » sous la dernière carte. Attendu : elle passe en fin de file.
 
+### Glisser vers « En file » réduite
+
+Une colonne sans carte se réduit à un bandeau de 36 px (SPEC.md, espace Tâches, vue « Pipeline »), et la colonne « En file » reçoit encore un dépôt quand elle est réduite (`onDrop` sur la colonne). Seules les cartes de « En file » qui ont un rang se glissent : un bandeau vide ne reçoit donc un dépôt que si la file se vide pendant le glisser. Les tests ne jouent pas ce cas.
+
+1. Ouvrir la vue « Pipeline » dans deux onglets, avec une seule carte dans « En file ». Onglet A : saisir la carte à la souris et la garder au-dessus de la colonne sans lâcher.
+2. Onglet B : sortir cette tâche de la file (la lancer ou l'annuler depuis sa carte). Attendu dans l'onglet A : la colonne se réduit au bandeau de 36 px, nom écrit vers le haut, compte 0.
+3. Déposer sur le bandeau. Attendu : le serveur refuse ou ignore le déplacement d'une tâche qui n'est plus dans la file ; un message rouge « Impossible de déplacer la tâche » (ou le motif du serveur) s'écrit sous la barre de la vue ; la carte n'est pas remise en file ; la page reste utilisable et la console du navigateur n'affiche aucune exception (déduit du code, non vérifié).
+4. Même essai en lâchant la carte hors de toute colonne. Attendu : rien ne change.
+5. Avec deux cartes dans « En file » : glisser la première au-dessous de la seconde, dans l'espace vide de la colonne. Attendu : elle passe en fin de file (rang 2), la colonne garde sa largeur.
+
 ### Réglages Planification et Planificateur
 
 1. Réglages › Projet › Planification : régler « Parallèle » sur 1, sortir du champ, recharger. Attendu : 1 est conservé ; « abc » est refusé avec un message et reste affiché.
@@ -325,6 +335,57 @@ Les préfixes `agenda`, `scheduled-items` et `scheduled-runs` sont relayés ; un
 2. Colonne de gauche avec une dizaine de modèles récurrents et une todo-list longue. Attendu : chaque section défile sans cacher les autres.
 3. Accueil le même jour : panneau « Aujourd'hui », barre d'état et bandeau. Attendu : les titres longs des exécutions passent à la ligne, ceux des réunions sont coupés par « … » (le titre entier est dans l'infobulle), le panneau défile ; le nombre de la barre est celui des exécutions d'aujourd'hui qui n'ont pas démarré dans le panneau de « Tous ».
 4. Laisser l'onglet ouvert au passage de minuit. Attendu : sans recharger, « Aujourd'hui » devient le nouveau jour et le compte de la barre se refait (déduit, non vérifié).
+
+### Essais ajoutés après le lot 6 (22/12/2026)
+
+Aucun de ces essais n'a été fait par une personne. Ils demandent un vrai navigateur ouvert, un vrai flux Outlook, la veille de la machine ou une autre configuration que celle des tests.
+
+#### Silence pendant les réunions Outlook
+
+Le réglage vit dans le navigateur (`cerebro.meetingSilence`), pas dans la base : un autre navigateur ou une fenêtre privée repart décoché. Autoriser les notifications système de Cerebro dans le navigateur et laisser « Bip » et « Notification système » actifs (Réglages › Notifications et son).
+
+1. Réglages › Notifications et son : cocher « Silence pendant les réunions Outlook ». Dans Outlook, une réunion qui commence dans 10 minutes et dure 30 minutes. Attendre la puce « dans N min » dans la barre du haut.
+2. Avant le début de la réunion, provoquer une alerte de session : une session qui pose une question (`cerebro-notify --ask "Test"` dans un terminal de session). Attendu : un bip des sessions et une notification système partent ; la cloche compte l'alerte.
+3. Pendant la réunion (la puce dit « jusqu'à HH:MM »), provoquer la même alerte dans une autre session. Attendu : ni bip ni notification système ; la cloche, l'onglet du navigateur et le rail comptent l'alerte ; le message direct Slack part si Slack est configuré.
+4. À l'heure de fin de la réunion, provoquer une troisième alerte. Attendu : bip et notification de nouveau.
+5. Une seconde réunion qui commence 5 minutes après le début de la première, rappel à 5 minutes. Attendu : le rappel de cette réunion (trois notes, notification « Rendez-vous dans N min ») part malgré le silence, car il n'est pas concerné.
+6. Décocher le réglage pendant une réunion, puis provoquer une alerte. Attendu : bip et notification immédiats, sans recharger la page.
+
+#### Code de sortie 0 d'une vraie commande planifiée
+
+Les tests jouent la commande avec un exécuteur simulé. Lever le verrou comme dans « Premier départ d'un élément planifié » avant l'essai, le reposer après.
+
+1. Créer une tâche de commande dans un projet d'exemple : commande `echo ok`, dans le dossier du projet. La planifier dans cinq minutes (Agenda, « Planifiables », ou « Planifier… » de l'inspecteur de la tâche).
+2. À l'heure. Attendu : l'exécution passe à « en cours » puis « réussie » ; aucune session ne s'ouvre et aucune place n'est prise ; le résumé de l'exécution est la dernière ligne de la sortie (« ok ») ; l'exécution de la commande, dans la tâche, porte le code 0.
+3. Même essai avec la commande `sh -c 'echo raté; exit 3'`. Attendu : l'exécution est « échouée » avec « raté » pour dernière ligne ; la raison mentionne l'échec de la commande, avec le code 3 quand la commande le donne (déduit de `followCommand`, non vérifié) ; le propriétaire est prévenu si « Notifier en cas d'échec » est coché.
+4. Avec la commande `sleep 5; true`. Attendu : l'exécution reste « en cours » pendant la commande, puis « réussie ».
+
+#### Puce de la barre du haut avec une réunion à plus de sept jours
+
+La lecture du flux va jusqu'à la fin de la semaine suivante, ou du mois (colonne de gauche de l'Agenda, « Agendas » : « lu à HH:MM »). Il faut donc une réunion dans cette fenêtre, après le septième jour.
+
+1. Un jour où aucune réunion n'est prévue avant huit jours ni en cours, avec une réunion Outlook à 8 ou 10 jours (dans la fenêtre de lecture). Attendre la lecture suivante (60 s au plus).
+2. Lire la puce de la barre du haut. Attendu : elle donne cette réunion avec ses horaires, sans « dans N min » ; son texte n'est pas coupé en un point qui le rend ambigu et ne passe pas à la ligne.
+3. Ouvrir le panneau de la puce. Attendu : la ligne de la réunion porte le jour abrégé suivi de la date, puis les horaires et le titre ; Échap ou un clic à l'extérieur le ferme.
+4. Retirer la réunion dans Outlook et attendre la lecture suivante. Attendu : la puce dit « Aucun rendez-vous ».
+5. Puis une réunion à six jours. Attendu : la ligne du panneau donne le jour abrégé sans la date.
+
+#### Fuseau horaire autre que ceux des tests
+
+Les tests jouent Europe/Paris, America/Los_Angeles, Pacific/Auckland et UTC. Un décalage d'une demi-heure et un fuseau sans changement d'heure n'ont pas été vus.
+
+1. Lancer l'instance de test avec `TZ=Asia/Kolkata` (UTC+5:30, sans changement d'heure), puis, séparément, avec `TZ=America/St_Johns` (UTC-3:30, avec changement d'heure).
+2. Agenda, affichage Jour : un modèle « Quotidienne » à 08:30, un « Une fois » dans deux heures. Attendu : les heures affichées et celles des « Prochaines exécutions » sont celles de l'horloge de la machine, sans écart d'une demi-heure.
+3. Une réunion Outlook qui franchit minuit, puis la semaine du changement d'heure (America/St_Johns). Attendu : les heures restent justes, la réunion figure sur ses deux jours, le jour du changement compte 23 ou 25 heures dans le décompte « Planificateur : N exécutions restantes aujourd'hui ».
+4. Le jour change à minuit local. Attendu : le panneau « Aujourd'hui » et la barre d'état suivent l'horloge de la machine, pas celle d'UTC.
+
+#### Pied de l'éditeur d'élément, hors Chrome
+
+Le bas de l'éditeur (le refus et les boutons) reste collé en bas de la fenêtre pendant que les champs défilent : `position: sticky` sur `.ae-footer`, sans remplissage sous l'éditeur. Seul Chrome l'a affiché.
+
+1. Dans Firefox, puis dans Safari : Agenda, « Planifier », fenêtre d'une hauteur qui oblige le contenu à défiler (une fenêtre de 700 px de haut, ou le zoom du navigateur à 150 %).
+2. Faire défiler les champs. Attendu : le pied de l'éditeur (le refus de la machine, s'il y en a un, et les boutons dont « Enregistrer ») reste visible en bas, collé au bord de la fenêtre, sans bande vide dessous.
+3. Ouvrir « Modifier l'élément » depuis l'inspecteur d'une exécution. Attendu : même comportement.
 
 ## Lot 7 · topics
 
