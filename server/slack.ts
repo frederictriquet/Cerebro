@@ -132,6 +132,8 @@ export class SlackNotifier {
     this.state.save();
     if (SLACK_ENABLED) {
       this.operations.restore();
+      // [SPEC-SL-2] The results set aside while another machine held the lead of a project go out when this one takes it.
+      peers.onLead = (projectId) => this.operations.restore(projectId);
       this.unsubscribe = sessions.onEvent((event) => this.onSessionEvent(event));
       peers.setSlackPoster((text) => this.client.postToDm(text));
     } else {

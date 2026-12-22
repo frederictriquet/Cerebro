@@ -71,8 +71,15 @@ export class OperationResults {
     this.failures.delete(result.id);
     this.schedule(result);
   }
-  restore(): void {
-    for (const result of this.since(Date.now() - FRESH_MS)) this.schedule(result);
+  /**
+   * Plans the sending of the results of the last 24 hours that were neither seen nor sent: at start (all of them) and,
+   * for one project, when this machine takes the Slack lead of it ([SPEC-SL-2]). A result that has been sent is not
+   * planned again, so each is sent once.
+   */
+  restore(projectId?: string): void {
+    for (const result of this.since(Date.now() - FRESH_MS)) {
+      if (projectId === undefined || result.projectId === projectId) this.schedule(result);
+    }
   }
   seen(id: string): void {
     const result = this.get(id);

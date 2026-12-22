@@ -249,6 +249,12 @@ export class PeerSync {
   private saved: string;
   private syncing: Promise<void> | null = null;
   private slackPoster: ((text: string) => Promise<void>) | null = null;
+  /**
+   * Called with the id of a project when this machine sends its Slack results again after another machine held the
+   * lead: by hand (`acquire`), by the automatic choice, or because the holder no longer has the project or is gone.
+   * [SPEC-SL-2] The results set aside while the other machine held the lead are sent then.
+   */
+  onLead: (projectId: string) => void = () => {};
   private markReady: () => void = () => {};
   private markSynced: () => void = () => {};
   /** Résolue à la fin du premier tour de synchronisation : versions des machines distantes connues. */
@@ -538,6 +544,8 @@ export class PeerSync {
   private announceOwnership(project: Project, previous: string | null, projects: Project[]): void {
     const name = normalizeProjectName(project.name);
     const owner = this.ownerOf(name, projects);
+    const sends = owner === null || owner === this.instanceId;
+    if (sends && previous !== null && previous !== this.instanceId) this.onLead(project.id);
     if (owner === previous || owner === null) return;
     const claim = this.state.claims[name];
     if (claim === undefined) return;

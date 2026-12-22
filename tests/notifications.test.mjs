@@ -288,6 +288,51 @@ test('an operation skipped for another project owner stays pending until an actu
   assert.ok(notifier.operations.get(id).notifiedAt);
 });
 
+test('[SPEC-SL-2] the results set aside while another machine held the lead are sent once, when this machine takes it', async (t) => {
+  notifier.updateSettings({ idle: true });
+  let local = false;
+  t.mock.method(peers, 'owns', () => local);
+  const other = db.createProject('Other', root);
+  const result = (id, over = {}) => ({
+    id,
+    projectId: project.id,
+    sessionId: null,
+    kind: 'command',
+    ok: true,
+    summary: `Résultat ${id}`,
+    startedAt: Date.now() - 1000,
+    finishedAt: Date.now(),
+    ...over,
+  });
+  const n = posted.length;
+  const day = 86_400_000;
+  notifier.operations.record(result('lead-set-aside'));
+  notifier.operations.record(result('lead-set-aside-seen'));
+  notifier.operations.record(result('lead-set-aside-old', { finishedAt: Date.now() - day - 60_000 }));
+  notifier.operations.record(result('lead-set-aside-other', { projectId: other.id }));
+  // The delay passes while another machine holds the lead: nothing is posted, nothing is acknowledged.
+  await wait();
+  assert.equal(posted.length, n);
+  for (const id of ['lead-set-aside', 'lead-set-aside-seen', 'lead-set-aside-old', 'lead-set-aside-other'])
+    assert.equal(notifier.operations.get(id).notifiedAt, null, id);
+  notifier.operations.seen('lead-set-aside-seen');
+
+  // This machine takes the lead of the project: its results of the last 24 hours that nobody saw are sent, once.
+  local = true;
+  peers.onLead(project.id);
+  await wait();
+  assert.equal(posted.length, n + 1);
+  assert.match(posted.at(-1).text, /Résultat lead-set-aside\b(?!-)/);
+  assert.ok(notifier.operations.get('lead-set-aside').notifiedAt);
+  for (const id of ['lead-set-aside-seen', 'lead-set-aside-old', 'lead-set-aside-other'])
+    assert.equal(notifier.operations.get(id).notifiedAt, null, `${id} stays as it was`);
+
+  // The next takeover finds nothing to send again.
+  peers.onLead(project.id);
+  await wait();
+  assert.equal(posted.length, n + 1);
+});
+
 test('an operation seen during peer coordination is not acknowledged as sent', async () => {
   const previous = peers.ready;
   const ready = Promise.withResolvers();

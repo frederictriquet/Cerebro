@@ -169,6 +169,42 @@ test('the notices of a shared project say which machine sends the Slack results 
   }
 });
 
+test('[SPEC-SL-2] onLead is called when this machine sends the results of a project again after another one held the lead', () => {
+  const { db, project, peers, payload } = sharedProject();
+  const taken = [];
+  peers.onLead = (id) => taken.push(id);
+  const earlier = [{ name: 'Shared', origin: ORIGIN, appearedAt: project.createdAt - 10_000 }];
+  const claimedByOther = (at) => ({ shared: claim(OTHER, OTHER_NAME, at) });
+  try {
+    // The lead comes to this machine from nobody: no result was set aside, nothing to send.
+    peers.receive(payload({ projects: earlier }));
+    assert.equal(peers.owns('Shared'), true);
+    assert.deepEqual(taken, []);
+
+    // The other machine takes it by hand: it is that machine that sends now.
+    peers.receive(payload({ projects: earlier, claims: claimedByOther(Date.now() + 60_000) }));
+    assert.equal(peers.owns('Shared'), false);
+    assert.deepEqual(taken, []);
+
+    // This machine takes it back by hand: what was set aside goes out. Taking it again changes nothing.
+    assert.equal(peers.acquire(project)?.owner, 'local');
+    assert.deepEqual(taken, [project.id]);
+    peers.acquire(project);
+    assert.deepEqual(taken, [project.id]);
+
+    // The other one takes it again, then no longer has the project: nobody holds the lead, this machine sends.
+    peers.receive(payload({ projects: earlier, claims: claimedByOther(Date.now() + 120_000) }));
+    assert.equal(peers.owns('Shared'), false);
+    assert.deepEqual(taken, [project.id]);
+    peers.receive(payload({ projects: [], claims: claimedByOther(Date.now() + 120_000) }));
+    assert.equal(peers.owns('Shared'), true);
+    assert.deepEqual(taken, [project.id, project.id]);
+  } finally {
+    peers.stop();
+    db.close();
+  }
+});
+
 test('a project with the same name but another repository raises no announcement and leaves each machine sending its own results', async () => {
   const { db, project, peers, posted, payload } = sharedProject();
   try {
