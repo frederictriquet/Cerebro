@@ -858,7 +858,7 @@ Migration : les tables et colonnes se créent à l'ouverture de la base, sans to
 - Plafond de la machine : les sessions au travail (`starting`, `running`), à la main ou par la file ; une session `waiting` ne prend pas de place. Plafond du projet : ses exécutions `launching` ou `active` ; la sous-tâche d'une tâche qui continue ne prend pas de place de projet. Un projet en pause ne lance rien tout seul.
 - Quota : le compte retenu par `chooseClaudeAccount` (ou imposé par `runSettings.account`), sa charge lue dans `usageTracker.claudeLoads()` ; autres agents : la plus haute fenêtre de `usageTracker.get()`, charge inconnue 0. Au plafond `quotaPercent`, la sous-tâche attend et le Pipeline écrit pourquoi.
 - Fenêtre horaire du projet (`PlanningSettings.window`) : hors fenêtre, rien ne part tout seul. « Lancer » (`POST /api/tasks/:id/launch`) ne regarde ni plafonds, ni quota, ni fenêtre, ni pause.
-- Un lancement refusé par « Le projet a changé pendant son isolation » est repris 3 fois, 1 s entre deux ; tout autre échec passe l'exécution en `failed` avec sa raison, sans relance automatique.
+- Un lancement refusé par « Le projet a changé pendant son isolation » (HEAD, fichiers ou contenu de l'index changés pendant la copie, `assertProjectUnchanged` compare `git ls-files --stage` et non les octets du fichier d'index) est repris 3 fois, 1 s entre deux ; tout autre échec passe l'exécution en `failed` avec sa raison, sans relance automatique.
 
 ## Exécution d'une tâche ([SPEC-PL-7], [SPEC-PL-14])
 

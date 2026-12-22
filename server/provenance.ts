@@ -266,8 +266,10 @@ async function assertIsolable(root: string, physicalRoot: string): Promise<void>
 /** The project as the copy reproduces it: its files, its index and its local changes. */
 interface ProjectState {
   manifest: Record<string, string>;
-  indexPath: string;
+  /** The bytes of the index file: the copy is built from them. */
   index: Buffer;
+  /** What the index holds (mode, object, stage and path of each entry), without the stat data Git refreshes. */
+  staging: string;
   dirty: string[];
   staged: string[];
   untracked: string[];
@@ -276,12 +278,16 @@ async function projectState(root: string): Promise<ProjectState> {
   const before = await workspaceManifest(root);
   const indexPath = resolve(root, await git(root, ['rev-parse', '--git-path', 'index']));
   // `git diff` rewrites the index when a tracked file was only touched (same content, new modification time): Git
-  // refreshes the stat data it stores. The index is read after localChanges, the only commands of the isolation that
-  // do so, because assertProjectUnchanged compares these bytes with the ones it reads at the end: a copy made from
-  // a project that was merely touched was refused at random with "Le projet a changé pendant son isolation".
+  // refreshes the stat data it stores. The bytes of the index are read after localChanges so that the copy is built
+  // from the index as Git leaves it. What assertProjectUnchanged compares is `staging`, the content of the index: any
+  // command, Cerebro's or someone else's, may rewrite the file with the same content (`git update-index --refresh`,
+  // `git status`) and that is no change of the project.
   const changes = await localChanges(root);
-  return { manifest: before, indexPath, index: await readFile(indexPath), ...changes };
+  return { manifest: before, index: await readFile(indexPath), staging: await indexContent(root), ...changes };
 }
+
+/** The content of the index, by entry: `git ls-files --stage`, which does not say when the files were last touched. */
+const indexContent = (root: string): Promise<string> => git(root, ['ls-files', '--stage', '-z']);
 
 /**
  * Recreates the project's indexed tree in the new worktree, then overlays only Git-visible local changes. Large
@@ -299,7 +305,7 @@ async function populateCopy(root: string, workspace: string, tree: string, chang
 async function assertProjectUnchanged(root: string, base: string, state: ProjectState): Promise<void> {
   if (
     base !== (await git(root, ['rev-parse', 'HEAD'])) ||
-    !state.index.equals(await readFile(state.indexPath)) ||
+    state.staging !== (await indexContent(root)) ||
     signature(state.manifest) !== signature(await workspaceManifest(root))
   )
     throw new Error(`${PROJECT_CHANGED} : relancez la session.`);

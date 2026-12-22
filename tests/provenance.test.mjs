@@ -280,11 +280,32 @@ test('a project whose tracked files were only touched is isolated: the index Git
     'Git no longer rewrites a stale index during the isolation: this test no longer reproduces the defect',
   );
 });
+test('[SPEC-WS-2] an index rewritten with the same content while the copy is created is not a change of the project', async () => {
+  const name = 'refreshed';
+  const { path, project: refreshed } = scratchProject(name);
+  // Another command (a status bar, an editor, `git status`) refreshes the stat data of a file that was only touched:
+  // the index file is rewritten byte for byte differently, with the same entries.
+  const during = `touch -t 200001010000 '${path}/tracked' && '${systemGit}' -C '${path}' update-index --refresh`;
+  const before = readFileSync(join(path, '.git/index'));
+  const workspace = await isolateWhile(name, refreshed, during);
+  assert.equal(workspace.mode, 'isolated');
+  assert.equal(readFileSync(join(workspace.path, 'tracked'), 'utf8'), 'tracked\n');
+  assert.notDeepEqual(
+    readFileSync(join(path, '.git/index')),
+    before,
+    'the index file was not rewritten during the isolation: this test no longer reproduces the case',
+  );
+});
 for (const [title, setup, during] of [
   [
     'a file indexed while the copy is created',
     (path) => writeFileSync(join(path, 'late'), 'late\n'),
     (path) => `'${systemGit}' -C '${path}' add late`,
+  ],
+  [
+    'a modified file staged while the copy is created',
+    (path) => writeFileSync(join(path, 'tracked'), 'staged later\n'),
+    (path) => `'${systemGit}' -C '${path}' add tracked`,
   ],
   [
     'a commit made while the copy is created',
