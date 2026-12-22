@@ -22,6 +22,7 @@ import { SessionActions } from '../SessionActions.tsx';
 import { SessionCouncilButton } from '../SessionCouncil.tsx';
 import { SessionEpicBadge } from '../SessionEpicBadge.tsx';
 import { FilesIcon, InspectorPanelIcon, ListPanelIcon, MoreIcon, ResizeIcon } from '../SessionIcons.tsx';
+import { sessionModelLabel } from './model-label.ts';
 import { branchName } from './overview-model.ts';
 import { SessionPeerName } from '../SessionPeerName.tsx';
 import { SessionPin } from '../SessionPin.tsx';
@@ -306,11 +307,7 @@ export function SessionHeader({
   const shown = displayStatus(session, now);
   const workspace = provenance.data?.workspace;
   const branch = branchName(workspace?.branch) ?? folderBranch;
-  const modelLabel =
-    session.model === null
-      ? null
-      : (agents.find((a) => a.agent === session.agent)?.models.find((m) => m.value === session.model)?.label ??
-        session.model);
+  const modelLabel = sessionModelLabel(session, agents);
   const backlogDone = backlogTasks.filter((task) => task.status === 'done').length;
   const started = formatDateTime(session.createdAt);
   const details = sessionDetails(session, modelLabel, workspace, branch, started);

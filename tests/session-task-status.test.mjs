@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createTree, fakeReact, findAll, textOf } from './fixtures/component-harness.mjs';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTree, fakeReact, findAll, h, textOf } from './fixtures/component-harness.mjs';
 
-// [SPEC-UI-15] The status of a subtask: a button, and the five statuses as a group of buttons under the title once it is
+// [SPEC-UI-15] The status of a subtask: an icon button, and the five statuses as a group of buttons under the title once it is
 // clicked, no drop-down list. The component runs as a plain function (`states` feeds its one useState); the group of
 // buttons stays unexpanded, so that its props can be read and its handler called. Both sit in a wrapper that takes no
 // box in the layout of the row and that hears the keys of both, so that Escape works from the button as from the group.
@@ -40,11 +41,13 @@ function withFocusTarget(tree) {
   return focused;
 }
 
-test('closed, the status is one button that names it, and no group of buttons is shown', async () => {
+test('closed, the status is one icon button that names it, and no group of buttons is shown', async () => {
   const { tree } = await status(false);
   const opener = button(tree);
-  assert.equal(textOf(opener), 'En cours');
+  assert.equal(textOf(opener), '', 'the mark is a drawing, the label is its tooltip and its accessible name');
   assert.equal(opener.props['aria-label'], 'Statut : Mesurer la levée (En cours)');
+  assert.equal(opener.props.title, 'En cours · changer le statut');
+  assert.equal(opener.props.children.props.status, 'in_progress');
   assert.equal(opener.props['aria-expanded'], false);
   assert.equal(opener.props.className, 'session-task-status');
   assert.equal(tree.type, 'div');
@@ -226,4 +229,114 @@ test('the panel puts it in each row and saves a new status of that subtask', asy
     /<TaskStatus\s+title=\{task\.title\}\s+status=\{task\.status\}\s+disabled=\{busy\}\s+onChange=\{\(status\) => \{[\s\S]*?void mutate\(\(\) => save\(task\.id, \{ status \}\)\);/,
   );
   assert.doesNotMatch(source, /<select|<datalist/);
+});
+
+test('each status has a mark of its own, hidden from screen readers, and says its label in the tooltip [SPEC-UI-15]', async () => {
+  const { TaskStatus } = await createTree(stubs).load('SessionTasks.tsx');
+  const marks = new Map();
+  for (const [value, label] of [
+    ['todo', 'À faire'],
+    ['in_progress', 'En cours'],
+    ['blocked', 'Bloquée'],
+    ['done', 'Terminée'],
+    ['cancelled', 'Annulée'],
+  ]) {
+    const html = renderToStaticMarkup(
+      h(TaskStatus, { title: 'Mesurer', status: value, disabled: false, onChange() {} }),
+    );
+    assert.match(html, new RegExp(`aria-label="Statut : Mesurer \\(${label}\\)"`));
+    assert.match(html, new RegExp(`title="${label} · changer le statut"`));
+    assert.doesNotMatch(html, new RegExp(`>${label}<`), 'no label printed in the row');
+    assert.match(html, /<svg [^>]*aria-hidden="true"/);
+    marks.set(value, html.slice(html.indexOf('<svg')));
+  }
+  assert.equal(new Set(marks.values()).size, 5, 'five statuses, five drawings');
+  assert.match(marks.get('done'), /<path d="m5 12.5 4.5 4.5L19 7">/, 'a check');
+  assert.match(marks.get('in_progress'), /M12 7.5V12l3 2/, 'a clock');
+  assert.doesNotMatch(marks.get('todo'), /<path/, 'an empty circle');
+});
+
+const ROWS = [
+  { id: 'a', sessionId: 's', title: 'Formulaire', status: 'done', note: 'Champs vérifiés', createdAt: 1, updatedAt: 1 },
+  { id: 'b', sessionId: 's', title: 'Confirmation', status: 'in_progress', note: '', createdAt: 2, updatedAt: 2 },
+  { id: 'c', sessionId: 's', title: 'Erreurs', status: 'blocked', note: '', createdAt: 3, updatedAt: 3 },
+  { id: 'd', sessionId: 's', title: 'Mesures', status: 'todo', note: '', createdAt: 4, updatedAt: 4 },
+];
+
+async function panelMarkup(tasks, sessionStatus = 'running') {
+  const { SessionTasksPanel } = await createTree({
+    ...stubs,
+    'storage.ts': { readJson: () => null, writeJson() {} },
+  }).load('SessionTasks.tsx');
+  return renderToStaticMarkup(
+    h(SessionTasksPanel, {
+      tasks,
+      loaded: true,
+      error: null,
+      refresh: async () => {},
+      save: async () => {},
+      remove: async () => {},
+      reorder: async () => {},
+      prompt: async () => {},
+      sessionStatus,
+    }),
+  );
+}
+
+const rowsOf = (html) => [...html.matchAll(/<li [^>]*data-task-id="(\w)"[^>]*>([\s\S]*?)<\/li>/g)];
+
+test('a row is the mark of its status, the title, a pill for what is under way, and the description under the title [SPEC-UI-15]', async () => {
+  const rows = rowsOf(await panelMarkup(ROWS));
+  assert.deepEqual(
+    rows.map((row) => row[1]),
+    ['a', 'b', 'c', 'd'],
+  );
+  const [done, running, blocked, todo] = rows.map((row) => row[2]);
+  for (const row of [done, running, blocked, todo]) {
+    assert.match(
+      row,
+      /^<div class="session-task-heading"><div class="session-task-status-wrap"><button [^>]*class="session-task-status"/,
+    );
+    assert.doesNotMatch(row, /session-task-chevron|class="btn session-task-status"/, 'no big button with a label');
+  }
+  assert.match(done, /<span class="session-task-title">Formulaire<\/span><span class="session-task-tools">/);
+  assert.doesNotMatch(done, /session-task-pill/, 'a finished subtask has no pill');
+  assert.match(running, /<span class="session-task-pill">en cours<\/span>/);
+  assert.match(blocked, /<span class="session-task-pill">bloquée<\/span>/);
+  assert.doesNotMatch(todo, /session-task-pill/);
+  // The description is a line under the heading, there without a click; a row without note has none.
+  assert.match(
+    done,
+    /<\/div><button type="button" class="session-task-note" aria-expanded="false"[^>]*>Champs vérifiés<\/button>$/,
+  );
+  for (const row of [running, blocked, todo]) assert.doesNotMatch(row, /session-task-note/);
+});
+
+test('the handle, « Traiter » and « Modifier » sit in one box that shows on hover, and « Traiter » only where it can lead [SPEC-UI-15]', async () => {
+  const [done, running, blocked, todo] = rowsOf(await panelMarkup(ROWS)).map((row) => row[2]);
+  for (const row of [done, running, blocked, todo]) {
+    const tools = row.slice(row.indexOf('<span class="session-task-tools">'));
+    assert.match(tools, /class="session-task-handle"[^>]*aria-label="Déplacer : /);
+    assert.match(tools, /aria-label="Modifier : /);
+  }
+  assert.doesNotMatch(done, /aria-label="Traiter : /);
+  assert.doesNotMatch(running, /aria-label="Traiter : /);
+  assert.match(blocked, /aria-label="Traiter : Erreurs"/);
+  assert.match(todo, /aria-label="Traiter : Mesures"/);
+  assert.doesNotMatch(
+    await panelMarkup(ROWS, 'exited'),
+    /aria-label="Traiter : /,
+    'no one to treat it in a closed session',
+  );
+  const css = await readFile(new URL('../web/src/session-tasks.css', import.meta.url), 'utf8');
+  assert.match(css, /\.session-task-tools \{[^}]*opacity: 0;/);
+  assert.match(
+    css,
+    /\.session-task:hover \.session-task-tools,\s*\.session-task:focus-within \.session-task-tools[^{]*\{\s*opacity: 1;/,
+  );
+  assert.match(
+    css,
+    /@media \(hover: none\) \{[\s\S]*?\.session-task-tools \{\s*opacity: 1;/,
+    'a touch screen has no hover',
+  );
 });

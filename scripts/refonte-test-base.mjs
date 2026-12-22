@@ -235,7 +235,7 @@ export const SESSION_SCENARIO = {
       project: 'Fournil',
       agent: 'claude',
       mode: 'auto',
-      model: 'claude-sonnet-5-5',
+      model: 'sonnet',
       effort: 'medium',
       prompt: 'Ajuster l’hydratation de la pâte',
       status: 'waiting',
@@ -256,6 +256,7 @@ export const SESSION_SCENARIO = {
       key: 'levain',
       project: 'Fournil',
       agent: 'codex',
+      model: 'gpt-5.5',
       mode: 'auto',
       prompt: 'Rédiger la fiche du levain',
       status: 'idle',
@@ -275,6 +276,7 @@ export const SESSION_SCENARIO = {
       key: 'farines',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'plan',
       prompt: 'Comparer les farines locales',
       status: 'running',
@@ -285,6 +287,7 @@ export const SESSION_SCENARIO = {
       key: 'revue-panier',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Relire le code du panier',
       status: 'idle',
@@ -327,6 +330,7 @@ export const SESSION_SCENARIO = {
       key: 'brouillons',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Nettoyer les brouillons',
       status: 'exited',
@@ -338,6 +342,7 @@ export const SESSION_SCENARIO = {
       key: 'semis',
       project: 'Potager',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Planifier les semis',
       status: 'waiting',
@@ -366,6 +371,7 @@ export const SESSION_SCENARIO = {
       key: 'planches',
       project: 'Potager',
       agent: 'claude',
+      model: 'opus',
       mode: 'acceptEdits',
       prompt: 'Cartographier les planches',
       status: 'idle',
@@ -376,6 +382,7 @@ export const SESSION_SCENARIO = {
       key: 'style',
       project: 'Cadran',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Calculer l’inclinaison du style',
       status: 'exited',
@@ -391,6 +398,7 @@ export const SESSION_SCENARIO = {
       key: 'cmd-modele',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Modèle de commande : produits, quantités, retrait',
       status: 'exited',
@@ -408,6 +416,7 @@ export const SESSION_SCENARIO = {
       key: 'cmd-panier',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Panier : ajout, retrait et total',
       status: 'exited',
@@ -427,6 +436,7 @@ export const SESSION_SCENARIO = {
       key: 'cmd-paiement',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Page de paiement',
       status: 'running',
@@ -437,8 +447,8 @@ export const SESSION_SCENARIO = {
       created: 25,
       updated: 2,
       subtasks: [
-        ['Formulaire de carte', 'done'],
-        ['Page de confirmation', 'in_progress'],
+        ['Formulaire de carte', 'done', 'Numéro, échéance et code, vérifiés avant l’envoi'],
+        ['Page de confirmation', 'in_progress', 'Récapitulatif de la commande et courriel de confirmation'],
         ['Gestion des erreurs', 'todo'],
       ],
     },
@@ -446,6 +456,7 @@ export const SESSION_SCENARIO = {
       key: 'tour-distance',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Calcul de la distance entre deux adresses',
       status: 'exited',
@@ -464,6 +475,7 @@ export const SESSION_SCENARIO = {
       key: 'tour-quartiers',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Regroupement des commandes par quartier',
       status: 'exited',
@@ -483,6 +495,7 @@ export const SESSION_SCENARIO = {
       key: 'tour-carte',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Carte des tournées du jour',
       status: 'exited',
@@ -501,6 +514,7 @@ export const SESSION_SCENARIO = {
       key: 'tour-pdf',
       project: 'Fournil',
       agent: 'claude',
+      model: 'opus',
       mode: 'auto',
       prompt: 'Export d’une tournée en PDF',
       status: 'idle',
@@ -1696,8 +1710,9 @@ function insertInventedSessions(db, { insertSessionTask, saveReport }, now) {
       }),
     );
     counts.sessions += 1;
-    for (const [title, status] of spec.subtasks ?? []) {
-      insertSessionTask(db, id, { title, status });
+    // A subtask is [title, status] or [title, status, note]: the note is the line the Suivi shows under the title.
+    for (const [title, status, note] of spec.subtasks ?? []) {
+      insertSessionTask(db, id, { title, status, ...(note === undefined ? {} : { note }) });
       counts.subtasks += 1;
     }
     if (spec.findings !== undefined) {

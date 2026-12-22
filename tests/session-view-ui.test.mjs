@@ -12,6 +12,7 @@ import * as sessionGroups from '../web/src/session-groups.ts';
 import * as model from '../web/src/sessions/model.ts';
 import * as drawers from '../web/src/session-view/drawers.ts';
 import * as findingsTab from '../web/src/session-view/findings-tab.ts';
+import * as modelLabel from '../web/src/session-view/model-label.ts';
 import * as overviewModel from '../web/src/session-view/overview-model.ts';
 
 // [SPEC-UI-5] The session view (list of the scope, one-line header, inspector) rendered in memory with the Vite
@@ -45,6 +46,10 @@ globalThis.window = { location: { hash: '' } };
 let storedFilter = null;
 let foldedGroups = false;
 const writes = [];
+// The last run of each epic that the list reads for its steps, the error of that read, and the epics it asked for.
+let epicRuns = new Map();
+let runsError = null;
+const requestedRuns = [];
 
 const { StatusDot } = await (await compile('StatusDot'))({ 'react/jsx-runtime': jsx, './format.ts': format });
 const { ChoiceGroup } = await (await compile('ChoiceGroup'))({ 'react/jsx-runtime': jsx });
@@ -56,22 +61,26 @@ const { Popover } = await (
   './close-guard.ts': { CloseGuardContext: react.createContext(null), settleThenClose() {} },
   '../focus-return.ts': { FOCUSABLE: 'button', returnFocus() {} },
 });
-const AgentLogo = ({ agent }) => h('span', { className: `agent-logo agent-logo-${agent}` });
-
 const { SessionListPanel } = await (
   await compile('session-view/SessionListPanel')
 )({
   react,
   'react/jsx-runtime': jsx,
-  '../AgentLabel.tsx': { AgentLogo },
   '../attention-items.ts': attentionItems,
   '../ChoiceGroup.tsx': { ChoiceGroup },
+  '../epic-runs.ts': {
+    useEpicRuns: (epicIds) => {
+      requestedRuns.push([...epicIds]);
+      return { runs: epicRuns, error: runsError, loaded: true, refresh: async () => {} };
+    },
+  },
   '../format.ts': format,
   '../route.ts': { href: (path) => path, parseMachine: () => null },
   '../session-groups.ts': sessionGroups,
   '../sessions/model.ts': model,
   '../sessions/sessions.css': {},
   '../StatusDot.tsx': { StatusDot },
+  '../store.tsx': { useStore: () => store },
   '../storage.ts': {
     readStored: () => storedFilter,
     writeStored: (key, value) => {
@@ -83,6 +92,7 @@ const { SessionListPanel } = await (
       () => {},
     ],
   },
+  './model-label.ts': modelLabel,
   './session-view.css': {},
 });
 
@@ -104,7 +114,10 @@ const marker = (part) => (props) =>
     props.part ?? null,
   );
 const store = {
-  agents: [{ agent: 'claude', models: [{ value: 'opus', label: 'Opus' }] }],
+  agents: [
+    { agent: 'claude', models: [{ value: 'opus', label: 'Opus' }] },
+    { agent: 'codex', models: [{ value: 'gpt-5.5', label: 'GPT-5.5' }] },
+  ],
   renameSession: async () => {},
 };
 const { SessionHeader, sessionDetails } = await (
@@ -142,6 +155,7 @@ const { SessionHeader, sessionDetails } = await (
   '../StatusDot.tsx': { StatusDot },
   '../store.tsx': { useStore: () => store },
   '../WorktreeLabel.tsx': { WorktreeLabel: () => null },
+  './model-label.ts': modelLabel,
   './overview-model.ts': overviewModel,
   './session-view.css': {},
 });
@@ -260,9 +274,121 @@ test('chaque raison d’attention a son ton, sa phrase et son chip de findings',
   assert.match(html, /<a class="sl-item attention turn" href="#\/s\/t" title="t\nTour terminé"/);
   assert.match(html, /<a class="sl-item active attention findings" href="#\/s\/f"/);
   assert.match(html, /<span class="sl-chip review" title="Findings de review à importer">2 findings<\/span>/);
-  assert.match(html, /<span class="sl-chip" title="Sous-tâches terminées sur le total">2\/5<\/span>/);
+  assert.match(html, /<span class="sl-suivi" title="Sous-tâches terminées sur le total">2\/5 sous-tâches<\/span>/);
   // A session with nothing to say has no headline and no attention class.
   assert.match(html, /<a class="sl-item" href="#\/s\/s"/);
+});
+
+const metaOf = (html, id) => {
+  const row = new RegExp(`<a [^>]*href="#/s/${id}"[^>]*>[\\s\\S]*?</a>`).exec(html)?.[0] ?? '';
+  return /<span class="sl-meta">([\s\S]*?)<\/span><\/a>$/.exec(row)?.[1] ?? '';
+};
+
+test('la seconde ligne dit l’agent dans sa couleur, le modèle, puis l’état [SPEC-UI-5]', () => {
+  storedFilter = null;
+  const html = panel(
+    [
+      session('o', { model: 'opus', subtasks: { done: 4, total: 7 } }),
+      session('x', { agent: 'codex', model: 'gpt-5.5', pendingFindings: 4 }),
+      session('r', { model: 'modèle-inconnu' }),
+      session('n', { agent: 'gemini' }),
+    ],
+    { currentId: 'o' },
+  );
+  assert.equal(
+    metaOf(html, 'o'),
+    '<span class="sl-agent claude">claude</span><span class="sl-model">Opus</span><span class="sl-suivi" title="Sous-tâches terminées sur le total">4/7 sous-tâches</span>',
+  );
+  assert.match(
+    metaOf(html, 'x'),
+    /^<span class="sl-agent codex">codex<\/span><span class="sl-model">GPT-5\.5<\/span><span class="sl-chip review"[^>]*>4 findings<\/span>$/,
+  );
+  assert.match(
+    metaOf(html, 'r'),
+    /<span class="sl-model">modèle-inconnu<\/span>/,
+    'a model the agent does not list is written as it is',
+  );
+  assert.equal(
+    metaOf(html, 'n'),
+    '<span class="sl-agent gemini">gemini</span>',
+    'no model, nothing between the agent and the end',
+  );
+  assert.doesNotMatch(html, /agent-logo/, 'the name, not the logo');
+});
+
+test('la seconde ligne dit ce que la session attend : Autorisation, Question, étape à valider, ou le tour terminé [SPEC-UI-5]', () => {
+  storedFilter = null;
+  const waiting = (id, detail) =>
+    session(id, { status: 'waiting', attention: true, attentionReason: 'Attend', attentionDetail: detail });
+  const step = session('e', {
+    epic: { id: 'e1', title: 'Refonte' },
+    attention: true,
+    attentionReason: 'Tour terminé',
+    status: 'idle',
+  });
+  epicRuns = new Map([
+    ['e1', { id: 'r1', epicId: 'e1', sessionId: 'e', currentTaskId: 't1', status: 'waiting-validation' }],
+  ]);
+  requestedRuns.length = 0;
+  const html = panel(
+    [
+      waiting('p', { kind: 'permission', tool: 'Bash', input: 'ls' }),
+      waiting('q', { kind: 'questions', questions: [{ question: 'Quel prestataire ?', options: [] }] }),
+      step,
+      session('t', { attention: true, attentionReason: 'Tour terminé' }),
+    ],
+    { currentId: 'p', epics: [{ id: 'e1', projectId: 'p1', title: 'Refonte' }] },
+  );
+  assert.match(metaOf(html, 'p'), /<span class="sl-chip warn">Autorisation<\/span>/);
+  assert.match(metaOf(html, 'q'), /<span class="sl-chip warn">Question<\/span>/);
+  assert.match(metaOf(html, 'e'), /<span class="sl-chip accent">étape à valider<\/span>/);
+  assert.match(metaOf(html, 't'), /<span class="sl-reason">Tour terminé<\/span>/);
+  // The long sentence stays in the tooltip, the line keeps room for the state.
+  assert.match(html, /href="#\/s\/q" title="q\nQuestion : Quel prestataire \?"/);
+  assert.doesNotMatch(metaOf(html, 'q'), /Quel prestataire/);
+  assert.deepEqual(requestedRuns.at(-1), ['e1'], 'the runs are read for the epics of the sessions that wait');
+  // Without the run, the step is only a turn that ended.
+  epicRuns = new Map();
+  assert.doesNotMatch(
+    metaOf(panel([step], { epics: [{ id: 'e1', projectId: 'p1', title: 'Refonte' }] }), 'e'),
+    /étape à valider/,
+  );
+});
+
+test('la lecture des exécutions d’epic qui échoue est dite au pied de la liste [SPEC-UI-5]', () => {
+  storedFilter = null;
+  runsError = 'Lecture des exécutions impossible';
+  try {
+    assert.match(
+      panel([session('a')]),
+      /<p class="form-error sl-error" role="alert">Lecture des exécutions impossible<\/p>/,
+    );
+  } finally {
+    runsError = null;
+  }
+  assert.doesNotMatch(panel([session('a')]), /sl-error/);
+});
+
+test('les sous-tâches se disent au singulier ou au pluriel, ou en ouvertes quand la machine n’en sait pas plus [SPEC-UI-5]', () => {
+  storedFilter = null;
+  const html = panel(
+    [
+      session('a', { subtasks: { done: 1, total: 1 } }),
+      session('b', { subtasks: { done: 0, total: 3 } }),
+      session('c', { openSubtasks: 2 }),
+      session('d', { openSubtasks: 1 }),
+      session('e', { subtasks: { done: 0, total: 0 } }),
+    ],
+    { currentId: 'a' },
+  );
+  const suivi = (id) => /<span class="sl-suivi"[^>]*>([^<]*)</.exec(metaOf(html, id))?.[1] ?? null;
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(suivi), [
+    '1/1 sous-tâche',
+    '0/3 sous-tâches',
+    '2 ouvertes',
+    '1 ouverte',
+    null,
+  ]);
 });
 
 test('les étapes d’un epic forment un groupe replié ou non, ouvert quand il porte la session ouverte', () => {

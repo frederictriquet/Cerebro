@@ -152,9 +152,45 @@
   font-size: 11px;
 }
 
-.sl-meta .st-agent .agent-logo {
-  width: 12px;
-  height: 12px;
+.sl-meta {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* The agent is named in its own colour, as the mockup does, then the model. */
+.sl-agent {
+  flex: none;
+  color: var(--muted);
+}
+
+.sl-agent.claude {
+  color: var(--agent-claude);
+}
+
+.sl-agent.codex {
+  color: var(--agent-codex);
+}
+
+.sl-agent.grok {
+  color: var(--agent-grok);
+}
+
+.sl-agent.gemini {
+  color: var(--agent-gemini);
+}
+
+.sl-model {
+  flex: none;
+}
+
+.sl-suivi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sl-error {
+  margin: 8px 12px;
 }
 
 .sl-reason {
@@ -183,6 +219,15 @@
 .sl-chip.review {
   background: color-mix(in srgb, var(--review) 16%, transparent);
   color: var(--review);
+}
+.sl-chip.warn {
+  background: color-mix(in srgb, var(--waiting) 16%, transparent);
+  color: var(--waiting);
+}
+
+.sl-chip.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .sl-group-head {

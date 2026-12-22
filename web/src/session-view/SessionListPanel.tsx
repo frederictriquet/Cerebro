@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type { Epic, Session } from '../../../shared/types.ts';
-import { AgentLogo } from '../AgentLabel.tsx';
-import { attentionHeadline, attentionKind } from '../attention-items.ts';
+import type { EpicRun } from '../../../shared/backlog.ts';
+import type { AgentInfo, Epic, Session } from '../../../shared/types.ts';
+import { ATTENTION_KIND_LABEL, attentionHeadline, attentionKind } from '../attention-items.ts';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
+import { useEpicRuns } from '../epic-runs.ts';
 import { displayStatus, needsAttention, plural, sessionTitle, STATUS_LABEL } from '../format.ts';
 import { href, parseMachine } from '../route.ts';
 import { groupedSessionTitle } from '../session-groups.ts';
 import { StatusDot } from '../StatusDot.tsx';
+import { useStore } from '../store.tsx';
 import { readStored, useStoredFlag, writeStored } from '../storage.ts';
 import {
   epicGroupOpenByDefault,
@@ -15,14 +17,22 @@ import {
   sessionSections,
   sessionSuivi,
   shortRelativeTime,
-  suiviLabel,
   type EpicGroupModel,
   type SessionListFilter,
+  type Suivi,
 } from '../sessions/model.ts';
 import '../sessions/sessions.css';
+import { sessionModelLabel } from './model-label.ts';
 import './session-view.css';
 
 const FILTER_KEY = 'cerebro.sessionListFilter';
+
+/** « 4/7 sous-tâches » (« 1/1 sous-tâche »), or « 2 ouvertes » when the machine only tells how many are open. */
+function suiviText(suivi: Suivi): string {
+  if (suivi.kind === 'ratio') return `${suivi.done}/${suivi.total} ${suivi.total > 1 ? 'sous-tâches' : 'sous-tâche'}`;
+  if (suivi.kind === 'open') return suivi.open > 1 ? `${suivi.open} ouvertes` : '1 ouverte';
+  return '';
+}
 
 /**
  * [SPEC-UI-5] The list of the session view, kept at the left of the terminal and reduced to the scope: À traiter,
@@ -46,6 +56,13 @@ export function SessionListPanel({
     setFilterState(next);
     writeStored(FILTER_KEY, next);
   };
+  const { agents } = useStore();
+  // An epic step that waits for its validation says so on its line: that is read from the last run of its epic.
+  const epicIds = useMemo(
+    () => sessions.filter(needsAttention).flatMap((session) => (session.epic === null ? [] : [session.epic.id])),
+    [sessions],
+  );
+  const { runs, error: runsError } = useEpicRuns(epicIds);
   const attention = sessions.filter(needsAttention).length;
   const active = filterSessionList(sessions, 'active', now).length;
   const shown = useMemo(
@@ -64,6 +81,8 @@ export function SessionListPanel({
       grouped={grouped}
       active={session.id === currentId}
       now={now}
+      agents={agents}
+      run={session.epic === null ? null : (runs.get(session.epic.id) ?? null)}
       itemRef={session.id === currentId ? activeItem : undefined}
     />
   );
@@ -129,6 +148,11 @@ export function SessionListPanel({
                 : 'Aucune session.'}
           </p>
         ) : null}
+        {runsError !== null ? (
+          <p className="form-error sl-error" role="alert">
+            {runsError}
+          </p>
+        ) : null}
       </nav>
     </aside>
   );
@@ -179,16 +203,21 @@ function SessionListItem({
   grouped,
   active,
   now,
+  agents,
+  run,
   itemRef,
 }: {
   session: Session;
   grouped: boolean;
   active: boolean;
   now: number;
+  agents: readonly AgentInfo[];
+  run: EpicRun | null;
   itemRef?: RefObject<HTMLAnchorElement | null>;
 }) {
   const shown = displayStatus(session, now);
-  const kind = attentionKind(session);
+  const kind = attentionKind(session, run);
+  const model = sessionModelLabel(session, agents);
   const headline = attentionHeadline(session);
   const suivi = sessionSuivi(session);
   const title = grouped ? groupedSessionTitle(session) : sessionTitle(session.title);
@@ -215,18 +244,21 @@ function SessionListItem({
         </time>
       </span>
       <span className="sl-meta">
-        <span className="st-agent">
-          <AgentLogo agent={session.agent} />
-        </span>
-        {headline !== null ? <span className="sl-reason">{headline}</span> : <span className="sl-reason" />}
+        <span className={`sl-agent ${session.agent}`}>{session.agent}</span>
+        {model !== null ? <span className="sl-model">{model}</span> : null}
+        {kind === 'permission' || kind === 'question' ? (
+          <span className="sl-chip warn">{ATTENTION_KIND_LABEL[kind]}</span>
+        ) : null}
+        {kind === 'epic-step' ? <span className="sl-chip accent">étape à valider</span> : null}
+        {kind === 'turn' && headline !== null ? <span className="sl-reason">{headline}</span> : null}
         {session.pendingFindings > 0 ? (
           <span className="sl-chip review" title="Findings de review à importer">
             {plural(session.pendingFindings, 'finding')}
           </span>
         ) : null}
         {suivi.kind !== 'none' ? (
-          <span className="sl-chip" title="Sous-tâches terminées sur le total">
-            {suiviLabel(suivi)}
+          <span className="sl-suivi" title="Sous-tâches terminées sur le total">
+            {suiviText(suivi)}
           </span>
         ) : null}
       </span>

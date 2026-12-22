@@ -132,7 +132,7 @@
   padding: 0;
 }
 .session-task {
-  padding: 3px 0;
+  padding: 5px 0;
   border-bottom: 1px solid var(--line);
 }
 .session-task:last-child {
@@ -163,23 +163,31 @@
 }
 .session-task-heading {
   display: grid;
-  /* Boutons en fin de ligne (Traiter, Modifier) : autant de colonnes de 26 px que nécessaire. */
-  grid-template-columns: 12px 92px minmax(0, 1fr);
+  /* The mark of the status, then the title; the pill follows in a column of its own. */
+  grid-template-columns: 18px minmax(0, 1fr);
   grid-auto-flow: column;
-  grid-auto-columns: 26px;
-  align-items: center;
-  gap: 8px;
+  grid-auto-columns: auto;
+  align-items: start;
+  gap: 1px 7px;
+}
+.session-task {
+  position: relative;
 }
 .session-task-status {
-  width: 100%;
-  min-height: 26px;
-  padding: 3px 4px;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 20px;
+  padding: 0;
   color: var(--task-color);
-  border: 1px solid color-mix(in srgb, var(--task-color) 25%, var(--line));
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--task-color) 7%, var(--bg-1));
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   cursor: pointer;
+}
+.session-task-status:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--task-color) 18%, transparent);
 }
 .session-task-status:disabled {
   opacity: 0.6;
@@ -191,8 +199,8 @@
 }
 /*
  * The wrapper of the status takes no box: its button is a cell of the row and its five statuses take the second line,
- * under the status and the title. Every other cell is pinned to the first line, or the automatic placement by columns
- * would drop the button into the second one.
+ * under the title. Every other cell is pinned to the first line, or the automatic placement by columns would drop the
+ * button into the second one.
  */
 .session-task-status-wrap {
   display: contents;
@@ -203,56 +211,101 @@
 }
 .session-task-status-field {
   grid-row: 2;
-  grid-column: 2 / 4;
+  grid-column: 2 / span 4;
   min-width: 0;
 }
 .session-task-title {
-  display: flex;
-  align-items: center;
-  gap: 5px;
   min-width: 0;
-  padding: 3px 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  padding: 2px 0;
   color: var(--text);
-  font: inherit;
   line-height: 1.4;
-  text-align: left;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-button.session-task-title {
-  cursor: pointer;
+.session-task-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 2px;
+  padding: 0 7px;
+  color: var(--task-color);
+  border: 1px solid color-mix(in srgb, var(--task-color) 45%, var(--line));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--task-color) 10%, var(--bg-1));
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
 }
-button.session-task-title:hover {
-  color: var(--accent);
+/* The handle, « Traiter » and « Modifier » show over the end of the row while it is hovered or holds the focus. */
+.session-task-tools {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 14px;
+  background: linear-gradient(to right, transparent, var(--bg-1) 14px);
+  opacity: 0;
+  pointer-events: none;
 }
-button.session-task-title:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 2px;
+.session-task:hover .session-task-tools,
+.session-task:focus-within .session-task-tools,
+.session-task.dragging .session-task-tools {
+  opacity: 1;
+  pointer-events: auto;
 }
-.session-task-chevron {
-  flex-shrink: 0;
-  color: var(--muted);
+/* The tools take the place of the pill while they show. */
+.session-task:hover .session-task-pill,
+.session-task:focus-within .session-task-pill {
+  visibility: hidden;
 }
-.session-task-title[aria-expanded='true'] .session-task-chevron {
-  transform: rotate(90deg);
+@media (hover: none) {
+  .session-task:hover .session-task-pill,
+  .session-task:focus-within .session-task-pill {
+    visibility: visible;
+  }
+  .session-task-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
-.session-task.done .session-task-title {
-  color: var(--muted);
+.session-tasks .session-task-tools .session-task-icon {
+  width: 22px;
+  min-height: 22px;
 }
+.session-task.done .session-task-title,
 .session-task.cancelled .session-task-title {
-  color: var(--muted);
+  color: var(--faint);
   text-decoration: line-through;
 }
-.session-drawer .session-task-note {
-  margin: 2px 34px 4px 120px;
+/* The description: a line or two under the title, whole when it is clicked. */
+.session-task-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  box-sizing: border-box;
+  width: calc(100% - 25px);
+  margin: 0 0 0 25px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
   color: var(--muted);
+  font: inherit;
   font-size: 11px;
   line-height: 1.5;
+  text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.session-task-note[aria-expanded='true'] {
+  display: block;
+  overflow: visible;
+}
+.session-task-note:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
 }
 .session-task-form {
   display: grid;
@@ -274,12 +327,5 @@ button.session-task-title:focus-visible {
   .session-task-counts {
     order: 3;
     flex-basis: 100%;
-  }
-  .session-task-heading {
-    grid-template-columns: 12px 83px minmax(0, 1fr) 26px;
-    gap: 6px;
-  }
-  .session-drawer .session-task-note {
-    margin-left: 107px;
   }
 }

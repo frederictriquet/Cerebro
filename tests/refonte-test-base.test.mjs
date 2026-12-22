@@ -363,6 +363,7 @@ function readSessionState(dataDir) {
     return {
       sessions: db.prepare('SELECT * FROM sessions ORDER BY id').all(),
       subtasks: count(db, 'session_tasks'),
+      notes: db.prepare("SELECT title, note FROM session_tasks WHERE note <> '' ORDER BY title").all(),
       reports: db.prepare('SELECT * FROM review_reports').all(),
       imports: count(db, 'finding_imports'),
       runs: db.prepare('SELECT * FROM epic_runs').all(),
@@ -398,8 +399,9 @@ test('the invented sessions are consistent with the scenario of the base', () =>
       assert.notEqual(parseAttentionDetail(session.attention.detail), null, `${session.key}: readable detail`);
     }
     if (session.status === 'exited') assert.notEqual(session.exitCode, undefined, `${session.key}: exit code`);
-    for (const [title, status] of session.subtasks ?? []) {
+    for (const [title, status, note] of session.subtasks ?? []) {
       assert.ok(title.length > 0 && subtaskStatuses.includes(status), `${session.key}: subtask ${title}`);
+      assert.ok(note === undefined || note.length > 0, `${session.key}: the note of ${title} is a line, or absent`);
     }
     if (session.step !== undefined) {
       assert.ok(session.epic !== undefined && session.task !== undefined, `${session.key}: a step of an epic`);
@@ -482,6 +484,15 @@ test('--add-sessions writes the invented sessions into the base, with what hangs
   assert.equal(state.sessions.length, sessionExpected.sessions);
   assert.ok(state.sessions.every((row) => row.id.startsWith(SESSION_PREFIX)));
   assert.equal(state.subtasks, sessionExpected.subtasks);
+  assert.deepEqual(
+    state.notes.map((row) => row.title),
+    SESSION_SCENARIO.sessions
+      .flatMap((session) => session.subtasks ?? [])
+      .filter(([, , note]) => note !== undefined)
+      .map(([title]) => title)
+      .sort(),
+    'the subtasks that have a note keep it',
+  );
   assert.equal(state.reports.length, sessionExpected.reports);
   assert.equal(
     state.reports.reduce((sum, row) => sum + row.finding_count, 0),

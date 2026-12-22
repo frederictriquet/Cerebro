@@ -29,10 +29,48 @@ function readHidden(): ReadonlySet<SessionTaskStatus> {
 
 const STATUS_CHOICES = SESSION_TASK_STATUSES.map((value) => ({ value, label: SESSION_TASK_STATUS_LABEL[value] }));
 
+/** The mark of a status, as the mockup draws it: a check, a clock, an empty circle; a bar for blocked, a cross for cancelled. */
+function StatusIcon({ status }: { status: SessionTaskStatus }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {status === 'done' ? <path d="m5 12.5 4.5 4.5L19 7" /> : null}
+      {status === 'in_progress' ? (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3 2" />
+        </>
+      ) : null}
+      {status === 'todo' ? <circle cx="12" cy="12" r="8.5" /> : null}
+      {status === 'blocked' ? (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M8.5 12h7" />
+        </>
+      ) : null}
+      {status === 'cancelled' ? (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="m9 9 6 6M15 9l-6 6" />
+        </>
+      ) : null}
+    </svg>
+  );
+}
+
 /**
- * Status of a subtask [SPEC-UI-15]: a button that says it, colored like the row, and, once clicked, the five statuses as
- * a group of buttons under the title, in the layout of the row (no drop-down list). Picking the status the subtask
- * already has only closes the group; so does Escape, from the button as well as from the group, and while it is open the
+ * Status of a subtask [SPEC-UI-15]: an icon button that is the mark of the status, colored like the row (the label is
+ * its tooltip and its accessible name), and, once clicked, the five statuses as a group of buttons under the title, in
+ * the layout of the row (no drop-down list). Picking the status the subtask already has only closes the group; so does Escape, from the button as well as from the group, and while it is open the
  * wrapper says that it closes itself on Escape, so that a drawer around it stays open for that key. Closing hands the
  * focus back to the button, the group it was in being gone; a new status does it again once its save is over, the save
  * having frozen the button (`disabled`) and lost the focus on the way.
@@ -80,10 +118,10 @@ export function TaskStatus({
         aria-label={`Statut : ${title} (${SESSION_TASK_STATUS_LABEL[status]})`}
         aria-expanded={open}
         disabled={disabled}
-        title="Changer le statut"
+        title={`${SESSION_TASK_STATUS_LABEL[status]} · changer le statut`}
         onClick={() => setOpen(!open)}
       >
-        {SESSION_TASK_STATUS_LABEL[status]}
+        <StatusIcon status={status} />
       </button>
       {open ? (
         <div className="session-task-status-field">
@@ -481,43 +519,6 @@ export function SessionTasksPanel({
             onDrop={(event) => dropTask(event, task.id)}
           >
             <div className="session-task-heading">
-              <span
-                className="session-task-handle"
-                role="img"
-                aria-label={`Déplacer : ${task.title}`}
-                title="Glisser pour réordonner"
-                draggable={!busy}
-                data-disabled={busy || undefined}
-                onDragStart={(event) => {
-                  if (busy) {
-                    event.preventDefault();
-                    return;
-                  }
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('application/x-cerebro-session-task', task.id);
-                  const row = event.currentTarget.closest('li');
-                  if (row) {
-                    const rect = row.getBoundingClientRect();
-                    event.dataTransfer.setDragImage(row, event.clientX - rect.left, event.clientY - rect.top);
-                  }
-                  draggedId.current = task.id;
-                  setDragging(task.id);
-                  setDropTarget(null);
-                  setSaveError(null);
-                }}
-                onDragEnd={clearDrag}
-              >
-                <svg viewBox="0 0 12 16" width="10" height="14" aria-hidden="true">
-                  <g fill="currentColor">
-                    <circle cx="4" cy="3" r="1.2" />
-                    <circle cx="8" cy="3" r="1.2" />
-                    <circle cx="4" cy="8" r="1.2" />
-                    <circle cx="8" cy="8" r="1.2" />
-                    <circle cx="4" cy="13" r="1.2" />
-                    <circle cx="8" cy="13" r="1.2" />
-                  </g>
-                </svg>
-              </span>
               <TaskStatus
                 title={task.title}
                 status={task.status}
@@ -535,49 +536,87 @@ export function SessionTasksPanel({
                   void mutate(() => save(task.id, { status }));
                 }}
               />
-              {task.note ? (
-                <button
-                  type="button"
-                  className="session-task-title"
-                  aria-expanded={expanded.has(task.id)}
-                  title={expanded.has(task.id) ? 'Masquer la note' : 'Afficher la note'}
-                  onClick={() =>
-                    setExpanded((previous) => {
-                      const next = new Set(previous);
-                      if (next.has(task.id)) next.delete(task.id);
-                      else next.add(task.id);
-                      return next;
-                    })
-                  }
+              <span className="session-task-title">{task.title}</span>
+              {task.status === 'in_progress' || task.status === 'blocked' ? (
+                <span className="session-task-pill">{SESSION_TASK_STATUS_LABEL[task.status].toLowerCase()}</span>
+              ) : null}
+              <span className="session-task-tools">
+                <span
+                  className="session-task-handle"
+                  role="img"
+                  aria-label={`Déplacer : ${task.title}`}
+                  title="Glisser pour réordonner"
+                  draggable={!busy}
+                  data-disabled={busy || undefined}
+                  onDragStart={(event) => {
+                    if (busy) {
+                      event.preventDefault();
+                      return;
+                    }
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('application/x-cerebro-session-task', task.id);
+                    const row = event.currentTarget.closest('li');
+                    if (row) {
+                      const rect = row.getBoundingClientRect();
+                      event.dataTransfer.setDragImage(row, event.clientX - rect.left, event.clientY - rect.top);
+                    }
+                    draggedId.current = task.id;
+                    setDragging(task.id);
+                    setDropTarget(null);
+                    setSaveError(null);
+                  }}
+                  onDragEnd={clearDrag}
                 >
-                  <span>{task.title}</span>
-                  <svg
-                    className="session-task-chevron"
-                    width="12"
-                    height="12"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    aria-hidden="true"
-                  >
-                    <path d="m6 4 4 4-4 4" />
+                  <svg viewBox="0 0 12 16" width="10" height="14" aria-hidden="true">
+                    <g fill="currentColor">
+                      <circle cx="4" cy="3" r="1.2" />
+                      <circle cx="8" cy="3" r="1.2" />
+                      <circle cx="4" cy="8" r="1.2" />
+                      <circle cx="8" cy="8" r="1.2" />
+                      <circle cx="4" cy="13" r="1.2" />
+                      <circle cx="8" cy="13" r="1.2" />
+                    </g>
                   </svg>
-                </button>
-              ) : (
-                <span className="session-task-title">{task.title}</span>
-              )}
-              {(task.status === 'todo' || task.status === 'blocked') && sessionStatus !== 'exited' ? (
+                </span>
+                {(task.status === 'todo' || task.status === 'blocked') && sessionStatus !== 'exited' ? (
+                  <button
+                    type="button"
+                    className="btn session-task-icon"
+                    disabled={busy || PROMPT_BLOCKED[sessionStatus] !== undefined}
+                    aria-label={`Traiter : ${task.title}`}
+                    title={
+                      PROMPT_BLOCKED[sessionStatus] ??
+                      'Traiter : demander à l’agent de traiter cette sous-tâche maintenant'
+                    }
+                    onClick={() => void mutate(() => prompt(task.id))}
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M7 4.5v15l12-7.5Z" />
+                    </svg>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="btn session-task-icon"
-                  disabled={busy || PROMPT_BLOCKED[sessionStatus] !== undefined}
-                  aria-label={`Traiter : ${task.title}`}
-                  title={
-                    PROMPT_BLOCKED[sessionStatus] ??
-                    'Traiter : demander à l’agent de traiter cette sous-tâche maintenant'
-                  }
-                  onClick={() => void mutate(() => prompt(task.id))}
+                  disabled={busy}
+                  aria-label={`Modifier : ${task.title}`}
+                  title="Modifier"
+                  onClick={() => {
+                    setEditing(task);
+                    setTitle(task.title);
+                    setNote(task.note);
+                    setSaveError(null);
+                    setFormOpen(true);
+                  }}
                 >
                   <svg
                     width="13"
@@ -586,41 +625,31 @@ export function SessionTasksPanel({
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="1.7"
-                    strokeLinejoin="round"
                     aria-hidden="true"
                   >
-                    <path d="M7 4.5v15l12-7.5Z" />
+                    <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
                   </svg>
                 </button>
-              ) : null}
+              </span>
+            </div>
+            {task.note ? (
               <button
                 type="button"
-                className="btn session-task-icon"
-                disabled={busy}
-                aria-label={`Modifier : ${task.title}`}
-                title="Modifier"
-                onClick={() => {
-                  setEditing(task);
-                  setTitle(task.title);
-                  setNote(task.note);
-                  setSaveError(null);
-                  setFormOpen(true);
-                }}
+                className="session-task-note"
+                aria-expanded={expanded.has(task.id)}
+                title={expanded.has(task.id) ? 'Réduire la note' : 'Afficher toute la note'}
+                onClick={() =>
+                  setExpanded((previous) => {
+                    const next = new Set(previous);
+                    if (next.has(task.id)) next.delete(task.id);
+                    else next.add(task.id);
+                    return next;
+                  })
+                }
               >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  aria-hidden="true"
-                >
-                  <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                </svg>
+                {task.note}
               </button>
-            </div>
-            {task.note && expanded.has(task.id) ? <p className="session-task-note">{task.note}</p> : null}
+            ) : null}
           </li>
         ))}
       </ol>
