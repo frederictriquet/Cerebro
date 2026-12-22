@@ -105,6 +105,7 @@ async function fixture({
     './PickerField.tsx': { PickerField },
     './store.tsx': { useStore: () => store },
     './keys.ts': { isSubmitShortcut: () => false, SUBMIT_HINT: '' },
+    './focus-return.ts': { currentOpener: () => null, returnFocus() {} },
     './format.ts': await import('../web/src/format.ts'),
     '../../shared/git.ts': { parseOptionalWorkspaceContext: () => null },
     './api.ts': {

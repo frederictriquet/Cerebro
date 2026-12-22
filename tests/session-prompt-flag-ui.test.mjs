@@ -54,7 +54,9 @@ const mountQuickReply = async ({ states = ['bonjour [Image #1]'], disabled = fal
     calls.push(args);
     return sends[calls.length - 1] ?? true;
   };
-  const rendered = expand(tree.QuickReply({ sessionId: 's1', disabled, send, insert: null, onInserted: () => {} }));
+  const rendered = expand(
+    tree.QuickReply({ sessionId: 's1', disabled, send, insert: null, onInserted: () => {}, refusal: null }),
+  );
   return { rendered, calls, updates: fake.updates };
 };
 // The states, in the order the component asks for them: the text, the note, whether it is sending.
