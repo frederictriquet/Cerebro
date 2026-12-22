@@ -4,11 +4,10 @@
  * du téléphone par POST /api/sessions/:id/resize à l'ouverture, au retour au premier plan, à chaque envoi et
  * quand le cadre change de largeur ; le desktop la reprend dès qu'on y clique ou tape.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentLabel } from '../AgentLabel.tsx';
 import { AttentionDetail, EpicStepValidation } from '../AttentionDetail.tsx';
-import { api, apiPath, uploadImage } from '../api.ts';
-import { AttachmentStrip, PhotoButtons, useAttachedField } from '../attachments.tsx';
+import { api, apiPath } from '../api.ts';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { displayStatus, errorMessage, isAwaiting, STATUS_LABEL } from '../format.ts';
 import { useNow, usePolling } from '../polling.tsx';
@@ -25,13 +24,13 @@ import { quickKeyGroups, type QuickKey } from './keys.ts';
 import { SessionCommit } from './MobileGit.tsx';
 import { SessionRequests } from './SessionRequests.tsx';
 import { SwipeTabs, type SwipeTab } from './SwipeTabs.tsx';
+import { InstructionForm } from './InstructionForm.tsx';
+import type { InputOptions } from '../session-input.ts';
 
 const SCREEN_LINES = 120;
 const SCREEN_POLL_MS = 2000;
 // Laisse à la TUI le temps de redessiner avant de relire l'écran.
 const REFRESH_AFTER_SEND_MS = 250;
-// Texte puis Entrée en deux envois : certaines TUI ignorent l'Entrée collée au texte.
-const ENTER_DELAY_MS = 150;
 // Écart au bas sous lequel l'écran reste collé en bas à chaque rafraîchissement.
 const PINNED_SLACK_PX = 32;
 // Texte du gabarit invisible qui mesure la largeur d'une colonne et la hauteur d'une rangée.
@@ -41,12 +40,6 @@ const MIN_COLS = 20;
 const MIN_ROWS = 5;
 
 type SessionTab = 'reply' | 'terminal' | 'requests' | 'files';
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
-}
 
 /** Colonnes et rangées que le cadre de l'écran affiche sans recouper les lignes, d'après son gabarit. */
 function measureScreen(probe: HTMLElement): { cols: number; rows: number } | null {
@@ -87,95 +80,6 @@ function ScreenText({ lines }: { lines: string[] }) {
     >
       {lines.join('\n')}
     </pre>
-  );
-}
-
-/** Instruction for the agent, with images from the gallery or the camera. [SPEC: vue mobile, images jointes] */
-function InstructionForm({
-  sessionId,
-  send,
-  text,
-  setText,
-  fieldRef,
-  onSent,
-}: {
-  sessionId: string;
-  send: (data: string, failure: string) => Promise<boolean>;
-  /** Owned by the screen, so the « Demandes » tab can reuse a request in it. */
-  text: string;
-  setText: (change: (text: string) => string) => void;
-  fieldRef: RefObject<HTMLTextAreaElement | null>;
-  onSent: () => void;
-}) {
-  const [sending, setSending] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const mounted = useRef(true);
-  const value = text.trimEnd();
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  // "[Image #N]" in the text; the file's path on the server replaces it when sending.
-  const { images, attach, fieldProps, stripProps } = useAttachedField({
-    upload: (image) => uploadImage(sessionId, image),
-    text,
-    setText: (change) => {
-      setText(change);
-      setNote(null);
-    },
-    onError: (message) => {
-      if (mounted.current) setNote(message);
-    },
-    disabled: sending,
-  });
-
-  const onSubmit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (sending || images.pending || value.trim() === '') return;
-    setSending(true);
-    try {
-      // Text and images are kept if sending fails; no Enter without the text.
-      if (!(await send(images.expand(value), 'Envoi impossible'))) return;
-      setText(() => '');
-      images.reset();
-      await delay(ENTER_DELAY_MS);
-      await send('\r', 'Texte envoyé, mais Entrée non envoyée');
-      onSent();
-    } finally {
-      if (mounted.current) setSending(false);
-    }
-  };
-
-  return (
-    <form className="m-instruction-form" onSubmit={(event) => void onSubmit(event)}>
-      <div className="m-instruction">
-        <textarea
-          ref={fieldRef}
-          className="m-textarea"
-          rows={2}
-          value={text}
-          placeholder="Consigne pour l'agent"
-          aria-label="Consigne pour l'agent"
-          {...fieldProps}
-        />
-        <button type="submit" className="m-button primary" disabled={sending || images.pending || value.trim() === ''}>
-          {sending ? 'Envoi…' : images.pending ? 'Images…' : 'Envoyer'}
-        </button>
-      </div>
-      <div className="m-photo-row">
-        <PhotoButtons disabled={sending} onPick={(files) => files.forEach((file) => attach(file, null))} />
-      </div>
-      <AttachmentStrip {...stripProps} />
-      {note === null ? null : (
-        <p className="m-form-error" role="alert">
-          {note}
-        </p>
-      )}
-    </form>
   );
 }
 
@@ -302,10 +206,10 @@ function SessionDetail({ session }: { session: Session }) {
     };
   }, [claimSize, exited, refresh]);
 
-  const send = async (data: string, failure: string): Promise<boolean> => {
+  const send = async (data: string, failure: string, options?: InputOptions): Promise<boolean> => {
     void claimSize(true);
     try {
-      await sendSessionInput(id, data);
+      await sendSessionInput(id, data, options);
     } catch (cause) {
       if (mounted.current) setError(`${failure} : ${errorMessage(cause)}`);
       return false;

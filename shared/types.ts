@@ -718,7 +718,8 @@ export type EventsMessage =
   | { type: 'command-run'; run: Omit<CommandRun, 'output'> };
 
 export type TermClientMessage =
-  | { type: 'input'; data: string }
+  // prompt : le texte est un message de l'utilisateur, que les topics collectent ([SPEC-TP-2]).
+  | { type: 'input'; data: string; prompt?: boolean }
   // force : l'application est prévenue du redimensionnement même si la taille ne change pas, et se redessine.
   | { type: 'resize'; cols: number; rows: number; force?: boolean };
 

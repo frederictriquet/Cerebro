@@ -58,6 +58,7 @@ import {
 } from '../../shared/types.ts';
 import { parseCompletedBacklogDeletion, parseEpicRun, type EpicRun } from '../../shared/backlog.ts';
 import { isRecord } from '../../shared/parse.ts';
+import { inputPayload, type InputOptions } from './session-input.ts';
 
 export interface Store {
   projects: Project[];
@@ -132,7 +133,7 @@ export interface Store {
   markSeen: (id: string) => Promise<void>;
   renameSession: (id: string, title: string) => Promise<Session>;
   updateProject: (id: string, patch: ProjectPatch) => Promise<Project>;
-  sendSessionInput: (id: string, data: string) => Promise<void>;
+  sendSessionInput: (id: string, data: string, options?: InputOptions) => Promise<void>;
   /** Répond aux questions de l'agent : une liste d'options (indices) par question, dans l'ordre. */
   answerSessionQuestions: (id: string, choices: number[][]) => Promise<void>;
   /** Impose une taille au PTY sans terminal ouvert (vue mobile) ; les terminaux ouverts s'y alignent. */
@@ -703,10 +704,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return project;
   }, []);
 
-  const sendSessionInput = useCallback(async (id: string, data: string): Promise<void> => {
+  const sendSessionInput = useCallback(async (id: string, data: string, options?: InputOptions): Promise<void> => {
     await api(apiPath`/api/sessions/${id}/input`, {
       method: 'POST',
-      body: JSON.stringify({ data }),
+      body: JSON.stringify(inputPayload(data, options)),
     });
   }, []);
 

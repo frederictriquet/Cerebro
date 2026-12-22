@@ -6,6 +6,7 @@ import { useLatest } from './use-latest.ts';
 import { clipboardImage, readClipboardImage, uploadImage, wsUrl } from './api.ts';
 import { errorMessage } from './format.ts';
 import { openReconnectingSocket, type ReconnectingSocket } from './reconnectingSocket.ts';
+import { inputPayload, type InputOptions } from './session-input.ts';
 import { parseTermServerMessage, type TermClientMessage } from '../../shared/types.ts';
 
 const FONT = 'ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace';
@@ -21,7 +22,8 @@ interface LinkState {
 const LINK_OPEN: LinkState = { reconnecting: false, pending: 0, dropped: false };
 
 export interface TermApi {
-  sendInput: (data: string) => boolean;
+  /** `prompt`: the text is a message of the user, which the topics collect ([SPEC-TP-2]). */
+  sendInput: (data: string, options?: InputOptions) => boolean;
   focus: () => void;
   getSelection: () => string;
   /** Réajuste le PTY à cette fenêtre et force l'application à se redessiner. */
@@ -180,9 +182,9 @@ export function Term({
 
     const api: TermApi = {
       // Saisie de ce poste : il reprend la main sur la taille.
-      sendInput(data: string): boolean {
+      sendInput(data: string, options?: InputOptions): boolean {
         claim();
-        return send(current(), { type: 'input', data });
+        return send(current(), { type: 'input', ...inputPayload(data, options) });
       },
       focus(): void {
         term.focus();
