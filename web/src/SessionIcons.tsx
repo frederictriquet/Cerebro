@@ -81,6 +81,14 @@ export function InspectorPanelIcon() {
 }
 
 /** « Fichiers » panel: a page with a folded corner and text lines. */
+export function RefreshIcon() {
+  return (
+    <Icon>
+      <path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M4 12a8 8 0 0 0 14 6" />
+    </Icon>
+  );
+}
+
 export function FilesIcon() {
   return (
     <Icon>

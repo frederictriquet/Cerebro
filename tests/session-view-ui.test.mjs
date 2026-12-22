@@ -12,6 +12,7 @@ import * as sessionGroups from '../web/src/session-groups.ts';
 import * as model from '../web/src/sessions/model.ts';
 import * as drawers from '../web/src/session-view/drawers.ts';
 import * as findingsTab from '../web/src/session-view/findings-tab.ts';
+import * as overviewModel from '../web/src/session-view/overview-model.ts';
 
 // [SPEC-UI-5] The session view (list of the scope, one-line header, inspector) rendered in memory with the Vite
 // transformer: no DOM, no server.
@@ -141,6 +142,7 @@ const { SessionHeader, sessionDetails } = await (
   '../StatusDot.tsx': { StatusDot },
   '../store.tsx': { useStore: () => store },
   '../WorktreeLabel.tsx': { WorktreeLabel: () => null },
+  './overview-model.ts': overviewModel,
   './session-view.css': {},
 });
 
@@ -345,6 +347,7 @@ const headerProps = (overrides = {}) => ({
     error: null,
     refresh: async () => {},
   },
+  folderBranch: null,
   backlogTasks: [],
   filesOpen: false,
   onToggleFiles() {},
@@ -506,11 +509,11 @@ test('le popover de détails énumère tout ce que l’en-tête retire faute de 
   // Shared folder: the folder row says it, and the branch row exists only when the branch is known.
   const shared = { ...workspace, mode: 'shared' };
   assert.deepEqual(sessionDetails(bare, null, shared, null, 'hier').slice(-2), [
-    ['Dossier', 'dossier partagé · /demo/copie'],
+    ['Dossier', 'dossier du projet · /demo/copie'],
     ['Démarrage', 'hier'],
   ]);
   assert.deepEqual(sessionDetails(bare, null, shared, 'main', 'hier').slice(-3), [
-    ['Dossier', 'dossier partagé · /demo/copie'],
+    ['Dossier', 'dossier du projet · /demo/copie'],
     ['Branche', 'main'],
     ['Démarrage', 'hier'],
   ]);
@@ -548,6 +551,24 @@ test('l’en-tête propose le backlog de la session quand des tâches lui sont c
   assert.match(header(), /class="icon-btn session-files-toggle" aria-pressed="false"/);
 });
 
+test('[SPEC-UI-5] la pastille du dossier du projet porte la branche lue dans son état Git', () => {
+  const shared = {
+    data: {
+      workspace: { mode: 'shared', path: '/demo/projet', branch: null, initialDirty: [], reason: '' },
+      warning: '',
+      changes: [],
+      commits: [],
+    },
+    error: null,
+    refresh: async () => {},
+  };
+  assert.match(header({ provenance: shared, folderBranch: 'master' }), /dossier du projet · master<\/button>/);
+  // The state of the folder is not read yet: the pill says the folder and no branch.
+  assert.match(header({ provenance: shared }), /dossier du projet<\/button>/);
+  // A copy of its own records its branch: the folder's is not used.
+  assert.match(header({ folderBranch: 'master' }), /copie isolée · feat\/stockage<\/button>/);
+});
+
 test('une session terminée garde son code de sortie et perd « Redimensionner »', () => {
   const html = header({
     session: session('s2', { status: 'exited', exitCode: 2 }),
@@ -557,5 +578,5 @@ test('une session terminée garde son code de sortie et perd « Redimensionner �
   assert.match(html, /<span class="pill">code 2<\/span>/);
   assert.doesNotMatch(html, /Redimensionner/);
   // Provenance not read yet: no folder pill rather than an empty one.
-  assert.doesNotMatch(html, /copie isolée|dossier partagé|provenance inconnue/);
+  assert.doesNotMatch(html, /copie isolée|dossier du projet|provenance inconnue/);
 });

@@ -11,15 +11,15 @@ const COPIED_MS = 1_500;
 // Nom sous lequel les autres sessions Claude joignent celle-ci (« envoie un message à <nom> ») : un clic le copie.
 // Le nom n'existe qu'une fois Claude démarré et change si la session est renommée : il est relu régulièrement,
 // et le bouton n'apparaît que lorsqu'un processus vivant porte la session.
-export function SessionPeerName({ session, onError }: { session: Session; onError: (message: string) => void }) {
+export function usePeerName(
+  session: Pick<Session, 'id' | 'agent' | 'status'>,
+  onError: (message: string) => void,
+): string | null {
   const [name, setName] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const claude = session.agent === 'claude' && session.status !== 'exited';
   const sessionId = session.id;
-
   const fetcher = useCallback(() => getPeerName(sessionId), [sessionId]);
   usePolling(fetcher, REFRESH_MS, {
-    enabled: claude,
+    enabled: session.agent === 'claude' && session.status !== 'exited',
     onData: setName,
     onError: (cause) => {
       // 404 : pas (encore) de processus qui porte la session, ce n'est pas une panne.
@@ -27,6 +27,13 @@ export function SessionPeerName({ session, onError }: { session: Session; onErro
       else onError(errorMessage(cause));
     },
   });
+  return name;
+}
+
+export function SessionPeerName({ session, onError }: { session: Session; onError: (message: string) => void }) {
+  const name = usePeerName(session, onError);
+  const [copied, setCopied] = useState(false);
+  const claude = session.agent === 'claude' && session.status !== 'exited';
 
   useEffect(() => {
     if (!copied) return;

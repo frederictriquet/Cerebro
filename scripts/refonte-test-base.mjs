@@ -49,7 +49,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { connect } from 'node:net';
 import { parseEnv } from 'node:util';
@@ -1554,6 +1554,49 @@ const taskVersion = (task) =>
     .update(JSON.stringify([task.text, task.dependsOn.slice().sort(), task.execution, task.epicId]))
     .digest('hex');
 
+/**
+ * What the invented sessions find in their folder, written by --add-sessions: sources that are committed (the tree of
+ * the « Fichiers » panel) and changes that are not (the « n modifié » of the branch and the list of modified files of the
+ * session view). The sources are written first, so a second run commits nothing and puts the changes back.
+ */
+export const FOLDER_SCENARIO = {
+  Fournil: {
+    sources: {
+      'src/panier.js': 'export const panier = [];\n',
+      'src/commande.js': 'export const commande = { lignes: [] };\n',
+      'tests/panier.test.js': "import { panier } from '../src/panier.js';\nconsole.log(panier.length);\n",
+      'docs/recettes.md': '# Recettes\n\nLe levain se nourrit deux fois par jour.\n',
+    },
+    changes: {
+      'src/panier.js': 'export const panier = [];\nexport const ajouter = (ligne) => panier.push(ligne);\n',
+      'README.md':
+        "# Fournil\n\nDépôt jetable de l'instance de test de la refonte de Cerebro.\n\nCommandes en ligne : en cours.\n",
+      'src/livraison.js': 'export const creneaux = ["matin", "soir"];\n',
+    },
+  },
+};
+
+/** Writes FOLDER_SCENARIO into the repositories of the base; a repository that is not there is left alone. */
+function prepareFolders(dataDir) {
+  for (const [name, spec] of Object.entries(FOLDER_SCENARIO)) {
+    const project = SCENARIO.projects.find((candidate) => candidate.name === name);
+    const path = join(dataDir, 'repos', project.slug);
+    if (!existsSync(join(path, '.git'))) continue;
+    const write = (files) => {
+      for (const [file, content] of Object.entries(files)) {
+        mkdirSync(dirname(join(path, file)), { recursive: true });
+        writeFileSync(join(path, file), content);
+      }
+    };
+    write(spec.sources);
+    git(path, 'add', '--', ...Object.keys(spec.sources));
+    if (git(path, 'diff', '--cached', '--name-only').trim() !== '') {
+      git(path, 'commit', '-q', '-m', 'chore: add the sources');
+    }
+    write(spec.changes);
+  }
+}
+
 /** Replaces the invented sessions of a previous run, with what hangs on them: subtasks, reports, run, task links. */
 function removeInventedSessions(db) {
   const like = `${SESSION_PREFIX}%`;
@@ -1571,6 +1614,7 @@ function removeInventedSessions(db) {
     .run(like);
   sql.prepare('DELETE FROM review_reports WHERE session_id LIKE ?').run(like);
   sql.prepare('DELETE FROM epic_runs WHERE id LIKE ?').run(like);
+  sql.prepare('DELETE FROM session_workspaces WHERE session_id LIKE ?').run(like);
   sql.prepare('DELETE FROM sessions WHERE id LIKE ?').run(like);
 }
 
@@ -1618,6 +1662,26 @@ function insertInventedSessions(db, { insertSessionTask, saveReport }, now) {
         spec.exitCode ?? null,
         id,
       );
+    // The folder of the project, shared: the session view reads where the conversation works from this row.
+    db.connection.prepare('INSERT INTO session_workspaces (session_id, data) VALUES (?, ?)').run(
+      id,
+      JSON.stringify({
+        sessionId: id,
+        projectId: project.id,
+        projectName: project.name,
+        projectRoot: project.path,
+        mode: 'shared',
+        path: project.path,
+        root: project.path,
+        source: project.path,
+        base: null,
+        branch: null,
+        initialDirty: [],
+        baseline: {},
+        reason: 'Dossier du projet : session inventée de la base de test, sans copie isolée.',
+        createdAt: now - spec.created * 60_000,
+      }),
+    );
     counts.sessions += 1;
     for (const [title, status] of spec.subtasks ?? []) {
       insertSessionTask(db, id, { title, status });
@@ -1824,6 +1888,7 @@ export async function addSessions({ dataDir }, home = homedir(), now = Date.now(
   if (!existsSync(join(target, MARKER)) || !existsSync(join(target, 'cerebro.db'))) {
     throw new Refusal(`${target} n'est pas une base de test (pas de ${MARKER}) : reconstruisez-la d'abord`);
   }
+  prepareFolders(target);
   for (let attempt = 1; ; attempt += 1) {
     let db;
     try {

@@ -12,6 +12,9 @@ import { SlackWatchesPanel, useSlackWatchList } from './SlackWatches.tsx';
 import { slackWatchSummary } from './slack-watches-model.ts';
 import { useDrawers } from './session-view/drawers.ts';
 import { findingsTabs } from './session-view/findings-tab.ts';
+import { folderState } from './session-view/overview-model.ts';
+import { useFolderGit } from './session-view/project-git.ts';
+import { SessionOverview } from './session-view/SessionOverview.tsx';
 import { SessionHeader, useProvenance } from './session-view/SessionHeader.tsx';
 import { Inspector, type InspectorTab, type InspectorTabInfo } from './session-view/Inspector.tsx';
 import { subscribedTopics, topicsTab } from './session-view/topics-tab.ts';
@@ -81,7 +84,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
       })),
     [sessionId],
   );
-  const [filesOpen, setFilesOpen] = useStoredFlag('cerebro.sessionFilesOpen', false);
+  const [filesOpen, setFilesOpen] = useStoredFlag('cerebro.sessionFilesOpen', true);
   const [quoteInsert, setQuoteInsert] = useState<string | null>(null);
   const clearQuoteInsert = useCallback(() => setQuoteInsert(null), []);
   // Texte capturé au clic : la sélection xterm peut changer pendant que la modale est ouverte.
@@ -91,6 +94,8 @@ export function SessionView({ sessionId }: { sessionId: string }) {
     if (text !== '') setSelectionAction({ kind, text });
   };
   const provenance = useProvenance(sessionId);
+  // [SPEC-UI-5] The branch and the modified files of the project's own folder come from its Git state.
+  const folderGit = useFolderGit(session?.projectId ?? '', provenance.data?.workspace.mode === 'shared');
   // [SPEC-UI-5] In a narrow window the list and the inspector open as drawers over the terminal.
   const drawers = useDrawers(sessionId);
   const findings = useFindingsReports(sessionId);
@@ -211,6 +216,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
           session={session}
           now={now}
           provenance={provenance}
+          folderBranch={folderState(provenance.data?.workspace, [], folderGit?.git ?? null).branch}
           backlogTasks={backlogTasks}
           filesOpen={filesOpen}
           onToggleFiles={() => setFilesOpen(!filesOpen)}
@@ -281,7 +287,19 @@ export function SessionView({ sessionId }: { sessionId: string }) {
       <Inspector tabs={tabs} active={tab} onSelect={selectTab}>
         <ErrorBoundary zone="Inspecteur" resetKey={`${session.id}:${tab}`}>
           {tab === 'tasks' ? (
-            <SessionTasksPanel key={session.id} {...sessionTasks} sessionStatus={session.status} />
+            <>
+              <SessionTasksPanel key={session.id} {...sessionTasks} sessionStatus={session.status} />
+              <SessionOverview
+                key={`overview:${session.id}`}
+                session={session}
+                provenance={provenance}
+                folderGit={folderGit}
+                backlogTasks={backlogTasks}
+                subscribed={subscribedTopics(topics.topics, session.id)}
+                now={now}
+                onOpenTab={selectTab}
+              />
+            </>
           ) : tab === 'backlog' ? (
             backlogTasks.length > 0 ? (
               <SessionBacklogPanel session={session} tasks={backlogTasks} />

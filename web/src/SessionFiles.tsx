@@ -12,6 +12,7 @@ import { apiParsed, apiPath } from './api.ts';
 import { errorMessage } from './format.ts';
 import { usePolling } from './polling.tsx';
 import { Markdown } from './Markdown.tsx';
+import { RefreshIcon } from './SessionIcons.tsx';
 import { readStored, writeStored } from './storage.ts';
 import './session-files.css';
 import {
@@ -264,7 +265,7 @@ export function SessionFilesBrowser({
             type="search"
             ref={searchRef}
             value={query}
-            placeholder="Rechercher un fichier"
+            placeholder="Fichiers…"
             aria-label="Rechercher un fichier"
             onChange={(e) => {
               setQuery(e.target.value);
@@ -317,8 +318,14 @@ export function SessionFilesBrowser({
           </button>
         ) : null}
         {browsing ? (
-          <button type="button" className="btn" title="Relire la liste des fichiers" onClick={() => void loadFiles()}>
-            Actualiser
+          <button
+            type="button"
+            className="btn icon"
+            aria-label="Actualiser"
+            title="Relire la liste des fichiers"
+            onClick={() => void loadFiles()}
+          >
+            <RefreshIcon />
           </button>
         ) : null}
       </div>

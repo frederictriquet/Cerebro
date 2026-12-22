@@ -22,6 +22,7 @@ import { SessionActions } from '../SessionActions.tsx';
 import { SessionCouncilButton } from '../SessionCouncil.tsx';
 import { SessionEpicBadge } from '../SessionEpicBadge.tsx';
 import { FilesIcon, InspectorPanelIcon, ListPanelIcon, MoreIcon, ResizeIcon } from '../SessionIcons.tsx';
+import { branchName } from './overview-model.ts';
 import { SessionPeerName } from '../SessionPeerName.tsx';
 import { SessionPin } from '../SessionPin.tsx';
 import { SessionProtection } from '../SessionProtection.tsx';
@@ -62,7 +63,7 @@ const WORKSPACE_PILL: Record<Provenance['workspace']['mode'], { label: string; t
     title: 'Cette conversation travaille dans sa propre copie du dépôt (worktree), sur sa propre branche',
   },
   shared: {
-    label: 'dossier partagé',
+    label: 'dossier du projet',
     title: 'Cette conversation travaille directement dans le dossier du projet, partagé avec les autres conversations',
   },
   unknown: {
@@ -269,6 +270,7 @@ export function SessionHeader({
   session,
   now,
   provenance,
+  folderBranch,
   backlogTasks,
   filesOpen,
   onToggleFiles,
@@ -284,6 +286,8 @@ export function SessionHeader({
   session: Session;
   now: number;
   provenance: ProvenanceState;
+  // Branch of the project's own folder, which a session working there does not record itself; null otherwise.
+  folderBranch: string | null;
   // Backlog tasks entrusted to the session: they replace « Rattacher une tâche… ».
   backlogTasks: readonly Task[];
   filesOpen: boolean;
@@ -301,7 +305,7 @@ export function SessionHeader({
   const { agents } = useStore();
   const shown = displayStatus(session, now);
   const workspace = provenance.data?.workspace;
-  const branch = workspace?.branch?.replace(/^refs\/heads\//, '') ?? null;
+  const branch = branchName(workspace?.branch) ?? folderBranch;
   const modelLabel =
     session.model === null
       ? null

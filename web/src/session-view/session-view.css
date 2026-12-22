@@ -598,3 +598,168 @@
     box-shadow: -8px 0 24px rgba(0, 0, 0, 0.4);
   }
 }
+
+/* ---- Suivi tab: what comes under the sub-tasks (backlog, context, files, topics), full width like the mockup ---- */
+
+.sv-overview {
+  /* The body of the inspector has 12px of padding: the bands of the sections run edge to edge. */
+  margin: 16px -12px -12px;
+}
+
+.sv-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.sv-sec-count {
+  margin-left: auto;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sv-rows,
+.sv-files,
+.sv-topics {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft, var(--line));
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sv-row:hover {
+  background: var(--bg-hover);
+}
+
+.sv-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sv-kv {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 0 8px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.sv-kv > div {
+  display: contents;
+}
+
+.sv-kv dt,
+.sv-kv dd {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin: 0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line-soft, var(--line));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sv-kv dt {
+  color: var(--muted);
+}
+
+.sv-kv dd {
+  display: block;
+  line-height: 24px;
+}
+
+.sv-overview .form-error,
+.sv-overview .empty-hint {
+  margin: 6px 12px;
+}
+
+.sv-files {
+  padding: 2px 12px 6px;
+}
+
+.sv-files li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 22px;
+  font-size: 11.5px;
+}
+
+.sv-file-path {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sv-file-note {
+  flex: none;
+  color: var(--waiting);
+}
+
+.sv-topics li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px 8px;
+  border-bottom: 1px solid var(--line-soft, var(--line));
+}
+
+.sv-topic-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sv-topic-line a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sv-topic-line .pill {
+  margin-left: auto;
+}
+
+.sv-topics-open {
+  margin: 6px 12px 10px;
+}

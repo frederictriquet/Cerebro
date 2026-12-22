@@ -291,3 +291,15 @@ test('Markdown files are rendered, other files shown as source', () => {
   assert.equal(isMarkdown('notes.mdx'), false);
   assert.equal(isMarkdown('server/x.ts'), false);
 });
+
+test('[SPEC-UI-5] la liste des fichiers est une colonne étroite, ouverte par défaut ; un fichier lu prend 40 % de la largeur', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (name) => readFile(new URL(`../web/src/${name}`, import.meta.url), 'utf8');
+  const [css, view, panel] = await Promise.all(['session-files.css', 'SessionView.tsx', 'SessionFiles.tsx'].map(read));
+  assert.match(css, /\.session-files \{[^}]*flex: 0 0 clamp\(200px, 15vw, 240px\);[^}]*min-width: 200px/);
+  assert.match(css, /\.session-files:has\(\.session-files-view\) \{[^}]*flex-basis: 40%/);
+  assert.match(view, /useStoredFlag\('cerebro\.sessionFilesOpen', true\)/);
+  // « Actualiser » is an icon next to the search field, which asks for « Fichiers… ».
+  assert.match(panel, /aria-label="Actualiser"[\s\S]{0,160}<RefreshIcon \/>/);
+  assert.match(panel, /placeholder="Fichiers…"\s+aria-label="Rechercher un fichier"/);
+});

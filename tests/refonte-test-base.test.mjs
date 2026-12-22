@@ -18,6 +18,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import {
   ANALYSIS_SCENARIO,
+  FOLDER_SCENARIO,
   MARKER,
   PIPELINE_SCENARIO,
   PLANNING_SCENARIO,
@@ -421,6 +422,44 @@ test('the invented sessions are consistent with the scenario of the base', () =>
   );
   assert.ok(dormant.length >= 2, 'some sessions are dormant');
   assert.ok(minutes('planches') < 60, 'an inactive session that is not dormant');
+});
+
+test('--add-sessions gives each invented session a shared workspace, and its folder sources and changes', () => {
+  const { home, dataDir } = rebuiltBase();
+  assert.equal(run(home, '--add-sessions').status, 0);
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  let rows;
+  try {
+    rows = db.prepare('SELECT session_id, data FROM session_workspaces ORDER BY session_id').all();
+  } finally {
+    db.close();
+  }
+  assert.equal(rows.length, SESSION_SCENARIO.sessions.length, 'one workspace per invented session');
+  for (const row of rows) {
+    assert.ok(row.session_id.startsWith(SESSION_PREFIX));
+    const workspace = JSON.parse(row.data);
+    assert.equal(workspace.mode, 'shared');
+    assert.ok(workspace.path.startsWith(`${join(dataDir, 'repos')}/`), `${workspace.path} is under repos/`);
+  }
+  const status = (name) => {
+    const path = join(dataDir, 'repos', SCENARIO.projects.find((project) => project.name === name).slug);
+    const commits = execFileSync('git', ['rev-list', '--count', 'HEAD'], { cwd: path, encoding: 'utf8' }).trim();
+    const changed = execFileSync('git', ['status', '--porcelain'], { cwd: path, encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean)
+      .sort();
+    return { path, commits, changed };
+  };
+  const first = status('Fournil');
+  assert.equal(first.commits, '2', 'the initial commit and the sources');
+  assert.deepEqual(first.changed, [' M README.md', ' M src/panier.js', '?? src/livraison.js']);
+  for (const file of Object.keys(FOLDER_SCENARIO.Fournil.sources)) assert.ok(existsSync(join(first.path, file)), file);
+  // A second run puts the same changes back and commits nothing more.
+  assert.equal(run(home, '--add-sessions').status, 0);
+  assert.deepEqual(status('Fournil'), first);
+  // A project without a scenario of its own keeps its single clean commit.
+  assert.deepEqual(status('Potager').changed, []);
+  assert.equal(status('Potager').commits, '1');
 });
 
 test('--add-sessions writes the invented sessions into the base, with what hangs on them', () => {
