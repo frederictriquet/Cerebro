@@ -6,8 +6,11 @@ import { assertNoGitOperation } from './git-plan.ts';
 import { sessionBusy } from './repository-activity.ts';
 import { routeErrors, statusCodeOf } from './routes-util.ts';
 
+/** The inventory is read at most once a minute: every window polls it every 30 s ([SPEC-WS-2]). */
+const LIST_FRESH_MS = 60_000;
+
 export function registerWorktreeRoutes(app: FastifyInstance, db: CerebroDatabase, services: Services): WorktreeManager {
-  const manager = new WorktreeManager(db, services);
+  const manager = new WorktreeManager(db, services, { listFreshMs: LIST_FRESH_MS });
   const { attempt } = routeErrors(statusCodeOf(WorktreeError, 409));
   app.get('/api/worktrees', async (_request, reply) => attempt(reply, () => manager.list()));
   app.delete('/api/worktrees/history', async (request, reply) =>

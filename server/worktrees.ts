@@ -109,7 +109,10 @@ function records(db: CerebroDatabase): WorktreeRecord[] {
     (row) => JSON.parse(row.data),
   );
 }
+/** Counts the writes of copy records: a listing read before a write no longer shows what the write changed. */
+let recordWrites = 0;
 function store(db: CerebroDatabase, record: WorktreeRecord): void {
+  recordWrites += 1;
   db.connection
     .prepare('INSERT INTO worktree_inventory VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
     .run(record.id, JSON.stringify(record));
@@ -291,6 +294,27 @@ function decodePath(path: string): string {
   }
   return Buffer.concat(pieces).toString('utf8');
 }
+/** The worktrees of a repository as one inventory pass read them, by common directory. */
+type RegisteredListings = Map<string, Promise<RegisteredWorktree[]>>;
+/**
+ * `git worktree list` of the repository of a copy, read once per pass for all its copies (it takes 190 ms with 200
+ * of them, and is the same whichever copy asks). A reading that failed is not shared: each copy then reads for itself
+ * and raises its own error.
+ */
+async function registeredOnce(record: WorktreeRecord, listings?: RegisteredListings): Promise<RegisteredWorktree[]> {
+  if (listings === undefined) return registered(record.path);
+  const shared = listings.get(record.commonDir);
+  if (shared !== undefined) {
+    try {
+      return await shared;
+    } catch {
+      return registered(record.path);
+    }
+  }
+  const own = registered(record.path);
+  listings.set(record.commonDir, own);
+  return own;
+}
 async function registered(path: string): Promise<RegisteredWorktree[]> {
   const output = await git(path, ['-c', 'core.quotePath=false', 'worktree', 'list', '--porcelain']);
   return output
@@ -407,10 +431,14 @@ const underShared = (path: string, shared: Iterable<string>): boolean =>
  * Checks that the record still designates the same Git worktree, then reads its branch, its head and the
  * worktrees its commits can be merged into. Returns its entry in Git's inventory.
  */
-async function inspectIdentity(record: WorktreeRecord, view: WorktreeView): Promise<RegisteredWorktree> {
+async function inspectIdentity(
+  record: WorktreeRecord,
+  view: WorktreeView,
+  listings?: RegisteredListings,
+): Promise<RegisteredWorktree> {
   const common = await commonDirectory(record.path);
   if (common !== record.commonDir) throw new WorktreeError('Le chemin désigne un autre dépôt : gestion refusée.');
-  const listing = await registered(record.path);
+  const listing = await registeredOnce(record, listings);
   const entry = listing.find((w) => resolve(w.path) === record.path);
   if (!entry) throw new WorktreeError('Ce chemin n’est plus enregistré comme worktree Git.');
   view.primary =
@@ -910,6 +938,9 @@ export class WorktreeManager {
   private services: Services;
   private syncing: Promise<string[]> | null = null;
   private listings = new Map<string, Promise<WorktreeInventory>>();
+  /** The last listing of each scope, kept `listFreshMs` ([SPEC-WS-2]): reading it again takes seconds with 200 copies. */
+  private listed = new Map<string, { at: number; writes: number; value: WorktreeInventory }>();
+  private readonly listFreshMs: number;
   private plans = new Map<
     string,
     {
@@ -935,9 +966,14 @@ export class WorktreeManager {
   private purgedMergeRefs = new Set<string>();
   /** Sessions whose copy was just removed: their `worktree` field changed. */
   onSessionsChanged: (ids: string[]) => void = () => {};
-  constructor(db: CerebroDatabase, services: Services) {
+  /**
+   * `listFreshMs`: how long a listing is served before it is read again in the background; 0 reads at each call.
+   * A write of a copy record always makes the next call read again.
+   */
+  constructor(db: CerebroDatabase, services: Services, options: { listFreshMs?: number } = {}) {
     this.db = db;
     this.services = services;
+    this.listFreshMs = options.listFreshMs ?? 0;
     for (const operation of this.operations())
       if (operation.status === 'running') {
         operation.status = 'interrupted';
@@ -1137,15 +1173,40 @@ export class WorktreeManager {
       );
     return record;
   }
+  /**
+   * The inventory of a scope. With `listFreshMs`, the last listing answers at once as long as no copy record was
+   * written since; once it is older than `listFreshMs` it still answers, and is read again in the background.
+   */
   async list(projectId?: string): Promise<WorktreeInventory> {
     const key = projectId ?? '';
+    const last = this.listed.get(key);
+    if (last !== undefined && last.writes === recordWrites) {
+      if (Date.now() - last.at >= this.listFreshMs) this.readAgain(key, projectId);
+      return last.value;
+    }
+    return this.read(key, projectId);
+  }
+  private read(key: string, projectId?: string): Promise<WorktreeInventory> {
     const current = this.listings.get(key);
     if (current) return current;
-    const pending = this.collectList(projectId).finally(() => {
-      if (this.listings.get(key) === pending) this.listings.delete(key);
-    });
+    const writes = recordWrites;
+    const pending = this.collectList(projectId)
+      .then((value) => {
+        if (this.listFreshMs > 0) this.listed.set(key, { at: Date.now(), writes, value });
+        return value;
+      })
+      .finally(() => {
+        if (this.listings.get(key) === pending) this.listings.delete(key);
+      });
     this.listings.set(key, pending);
     return pending;
+  }
+  /** A failed reading drops the listing, so that the next call reads again and raises the error to its caller. */
+  private readAgain(key: string, projectId?: string): void {
+    this.read(key, projectId).catch((cause: unknown) => {
+      this.listed.delete(key);
+      console.error('[worktrees] relecture de l’inventaire en échec :', errorMessage(cause));
+    });
   }
   private async collectList(projectId?: string): Promise<WorktreeInventory> {
     const errors = await this.sync();
@@ -1157,8 +1218,11 @@ export class WorktreeManager {
       !projectId || record.projectId === projectId || record.commonDir === common;
     const selected = inventory.filter((r) => !r.removedAt && inProject(r));
     const worktrees: WorktreeView[] = [];
+    const listings: RegisteredListings = new Map();
     for (let i = 0; i < selected.length; i += 8)
-      worktrees.push(...(await Promise.all(selected.slice(i, i + 8).map((record) => this.inspect(record)))));
+      worktrees.push(
+        ...(await Promise.all(selected.slice(i, i + 8).map((record) => this.inspect(record, undefined, listings)))),
+      );
     // A copy credited to no project of its shared repository is shown as belonging to each of them.
     const unattributed = worktrees.filter((view) => view.projectId === null);
     if (project)
@@ -1213,10 +1277,14 @@ export class WorktreeManager {
     await this.sync();
     return this.inspect(this.record(id));
   }
-  private async inspect(record: WorktreeRecord, ownOperation?: string): Promise<WorktreeView> {
+  private async inspect(
+    record: WorktreeRecord,
+    ownOperation?: string,
+    listings?: RegisteredListings,
+  ): Promise<WorktreeView> {
     const view = this.blankView(record);
     try {
-      const entry = await inspectIdentity(record, view);
+      const entry = await inspectIdentity(record, view, listings);
       const workspace = record.sessionId ? this.workspaceOf(record.sessionId) : null;
       const { files, ignored } = await inspectStatus(record, workspace, view, this.declaredRegenerable(record));
       if (workspace?.mode === 'isolated' && canonicalWorktreePath(workspace.root) === record.path)

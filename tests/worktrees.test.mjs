@@ -191,6 +191,55 @@ test('global/project inventory includes primary, managed and external worktrees 
     assert.ok(ext.removeBlockers.length);
   }));
 
+test('[SPEC-WS-2] an inventory reads the worktrees of a repository once for all its copies', async () =>
+  fixture(async (f) => {
+    for (let i = 0; i < 6; i++) git(f.repo, 'worktree', 'add', '-b', `extra-${i}`, join(root, `${randomUUID()} extra`));
+    // The first reading discovers the copies; the next one inspects them as records.
+    await f.manager.list(f.project.id);
+    const bin = mkdtempSync(join(root, 'git-shim-'));
+    const calls = join(bin, 'calls');
+    const real = execFileSync('which', ['git']).toString().trim();
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$@" >> '${calls}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    const previous = process.env.PATH;
+    process.env.PATH = `${bin}:${previous}`;
+    try {
+      const inventory = await f.manager.list(f.project.id);
+      assert.ok(inventory.worktrees.length >= 8, 'the copies are listed');
+      const listings = readFileSync(calls, 'utf8')
+        .split('\n')
+        .filter((line) => /worktree list/.test(line));
+      assert.ok(
+        listings.length <= 3,
+        `${listings.length} readings of the worktree list for ${inventory.worktrees.length} copies`,
+      );
+    } finally {
+      process.env.PATH = previous;
+    }
+  }));
+
+test('[SPEC-WS-2] a copy whose folder is gone does not fail the inventory of the others, whichever comes first', async () =>
+  fixture(async (f) => {
+    const folders = [];
+    for (let i = 0; i < 3; i++) {
+      const folder = join(root, `${randomUUID()} extra`);
+      git(f.repo, 'worktree', 'add', '-b', `gone-${i}`, folder);
+      folders.push(folder);
+    }
+    await f.manager.list(f.project.id);
+    const order = f.db.connection
+      .prepare('SELECT data FROM worktree_inventory')
+      .all()
+      .map((row) => JSON.parse(row.data).path)
+      .filter((path) => folders.includes(path));
+    // The first copy of the pass is the one whose folder disappears.
+    rmSync(order[0], { recursive: true, force: true });
+    const inventory = await f.manager.list(f.project.id);
+    const found = new Map(inventory.worktrees.map((view) => [view.path, view]));
+    for (const folder of order.slice(1))
+      assert.equal(found.get(folder)?.branch?.startsWith('refs/heads/gone-'), true, folder);
+    assert.ok(found.get(f.repo)?.branch, 'the primary copy is read');
+  }));
+
 async function discoverBeforeProvenance(f) {
   f.db.connection.prepare('DELETE FROM worktree_inventory').run();
   f.db.connection.prepare('DELETE FROM session_workspaces WHERE session_id=?').run(f.id);
