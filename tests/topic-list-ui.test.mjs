@@ -882,6 +882,29 @@ test('the space lists the topics of the scope, what waits for it and how it is r
   assert.match(everything, /h1 class="sr-only">Topics/);
 });
 
+test('the Slack threads and the pipelines watched sit in the right pane, under the topic or the hint, not across the whole width', async () => {
+  reset();
+  Object.assign(listState, { topics: [entry({ id: 'a' })], items: [], missing: false, error: null, loaded: true });
+  const stubsInPane = (markup) => {
+    const pane = markup.indexOf('class="topics-main"');
+    assert.ok(pane > markup.indexOf('class="topics-side"'), 'the pane comes after the list');
+    assert.ok(markup.indexOf('data-stub="slack"') > pane && markup.indexOf('data-stub="pipelines"') > pane);
+    assert.match(markup, /data-stub="pipelines"><\/div><\/div><\/div><\/section>$/, 'nothing is left under the layout');
+  };
+  const hint = await space({});
+  stubsInPane(hint);
+  assert.ok(hint.indexOf('Choisissez un topic') < hint.indexOf('data-stub="slack"'));
+  Object.assign(listState, { topics: [] });
+  stubsInPane(await space({}));
+  // The reading and the machine without topics keep the two sections, in the same pane.
+  Object.assign(listState, { loaded: false });
+  const reading = await space({});
+  assert.ok(reading.indexOf('data-stub="slack"') > reading.indexOf('class="topics-main"'));
+  Object.assign(listState, { loaded: true, missing: true });
+  const older = await space({});
+  assert.ok(older.indexOf('data-stub="pipelines"') > older.indexOf('class="topics-main"'));
+});
+
 test('the space says it is reading, shows a failure above what it kept, and says a machine without topics has none', async () => {
   reset();
   Object.assign(listState, { topics: [], items: [], missing: false, error: null, loaded: false });
@@ -936,6 +959,14 @@ test('the space shows the detail of the topic picked, a hint while none is, and 
     'the detail of another topic starts afresh: it marks that topic seen, and keeps no filter',
   );
   assert.equal(findAll(picked, (node) => node.props?.['data-detail-names'] === 'Atelier').length, 1);
+  const pane = findAll(picked, (node) => node.props?.className === 'topics-main')[0];
+  assert.deepEqual(
+    pane.props.children
+      .flat(Infinity)
+      .map((child) => (child === null ? null : (child.props?.['data-detail'] ?? 'watches'))),
+    ['b', 'watches'],
+    'the sections of the watches follow the topic in the same pane',
+  );
   const outOfScope = fakeReact(['b']);
   const scoped = await createTree(spaceStubs, outOfScope.react).load('topics/TopicsSpace.tsx');
   Object.assign(listState, { topics: [entry({ id: 'a', projectId: 'p1' }), entry({ id: 'b', projectId: 'p2' })] });

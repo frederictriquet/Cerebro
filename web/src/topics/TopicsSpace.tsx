@@ -36,10 +36,11 @@ function SlackWatchesSection({ sessions }: { sessions: Session[] }) {
 }
 
 /**
- * [SPEC-UI-7] [SPEC-TP-7] The Topics space of a scope: the list of the topics, what waits « À classer », « Collecte et
- * classement », then the Slack threads and the pipelines that the sessions of the scope watch. `project`: the scope of
- * one project, else « Tous ». A machine older than the topics keeps the two watch sections and says that the topics are
- * not available on it.
+ * [SPEC-UI-7] [SPEC-TP-7] The Topics space of a scope: on the left the list of the topics, what waits « À classer » and
+ * « Collecte et classement »; on the right the topic chosen (or the hint to choose one), then the Slack threads and the
+ * pipelines that the sessions of the scope watch, which take the width of that pane (the table of the pipelines has six
+ * columns). `project`: the scope of one project, else « Tous ». A machine older than the topics keeps the two watch
+ * sections and says that the topics are not available on it.
  */
 export function TopicsSpace({ project }: { project?: Project }) {
   const { sessions, projects } = useStore();
@@ -61,6 +62,16 @@ export function TopicsSpace({ project }: { project?: Project }) {
     setSelectedId(focus.key);
   }, [focus, topics]);
   const selected = topics.find((topic) => topic.id === selectedId) ?? null;
+  const watchSections = (
+    <>
+      <ErrorBoundary zone="Fils Slack surveillés" resetKey={project?.id}>
+        <SlackWatchesSection sessions={scoped} />
+      </ErrorBoundary>
+      <ErrorBoundary zone="Pipelines surveillés" resetKey={project?.id}>
+        <WatchedPipelines state={watches} sessions={sessions} projectId={project?.id ?? null} now={now} />
+      </ErrorBoundary>
+    </>
+  );
   const items =
     scopeId === null
       ? state.items
@@ -75,13 +86,19 @@ export function TopicsSpace({ project }: { project?: Project }) {
         </p>
       )}
       {state.missing ? (
-        <p className="empty-hint">
-          Les topics ne sont pas disponibles sur cette machine : sa version de Cerebro est plus ancienne.
-        </p>
+        <div className="topics-main">
+          <p className="empty-hint">
+            Les topics ne sont pas disponibles sur cette machine : sa version de Cerebro est plus ancienne.
+          </p>
+          {watchSections}
+        </div>
       ) : !state.loaded ? (
-        <p className="empty-hint" role="status">
-          Lecture des topics…
-        </p>
+        <div className="topics-main">
+          <p className="empty-hint" role="status">
+            Lecture des topics…
+          </p>
+          {watchSections}
+        </div>
       ) : (
         <div className="topics-layout">
           <div className="topics-side">
@@ -110,23 +127,20 @@ export function TopicsSpace({ project }: { project?: Project }) {
               />
             </ErrorBoundary>
           </div>
-          {selected === null ? (
-            topics.length === 0 ? null : (
-              <p className="empty-hint topics-hint">Choisissez un topic pour lire sa synthèse et sa chronologie.</p>
-            )
-          ) : (
-            <ErrorBoundary zone="Détail du topic" resetKey={selected.id}>
-              <TopicDetail key={selected.id} topic={selected} projectName={projectName} now={now} />
-            </ErrorBoundary>
-          )}
+          <div className="topics-main">
+            {selected === null ? (
+              topics.length === 0 ? null : (
+                <p className="empty-hint topics-hint">Choisissez un topic pour lire sa synthèse et sa chronologie.</p>
+              )
+            ) : (
+              <ErrorBoundary zone="Détail du topic" resetKey={selected.id}>
+                <TopicDetail key={selected.id} topic={selected} projectName={projectName} now={now} />
+              </ErrorBoundary>
+            )}
+            {watchSections}
+          </div>
         </div>
       )}
-      <ErrorBoundary zone="Fils Slack surveillés" resetKey={project?.id}>
-        <SlackWatchesSection sessions={scoped} />
-      </ErrorBoundary>
-      <ErrorBoundary zone="Pipelines surveillés" resetKey={project?.id}>
-        <WatchedPipelines state={watches} sessions={sessions} projectId={project?.id ?? null} now={now} />
-      </ErrorBoundary>
     </section>
   );
 }

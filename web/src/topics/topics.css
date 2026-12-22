@@ -70,6 +70,34 @@
   min-width: 0;
 }
 
+.topics-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* The table of the pipelines watched is narrower here than in the Git space: it takes the right pane, not the space. */
+.topics-space .git-pipelines {
+  min-width: 900px;
+}
+
+.topics-space .git-col-session {
+  width: 170px;
+}
+
+.topics-space .git-col-jobs {
+  width: 150px;
+}
+
+.topics-space .git-col-state {
+  width: 100px;
+}
+
+.topics-space .git-col-delivery {
+  width: 110px;
+}
+
 .topics-hint {
   margin: 0;
 }
