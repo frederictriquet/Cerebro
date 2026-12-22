@@ -1107,3 +1107,15 @@ test('the panels have a pill at the right of each row: what it unlocks, what it 
   assert.match(panel(html, 'Goulots'), /<span class="carte-panel-pill info">débloque 2<\/span>/);
   assert.match(panel(markup(props(setup())), 'Alertes du graphe'), /<span class="carte-panel-pill warn">cycle<\/span>/);
 });
+
+test('the title of an « Epic » button is cut past 28 characters, and a title of 28 is kept whole [SPEC-DP-4]', async () => {
+  const { epicChoices } = await tree.load('backlog/epic-choices.ts');
+  const exact = 'a'.repeat(28);
+  const over = 'b'.repeat(29);
+  const options = epicChoices([epic('x', { title: exact }), epic('y', { title: over })]);
+  assert.deepEqual(
+    options.map((option) => option.label),
+    ['Toutes', exact, `${'b'.repeat(27)}…`, 'Sans epic'],
+  );
+  assert.equal(options[2].title, over, 'the whole title stays in the tooltip');
+});
