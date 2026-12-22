@@ -17,8 +17,10 @@ export function DecisionSubtasks({
   if (subtasks.length === 0) return null;
   const order = subtasks.map((subtask) => subtask.id);
   return (
-    <section className="decision-section" aria-label="Sous-tâches">
-      <h3>Sous-tâches</h3>
+    <section className="insp-sec" aria-label="Sous-tâches">
+      <h3 className="sec">
+        Sous-tâches <span className="r">{subtasks.length}</span>
+      </h3>
       <ol className="decision-subtasks">
         {subtasks.map((subtask) => {
           const waits =

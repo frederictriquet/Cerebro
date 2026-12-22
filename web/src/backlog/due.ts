@@ -29,6 +29,13 @@ export function addMonths(iso: string, months: number): string {
 
 export type Postpone = { days: number } | { months: number };
 
+/** The steps by which a due date is pushed back, with the short label the inspector shows. */
+export const POSTPONES: { label: string; short: string; by: Postpone }[] = [
+  { label: '+1 jour', short: '+1 j', by: { days: 1 } },
+  { label: '+1 semaine', short: '+1 sem.', by: { days: 7 } },
+  { label: '+1 mois', short: '+1 mois', by: { months: 1 } },
+];
+
 // Repousser part de l'échéance, ou d'aujourd'hui quand elle est dépassée ou absente : repousser de 1 jour
 // une échéance d'hier doit donner demain, pas aujourd'hui.
 export function postponed(due: string | null, by: Postpone, today: string): string {

@@ -1,12 +1,6 @@
 import { useState } from 'react';
 import { errorMessage } from '../format.ts';
-import { dueLabel, postponed, todayIso, type Postpone } from './due.ts';
-
-const POSTPONES: { label: string; by: Postpone }[] = [
-  { label: '+1 jour', by: { days: 1 } },
-  { label: '+1 semaine', by: { days: 7 } },
-  { label: '+1 mois', by: { months: 1 } },
-];
+import { dueLabel, POSTPONES, postponed, todayIso } from './due.ts';
 
 // Pastille d'échéance ; rouge quand elle est dépassée et que l'élément n'est pas terminé. `compact` : sans le mot
 // « Échéance », pour une colonne qui le porte déjà.

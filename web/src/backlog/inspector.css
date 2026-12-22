@@ -1,0 +1,611 @@
+/*
+ * [SPEC-UI-6] [SPEC-PL-10] The inspector of a task as the mockup draws it: a head that stays (code, epic, state, title,
+ * gestures) over a body that scrolls, in sections with a small capitalised title, the dependencies and the history as one
+ * line rows, « Exécution » as a table of keys and values.
+ */
+.space-inspector:has(> .insp) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.insp {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font-size: 12px;
+}
+
+.insp .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  line-height: 20px;
+}
+
+.insp-h {
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.insp-h-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+
+.insp-h-row .insp-close {
+  margin-left: auto;
+}
+
+.idc {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.insp-chip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 7px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.insp-chip.epic {
+  color: var(--accent);
+}
+
+.insp-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.insp-title {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.insp-gestures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.insp-gestures-more {
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+
+.ib {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.ib:hover,
+.ib.on {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.insp-more {
+  font-size: 15px;
+}
+
+.insp-close {
+  font-size: 16px;
+}
+
+.insp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.insp-body > .form-error,
+.insp-body > .insp-error {
+  margin: 8px 10px;
+}
+
+/* A section: a small capitalised title on a band, what it holds under it. */
+.insp .sec,
+.insp .task-relations .task-relations-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.insp .sec .r,
+.insp .task-relations .task-relations-note {
+  margin-left: auto;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.insp-sec {
+  margin: 0;
+}
+
+.fnt {
+  color: var(--faint);
+}
+
+.trunc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The verdict and the question: a card tinted by what it says. */
+.insp-verdict {
+  margin: 8px 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--idle-border);
+  border-radius: 7px;
+  background: rgba(94, 162, 216, 0.07);
+}
+
+.insp-verdict.autonomous {
+  border-color: var(--running-border);
+  background: rgba(62, 207, 142, 0.06);
+}
+
+.insp-verdict.human {
+  border-color: rgba(240, 160, 75, 0.45);
+  background: rgba(240, 160, 75, 0.07);
+}
+
+.insp-verdict.none {
+  border-color: var(--line);
+  background: var(--bg-1);
+}
+
+.insp-vh {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.insp-vh svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.insp-verdict.human .insp-vh {
+  color: var(--waiting);
+}
+
+.insp-verdict.autonomous .insp-vh {
+  color: var(--running);
+}
+
+.insp-verdict.prerequisite .insp-vh {
+  color: var(--idle);
+}
+
+.insp-conf {
+  flex: none;
+  max-width: 45%;
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: right;
+}
+
+.insp-reasons {
+  margin: 6px 0 0;
+  padding-left: 16px;
+}
+
+.insp-reasons li {
+  margin: 2px 0;
+}
+
+.insp-question {
+  margin: 6px 0 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.insp-opt {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-1);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.insp-opt.on {
+  border-color: rgba(240, 160, 75, 0.6);
+}
+
+.insp-opt b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.insp-opt.on b {
+  background: var(--waiting);
+  color: #1a1206;
+}
+
+.insp-opt-label,
+.insp-opt-detail {
+  display: block;
+}
+
+.insp-opt-detail {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.insp-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.insp-answer textarea,
+.insp-answer input {
+  font-size: 12px;
+}
+
+.insp-answer .insp-gestures {
+  margin-top: 0;
+}
+
+.insp-fchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.insp-where {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.fchip {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fchip.on {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* The rows of what a task waits for, what waits for it, and what an answer relaunches. */
+.insp-dep,
+.insp .task-link {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+
+.insp-dep > .trunc {
+  flex: 1;
+}
+
+.insp-dep .idc {
+  flex: none;
+  width: 38px;
+}
+
+.insp .task-link-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.insp .task-link-open {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.insp .task-link-code {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.insp .task-link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insp .task-relations {
+  margin: 0;
+}
+
+.insp .task-relations .picker-field {
+  margin: 4px 10px;
+}
+
+.insp .task-relations-empty {
+  margin: 0;
+  padding: 5px 10px;
+}
+
+/* « Exécution »: keys and values. */
+.insp-kv {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 0 8px;
+  margin: 0;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.insp-kv > dt,
+.insp-kv > dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+  min-height: 24px;
+  margin: 0;
+}
+
+.insp-kv > dt {
+  color: var(--muted);
+}
+
+.insp-kv > dd {
+  min-width: 0;
+}
+
+.insp-value {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dotted var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.insp-value:hover,
+.insp-value[aria-expanded='true'] {
+  color: var(--accent);
+}
+
+.insp-value.overdue {
+  color: var(--danger);
+}
+
+.insp-postpone {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 4px;
+}
+
+.insp-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.insp-link:hover {
+  color: var(--accent);
+}
+
+.insp-release {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+}
+
+.insp-check {
+  display: inline-flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+}
+
+.insp-check input {
+  width: auto;
+  margin: 0;
+}
+
+/* What opens under the table when a value is clicked: the buttons that change it, with no menu and no sideways scroll. */
+.insp-edit {
+  grid-column: 1 / -1;
+  padding: 4px 0 6px;
+}
+
+.insp-edit-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding-top: 4px;
+}
+
+.insp-edit .tuning-row {
+  margin-bottom: 4px;
+}
+
+.insp-edit .choice-group.compact {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.insp-edit input[type='date'] {
+  width: auto;
+  height: 24px;
+  font-size: 11.5px;
+}
+
+.insp-kv .picker-field {
+  min-width: 0;
+}
+
+/* The description, the files and the history. */
+.insp .desc {
+  padding: 7px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.insp .desc .task-text {
+  max-height: none;
+  margin: 0 0 6px;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.insp .desc p {
+  margin: 0;
+}
+
+.insp-files {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.insp .insp-desc {
+  padding: 8px 10px;
+}
+
+.insp .insp-desc textarea {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.insp .decision-history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.insp .hist {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11.5px;
+}
+
+.insp .decision-subtasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.insp .decision-subtask {
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.insp .decision-confirm {
+  margin-top: 6px;
+}

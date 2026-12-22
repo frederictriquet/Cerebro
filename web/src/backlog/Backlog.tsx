@@ -35,6 +35,8 @@ import { useTasksView } from './tasks-view.ts';
 import { TasksViewToggle } from './TasksViewToggle.tsx';
 import './backlog.css';
 
+const CLOSED = 'closed';
+
 // [SPEC-UI-6] The Tâches space of a project: the epics and their tasks as a list, or the dependencies as a map
 // ([SPEC-DP-4]), the inspector of the selected line or card at its right, and the one-line entry above the list.
 export function Backlog({ projectId }: { projectId: string }) {
@@ -42,14 +44,16 @@ export function Backlog({ projectId }: { projectId: string }) {
   const projectTasks = useMemo(() => tasks.filter((t) => t.projectId === projectId), [tasks, projectId]);
   const ownEpics = useMemo(() => epics.filter((e) => e.projectId === projectId), [epics, projectId]);
   const [view, setView] = useState<ListView>(OPEN_VIEW);
-  const [picked, setPicked] = useState<Selection | null>(null);
+  // `CLOSED`: the inspector was closed with its ×; it opens again with the next line picked.
+  const [picked, setPicked] = useState<Selection | typeof CLOSED | null>(null);
   const [tasksView, setTasksView] = useTasksView();
   const carte = useCarteState(projectId, tasksView === 'map');
   const launch = useBacklogLaunch();
   const list = useMemo(() => backlogList(projectTasks, ownEpics, view), [projectTasks, ownEpics, view]);
   // The last run of each epic the list shows, read once for the lines of every grouping.
   const { runs } = useEpicRuns(listedEpicIds(list, ownEpics));
-  const selection = pickSelection(list, picked);
+  const selection = picked === CLOSED ? null : pickSelection(list, picked);
+  const pickedLine = picked === CLOSED ? null : picked;
   const selectedEpic = selection?.kind === 'epic' ? ownEpics.find((e) => e.id === selection.id) : undefined;
   const selectedTask = selection?.kind === 'task' ? projectTasks.find((t) => t.id === selection.id) : undefined;
   // On the map the pick may be a card of another project, so it carries its project; until a card is picked there, what
@@ -57,7 +61,7 @@ export function Backlog({ projectId }: { projectId: string }) {
   const mapPick: MapPick | null =
     carte.graph === null
       ? null
-      : pickOnMap(carte.graph, carte.picked ?? (picked === null ? null : { projectId, selection: picked }));
+      : pickOnMap(carte.graph, carte.picked ?? (pickedLine === null ? null : { projectId, selection: pickedLine }));
 
   // [SPEC-UI-11] « Open » on a task of the palette: the project that holds it picks it, and the filters that hid it let
   // go. A project that does not hold it leaves the request for the right one.
@@ -168,7 +172,9 @@ export function Backlog({ projectId }: { projectId: string }) {
             {withInspector ? (
               <aside className="space-inspector" aria-label={selectedEpic ? 'Epic' : 'Tâche'}>
                 {selectedEpic ? <EpicInspector key={selectedEpic.id} epic={selectedEpic} /> : null}
-                {selectedTask ? <TaskInspector key={selectedTask.id} task={selectedTask} /> : null}
+                {selectedTask ? (
+                  <TaskInspector key={selectedTask.id} task={selectedTask} onClose={() => setPicked(CLOSED)} />
+                ) : null}
               </aside>
             ) : null}
           </div>

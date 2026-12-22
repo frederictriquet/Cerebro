@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
-import type { TaskQuestion, TaskSubtask } from '../../../shared/analysis.ts';
+import type { TaskQuestion } from '../../../shared/analysis.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from './decision-api.ts';
-import { blockedLabels, QUESTION_KIND_LABELS } from './decision-model.ts';
+import { QUESTION_KIND_LABELS } from './decision-model.ts';
 import './backlog.css';
 
-// [SPEC-PL-3] [SPEC-PL-10] The questions of the analysis still open: the text, what it holds, one button per option
-// (a click answers, with the precision typed above), and why an answer was refused.
+// [SPEC-PL-3] [SPEC-PL-10] A question of the analysis still open, as the attention panel lists it: the text, what it
+// holds, one button per option (a click answers, with the precision typed above), and why an answer was refused. The
+// inspector of a task draws the same question as a card (`DecisionCards.tsx`).
 export function QuestionItem({
   question,
   holds,
@@ -81,26 +82,5 @@ export function QuestionItem({
         </p>
       )}
     </li>
-  );
-}
-
-export function DecisionQuestions({
-  questions,
-  subtasks,
-}: {
-  questions: readonly TaskQuestion[];
-  subtasks: readonly TaskSubtask[];
-}) {
-  const open = questions.filter((question) => question.status === 'open');
-  if (open.length === 0) return null;
-  return (
-    <section className="decision-section" aria-label="À trancher">
-      <h3>À trancher</h3>
-      <ul className="decision-questions">
-        {open.map((question) => (
-          <QuestionItem key={question.id} question={question} holds={blockedLabels(question, subtasks)} />
-        ))}
-      </ul>
-    </section>
   );
 }

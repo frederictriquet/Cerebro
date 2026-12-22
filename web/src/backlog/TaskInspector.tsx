@@ -1,39 +1,47 @@
 import { useState } from 'react';
 import type { Task } from '../../../shared/types.ts';
-import { ClaimToSessionButton } from '../ClaimControls.tsx';
-import { DelayedActionButton } from '../DelayedActionButton.tsx';
-import { errorMessage, sessionTitle } from '../format.ts';
-import { isPlannableTask } from '../agenda/drop-model.ts';
-import { planTaskKey, requestFocus } from '../focus-request.ts';
-import { go, href, scopeHash } from '../route.ts';
+import { errorMessage, formatDateTime, sessionTitle } from '../format.ts';
+import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { CommandRunView } from './CommandRunView.tsx';
 import { useBacklog } from './context.ts';
-import { DelegateButton, TaskDelegation } from './Delegation.tsx';
-import { DecisionPanel, isAnalyzable } from './DecisionPanel.tsx';
-import { DueControl, DuePill } from './DueControl.tsx';
-import { EpicChoice } from './EpicChoice.tsx';
+import { AnalysisCard, QuestionBlock } from './DecisionCards.tsx';
+import { historyLines, latestResult } from './decision-model.ts';
+import { DecisionSubtasks } from './DecisionSubtasks.tsx';
+import { ExecutionTable } from './ExecutionTable.tsx';
+import { descriptionOf, isAnalyzable } from './inspector-model.ts';
 import { taskState } from './task-state.ts';
-import { taskTitle } from './tasks.ts';
-import { Blockers, TaskRelations } from './TaskRelations.tsx';
-import { TaskSessionLink } from './TaskSessionLink.tsx';
-import './backlog.css';
+import { TaskHead } from './TaskHead.tsx';
+import { TaskRelations } from './TaskRelations.tsx';
+import { projectThreshold, triageCell } from './triage-cell.ts';
+import { useTaskDecision } from './useTaskDecision.ts';
+import { VerdictForm } from './VerdictForm.tsx';
+import './inspector.css';
 
-// [SPEC-UI-6] Everything a task offers, for the line selected in the list: start, delegate, claim, close or reopen,
-// delete, its command, its text and its edition, what it waits for and what waits for it, due date and epic, and the
-// session it came from.
+// [SPEC-UI-6] [SPEC-PL-10] The inspector of the task selected in the list, in the order the mockup has: its head (code,
+// epic, state, title, gestures), then the question that waits for the owner with where to answer and what the answer
+// relaunches, or else the verdict of the analysis; what the task waits for and what waits for it; « Exécution » as a table
+// whose values change in place; the description; the sub-tasks, the files the analysis expects to touch, the command of
+// a command task and the history.
 // Mounted with the id of the task as key: the edition in progress does not follow a change of selection.
-export function TaskInspector({ task }: { task: Task }) {
-  const { sessions, tasks, updateTask, deleteTask } = useStore();
-  const { projectId, epics, launching, commandActive, startTask, reportError } = useBacklog();
-  const state = taskState(task, {
-    sessions,
-    tasks,
-    launching,
-    commandActive: commandActive.has(task.id),
-  });
+export function TaskInspector({ task, onClose }: { task: Task; onClose?: () => void }) {
+  const { sessions, tasks, projects, updateTask } = useStore();
+  const { epics, launching, commandActive, reportError } = useBacklog();
+  const state = taskState(task, { sessions, tasks, launching, commandActive: commandActive.has(task.id) });
+  const analyzable = isAnalyzable(task);
+  const { decision, events, error, retry } = useTaskDecision(task.id, analyzable);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(task.text);
+  const [correcting, setCorrecting] = useState(false);
+  const project = projects.find((candidate) => candidate.id === task.projectId);
+  const threshold = projectThreshold(projects, task.projectId);
+  const cell = triageCell(task, threshold, state.blockers);
+  const explained = decision === null ? null : latestResult(decision.analyses);
+  const questions = decision?.questions ?? [];
+  const open = questions.filter((question) => question.status === 'open');
+  const history = decision === null ? [] : historyLines(decision.analyses, events);
+  const description = descriptionOf(task.text);
+  const files = explained?.result?.files ?? [];
 
   const run = (fn: () => Promise<unknown>, fallback: string): void => {
     void fn().catch((err: unknown) => reportError(errorMessage(err, fallback)));
@@ -50,127 +58,131 @@ export function TaskInspector({ task }: { task: Task }) {
   };
 
   return (
-    <>
-      <div className="space-inspector-head">
-        <strong>{taskTitle(task.text)}</strong>
-        <span className={`pill task-status ${state.pill.className}`}>{state.pill.label}</span>
-        {state.session ? <TaskSessionLink session={state.session} /> : null}
-        <DuePill dueDate={task.dueDate} done={task.status === 'done'} />
-        <TaskDelegation task={task} />
-      </div>
-      {state.blockers.length > 0 && task.status !== 'done' ? (
-        <p className="task-blockers">
-          <Blockers blockers={state.blockers} projectId={task.projectId} />
-        </p>
-      ) : null}
-      <div className="row-actions inspector-actions">
-        {state.start ? (
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => startTask(task)}
-            disabled={state.start.disabled}
-            title={state.start.title}
-          >
-            {state.start.label}
-          </button>
-        ) : null}
-        {isPlannableTask(task) ? (
-          <button
-            type="button"
-            className="btn"
-            title="Ouvre l’Agenda sur cette tâche : à l’heure posée, la file la lance seule"
-            onClick={() => {
-              requestFocus('agenda', planTaskKey(task.id));
-              go(scopeHash(task.projectId, 'agenda'));
-            }}
-          >
-            Planifier…
-          </button>
-        ) : null}
-        {state.canDelegate ? (
-          <DelegateButton kind="tasks" id={task.id} projectId={projectId} onError={reportError} />
-        ) : null}
-        {state.canClaim ? <ClaimToSessionButton task={task} onError={reportError} /> : null}
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            run(
-              () => updateTask(task.id, { status: task.status === 'done' ? 'todo' : 'done' }),
-              'Modification impossible',
-            )
-          }
-        >
-          {task.status === 'done' ? 'Rouvrir' : 'Marquer terminée'}
-        </button>
-        <DelayedActionButton onAction={() => run(() => deleteTask(task.id), 'Suppression impossible')}>
-          Supprimer
-        </DelayedActionButton>
-      </div>
-      {task.execution?.type === 'command' ? <CommandRunView task={task} /> : null}
-      {isAnalyzable(task) ? <DecisionPanel task={task} /> : null}
-      <div className="task-detail">
-        {editing ? (
-          <>
-            <textarea rows={10} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
-            <div className="row-actions">
-              <button type="button" className="btn primary" disabled={draft.trim() === ''} onClick={save}>
-                Enregistrer
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setDraft(task.text);
-                  setEditing(false);
-                }}
-              >
-                Annuler
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <pre className="task-text">{task.text}</pre>
-            <TaskRelations task={task} onChange={setDependencies} />
-            <DueControl
-              dueDate={task.dueDate}
-              onChange={(dueDate) => updateTask(task.id, { dueDate })}
-              onError={reportError}
+    <div className="insp">
+      <TaskHead
+        task={task}
+        state={state}
+        hasQuestion={open.length > 0}
+        confirmOpen={open.some((question) => question.kind === 'confirm')}
+        correcting={correcting}
+        onCorrect={() => setCorrecting(true)}
+        onEdit={() => {
+          setDraft(task.text);
+          setEditing(true);
+        }}
+        onClose={onClose}
+      />
+      <div className="insp-body">
+        {error === null ? null : (
+          <p className="form-error" role="alert">
+            {error}{' '}
+            <button type="button" className="btn sm" onClick={retry}>
+              Réessayer
+            </button>
+          </p>
+        )}
+        {analyzable && open.length > 0 ? (
+          open.map((question, index) => (
+            <QuestionBlock
+              key={question.id}
+              question={question}
+              questions={questions}
+              subtasks={decision?.subtasks ?? []}
+              index={index}
+              total={open.length}
+              anchor={index === 0 ? `insp-answer-${task.id}` : undefined}
+              stamp={explained}
+              reanalyzes={project?.automationSettings.analysis.onDescriptionChange ?? false}
             />
-            {epics.length > 0 ? (
-              <div className="task-deps">
-                <EpicChoice
-                  epics={epics}
-                  value={task.epicId ?? ''}
-                  maxTitle={80}
-                  onChange={(id) =>
-                    run(() => updateTask(task.id, { epicId: id === '' ? null : id }), "Changement d'epic impossible")
-                  }
-                />
+          ))
+        ) : analyzable && cell !== null ? (
+          <AnalysisCard task={task} cell={cell} explained={explained} loading={decision === null && error === null} />
+        ) : null}
+        {correcting ? (
+          <section className="insp-sec" aria-label="Corriger le verdict">
+            <h3 className="sec">Corriger le verdict</h3>
+            <VerdictForm task={task} onClose={() => setCorrecting(false)} />
+          </section>
+        ) : null}
+        {task.execution?.type === 'command' ? <CommandRunView task={task} /> : null}
+        <TaskRelations task={task} onChange={setDependencies} />
+        <ExecutionTable
+          task={task}
+          epics={epics}
+          questions={questions}
+          subtasks={decision?.subtasks ?? []}
+          threshold={threshold}
+        />
+        <section className="insp-sec" aria-label="Description">
+          <h3 className="sec">Description</h3>
+          {editing ? (
+            <div className="insp-desc">
+              <textarea
+                rows={10}
+                aria-label="Texte de la tâche"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                autoFocus
+              />
+              <div className="insp-gestures">
+                <button type="button" className="btn sm primary" disabled={draft.trim() === ''} onClick={save}>
+                  Enregistrer
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    setDraft(task.text);
+                    setEditing(false);
+                  }}
+                >
+                  Annuler
+                </button>
               </div>
-            ) : null}
-            <div className="row-actions">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setDraft(task.text);
-                  setEditing(true);
-                }}
-              >
-                Éditer
-              </button>
+            </div>
+          ) : (
+            <div className="desc">
+              {description === '' ? (
+                <p className="fnt">Pas de description.</p>
+              ) : (
+                <pre className="task-text">{description}</pre>
+              )}
               {state.source ? (
                 <a className="meta" href={href(`#/s/${state.source.id}`)}>
                   Issue de « {sessionTitle(state.source.title)} »
                 </a>
               ) : null}
             </div>
-          </>
+          )}
+        </section>
+        {decision === null ? null : (
+          <DecisionSubtasks subtasks={decision.subtasks} questions={decision.questions} threshold={threshold} />
+        )}
+        {files.length > 0 ? (
+          <section className="insp-sec" aria-label="Fichiers prévus">
+            <h3 className="sec">Fichiers prévus</h3>
+            <div className="desc">
+              <span className="mono insp-files">{files.join(', ')}</span>
+            </div>
+          </section>
+        ) : null}
+        {history.length === 0 ? null : (
+          <section className="insp-sec" aria-label="Historique de la décision">
+            <h3 className="sec">Historique</h3>
+            <ul className="decision-history">
+              {history.map((line, index) => (
+                <li key={`${line.at}-${index}`} className="hist">
+                  <span className="fnt">{formatDateTime(line.at)}</span>
+                  <span>
+                    {line.text}
+                    {line.detail === undefined ? null : <span className="fnt"> — {line.detail}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </div>
-    </>
+    </div>
   );
 }

@@ -38,6 +38,7 @@ const store = () => ({
   sessions: state.sessions,
   tasks: state.tasks,
   epics: state.epics,
+  agents: [],
   updateTask: act('updateTask'),
   deleteTask: act('deleteTask'),
   updateEpic: act('updateEpic'),
@@ -164,6 +165,8 @@ const { BacklogContext } = await tree.load('backlog/context.ts');
 const { TaskLine } = await tree.load('backlog/TaskLine.tsx');
 const { EpicGroup } = await tree.load('backlog/EpicGroup.tsx');
 const { TaskInspector } = await tree.load('backlog/TaskInspector.tsx');
+const { taskState } = await tree.load('backlog/task-state.ts');
+const { postponed, todayIso } = await tree.load('backlog/due.ts');
 const { EpicInspector } = await tree.load('backlog/EpicInspector.tsx');
 const { Backlog } = await tree.load('backlog/Backlog.tsx');
 const { backlogList, OPEN_VIEW } = await tree.load('backlog/list-model.ts');
@@ -350,7 +353,8 @@ test('a prerequisite of another project is named with its project in the line an
   state.projects.push({ id: 'other', name: 'Cadran', workspaceMode: 'isolated' });
   const mark = '<span class="project-mark" title="Tâche du projet Cadran">↗ Cadran</span>';
   assert.ok(line(waiting).includes(`Attend : Ring the alarm ${mark}`), 'in the line');
-  assert.ok(inspect(waiting).includes(`Attend : Ring the alarm ${mark}`), 'in the inspector');
+  // The inspector lists what the task waits for under « Amont », each with its project when it differs.
+  assert.ok(inspect(waiting).includes(mark), 'in the inspector');
   const own = task('own', { text: 'Own prerequisite' });
   const next = task('next', { dependsOn: ['own'] });
   setWorld({ tasks: [own, next] });
@@ -370,37 +374,121 @@ test('a line of a command task carries the tracker that follows its command, and
 
 const inspect = (candidate, over) => render(h(TaskInspector, { task: candidate }), over);
 
-test('the inspector of a task offers start, delegate, claim, close, delete, its text, dependencies, due date and epic', () => {
+// The head of an inspector, run as a plain function: `states` feed its useState calls (the first one opens « … »).
+const headOf = async (candidate, states = [true], over) => {
+  const view = await plain('backlog/TaskHead.tsx', states, over);
+  const here = scope(over);
+  const props = {
+    task: candidate,
+    state: taskState(candidate, {
+      sessions: state.sessions,
+      tasks: state.tasks,
+      launching: here.launching,
+      commandActive: here.commandActive.has(candidate.id),
+    }),
+    hasQuestion: false,
+    confirmOpen: false,
+    correcting: false,
+    onCorrect: () => state.calls.push(['correct']),
+    onEdit: () => state.calls.push(['edit']),
+    onClose: () => state.calls.push(['close']),
+  };
+  return { ...view, props, render: (more = {}) => view.TaskHead({ ...props, ...more }) };
+};
+const labelsOf = (rendered) =>
+  findAll(rendered, (node) => node.type === 'button').map((node) => textOf(node) || node.props['aria-label']);
+
+test('the inspector of a task shows its gestures as small buttons, then « Exécution », its text, dependencies, due date and epic [SPEC-PL-10]', () => {
   const open = task('a');
   const other = task('b');
   const inEpic = epic('e');
   setWorld({ tasks: [open, other], epics: [inEpic] });
   const html = inspect(open);
   assert.deepEqual(buttons(html), [
-    'Traiter dans une session…',
-    'Traiter dans un autre projet…',
-    'Rattacher à une session…',
-    'Marquer terminée',
-    'Supprimer',
-    // [SPEC-PL-10] The decision view sits between the actions and the text of the task.
+    // The head: the gestures that lead, then « … » for the others.
     'Lancer',
-    'Lancer, relecture à la fin',
-    'Je m’en charge',
-    'Corriger le verdict',
     'Ré-analyser',
+    'Corriger le verdict',
+    '…',
+    // « Amont » and « Aval », then the values of « Exécution » that change in place.
     'Ajouter une dépendance…',
-    '+1 jour',
-    '+1 semaine',
+    'claude',
+    'aucune',
+    '+1 j',
+    '+1 sem.',
     '+1 mois',
     'Epic',
-    'Éditer',
   ]);
-  assert.match(html, /<pre class="task-text">Task a\nDetails of a<\/pre>/);
+  assert.match(
+    html,
+    /<pre class="task-text">Details of a<\/pre>/,
+    'the title is the head; the rest is the description',
+  );
   assert.match(html, /aucune tâche/);
-  assert.match(html, /aria-label="Échéance"/);
   assert.match(html, /data-label="Ajouter une dépendance…" data-count="1"/);
   assert.match(html, /data-label="Epic"/);
   assert.doesNotMatch(html, /Epic :/, 'the search field says « Epic : … » itself: no label beside it');
+  assert.ok(html.indexOf('class="insp-h"') < html.indexOf('aria-label="Amont et aval"'), 'the head comes first');
+  assert.ok(html.indexOf('aria-label="Amont et aval"') < html.indexOf('aria-label="Exécution"'));
+  assert.ok(html.indexOf('aria-label="Exécution"') < html.indexOf('aria-label="Description"'));
+});
+
+test('the head of the inspector names the code, the epic with its progress, the state and the title [SPEC-UI-6]', async () => {
+  const done = task('d', { epicId: 'e', status: 'done' });
+  const open = task('a', { epicId: 'e', text: 'The title of the task\nand its description' });
+  setWorld({ tasks: [done, open, task('c', { epicId: 'e' })], epics: [epic('e')] });
+  const html = inspect(open);
+  assert.match(
+    html,
+    /<span class="insp-chip epic" title="Epic « Epic e » : 1 terminée sur 3">.*<span class="insp-chip-text">Epic e<\/span> · 1\/3<\/span>/s,
+  );
+  assert.match(html, /<h2 class="insp-title" title="The title of the task">The title of the task<\/h2>/);
+  assert.match(html, /<span class="pill task-status todo">À faire<\/span>/);
+  assert.ok(!html.includes('and its description</h2>'));
+  setWorld({ tasks: [open], epics: [] });
+  assert.match(inspect(task('x')), /<span class="insp-chip">sans epic<\/span>/);
+  const closable = await headOf(open);
+  assert.deepEqual(
+    findAll(closable.render(), (node) => node.props?.['aria-label'] === 'Fermer l’inspecteur').length,
+    1,
+  );
+  click(closable.render(), (node) => node.props?.['aria-label'] === 'Fermer l’inspecteur');
+  assert.deepEqual(state.calls, [['close']]);
+  const alone = await headOf(open);
+  assert.equal(
+    findAll(alone.render({ onClose: undefined }), (node) => node.props?.['aria-label'] === 'Fermer l’inspecteur')
+      .length,
+    0,
+    'no button to close where nothing closes',
+  );
+});
+
+test('« … » opens the other gestures in place: the session by hand, the review, the delegation, the claim, the takeover, done, edit, delete', async () => {
+  const open = task('a');
+  setWorld({ tasks: [open, task('b')], sessions: [session('s', 'running')], epics: [] });
+  const shut = await headOf(open, [false]);
+  assert.deepEqual(labelsOf(shut.render()), ['×', 'Lancer', 'Ré-analyser', 'Corriger le verdict', '…']);
+  const { render } = await headOf(open, [true]);
+  const view = render();
+  assert.deepEqual(labelsOf(view), [
+    '×',
+    'Lancer',
+    'Ré-analyser',
+    'Corriger le verdict',
+    '…',
+    'Traiter dans une session…',
+    'Lancer, relecture à la fin',
+    'Je m’en charge',
+    'Marquer terminée',
+    'Éditer',
+  ]);
+  assert.ok(findAll(view, byComponent('DelegateButton')).length === 1, 'delegation');
+  assert.ok(findAll(view, byComponent('ClaimToSessionButton')).length === 1, 'claim');
+  assert.ok(findAll(view, byComponent('DelayedActionButton')).length === 1, 'delete');
+  assert.equal(findAll(view, byLabel('…'))[0].props['aria-expanded'], true);
+  const toggle = await headOf(open, [false]);
+  click(toggle.render(), byLabel('…'));
+  assert.deepEqual(changes(toggle.updates), [[0, true]]);
 });
 
 test('the inspector hides what does not apply: no epic field without epic, no delegation inside an epic', () => {
@@ -409,18 +497,31 @@ test('the inspector hides what does not apply: no epic field without epic, no de
   assert.ok(!buttons(inspect(inside)).includes('Epic'));
   setWorld({ tasks: [inside], epics: [epic('e')] });
   const html = inspect(inside);
-  assert.ok(!buttons(html).includes('Traiter dans un autre projet…'));
   assert.ok(buttons(html).includes('Epic'));
   const alone = task('x');
   setWorld({ tasks: [alone], epics: [] });
   assert.ok(!buttons(inspect(alone)).includes('Ajouter une dépendance…'), 'no other task to depend on');
 });
 
-test('a finished task is reopened from its inspector, and no start, delegation or claim is offered', () => {
+test('inside an epic the head offers no delegation: the epic is delegated as a whole', async () => {
+  const inside = task('a', { epicId: 'e' });
+  setWorld({ tasks: [inside], epics: [epic('e')], sessions: [] });
+  const { render } = await headOf(inside, [true]);
+  assert.equal(findAll(render(), byComponent('DelegateButton')).length, 0);
+  assert.equal(findAll((await headOf(task('x'), [true])).render(), byComponent('DelegateButton')).length, 1);
+});
+
+test('a finished task is reopened from its inspector, and no start, delegation or claim is offered', async () => {
   const done = task('a', { status: 'done' });
   setWorld({ tasks: [done] });
-  assert.deepEqual(buttons(inspect(done)).slice(0, 3), ['Rouvrir', 'Supprimer', '+1 jour']);
-  assert.ok(!markers(inspect(done)).includes('claim'), 'a finished task is not claimed');
+  assert.deepEqual(buttons(inspect(done)).slice(0, 3), ['…', 'claude', 'aucune'], 'no analysis to ask again');
+  const { render } = await headOf(done, [true]);
+  const view = render();
+  assert.deepEqual(labelsOf(view), ['×', '…', 'Rouvrir', 'Éditer']);
+  assert.equal(findAll(view, byComponent('DelegateButton')).length, 0, 'a finished task is not delegated');
+  // The claim hides itself for a task that cannot be claimed: nothing of it shows.
+  assert.ok(!markers(renderToStaticMarkup(inScope(h(TaskInspector, { task: done })))).includes('claim'));
+  assert.equal(findAll(view, byComponent('DelayedActionButton')).length, 1, 'it can still be deleted');
 });
 
 test('a task started by a dead session is restarted from the inspector with Relancer', () => {
@@ -436,7 +537,6 @@ test('the inspector lists the dependencies with a button to remove each, and lin
   const html = inspect(second);
   assert.match(html, /<li class="task-link todo">.*<span class="task-link-title">Task first<\/span>/);
   assert.match(html, /<button type="button" class="task-dep-remove" aria-label="Retirer la dépendance firs">×/);
-  assert.match(html, /Attend : Task first/);
   assert.match(html, /<a class="meta" href="#\/s\/origin">Issue de « Session origin »<\/a>/);
 });
 
@@ -460,18 +560,18 @@ test('the inspector edits the text of the task in a field with save and cancel, 
   const { TaskInspector: Editing } = await plain('backlog/TaskInspector.tsx', [true, 'Edited text']);
   const rendered = Editing({ task: open });
   const labels = findAll(rendered, (node) => node.type === 'button').map((node) => textOf(node));
-  // The actions of the head stay, as in the former row; the detail is the field with its two buttons.
-  assert.deepEqual(labels, ['Traiter dans une session…', 'Marquer terminée', 'Enregistrer', 'Annuler']);
+  // The head stays, as its own component; the description is the field with its two buttons.
+  assert.deepEqual(labels, ['Enregistrer', 'Annuler']);
+  assert.equal(findAll(rendered, byComponent('TaskHead')).length, 1);
   assert.deepEqual(
     findAll(rendered, (node) => node.type === 'textarea').map((node) => node.props.value),
     ['Edited text'],
   );
   assert.equal(findAll(rendered, (node) => node.type === 'pre').length, 0, 'the text is not shown twice');
   const view = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
-  const idle = findAll(view.TaskInspector({ task: open }), (node) => node.type === 'button').map((node) =>
-    textOf(node),
-  );
-  assert.ok(idle.includes('Éditer') && !idle.includes('Enregistrer'));
+  const idle = view.TaskInspector({ task: open });
+  assert.ok(findAll(idle, byLabel('Enregistrer')).length === 0);
+  assert.equal(findAll(idle, (node) => node.type === 'pre').length, 1, 'the description is shown');
 });
 
 const group = (e, over = {}) => {
@@ -742,7 +842,7 @@ test('the space puts the entry above the list and the inspector of the first lin
   assert.match(html, /<aside class="space-inspector" aria-label="Epic">.*Supprimer l&#x27;epic/s);
   assert.match(html, /<div class="list-split">/, 'the inspector has its column');
   setWorld({ tasks: [task('only')], epics: [] });
-  assert.match(spaceMarkup(), /<aside class="space-inspector" aria-label="Tâche">.*Marquer terminée/s);
+  assert.match(spaceMarkup(), /<aside class="space-inspector" aria-label="Tâche">.*Corriger le verdict/s);
 });
 
 test('the space offers the status buttons with their counts, and the deletion of the finished tasks once they show', async () => {
@@ -807,8 +907,7 @@ const changes = (updates) => updates.map(({ index, value }) => [index, plainValu
 test('the buttons of the inspector of a task start, close and delete that task', async () => {
   const spare = task('spare');
   setWorld({ tasks: [spare, task('other')], epics: [] });
-  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
-  const view = Inspector({ task: spare });
+  const view = (await headOf(spare, [true])).render();
   click(view, byLabel('Traiter dans une session…'));
   click(view, byLabel('Marquer terminée'));
   click(view, byComponent('DelayedActionButton'));
@@ -820,8 +919,7 @@ test('the buttons of the inspector of a task start, close and delete that task',
   ]);
   const done = task('done', { status: 'done' });
   setWorld({ tasks: [done], epics: [] });
-  const finished = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
-  click(finished.TaskInspector({ task: done }), byLabel('Rouvrir'));
+  click((await headOf(done, [true])).render(), byLabel('Rouvrir'));
   assert.deepEqual(state.calls, [['updateTask', 'done', { status: 'todo' }]]);
 });
 
@@ -856,8 +954,7 @@ test('« Planifier… » is offered to the task that the queue can start alone, 
 
   const planned = task('a1', { triage: autonomous });
   setWorld({ tasks: [planned], epics: [] });
-  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
-  click(Inspector({ task: planned }), byLabel('Planifier…'));
+  click((await headOf(planned, [false])).render(), byLabel('Planifier…'));
   assert.deepEqual(state.calls, [
     ['requestFocus', 'agenda', 'plan-task:a1'],
     ['go', '#/p/p/agenda'],
@@ -867,8 +964,7 @@ test('« Planifier… » is offered to the task that the queue can start alone, 
 test('the delegation and the claim of the inspector are given the task, its project and the error zone', async () => {
   const spare = task('spare');
   setWorld({ tasks: [spare], sessions: [session('s', 'running')], epics: [] });
-  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
-  const view = Inspector({ task: spare });
+  const view = (await headOf(spare, [true])).render();
   const [delegate] = findAll(view, byComponent('DelegateButton'));
   assert.deepEqual([delegate.props.kind, delegate.props.id, delegate.props.projectId], ['tasks', 'spare', 'p']);
   delegate.props.onError('Delegation refused');
@@ -892,19 +988,48 @@ test('the dependencies, due date and epic of a task are changed from its inspect
   assert.equal(relations.props.task.id, 'second');
   relations.props.onChange([]);
   relations.props.onChange(['first', 'spare']);
-  const [due] = findAll(view, byComponent('DueControl'));
-  due.props.onChange('2031-02-03');
-  const [choice] = findAll(view, byComponent('EpicChoice'));
-  assert.equal(choice.props.value, 'e');
-  choice.props.onChange('');
-  choice.props.onChange('e2');
   await settle();
   assert.deepEqual(state.calls, [
     ['updateTask', 'second', { dependsOn: [] }],
     ['updateTask', 'second', { dependsOn: ['first', 'spare'] }],
-    ['updateTask', 'second', { dueDate: '2031-02-03' }],
+  ]);
+  // « Exécution »: the values change in place.
+  state.calls.length = 0;
+  const table = await plain('backlog/ExecutionTable.tsx', [null]);
+  const row = table.ExecutionTable({ task: second, epics: state.epics, questions: [], subtasks: [], threshold: 0.9 });
+  click(row, byLabel('+1 j'));
+  click(row, byLabel('+1 mois'));
+  const [choice] = findAll(row, byComponent('EpicChoice'));
+  assert.equal(choice.props.value, 'e');
+  choice.props.onChange('');
+  choice.props.onChange('e2');
+  await settle();
+  const today = todayIso();
+  assert.deepEqual(state.calls, [
+    ['updateTask', 'second', { dueDate: postponed(null, { days: 1 }, today) }],
+    ['updateTask', 'second', { dueDate: postponed(null, { months: 1 }, today) }],
     ['updateTask', 'second', { epicId: null }],
     ['updateTask', 'second', { epicId: 'e2' }],
+  ]);
+  // A click on the due date opens the field and the buttons to change it, in place.
+  state.calls.length = 0;
+  const idle = await plain('backlog/ExecutionTable.tsx', [null]);
+  click(
+    idle.ExecutionTable({ task: second, epics: [], questions: [], subtasks: [], threshold: 0.9 }),
+    byLabel('aucune'),
+  );
+  assert.deepEqual(changes(idle.updates), [[0, 'due']]);
+  const open = await plain('backlog/ExecutionTable.tsx', ['due']);
+  const dated = { ...second, dueDate: '2031-02-03' };
+  const editing = open.ExecutionTable({ task: dated, epics: [], questions: [], subtasks: [], threshold: 0.9 });
+  const [date] = findAll(editing, (node) => node.type === 'input' && node.props.type === 'date');
+  assert.equal(date.props.value, '2031-02-03');
+  date.props.onChange({ target: { value: '2032-01-01' } });
+  click(editing, byLabel('Effacer'));
+  await settle();
+  assert.deepEqual(state.calls, [
+    ['updateTask', 'second', { dueDate: '2032-01-01' }],
+    ['updateTask', 'second', { dueDate: null }],
   ]);
 });
 
@@ -912,7 +1037,8 @@ test('the text of a task is edited from its inspector: open, save, cancel, and n
   const spare = task('spare');
   setWorld({ tasks: [spare], epics: [] });
   const idle = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
-  click(idle.TaskInspector({ task: spare }), byLabel('Éditer'));
+  // « Éditer » is a gesture of the head, which hands it to the inspector.
+  findAll(idle.TaskInspector({ task: spare }), byComponent('TaskHead'))[0].props.onEdit();
   assert.deepEqual(changes(idle.updates), [
     [1, spare.text],
     [0, true],
@@ -941,8 +1067,7 @@ test('a refusal of the server reaches the error zone of the backlog, with its ow
   const spare = task('spare');
   setWorld({ tasks: [spare], epics: [epic('e')] });
   state.fail = 'Refused by the server';
-  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
-  const view = Inspector({ task: spare });
+  const view = (await headOf(spare, [true])).render();
   click(view, byLabel('Marquer terminée'));
   click(view, byComponent('DelayedActionButton'));
   const { EpicInspector: EpicView } = await plain('backlog/EpicInspector.tsx', [false]);
@@ -1017,6 +1142,24 @@ const spaceRun = async (states, options) => {
   const loaded = await plain('backlog/Backlog.tsx', states, undefined, options);
   return { tree: loaded.Backlog({ projectId: 'p' }), updates: loaded.updates };
 };
+
+test('the × of the inspector closes it, and the next line picked opens it again [SPEC-UI-6]', async () => {
+  setWorld({ tasks: [task('a'), task('b')], epics: [] });
+  const open = await spaceRun([OPEN_VIEW, null]);
+  const [inspector] = findAll(open.tree, byComponent('TaskInspector'));
+  assert.equal(inspector.props.task.id, 'a', 'the first line is picked by default');
+  inspector.props.onClose();
+  assert.deepEqual(changes(open.updates), [[1, 'closed']]);
+  const closed = await spaceRun([OPEN_VIEW, 'closed']);
+  assert.equal(findAll(closed.tree, byComponent('TaskInspector')).length, 0);
+  assert.equal(findAll(closed.tree, (node) => node.props?.className === 'list-split no-inspector').length, 1);
+  const [list] = findAll(closed.tree, byComponent('ListBody'));
+  assert.equal(list.props.selection, null, 'no line is shown as picked');
+  list.props.onSelect({ kind: 'task', id: 'b' });
+  assert.deepEqual(changes(closed.updates), [[1, { kind: 'task', id: 'b' }]]);
+  const again = await spaceRun([OPEN_VIEW, { kind: 'task', id: 'b' }]);
+  assert.equal(findAll(again.tree, byComponent('TaskInspector'))[0].props.task.id, 'b');
+});
 
 test('the filter bar sets the view of the space, and the deletion of the finished tasks acts on the project; a refusal is shown', async () => {
   setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
@@ -1153,10 +1296,10 @@ test('a line and the head of an inspector show the title, status, session, due d
   const started = task('a', { status: 'started', sessionId: 'w', dueDate: '2000-01-01' });
   setWorld({ tasks: [started], sessions: [session('w', 'running')] });
   const html = inspect(started);
-  assert.match(html, /<strong>Task a<\/strong>/);
+  assert.match(html, /<h2 class="insp-title" title="Task a">Task a<\/h2>/);
   assert.match(html, /task-status [a-z ]*">En cours/);
   assert.match(html, /data-fn="session-link" href="#\/s\/w"/);
-  assert.match(html, /Échéance .*en retard/);
+  assert.match(html, /<dt>Échéance<\/dt><dd><button type="button" class="insp-value overdue"[^>]*>[^<]*en retard/);
   assert.ok(markers(html).includes('task-delegation'));
   assert.ok(markers(line(started)).includes('task-delegation'));
 });

@@ -1296,7 +1296,7 @@ li.task-line.selected {
 
 .list-chip.on {
   border-color: var(--line-strong);
-  background: var(--bg-3);
+  background: var(--bg-hover);
 }
 
 .list-chip.triage-autonomous.on {
