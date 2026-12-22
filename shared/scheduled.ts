@@ -109,6 +109,21 @@ export type ScheduledItem = ScheduledItemBase &
     | { problem: string; recurrence: null; execution: null; guards: null }
   );
 
+/** The statuses of a run that is going on: it ends now, until it is settled. */
+export const GOING_RUN_STATUSES: readonly ScheduledRunStatus[] = ['launching', 'running'];
+
+/**
+ * [SPEC-AG-6] A run belongs to every period it overlaps: the one its hour is in, and each one it was going on in, from
+ * its start to its end (now while it goes on). A run that has not started covers only its hour.
+ */
+export function runOverlaps(run: ScheduledRun, from: number, to: number, now: number): boolean {
+  if (run.dueAt >= from && run.dueAt < to) return true;
+  if (run.startedAt === null || run.startedAt >= to) return false;
+  if (run.startedAt >= from) return true;
+  const end = run.finishedAt ?? (GOING_RUN_STATUSES.includes(run.status) ? now : run.startedAt);
+  return end > from;
+}
+
 export interface ScheduledRun {
   id: string;
   itemId: string;

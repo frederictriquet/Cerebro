@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildAgenda, givesOccurrence, occurrenceTimes, plannedOverlaps } from '../server/agenda.ts';
 import { OCCURRENCES_PER_ITEM, parseAgenda, parseVirtualOccurrenceId, virtualOccurrenceId } from '../shared/agenda.ts';
-import { parseLabelledItem, parseScheduledItem, parseScheduledRun } from '../shared/scheduled.ts';
+import { parseLabelledItem, parseScheduledItem, parseScheduledRun, runOverlaps } from '../shared/scheduled.ts';
 import { parseTodoItem } from '../shared/todos.ts';
 import { parseEventsMessage } from '../shared/types.ts';
 
@@ -411,4 +411,59 @@ test('[SPEC-AG-6] an item carries its history only when the machine gives one', 
   assert.equal('history' in plain, false);
   const told = view({ items: [item()], historyOf: () => ({ succeeded: 1, total: 2 }) }).items[0];
   assert.deepEqual(told.history, { succeeded: 1, total: 2 });
+});
+
+test('[SPEC-AG-6] a run belongs to every period it overlaps: one left the evening before is in the next day', () => {
+  const left = local(3, 11, 23, 50);
+  const crossing = run({
+    id: 'r-night',
+    dueAt: left,
+    originalDueAt: left,
+    status: 'succeeded',
+    sessionId: 's-night',
+    startedAt: left,
+    finishedAt: local(3, 12, 0, 20),
+  });
+  const day = (from, to, over = {}) => view({ from, to, items: [item()], runs: [crossing], recurrence: null, ...over });
+  const ids = (agenda) => agenda.occurrences.filter((each) => each.stored).map((each) => each.id);
+  assert.deepEqual(ids(day(local(3, 11), local(3, 12))), ['r-night'], 'the day it was due');
+  assert.deepEqual(ids(day(local(3, 12), local(3, 13))), ['r-night'], 'the day it went on in, from midnight');
+  assert.deepEqual(ids(day(local(3, 12, 0, 20), local(3, 13))), [], 'a period that starts when it ended');
+  assert.deepEqual(ids(day(local(3, 13), local(3, 14))), [], 'a day it was over before');
+  // Still going: it ends now.
+  const going = { ...crossing, status: 'running', finishedAt: null };
+  const at = (now) => ids(view({ from: local(3, 13), to: local(3, 14), items: [item()], runs: [going], now }));
+  assert.deepEqual(at(local(3, 13, 9)), ['r-night'], 'a run that goes on is in the days up to now');
+  assert.deepEqual(at(local(3, 11, 23, 55)), [], 'but not in a period that starts after now');
+});
+
+test('[SPEC-AG-6] where a run belongs, at the edges of a period', () => {
+  const from = 1000;
+  const to = 2000;
+  const now = 5000;
+  const own = (over) => run({ dueAt: 900, originalDueAt: 900, ...over });
+  const cases = [
+    ['due at the start', own({ dueAt: from }), true],
+    ['due the instant before the start', own({ dueAt: from - 1 }), false],
+    ['due at the end', own({ dueAt: to }), false],
+    ['started before, over after the start', own({ status: 'succeeded', startedAt: 950, finishedAt: from + 1 }), true],
+    ['over at the start', own({ status: 'succeeded', startedAt: 950, finishedAt: from }), false],
+    ['started at the start, over at once', own({ status: 'succeeded', startedAt: from, finishedAt: from }), true],
+    ['started at the start, no end told', own({ status: 'failed', startedAt: from, finishedAt: null }), true],
+    ['started at the end', own({ status: 'succeeded', startedAt: to, finishedAt: to + 100 }), false],
+    ['started in the period, due before', own({ status: 'running', startedAt: 1500 }), true],
+    ['going on, read after the period', own({ status: 'running', startedAt: 950 }), true],
+    ['launching, read after the period', own({ status: 'launching', startedAt: 950 }), true],
+    ['settled with no end told', own({ status: 'failed', startedAt: 950, finishedAt: null }), false],
+    // What was cancelled or missed after its hour never started: it is in the period of its hour only.
+    ['cancelled later, never started', own({ status: 'cancelled', startedAt: null, finishedAt: 1500 }), false],
+    ['waiting', own({ status: 'pending' }), false],
+  ];
+  for (const [label, candidate, expected] of cases)
+    assert.equal(runOverlaps(candidate, from, to, now), expected, label);
+  assert.equal(
+    runOverlaps(own({ status: 'running', startedAt: 950 }), from, to, 990),
+    false,
+    'now is before the period',
+  );
 });

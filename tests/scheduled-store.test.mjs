@@ -552,3 +552,39 @@ test('a to-do item is placed in the grid with a length, keeps its place through 
     db.close();
   }
 });
+
+test('[SPEC-AG-6] the runs going on in a period include those that started before it and were not over', () => {
+  const { db, store } = planner();
+  try {
+    const item = store.createItem(template());
+    const make = (dueAt, status, startedAt, finishedAt) => {
+      const created = store.insertRun({ itemId: item.id, dueAt, originalDueAt: null, status: 'pending' });
+      store.updateRun(created.id, { status, startedAt, finishedAt });
+      return created.id;
+    };
+    // The period is [1000, 2000).
+    const straddling = make(900, 'succeeded', 950, 1100);
+    const stillGoing = make(500, 'running', 600, null);
+    const launching = make(990, 'launching', 995, null);
+    const insideOnly = make(1200, 'succeeded', 1200, 1300);
+    const overBefore = make(100, 'succeeded', 100, 999);
+    const endsAtStart = make(100, 'succeeded', 100, 1000);
+    // Due in the period but started when it is over: the runs due in it say so, not these.
+    const startsAtEnd = make(1500, 'succeeded', 2000, 2100);
+    const neverStarted = make(900, 'missed', null, 950);
+    const waiting = make(500, 'pending', null, null);
+    const going = (now) => store.runsGoingBetween(1000, 2000, now).map((run) => run.id);
+    assert.deepEqual(going(1500).sort(), [launching, straddling, stillGoing, insideOnly].sort());
+    assert.deepEqual(going(1500).includes(overBefore), false, 'over before the period');
+    assert.deepEqual(going(1500).includes(endsAtStart), false, 'its end is the start of the period, not in it');
+    assert.deepEqual(going(1500).includes(startsAtEnd), false, 'starts when the period is over');
+    assert.deepEqual(going(1500).includes(neverStarted), false, 'a run that never started covers only its hour');
+    assert.deepEqual(going(1500).includes(waiting), false);
+    // A run that goes on ends now: asked after the period, it still covers it.
+    assert.deepEqual(going(5000).includes(stillGoing), true);
+    // ... but not a period that was over before any of them started.
+    assert.deepEqual(store.runsGoingBetween(0, 50, 5000), []);
+  } finally {
+    db.close();
+  }
+});

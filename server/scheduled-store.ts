@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { SQLInputValue } from 'node:sqlite';
 import { parseRecurrence } from '../shared/recurrence.ts';
 import {
+  GOING_RUN_STATUSES,
   MOVABLE_STATUSES,
   parseExecution,
   parseGuards,
+  runOverlaps,
   type ItemHistory,
   type ScheduledItem,
   type ScheduledItemInput,
@@ -308,6 +310,22 @@ export class ScheduledStore {
       .prepare('SELECT * FROM scheduled_runs WHERE due_at >= ? AND due_at < ? ORDER BY due_at, rowid')
       .all(from, to) as unknown as RunRow[];
     return rows.map(runFromRow);
+  }
+
+  /**
+   * The runs that were going on in `[from, to)`: started before `to` and not over before `from`, those that straddle
+   * the start of the period (a run left at 23:50 that lasts past midnight) among them. A run that goes on ends at `now`.
+   */
+  runsGoingBetween(from: number, to: number, now = Date.now()): ScheduledRun[] {
+    const marks = GOING_RUN_STATUSES.map(() => '?').join(', ');
+    const rows = this.sql
+      .prepare(
+        `SELECT * FROM scheduled_runs WHERE started_at IS NOT NULL AND started_at < ?
+           AND (started_at >= ? OR finished_at > ? OR (finished_at IS NULL AND status IN (${marks})))
+         ORDER BY due_at, rowid`,
+      )
+      .all(to, from, from, ...GOING_RUN_STATUSES) as unknown as RunRow[];
+    return rows.map(runFromRow).filter((run) => runOverlaps(run, from, to, now));
   }
 
   /** The runs whose occurrence of the recurrence falls in `[from, to)`, wherever they were moved. */

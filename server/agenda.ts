@@ -1,7 +1,13 @@
 import { OCCURRENCES_PER_ITEM, virtualOccurrenceId, type AgendaOccurrence, type AgendaView } from '../shared/agenda.ts';
 import { taskExcerpt } from '../shared/analysis.ts';
 import { occurrencesBetween } from '../shared/recurrence.ts';
-import type { ItemHistory, LabelledItem, ScheduledItem, ScheduledRun } from '../shared/scheduled.ts';
+import {
+  runOverlaps,
+  type ItemHistory,
+  type LabelledItem,
+  type ScheduledItem,
+  type ScheduledRun,
+} from '../shared/scheduled.ts';
 import { DEFAULT_PLANNED_MINUTES, type TodoItem } from '../shared/todos.ts';
 import type { CalendarPeriod } from './calendar.ts';
 import type { CerebroDatabase } from './db.ts';
@@ -53,8 +59,10 @@ export interface AgendaSource {
   to: number;
   calendar: CalendarPeriod;
   items: ScheduledItem[];
-  /** The stored runs due in the period, and those whose occurrence of the recurrence fell in it. */
+  /** The stored runs due in the period, those whose occurrence of the recurrence fell in it, and those going on in it. */
   runs: ScheduledRun[];
+  /** The clock: a run that goes on ends now. */
+  now?: number;
   /** The name an item is shown with: its title, or that of its task or its epic. */
   labelOf: (item: ScheduledItem) => string;
   /** How the runs of an item that are over went; without it, the items say nothing about their history. */
@@ -64,13 +72,14 @@ export interface AgendaSource {
 
 export function buildAgenda(source: AgendaSource): AgendaView {
   const { from, to, calendar, runs } = source;
+  const now = source.now ?? Date.now();
   // A time the recurrence gave that has a row is that row, wherever it was moved to.
   const written = new Set<string>();
   for (const run of runs)
     if (run.originalDueAt !== null) written.add(virtualOccurrenceId(run.itemId, run.originalDueAt));
 
   const occurrences: AgendaOccurrence[] = runs
-    .filter((run) => run.dueAt >= from && run.dueAt < to)
+    .filter((run) => runOverlaps(run, from, to, now))
     .map((run) => ({ ...run, stored: true }));
   const truncated: string[] = [];
   for (const item of source.items) {

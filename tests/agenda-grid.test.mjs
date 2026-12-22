@@ -1162,3 +1162,29 @@ test('what the inspector says of a placed to-do item and of a session', () => {
     ['Session sans titre', null, null, null, 'Terminé', '0 min'],
   );
 });
+
+test('[SPEC-AG-6] the session of a run that went on past midnight is that run on the next day, not « non planifiée »', () => {
+  const left = at(12, 21, 23, 50);
+  const night = run({
+    id: 'r-night',
+    dueAt: left,
+    originalDueAt: left,
+    status: 'running',
+    sessionId: 's-night',
+    startedAt: left,
+  });
+  const view = {
+    from: at(12, 22),
+    to: at(12, 23),
+    meetings: [],
+    items: [scheduled()],
+    occurrences: [night],
+    todos: [],
+  };
+  const sessions = [session({ id: 's-night', createdAt: left, updatedAt: at(12, 22, 0, 40) })];
+  assert.deepEqual(keysOf(grid.viewItems(view, () => null, at(12, 22, 1), sessions)), ['run:r-night']);
+  // Without the run in the reading, the session would be listed alone, as it was before.
+  assert.deepEqual(keysOf(grid.viewItems({ ...view, occurrences: [] }, () => null, at(12, 22, 1), sessions)), [
+    'session:s-night',
+  ]);
+});

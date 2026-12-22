@@ -1049,3 +1049,40 @@ test('[SPEC-AG-6] what the editor says is what the routes read: a new model, a t
   assert.equal(moved.recurrence.kind, 'once');
   assert.equal(moved.title, entrusted.title);
 });
+
+test('[SPEC-AG-6] the agenda of a day that starts at midnight holds the run left the evening before that goes on in it', async (t) => {
+  const { db, project, call, store } = await serve(t);
+  const created = await call(
+    'POST',
+    '/api/scheduled-items',
+    template({ recurrence: { kind: 'once', at: local(11, 23, 50) } }),
+  );
+  assert.equal(created.statusCode, 201);
+  const itemId = created.json().id;
+  const own = session(db, project.id, 's-night');
+  const left = local(10, 23, 50);
+  const stored = store.insertRun({ itemId, dueAt: left, originalDueAt: null, status: 'pending' });
+  store.updateRun(stored.id, { status: 'running', startedAt: left, sessionId: own.id });
+  const idsOf = async (from, to) =>
+    (await call('GET', `/api/agenda?from=${from}&to=${to}`))
+      .json()
+      .occurrences.filter((each) => each.stored)
+      .map((each) => each.id);
+
+  clock.at = local(11, 0, 10);
+  assert.deepEqual(await idsOf(local(10), local(11)), [stored.id], 'the day it left');
+  assert.deepEqual(
+    await idsOf(local(11), local(12)),
+    [stored.id],
+    'the next day, which starts at midnight, while it goes on',
+  );
+  assert.deepEqual(await idsOf(local(12), local(13)), [], 'a day that starts after now');
+  assert.deepEqual(await idsOf(local(9), local(10)), [], 'not before it left');
+  clock.at = local(12, 9);
+  assert.deepEqual(await idsOf(local(12), local(13)), [stored.id], 'it goes on: it ends now, in that day');
+
+  store.updateRun(stored.id, { status: 'succeeded', finishedAt: local(11, 0, 20) });
+  clock.at = local(12, 9);
+  assert.deepEqual(await idsOf(local(11), local(12)), [stored.id], 'over after midnight: it was in that day');
+  assert.deepEqual(await idsOf(local(12), local(13)), [], 'and not in the day after');
+});

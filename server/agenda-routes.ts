@@ -112,12 +112,18 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
       if (to - from > AGENDA_MAX_SPAN_MS)
         throw new AgendaError(400, `La période est limitée à ${AGENDA_MAX_DAYS} jours`);
       const runs = new Map<string, ScheduledRun>();
-      for (const run of [...store.runsDueBetween(from, to), ...store.runsPlannedBetween(from, to)])
+      const readAt = now();
+      for (const run of [
+        ...store.runsDueBetween(from, to),
+        ...store.runsPlannedBetween(from, to),
+        ...store.runsGoingBetween(from, to, readAt),
+      ])
         runs.set(run.id, run);
       const histories = store.histories();
       return buildAgenda({
         from,
         to,
+        now: readAt,
         calendar: calendar.between(from, to),
         items: store.listItems(),
         runs: [...runs.values()],
