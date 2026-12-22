@@ -9,7 +9,7 @@ import {
   type TopicItem,
   type TopicSourceKind,
 } from '../shared/topics.ts';
-import { newsText, type NewsTopic } from '../shared/topic-news.ts';
+import { NEWS_MAX, newsText, type NewsTopic } from '../shared/topic-news.ts';
 import { parseSynthesis } from '../shared/topic-synthesis.ts';
 import type { Session, Task } from '../shared/types.ts';
 import type { CerebroDatabase, TaskChange } from './db.ts';
@@ -133,9 +133,9 @@ export class TopicCollector {
    * there is none or when the project switched the injection off (nothing moves then). `commit` moves the session to the
    * versions this text covers: the caller calls it once the text is on its way, so a text that never reaches the session
    * is made again. A version that arrives meanwhile is not covered. It never throws: a failure is kept for the screen and
-   * the turn goes on without the block.
+   * the turn goes on without the block. `max`: the characters the text may hold.
    */
-  readNews(sessionId: string): { text: string; commit: () => void } | null {
+  readNews(sessionId: string, max = NEWS_MAX): { text: string; commit: () => void } | null {
     try {
       const session = this.db.getSession(sessionId);
       if (session === null) return null;
@@ -149,7 +149,10 @@ export class TopicCollector {
           this.fail('news', cause);
         }
       };
-      const text = newsText(pending.flatMap((entry) => (entry.topic === null ? [] : [entry.topic])));
+      const text = newsText(
+        pending.flatMap((entry) => (entry.topic === null ? [] : [entry.topic])),
+        max,
+      );
       // Versions that added nothing still move the session on.
       if (text === null) {
         commit();

@@ -35,6 +35,7 @@ import { registerSessionTaskRoutes } from './session-tasks.ts';
 import { notifyAnalysisQuestions } from './decision-notifications.ts';
 import { SlackNotifier } from './slack.ts';
 import { registerVscodeRelay, VscodeServer } from './vscode.ts';
+import { NEWS_TYPED_MAX } from '../shared/topic-news.ts';
 import type { Session, Task } from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error } from './routes-util.ts';
@@ -477,7 +478,8 @@ export async function buildServer(
   if (options.scheduler !== undefined) scheduler.start();
   sessions.onPromptTyped = (id) => scheduler.execution.answeredByHand(id);
   // [SPEC-TP-5] Claude gets the news through its hook; the other agents, in front of what Cerebro types.
-  sessions.promptNews = (id) => (db.getSession(id)?.agent === 'claude' ? null : topicCollector.readNews(id));
+  sessions.promptNews = (id) =>
+    db.getSession(id)?.agent === 'claude' ? null : topicCollector.readNews(id, NEWS_TYPED_MAX);
   sessions.onSessionReleased = (id, root) => {
     void worktrees.releaseSession(id, root);
   };

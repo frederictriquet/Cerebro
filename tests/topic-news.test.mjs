@@ -11,7 +11,7 @@ const root = mkdtempSync(join(tmpdir(), 'cerebro-topic-news-'));
 process.env.CEREBRO_DATA_DIR = root;
 process.env.HOME = root;
 const { DEFAULT_TOPIC_MACHINE_SETTINGS } = await import('../shared/topic-settings.ts');
-const { NEWS_MAX, newsText, synthesisLines } = await import('../shared/topic-news.ts');
+const { NEWS_MAX, NEWS_TYPED_MAX, newsText, synthesisLines } = await import('../shared/topic-news.ts');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { TopicCollector } = await import('../server/topic-collector.ts');
 const { TopicStore } = await import('../server/topic-store.ts');
@@ -359,6 +359,22 @@ test('the news are handed over with the way to commit them: nothing moves until 
   assert.equal(collector.readNews(session.id), null);
   publish(row, [decision(2, 'Deux')]);
   assert.match(collector.readNews(session.id).text, /nouveautés depuis ton dernier tour\]\n- D2 : Deux/);
+});
+
+test('a text for the terminal of another agent holds what it is told to, and says where to read the rest', () => {
+  const row = topic();
+  const session = makeSession(db, project, { id: 's1' });
+  publish(row, []);
+  follow(row, session, 1);
+  const added = Array.from({ length: 60 }, (_, n) => decision(n + 1, `Décision numéro ${n + 1} ${'é'.repeat(80)}`));
+  publish(row, added);
+  const whole = collector.readNews(session.id).text;
+  assert.ok(whole.length > NEWS_TYPED_MAX && whole.length <= NEWS_MAX, `${whole.length} characters`);
+  assert.ok(!whole.includes('Suite coupée'));
+  const typed = collector.readNews(session.id, NEWS_TYPED_MAX).text;
+  assert.ok(typed.length <= NEWS_TYPED_MAX, `${typed.length} characters`);
+  assert.match(typed, /Suite coupée \(3000 caractères\) : cerebro-topic show migration$/);
+  assert.equal(NEWS_TYPED_MAX, 3000);
 });
 
 test('a version made between the reading and the commit is left for the next turn', () => {

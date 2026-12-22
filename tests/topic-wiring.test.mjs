@@ -443,3 +443,18 @@ test('the manager hands the news to what Cerebro types for the other agents, and
   assert.equal(lastVersion(topic, 'codex-1'), 1);
   assert.equal(manager.promptNews('codex-1'), null);
 });
+
+test('what the manager hands the other agents never exceeds what is typed into a terminal, while the hook may give more', async () => {
+  const [manager] = managers;
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 1);
+  store.subscribe(topic.id, 'codex-1', 1);
+  publish(topic, [], 'Le point.');
+  const added = Array.from({ length: 60 }, (_, n) => decided(n + 1, `Décision numéro ${n + 1} ${'é'.repeat(80)}`));
+  publish(topic, added);
+  assert.ok(manager.promptNews('codex-1').text.length <= 3000);
+  const answer = await submit();
+  assert.equal(answer.statusCode, 200);
+  assert.ok(answer.json().hookSpecificOutput.additionalContext.length > 3000);
+  assert.ok(answer.json().hookSpecificOutput.additionalContext.length <= 8000);
+});

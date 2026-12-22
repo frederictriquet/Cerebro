@@ -6,6 +6,11 @@ import { additionLine, type Synthesis, type SynthesisAddition } from './topic-sy
 
 /** What a block may hold, all the topics together. */
 export const NEWS_MAX = 8000;
+/**
+ * What Cerebro types into the terminal of an agent whose hook cannot add context: the largest text `slack-watches` already
+ * types in one message (3 000 characters). The hook of Claude is not typed and has the whole of `NEWS_MAX`.
+ */
+export const NEWS_TYPED_MAX = 3000;
 /** Kept free for the line that points to `cerebro-topic show` when the text is cut. */
 const CUT_RESERVE = 600;
 /** The topics named in that line, the others stay behind « cerebro-topic list ». */
