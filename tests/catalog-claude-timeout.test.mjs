@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -32,12 +32,17 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+// Le délai doit laisser au SDK le temps de lancer la fausse CLI : avec 500 ms, une machine chargée ne l'avait pas
+// encore lancée à l'expiration (le SDK ne la lance alors jamais) et le test échouait sur le fichier des pids.
+const DELAY_MS = 5_000;
+
 test('découverte claude expirée : la CLI lancée par le SDK est tuée', async () => {
-  await assert.rejects(discoverClaude(500), /délai dépassé/);
+  await assert.rejects(discoverClaude(DELAY_MS), /délai dépassé/);
+  assert.ok(existsSync(pids), `la fausse CLI n'a pas été lancée dans les ${DELAY_MS} ms du délai`);
   spawned = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
   assert.equal(spawned.length, 1);
   // Le SDK envoie SIGTERM 2 s après close(), puis SIGKILL 5 s plus tard.
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 20_000;
   while (spawned.some(alive) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(spawned.filter(alive), []);
 });
