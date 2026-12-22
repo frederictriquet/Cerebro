@@ -332,6 +332,20 @@ test('l’accueil pilote le filtre du panneau, qui devient une colonne pouvant r
   // The bell keeps its own filter and its popover chrome; the home asks for the column variant.
   assert.match(panel(), /<section class="at-panel" aria-label="À traiter">/);
   assert.match(panel({ variant: 'home' }), /<section class="at-panel at-home" aria-label="À traiter" tabindex="-1">/);
+
+  // On the home the filters stand in the header, to the right of the order; in the bell they come under it.
+  const head = (html) => html.match(/<div class="at-panel-head">.*?<\/div>/)?.[0] ?? '';
+  const home = head(panel({ variant: 'home' }));
+  assert.match(
+    home,
+    /<span class="at-order">bloquantes d’abord, puis la plus ancienne<\/span><span class="at-tools"><div class="choice-group compact"/,
+  );
+  assert.match(home, />Tout<\/button>.*Questions 2<\/button>.*Relectures 3<\/button>/);
+  assert.equal(panel({ variant: 'home' }).match(/choice-group/g).length, 1);
+  const bell = panel();
+  assert.doesNotMatch(head(bell), /choice-group|at-tools/);
+  assert.equal(bell.match(/choice-group/g).length, 1);
+  assert.ok(bell.indexOf('at-panel-head') < bell.indexOf('choice-group'));
 });
 
 test('la session ouverte est marquée et le popover de la cloche est plus large que les autres', async () => {

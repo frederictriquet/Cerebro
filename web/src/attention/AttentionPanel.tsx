@@ -69,6 +69,19 @@ export function AttentionPanel({
   const counts = attentionFilterCounts(items);
   const shown = filterAttentionItems(items, filter);
 
+  const filters = (
+    <ChoiceGroup<AttentionFilter>
+      label="Éléments à afficher"
+      compact
+      value={filter}
+      onChange={setFilter}
+      options={ATTENTION_FILTERS.map((value) => ({
+        value,
+        label: value === 'all' ? FILTER_LABEL[value] : `${FILTER_LABEL[value]} ${counts[value]}`,
+      }))}
+    />
+  );
+
   return (
     <section
       className={`at-panel${variant === 'home' ? ' at-home' : ''}`}
@@ -81,18 +94,10 @@ export function AttentionPanel({
           À traiter
           {items.length > 0 ? <span className="count">{items.length}</span> : null}
         </h2>
-        <span className="at-order">bloquants d’abord, puis du plus ancien au plus récent</span>
+        <span className="at-order">bloquantes d’abord, puis la plus ancienne</span>
+        {variant === 'home' ? <span className="at-tools">{filters}</span> : null}
       </div>
-      <ChoiceGroup<AttentionFilter>
-        label="Éléments à afficher"
-        compact
-        value={filter}
-        onChange={setFilter}
-        options={ATTENTION_FILTERS.map((value) => ({
-          value,
-          label: value === 'all' ? FILTER_LABEL[value] : `${FILTER_LABEL[value]} ${counts[value]}`,
-        }))}
-      />
+      {variant === 'home' ? null : filters}
       {error !== null ? (
         <p className="form-error at-error">
           État des étapes d’epic indisponible : {error}. Une étape à valider peut apparaître comme un tour terminé.

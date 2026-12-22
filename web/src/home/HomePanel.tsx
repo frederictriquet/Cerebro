@@ -8,12 +8,15 @@ import './home.css';
 export function HomePanel({
   title,
   count,
+  sub,
   tools,
   className,
   children,
 }: {
   title: string;
   count?: number;
+  /** A faint line after the title: what the panel is sorted by, the state of what it shows. */
+  sub?: ReactNode;
   tools?: ReactNode;
   className?: string;
   children: ReactNode;
@@ -26,6 +29,7 @@ export function HomePanel({
           {title}
           {count !== undefined && count > 0 ? <span className="count">{count}</span> : null}
         </h2>
+        {sub === undefined ? null : <span className="home-panel-sub">{sub}</span>}
         {tools === undefined ? null : <div className="home-panel-tools">{tools}</div>}
       </header>
       <div className="home-panel-body">{children}</div>

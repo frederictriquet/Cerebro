@@ -27,6 +27,17 @@ export interface TodayPlan {
   tomorrow: TodayEntry[];
 }
 
+/** Which kinds of line the legend of the panel lets through. */
+export type TodayKinds = Record<TodayEntry['kind'], boolean>;
+
+/** The plan without the kinds the owner hid with the legend; the order and the two days are kept. */
+export function visibleEntries(plan: TodayPlan, shown: TodayKinds): TodayPlan {
+  return {
+    today: plan.today.filter((entry) => shown[entry.kind]),
+    tomorrow: plan.tomorrow.filter((entry) => shown[entry.kind]),
+  };
+}
+
 /** What a run says on its right: going on, waiting for a person or for a place, late, or due within the hour. */
 export function runPhase(run: Pick<AgendaOccurrence, 'status' | 'dueAt'>, now: number): Phase | null {
   switch (run.status) {

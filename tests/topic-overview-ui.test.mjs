@@ -191,11 +191,11 @@ const panel = await createTree(
   { 'store.tsx': { useStore: () => ({}) }, 'polling.tsx': { useNow: () => NOW } },
   react,
 ).load('home/TopicsPanel.tsx');
-const names = { p1: 'Alpha', p2: 'Beta' };
-const nameOf = (id) => names[id] ?? null;
+const projects = { p1: { name: 'Alpha', color: '#e25c6a' }, p2: { name: 'Beta', color: null } };
+const projectOf = (id) => projects[id];
 const state = (over = {}) => ({ topics: entries, missing: false, error: null, loaded: true, ...over });
 const render = (props = {}) =>
-  html(h(panel.TopicsPanel, { projectId: null, state: state(), toClassify: 0, now: NOW, nameOf, ...props }));
+  html(h(panel.TopicsPanel, { projectId: null, state: state(), toClassify: 0, now: NOW, projectOf, ...props }));
 
 test('« Topics actifs » lists the active topics of the scope with their news, sources and last contribution', () => {
   const rows = (markup) => markup.match(/<li class="home-topic">.*?<\/li>/gs) ?? [];
@@ -212,9 +212,16 @@ test('« Topics actifs » lists the active topics of the scope with their news, 
   const [a, b] = rows(all);
   assert.match(a, /<a href="#\/topics\/a" class="home-topic-title" title="Topic a">Topic a<\/a>/);
   assert.match(a, /<span class="pill status running" title="[^"]+">\+2<\/span>/);
-  assert.match(a, /<span class="home-topic-meta">Alpha · Slack 2 · CI 1 · il y a 1 h<\/span>/);
+  // The sources as chips of their own color, then the project with its color, then the age.
+  assert.match(
+    a,
+    /<span class="home-topic-meta"><span class="home-chip slack">Slack 2<\/span><span class="home-chip ci">CI 1<\/span><span class="home-pcx" style="--c:#e25c6a">Alpha<\/span><span class="home-topic-age">· il y a 1 h<\/span><\/span>/,
+  );
   assert.doesNotMatch(b, /pill/, 'not followed: no news');
-  assert.match(b, /<span class="home-topic-meta">Beta · aucune contribution<\/span>/);
+  assert.match(
+    b,
+    /<span class="home-topic-meta"><span class="home-pcx">Beta<\/span><span class="home-topic-age">· aucune contribution<\/span><\/span>/,
+  );
   assert.equal(rows(all).length, 2, 'an archived topic is not active');
 
   const inProject = render({
@@ -229,10 +236,10 @@ test('« Topics actifs » lists the active topics of the scope with their news, 
       .sort(),
     ['#/p/p1/topics/a', '#/p/p1/topics/n'],
   );
-  assert.doesNotMatch(inProject, /Alpha ·/, 'in a project, its name is not repeated on each line');
+  assert.doesNotMatch(inProject, /home-pcx/, 'in a project, its name is not repeated on each line');
   assert.match(
     render({ state: state({ topics: [entry('n', { projectId: null })] }) }),
-    /<span class="home-topic-meta">il y a 1 h<\/span>/,
+    /<span class="home-topic-meta"><span class="home-topic-age">· il y a 1 h<\/span><\/span>/,
   );
 });
 
@@ -242,14 +249,14 @@ test('at most eight topics are listed, the rest being one link away, and what wa
   assert.equal(markup.match(/<li class="home-topic">/g).length, 8);
   assert.match(markup, /Topics actifs<span class="count">11<\/span>/, 'the count is of the topics, not of the lines');
   assert.match(markup, /<a class="home-topics-more" href="#\/topics">Tous les topics \(11\)<\/a>/);
-  assert.match(markup, /<a class="home-topics-classify" href="#\/topics" title="[^"]+"><b>4<\/b> à classer<\/a>/);
-  assert.ok(
-    markup.indexOf('home-topics-classify') < markup.indexOf('home-topic-list'),
-    'the line comes before the list',
+  assert.match(
+    markup,
+    /<div class="home-panel-tools"><a class="home-topics-classify" href="#\/topics" title="[^"]+">À classer <b>4<\/b><\/a><\/div>/,
   );
+  assert.ok(markup.indexOf('home-topics-classify') < markup.indexOf('home-topic-list'), 'the tool is in the header');
   const eight = render({ state: state({ topics: many.slice(0, 8) }) });
   assert.doesNotMatch(eight, /home-topics-more/);
-  assert.doesNotMatch(eight, /à classer/);
+  assert.doesNotMatch(eight, /À classer/);
   assert.match(
     render({ projectId: 'p1', state: state({ topics: many }), toClassify: 1 }),
     /href="#\/p\/p1\/topics">Tous les topics \(11\)/,
@@ -271,5 +278,5 @@ test('the panel says it is reading, that there is no topic, or why it could not 
   );
   assert.match(stale, /home-topic-list/);
   assert.equal(render({ state: state({ missing: true }) }), '');
-  assert.match(render({ state: state({ topics: [], loaded: true }), toClassify: 2 }), /<b>2<\/b> à classer/);
+  assert.match(render({ state: state({ topics: [], loaded: true }), toClassify: 2 }), /À classer <b>2<\/b>/);
 });

@@ -1,30 +1,90 @@
+import type { CSSProperties } from 'react';
+import type { PendingQuestion } from '../../../shared/analysis.ts';
+import type { PipelineColumn } from '../../../shared/pipeline.ts';
+import type { Project } from '../../../shared/types.ts';
 import { setTasksView } from '../backlog/tasks-view.ts';
-import { headFacts, columnCounts, nextDepartures, waitsText } from '../pipeline/pipeline-model.ts';
+import { taskTitle } from '../backlog/tasks.ts';
+import { cardWhy, headFacts, nextDepartures } from '../pipeline/pipeline-model.ts';
 import type { PipelineState } from '../pipeline/usePipeline.ts';
 import { plural } from '../format.ts';
-import { href, scopeHash } from '../route.ts';
+import { useNow } from '../polling.tsx';
+import { go, href, scopeHash, taskHash } from '../route.ts';
 import { HomePanel } from './HomePanel.tsx';
 import './home.css';
 
+type ProjectRef = Pick<Project, 'id' | 'name' | 'color'>;
+
+/** The cells under the title, in the order of the screen: the column and the short word the mockup gives it. */
+const CELLS: readonly { column: PipelineColumn; label: string }[] = [
+  { column: 'analysis', label: 'analyse' },
+  { column: 'answer', label: 'ta réponse' },
+  { column: 'task', label: 'une tâche' },
+  { column: 'queue', label: 'en file' },
+  { column: 'running', label: 'en cours' },
+  { column: 'validate', label: 'à valider' },
+];
+
+function ProjectTag({ project }: { project: ProjectRef | undefined }) {
+  if (project === undefined) return null;
+  return (
+    <span className="home-pcx" style={project.color ? ({ '--c': project.color } as CSSProperties) : undefined}>
+      {project.name}
+    </span>
+  );
+}
+
 /**
- * [SPEC-PL-10] [SPEC-UI-4] « Pipeline » panel of the home: how many tasks each column holds, how many decisions wait, and
- * the next departures, the ones that start without the owner. The numbers come from the view the home reads once for the
- * strip too; every link opens the Pipeline view of the Tâches space.
+ * [SPEC-PL-10] [SPEC-UI-4] « Pipeline » panel of the home: how many tasks each column holds, the decisions that wait for
+ * the owner with a button to answer, and the next departures, the ones that start without the owner. The numbers come
+ * from the view the home reads once for the strip too; « Répondre » opens the task in the inspector of the list, every
+ * other link opens the Pipeline view of the Tâches space.
  */
-export function PipelinePanel({ projectId, state }: { projectId: string | null; state: PipelineState }) {
+export function PipelinePanel({
+  projectId,
+  state,
+  decisions,
+  decisionsError,
+  projectOf,
+}: {
+  projectId: string | null;
+  state: PipelineState;
+  /** The decisions of the scope waiting for the owner: the same lines as the strip counts. */
+  decisions: readonly PendingQuestion[];
+  decisionsError: string | null;
+  projectOf: (id: string) => ProjectRef | undefined;
+}) {
   const { view, error, missing, retry } = state;
+  const now = useNow();
   const tasks = href(scopeHash(projectId, 'tasks'));
   const open = (): void => setTasksView('pipeline');
   const launch = view === null ? undefined : headFacts(view).find((fact) => fact.key === 'launch');
   const departures = view === null ? null : nextDepartures(view);
-  const names = new Map(view?.places.projects.map((project) => [project.projectId, project.name]));
+  const answer = (item: PendingQuestion): void => {
+    setTasksView('list');
+    go(href(taskHash(item.projectId, item.question.taskId)));
+  };
+  const sorted = [...decisions].sort((a, b) => b.blockedSubtasks - a.blockedSubtasks);
+  const blocked = view?.blockedSubtasks ?? 0;
   return (
-    <HomePanel title="Pipeline" className="home-pipeline">
+    <HomePanel
+      title="Pipeline"
+      className="home-pipeline"
+      sub={
+        view === null
+          ? undefined
+          : `${view.launch.state === 'on' ? 'lancement automatique' : view.launch.state === 'suspended' ? 'lancement suspendu' : 'lancement arrêté'} · ${view.places.machine.used}/${view.places.machine.max} sessions`
+      }
+      tools={
+        <a className="btn sm" href={tasks} onClick={open}>
+          Ouvrir ›
+        </a>
+      }
+    >
       {missing ? <p className="empty-hint">Cette machine n’a pas encore le pipeline.</p> : null}
       {error === null ? null : (
         <p className="form-error" role="alert">
           {error}{' '}
-          <button type="button" className="btn" onClick={retry}>
+          <button type="button" className="btn sm" onClick={retry}>
             Réessayer
           </button>
         </p>
@@ -42,58 +102,78 @@ export function PipelinePanel({ projectId, state }: { projectId: string | null; 
             </p>
           )}
           <ul className="home-pipeline-counts" aria-label="Tâches par colonne">
-            {columnCounts(view).map(({ column, label, count }) => (
-              <li key={column} className={count === 0 ? 'home-pipeline-count zero' : 'home-pipeline-count'}>
-                <a href={tasks} title={`${label} : ouvrir le Pipeline`} onClick={open}>
-                  <b>{count}</b>
-                  <span>{label}</span>
-                </a>
+            {CELLS.map(({ column, label }) => {
+              const count = view.columns[column].length;
+              const shown = column === 'running' ? `${count}/${view.places.machine.max}` : String(count);
+              const tone = column === 'answer' && count > 0 ? ' warn' : column === 'running' && count > 0 ? ' run' : '';
+              return (
+                <li key={column} className={`home-pipeline-count${count === 0 ? ' zero' : ''}${tone}`}>
+                  <a href={tasks} title={`${label} : ouvrir le Pipeline`} onClick={open}>
+                    <b>{shown}</b>
+                    <span>{label}</span>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {decisionsError === null ? null : (
+        <p className="form-error" role="alert">
+          {decisionsError}
+        </p>
+      )}
+      {sorted.length === 0 ? null : (
+        <section aria-label="À trancher">
+          <h3 className="home-section warn">
+            À trancher ·{' '}
+            {plural(
+              blocked > 0 ? blocked : sorted.length,
+              blocked > 0 ? 'sous-tâche bloquée' : 'décision',
+              blocked > 0 ? 'sous-tâches bloquées' : 'décisions',
+            )}
+          </h3>
+          <ul className="home-lines">
+            {sorted.map((item) => (
+              <li key={item.question.id} className="home-line">
+                <span className="home-line-id">{item.subtaskLabels[0] ?? item.question.taskId.slice(0, 4)}</span>
+                <span className="home-line-title" title={item.question.text}>
+                  {taskTitle(item.taskTitle)}
+                </span>
+                {item.blockedSubtasks > 0 ? (
+                  <span className="home-line-block">bloque {item.blockedSubtasks}</span>
+                ) : null}
+                <button type="button" className="btn sm" onClick={() => answer(item)}>
+                  Répondre
+                </button>
+                {projectId === null ? <ProjectTag project={projectOf(item.projectId)} /> : null}
               </li>
             ))}
-            <li className={view.decisions.length === 0 ? 'home-pipeline-count zero' : 'home-pipeline-count decide'}>
-              <a
-                href={tasks}
-                title="Questions, actions et confirmations des analyses : ouvrir le Pipeline"
-                onClick={open}
-              >
-                <b>{view.decisions.length}</b>
-                <span>À trancher</span>
-              </a>
-            </li>
           </ul>
-          <h3 className="home-pipeline-title">Prochains départs, sans toi</h3>
+        </section>
+      )}
+      {view === null ? null : (
+        <section aria-label="Prochains départs, sans toi">
+          <h3 className="home-section run">Prochains départs, sans toi</h3>
           {departures === null || departures.cards.length === 0 ? (
             <p className="empty-hint">Rien en file : aucune tâche ne partira toute seule.</p>
           ) : (
-            <ul className="home-minis">
-              {departures.cards.map((card) => {
-                const project = projectId === null ? names.get(card.projectId) : undefined;
-                return (
-                  <li key={card.key} className="home-mini">
-                    <a
-                      className="home-watch-main"
-                      href={tasks}
-                      title={`${card.title} : ouvrir le Pipeline`}
-                      onClick={open}
-                    >
-                      <span className="home-mini-text">
-                        {card.label === '' ? '' : `${card.label} · `}
-                        {card.title}
-                      </span>
-                      <span className="meta">
-                        {project === undefined ? '' : `${project} · `}
-                        {card.detail === '' ? waitsText(card.waits) : card.detail}
-                      </span>
-                    </a>
-                    <span
-                      className={`pill status ${card.waits === 'none' ? 'running' : 'idle'}`}
-                      title={waitsText(card.waits)}
-                    >
-                      {card.rank === null || card.rank === 0 ? waitsText(card.waits) : `n° ${card.rank}`}
-                    </span>
-                  </li>
-                );
-              })}
+            <ul className="home-lines">
+              {departures.cards.map((card) => (
+                <li key={card.key} className="home-line">
+                  <a
+                    className="home-line-main"
+                    href={tasks}
+                    title={`${card.title} : ouvrir le Pipeline`}
+                    onClick={open}
+                  >
+                    {card.label === '' ? null : <span className="home-line-id">{card.label}</span>}
+                    <span className="home-line-title">{card.subtask?.title ?? card.title}</span>
+                  </a>
+                  <span className="home-line-why">{cardWhy(card, now).text}</span>
+                  {projectId === null ? <ProjectTag project={projectOf(card.projectId)} /> : null}
+                </li>
+              ))}
             </ul>
           )}
           {departures === null || departures.more === 0 ? null : (
@@ -101,7 +181,7 @@ export function PipelinePanel({ projectId, state }: { projectId: string | null; 
               et {plural(departures.more, 'autre')} en file
             </a>
           )}
-        </>
+        </section>
       )}
     </HomePanel>
   );

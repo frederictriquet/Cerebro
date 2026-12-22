@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react';
+import type { Project } from '../../../shared/types.ts';
 import { href, scopeHash, topicHash } from '../route.ts';
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
 import { lastContribution, sourceCounts } from '../topics/topic-list-model.ts';
@@ -15,30 +17,36 @@ export function TopicsPanel({
   state,
   toClassify,
   now,
-  nameOf,
+  projectOf,
 }: {
   projectId: string | null;
   state: Pick<TopicListState, 'topics' | 'missing' | 'error' | 'loaded'>;
   /** Proposals and items « À classer » of the scope. */
   toClassify: number;
   now: number;
-  nameOf: (projectId: string | null) => string | null;
+  projectOf: (projectId: string) => Pick<Project, 'name' | 'color'> | undefined;
 }) {
   if (state.missing) return null;
   const all = activeTopics(state.topics, projectId);
   const shown = all.slice(0, HOME_TOPICS_MAX);
   const space = href(scopeHash(projectId, 'topics'));
   return (
-    <HomePanel title="Topics actifs" count={all.length} className="home-topics">
-      {toClassify > 0 ? (
-        <a
-          className="home-topics-classify"
-          href={space}
-          title="Éléments et topics proposés qui attendent un rangement : ouvrir l’espace Topics"
-        >
-          <b>{toClassify}</b> à classer
-        </a>
-      ) : null}
+    <HomePanel
+      title="Topics actifs"
+      count={all.length}
+      className="home-topics"
+      tools={
+        toClassify > 0 ? (
+          <a
+            className="home-topics-classify"
+            href={space}
+            title="Éléments et topics proposés qui attendent un rangement : ouvrir l’espace Topics"
+          >
+            À classer <b>{toClassify}</b>
+          </a>
+        ) : undefined
+      }
+    >
       {state.error === null ? null : (
         <p className="form-error" role="alert">
           {state.error}
@@ -58,7 +66,7 @@ export function TopicsPanel({
       ) : (
         <ul className="home-topic-list" aria-label="Topics actifs">
           {shown.map((entry) => (
-            <TopicRow key={entry.id} entry={entry} projectId={projectId} now={now} nameOf={nameOf} />
+            <TopicRow key={entry.id} entry={entry} projectId={projectId} now={now} projectOf={projectOf} />
           ))}
         </ul>
       )}
@@ -75,15 +83,15 @@ function TopicRow({
   entry,
   projectId,
   now,
-  nameOf,
+  projectOf,
 }: {
   entry: TopicListEntry;
   projectId: string | null;
   now: number;
-  nameOf: (projectId: string | null) => string | null;
+  projectOf: (projectId: string) => Pick<Project, 'name' | 'color'> | undefined;
 }) {
   const sources = sourceCounts(entry);
-  const project = projectId === null ? nameOf(entry.projectId) : null;
+  const project = projectId === null && entry.projectId !== null ? projectOf(entry.projectId) : undefined;
   const news = entry.followed && entry.unseen > 0 ? entry.unseen : 0;
   return (
     <li className="home-topic">
@@ -96,11 +104,17 @@ function TopicRow({
         </span>
       ) : null}
       <span className="home-topic-meta">
-        {[
-          ...(project === null ? [] : [project]),
-          ...sources.map((source) => `${source.label} ${source.count}`),
-          lastContribution(entry, now),
-        ].join(' · ')}
+        {sources.map((source) => (
+          <span key={source.source} className={`home-chip ${source.source}`}>
+            {source.label} {source.count}
+          </span>
+        ))}
+        {project === undefined ? null : (
+          <span className="home-pcx" style={project.color ? ({ '--c': project.color } as CSSProperties) : undefined}>
+            {project.name}
+          </span>
+        )}
+        <span className="home-topic-age">· {lastContribution(entry, now)}</span>
       </span>
     </li>
   );

@@ -1,128 +1,167 @@
-/* [SPEC-UI-4] The home: the strip of indicators, then the panels in three columns that fill the height of the screen. */
+/* [SPEC-UI-4] The home as the mockup lays it out: nine tiles, then six panels on a grid of three columns. Narrow or short
+   windows stack the panels and the page scrolls; wide ones give every panel its share of the height. */
 
 .home-board {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
+/* The tiles. */
 .home-kpis {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .home-kpi {
+  position: relative;
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 5px 11px;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 10px;
   background: var(--bg-1);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 8px;
 }
 
-.home-kpi a,
-.home-kpi button {
-  display: inline-flex;
-  align-items: baseline;
+.home-kpi .v {
+  display: flex;
+  align-items: center;
   gap: 6px;
   padding: 0;
   background: none;
   border: 0;
   color: inherit;
   font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: left;
   text-decoration: none;
   cursor: pointer;
 }
 
-.home-kpi b {
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
+/* The link covers the whole tile; the button of a second action stands above it. */
+.home-kpi .v::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
 }
 
-.home-kpi span {
+.home-kpi:hover {
+  border-color: var(--line-strong);
+}
+
+.home-kpi .v svg {
+  width: 15px;
+  height: 15px;
+}
+
+.home-kpi .v b {
+  font-weight: 700;
+}
+
+.home-kpi .l {
+  overflow: hidden;
   color: var(--muted);
   font-size: 11.5px;
-}
-
-.home-kpi a:hover span,
-.home-kpi button:hover span {
-  color: var(--text);
-}
-
-.home-kpi.running b {
-  color: var(--running);
-}
-
-.home-kpi.decide b,
-.home-kpi.attention.active b {
-  color: var(--waiting);
-}
-
-.home-kpi.inactive b,
-.home-kpi.integrate b {
-  color: var(--idle);
-}
-
-.home-kpi.failing b {
-  color: var(--danger);
-}
-
-.home-kpi.queued b {
-  color: var(--running);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .home-kpi .home-kpi-sub {
+  position: relative;
+  z-index: 1;
+  margin-left: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
   color: var(--waiting);
-  font-size: 11.5px;
+  font: inherit;
+  cursor: pointer;
 }
 
 .home-kpi .home-kpi-sub:hover {
   text-decoration: underline;
 }
 
-/* The columns. Narrow or short windows stack the panels and the page scrolls; wide ones give each column the height. */
+.home-kpi.running .v,
+.home-kpi.queued .v {
+  color: var(--running);
+}
+
+.home-kpi.attention .v,
+.home-kpi.decide .v {
+  color: var(--waiting);
+}
+
+.home-kpi.inactive .v,
+.home-kpi.integrate .v {
+  color: var(--idle);
+}
+
+.home-kpi.remaining .v {
+  color: var(--accent);
+}
+
+.home-kpi.enriched .v {
+  color: var(--review);
+}
+
+.home-kpi.failing .v {
+  color: var(--danger);
+}
+
+/* A zero says nothing is waiting: the tile stays, in the faint tone. */
+.home-kpi.zero .v {
+  color: var(--faint);
+}
+
+/* The grid. */
 .home-grid {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
-.home-col {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  min-height: 0;
+.home-split {
+  display: contents;
 }
 
+/* A panel: a header of 32 px with its title, its count, a faint line and its tools, then a body that scrolls alone. */
 .home-panel,
 .at-panel.at-home {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   min-width: 0;
   min-height: 160px;
   max-height: 460px;
-  padding: 10px 12px;
+  overflow: hidden;
   background: var(--bg-1);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: 8px;
 }
 
-.home-panel-head {
+.home-panel-head,
+.at-home .at-panel-head {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
-  min-height: 22px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .home .home-panel-head h2,
@@ -131,35 +170,75 @@
   align-items: center;
   gap: 6px;
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 650;
+  white-space: nowrap;
 }
 
-.home-panel-tools {
+.home-panel-head .count,
+.at-home .at-panel-head .count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-panel-sub,
+.at-home .at-order {
   min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-panel-tools,
+.at-home .at-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
 }
 
+.home-panel-tools .btn.sm {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
 .home-panel-body {
-  display: flex;
   flex: 1 1 auto;
-  flex-direction: column;
-  gap: 8px;
   min-height: 0;
   overflow: auto;
+  scrollbar-width: thin;
 }
 
 .home .home-panel-body .empty-hint,
-.home .at-home .empty-hint {
-  margin: 2px 0;
+.home .at-home .empty-hint,
+.home .home-panel-body > .form-error,
+.home .at-home .form-error {
+  margin: 0;
+  padding: 8px 10px;
 }
 
-.at-home .at-list {
-  flex: 1 1 auto;
+.home-panel-body section > .empty-hint {
+  padding: 6px 10px;
 }
 
 .home-more {
-  align-self: flex-start;
+  display: block;
+  padding: 6px 10px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -168,11 +247,144 @@
   color: var(--text);
 }
 
-/* « Aujourd'hui » */
+.home-more-link {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
+.home-more-link:hover {
+  color: var(--text);
+}
+
+/* The project of a line: its color as a small square, then its name. */
+.home-pcx {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.home-pcx::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--c, var(--faint));
+}
+
+/* « À traiter »: rows of a line each, no tint. */
+.at-home .at-list {
+  flex: 1 1 auto;
+  gap: 0;
+  padding: 0;
+  scrollbar-width: thin;
+}
+
+.at-home .at-row {
+  gap: 3px;
+  padding: 7px 10px 8px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+}
+
+.at-home .at-row.colored,
+.at-home .at-row.colored.active,
+.at-home .at-row.active {
+  background: none;
+}
+
+.at-home .at-row.colored .at-meta {
+  color: var(--faint);
+}
+
+.at-home .at-title {
+  font-size: 13px;
+}
+
+.at-home .at-kind {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.at-home .at-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  color: var(--muted);
+}
+
+.at-home .at-project::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--project-color, var(--faint));
+}
+
+.at-home .at-quote {
+  padding: 4px 9px;
+  background: var(--bg-2);
+  border: 0;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.at-home .at-row.permission .at-quote,
+.at-home .at-row.question .at-quote {
+  border-left-color: var(--waiting);
+}
+
+.at-home .at-row.epic-step .at-quote {
+  border-left-color: var(--accent);
+}
+
+.at-home .at-row.findings .at-quote {
+  border-left-color: var(--review);
+}
+
+.at-home .at-row.turn .at-quote {
+  border-left-color: var(--idle);
+}
+
+.at-home .at-quote.mono {
+  font-size: 12px;
+}
+
+.at-home .at-actions .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.at-home .at-actions .at-open {
+  margin-left: 0;
+  background: none;
+  border-color: transparent;
+  color: var(--faint);
+}
+
+.at-home .at-actions .at-open:hover {
+  color: var(--text);
+}
+
+/* « Aujourd'hui »: one line per meeting or run, the hour, a mark of its kind, the title, what it says on its right. */
 .home-events {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -180,28 +392,41 @@
 
 .home-event {
   display: grid;
-  grid-template-columns: 6.5em minmax(0, 1fr) auto;
+  grid-template-columns: 44px 18px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  background: var(--bg-2);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
-  border-radius: var(--radius);
+  column-gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12.5px;
 }
 
-.home-event.current {
-  border-left-color: var(--running);
-}
-
-.home-event.soon {
-  border-left-color: var(--waiting);
+.home-event.meeting {
+  background: rgba(240, 160, 75, 0.07);
+  border: 1px solid rgba(240, 160, 75, 0.2);
+  border-radius: 6px;
 }
 
 .home-event-hours {
   color: var(--muted);
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+}
+
+.home-event-icon {
+  display: inline-flex;
+  color: var(--idle);
+}
+
+.home-event.meeting .home-event-icon {
+  color: var(--faint);
+}
+
+.home-event-icon svg,
+.home-legend svg {
+  width: 14px;
+  height: 14px;
 }
 
 .home-event-title {
@@ -211,42 +436,305 @@
   white-space: nowrap;
 }
 
-/* [SPEC-AG-6] The title of a run ends with its project: it wraps rather than hiding it behind an ellipsis. */
-.home-event.run .home-event-title {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.home-event-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
-/* [SPEC-AG-6] A run among the meetings: it says so before its name, and says its project after it. */
-.home-event-kind {
-  margin-right: 3px;
-  color: var(--faint);
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.home-event-project {
-  margin-left: 3px;
-  color: var(--muted);
-  font-size: 11.5px;
+.home-event-end .pill {
+  height: 18px;
+  font-size: 11px;
 }
 
 .home-day h3 {
-  margin: 4px 0;
+  margin: 0;
+  padding: 6px 10px;
   color: var(--faint);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
-/* « Git et pipelines » */
-.home-minis {
+.home-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  background: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--faint);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.home-legend[aria-pressed='true'].run {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: var(--idle);
+}
+
+.home-legend[aria-pressed='true'].meeting {
+  background: rgba(240, 160, 75, 0.1);
+  border-color: rgba(240, 160, 75, 0.3);
+  color: var(--waiting);
+}
+
+.home-error-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* « Pipeline »: a cell per column, the decisions to take, the next departures. */
+.home-pipeline-launch {
+  margin: 0;
+  padding: 6px 10px 0;
+  color: var(--waiting);
+  font-size: 12px;
+}
+
+.home-pipeline-counts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  list-style: none;
+}
+
+.home-pipeline-count a {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  min-width: 0;
+  padding: 3px 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.home-pipeline-count a:hover {
+  border-color: var(--line-strong);
+}
+
+.home-pipeline-count b {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-pipeline-count span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-pipeline-count.zero b {
+  color: var(--faint);
+}
+
+.home-pipeline-count.warn b {
+  color: var(--waiting);
+}
+
+.home-pipeline-count.run b {
+  color: var(--running);
+}
+
+.home-section {
+  margin: 0;
+  padding: 7px 10px 4px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.home-section.warn {
+  color: var(--waiting);
+}
+
+.home-section.run {
+  color: var(--running);
+}
+
+.home-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12.5px;
+}
+
+.home-line-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.home-line-main:hover .home-line-title {
+  text-decoration: underline;
+}
+
+.home-line-id {
+  flex: none;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.home-line-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-line-main .home-line-title {
+  flex: 1 1 auto;
+}
+
+.home-line-block {
+  flex: none;
+  color: var(--waiting);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.home-line-why {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.home-line .btn.sm {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+/* « Topics actifs »: a title, a badge for what is new, then a line of sources, project and age. */
+.home-topic-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 7px 10px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.home-topic-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-topic-title:hover {
+  text-decoration: underline;
+}
+
+.home-topic-meta {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.home-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.home-chip.slack {
+  border-color: rgba(179, 155, 206, 0.35);
+  background: rgba(179, 155, 206, 0.1);
+  color: var(--review);
+}
+
+.home-chip.prompt,
+.home-chip.ci {
+  border-color: var(--idle-border);
+  background: rgba(94, 162, 216, 0.1);
+  color: var(--idle);
+}
+
+.home-chip.turn,
+.home-chip.task {
+  border-color: var(--running-border);
+  background: rgba(62, 207, 142, 0.08);
+  color: var(--running);
+}
+
+.home-chip.meeting {
+  border-color: var(--waiting-border);
+  background: rgba(240, 160, 75, 0.1);
+  color: var(--waiting);
+}
+
+.home-topics-classify {
+  color: var(--muted);
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
+.home-topics-classify b {
+  color: var(--text);
+}
+
+.home-topics-more {
+  display: block;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+/* « Git et pipelines »: one line per project, copy or pipeline, its state on the right. */
+.home-minis {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -256,10 +744,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 8px;
-  background: var(--bg-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  min-height: 30px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12.5px;
 }
 
 .home-mini-main {
@@ -283,12 +771,10 @@
   white-space: nowrap;
 }
 
-/* A followed pipeline: its label over its reference, the state on the right. */
 .home-watch-main {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 1px;
   min-width: 0;
   color: var(--text);
   text-decoration: none;
@@ -316,10 +802,25 @@
   white-space: nowrap;
 }
 
-.home-error-note {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted);
+/* « Todo perso » */
+.home-todo .todo-panel {
+  gap: 0;
+}
+
+.home-todo .todo-add {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.home-todo .todo-list {
+  margin: 0;
+  padding: 0;
+}
+
+.home-todo .todo-row {
+  min-height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 /* Narrower columns than the Sessions space, as the mockup does, so that the title keeps its room next to the badges. */
@@ -390,138 +891,40 @@
 }
 
 @media (min-width: 1280px) and (min-height: 720px) {
+  .home.pane.padded:has(> .home-board) {
+    padding: 8px;
+    gap: 8px;
+    overflow: hidden;
+  }
+
   .home > .home-board {
     flex: 1 1 0;
     min-height: 0;
   }
 
+  .home-kpis {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+
   .home-grid {
     display: grid;
     flex: 1 1 0;
+    grid-auto-flow: column;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.05fr) minmax(0, 0.85fr);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .home-split {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
     min-height: 0;
   }
 
   .home-panel,
   .at-panel.at-home {
-    flex: 1 1 0;
     max-height: none;
     min-height: 0;
   }
-
-  .at-panel.at-home {
-    flex-grow: 1.1;
-  }
-
-  /* The decisions to take come first: the panel gets most of the height of its column while it is there. */
-  .home-decide {
-    flex-grow: 2.4;
-  }
-
-  .home-git {
-    flex-grow: 0.9;
-  }
-
-  .home-todo {
-    flex-grow: 0.8;
-  }
-}
-
-/* [SPEC-PL-10] « Pipeline » panel: a count per column, then the next departures. */
-.home-pipeline-launch {
-  margin: 0 0 8px;
-  color: var(--waiting);
-}
-
-.home-pipeline-counts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  gap: 6px;
-  margin: 0 0 10px;
-  padding: 0;
-  list-style: none;
-}
-
-.home-pipeline-count a {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 4px 9px;
-  color: inherit;
-  text-decoration: none;
-  background: var(--bg-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.home-pipeline-count a:hover {
-  border-color: var(--muted);
-}
-
-.home-pipeline-count b {
-  font-variant-numeric: tabular-nums;
-}
-
-.home-pipeline-count span {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.home-pipeline-count.zero b,
-.home-pipeline-count.zero span {
-  color: var(--faint);
-}
-
-.home-pipeline-count.decide b {
-  color: var(--waiting);
-}
-
-.home-pipeline-title {
-  margin: 0 0 6px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-/* [SPEC-TP-7] « Topics actifs »: one line per topic, then what waits in « À classer ». */
-.home-topic-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.home-topic {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 2px 8px;
-  padding: 5px 8px;
-  background: var(--bg-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.home-topic-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.home-topic-meta {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.home-topics-more,
-.home-topics-classify {
-  align-self: flex-start;
-  font-size: 12px;
 }

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 // The clocks of this zone change on 28 March 2027 at 2 h: that day is 23 hours long.
 process.env.TZ = 'Europe/Paris';
 
-import { createTree } from './fixtures/component-harness.mjs';
+import { createTree, expand, fakeReact, findAll, h, textOf } from './fixtures/component-harness.mjs';
 
 // [SPEC-UI-4] [SPEC-AG-6] The lines of the home panel « Aujourd'hui », without the screen: which meetings and runs are
 // listed, on which day, in which order, with what to say on their right. Hours are local.
@@ -11,6 +11,7 @@ import { createTree } from './fixtures/component-harness.mjs';
 const at = (month, day, hour = 0, minute = 0, year = 2026) => new Date(year, month - 1, day, hour, minute).getTime();
 // Tuesday 22 December 2026, 10:30.
 const NOW = at(12, 22, 10, 30);
+globalThis.window = { location: { hash: '' } };
 const model = await createTree({}).load('home/today-model.ts');
 const names = { fournil: 'Fournil', potager: 'Potager' };
 const nameOf = (id) => names[id] ?? null;
@@ -271,4 +272,79 @@ test('[SPEC-AG-6] a run of a task or an epic belongs to the project of that task
   );
   assert.deepEqual(titles(plan(view, { projectId: 'fournil' }).today), ['Sauvegarde de la base', 'Machine ancienne']);
   assert.deepEqual(titles(plan(view, { projectId: 'potager' }).today), ['Fiches produits', 'Relecture']);
+});
+
+test('the legend hides a kind of line without changing the order or the day of the others', () => {
+  const entry = (key, kind, start) => ({
+    key,
+    kind,
+    start,
+    end: start,
+    hours: '',
+    title: key,
+    project: null,
+    phase: null,
+  });
+  const plan = {
+    today: [entry('m1', 'meeting', 1), entry('r1', 'run', 2), entry('m2', 'meeting', 3), entry('r2', 'run', 4)],
+    tomorrow: [entry('m3', 'meeting', 5), entry('r3', 'run', 6)],
+  };
+  const keys = (list) => list.map((item) => item.key);
+  const all = model.visibleEntries(plan, { meeting: true, run: true });
+  assert.deepEqual(keys(all.today), ['m1', 'r1', 'm2', 'r2']);
+  assert.deepEqual(keys(all.tomorrow), ['m3', 'r3']);
+  const runs = model.visibleEntries(plan, { meeting: false, run: true });
+  assert.deepEqual([keys(runs.today), keys(runs.tomorrow)], [['r1', 'r2'], ['r3']]);
+  const meetings = model.visibleEntries(plan, { meeting: true, run: false });
+  assert.deepEqual([keys(meetings.today), keys(meetings.tomorrow)], [['m1', 'm2'], ['m3']]);
+  const none = model.visibleEntries(plan, { meeting: false, run: false });
+  assert.deepEqual([none.today, none.tomorrow], [[], []]);
+});
+
+test('a click on a legend button hides or shows its kind of line, and an emptied list says why', async () => {
+  const view = {
+    calendar: { enabled: true, error: null },
+    meetings: [meeting('Atelier', at(12, 22, 15), at(12, 22, 16))],
+    items: [item('i1', 'Sauvegarde')],
+    occurrences: [run('r1', 'i1', at(12, 22, 14))],
+  };
+  const load = async (states) => {
+    const fake = fakeReact(states);
+    const tree = await createTree(
+      {
+        'polling.tsx': { useNow: () => NOW },
+        'store.tsx': { useStore: () => ({ projects: [] }) },
+        'home/HomePanel.tsx': { HomePanel: ({ tools, children }) => h('div', null, tools, children) },
+      },
+      fake.react,
+    ).load('home/TodayPanel.tsx');
+    const rendered = expand(tree.TodayView({ view, failure: null, now: NOW, projectId: null, nameOf }), []);
+    return { rendered, updates: fake.updates };
+  };
+  const { rendered, updates } = await load([]);
+  const legend = findAll(
+    rendered,
+    (node) => node.type === 'button' && String(node.props.className).startsWith('home-legend'),
+  );
+  assert.deepEqual(
+    legend.map((node) => node.props['aria-pressed']),
+    [true, true],
+  );
+  legend[0].props.onClick();
+  legend[1].props.onClick();
+  assert.deepEqual(updates, [
+    { index: 0, value: { meeting: false, run: true } },
+    { index: 0, value: { meeting: true, run: false } },
+  ]);
+  const runsOnly = await load([{ meeting: false, run: true }]);
+  assert.match(textOf(runsOnly.rendered), /Sauvegarde/);
+  assert.doesNotMatch(textOf(runsOnly.rendered), /Atelier/);
+  const hidden = await load([{ meeting: false, run: false }]);
+  assert.match(textOf(hidden.rendered), /Tout ce qui est prévu aujourd’hui est masqué par la légende\./);
+  assert.doesNotMatch(textOf(hidden.rendered), /Rien de prévu|Atelier|Sauvegarde/);
+  const pressed = findAll(hidden.rendered, (node) => node.type === 'button' && 'aria-pressed' in node.props);
+  assert.deepEqual(
+    pressed.map((node) => node.props['aria-pressed']),
+    [false, false],
+  );
 });

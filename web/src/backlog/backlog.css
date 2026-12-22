@@ -999,13 +999,6 @@ li.task-line.selected {
   color: inherit;
 }
 
-.home-decide .decision-questions {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-}
-
 .decision-other {
   display: flex;
   gap: 6px;

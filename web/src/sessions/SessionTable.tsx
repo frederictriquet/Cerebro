@@ -185,7 +185,7 @@ function PurgeButton({
   );
 }
 
-function EpicGroup({
+export function EpicGroup({
   group,
   columns,
   project,

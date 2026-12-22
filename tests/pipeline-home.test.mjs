@@ -37,7 +37,7 @@ const stubs = {
     },
   },
   'store.tsx': { useStore: () => ({ pipelineVersion: 0, connected: true }) },
-  'polling.tsx': { usePolling() {} },
+  'polling.tsx': { usePolling() {}, useNow: () => 1_000_000 },
 };
 
 const card = (over = {}) => ({
@@ -75,27 +75,115 @@ const panel = async (props) => {
   return renderToStaticMarkup(h(PipelinePanel, props)).replaceAll('<!-- -->', '');
 };
 const state = (over = {}) => ({ view: null, error: null, missing: false, retry() {}, ...over });
+const projects = { p1: { id: 'p1', name: 'Alpha', color: '#e25c6a' } };
+const decision = (id, over = {}) => ({
+  question: { id, taskId: `t-${id}`, kind: 'question', status: 'open', text: `Question ${id}`, options: [] },
+  projectId: 'p1',
+  taskTitle: `Tâche ${id}`,
+  blockedSubtasks: 0,
+  subtaskLabels: [],
+  ...over,
+});
+/** The panel with what the home gives it: the decisions of the scope, the error of their reading, the projects. */
+const home = (props) => panel({ decisions: [], decisionsError: null, projectOf: (id) => projects[id], ...props });
 
-test('the panel shows a count per column and the decisions, each leading to the Pipeline view of the scope', async () => {
+test('the panel shows a count per column, the places in its header, and leads each count to the Pipeline view of the scope', async () => {
   const columns = {
     ...view().columns,
     queue: [card({ key: 'a', rank: 1 }), card({ key: 'b', rank: 2 })],
     running: [card({ key: 'c', column: 'running', waits: 'session' })],
+    answer: [card({ key: 'd', column: 'answer', waits: 'answer' })],
   };
-  const decisions = [{ question: { id: 'q' } }];
-  const html = await panel({ projectId: null, state: state({ view: view({ columns, decisions }) }) });
-  assert.match(html, /<h2 id="[^"]+">Pipeline<\/h2>/);
-  assert.match(html, /<a href="#\/tasks"[^>]*><b>2<\/b><span>En file<\/span><\/a>/);
-  assert.match(html, /<a href="#\/tasks"[^>]*><b>1<\/b><span>En cours<\/span><\/a>/);
-  assert.match(html, /<b>1<\/b><span>À trancher<\/span>/);
-  for (const label of ['Analyse', 'Attend ta réponse', 'Attend une tâche', 'À valider', 'Terminées 48 h'])
-    assert.match(html, new RegExp(`<b>0</b><span>${label}</span>`), label);
-  assert.equal([...html.matchAll(/home-pipeline-count zero/g)].length, 5);
-  assert.match(html, /home-pipeline-count decide/);
-  const project = await panel({ projectId: 'p1', state: state({ view: view() }) });
+  const html = await home({ projectId: null, state: state({ view: view({ columns }) }) });
+  assert.match(
+    html,
+    /<h2 id="[^"]+">Pipeline<\/h2><span class="home-panel-sub">lancement automatique · 1\/4 sessions<\/span>/,
+  );
+  assert.match(html, />Ouvrir ›<\/a>/);
+  // Six cells, in the order of the columns of the Pipeline view, each a link to it.
+  const cells = [
+    ...html.matchAll(
+      /<li class="(home-pipeline-count[^"]*)"><a href="([^"]+)" title="([^"]+)"><b>([^<]+)<\/b><span>([^<]+)<\/span><\/a><\/li>/g,
+    ),
+  ].map((m) => m.slice(1));
+  assert.deepEqual(cells, [
+    ['home-pipeline-count zero', '#/tasks', 'analyse : ouvrir le Pipeline', '0', 'analyse'],
+    ['home-pipeline-count warn', '#/tasks', 'ta réponse : ouvrir le Pipeline', '1', 'ta réponse'],
+    ['home-pipeline-count zero', '#/tasks', 'une tâche : ouvrir le Pipeline', '0', 'une tâche'],
+    ['home-pipeline-count', '#/tasks', 'en file : ouvrir le Pipeline', '2', 'en file'],
+    ['home-pipeline-count run', '#/tasks', 'en cours : ouvrir le Pipeline', '1/4', 'en cours'],
+    ['home-pipeline-count zero', '#/tasks', 'à valider : ouvrir le Pipeline', '0', 'à valider'],
+  ]);
+  const project = await home({ projectId: 'p1', state: state({ view: view() }) });
   assert.match(project, /<a href="#\/p\/p1\/tasks"/);
-  assert.doesNotMatch(project, /home-pipeline-count decide/);
+  // Nothing waits for an answer: the cell is dimmed, not marked.
+  assert.match(project, /<li class="home-pipeline-count zero"><a href="#\/p\/p1\/tasks" title="ta réponse/);
   assert.doesNotMatch(html, /rien ne part tout seul|Lancement/, 'no note while the launch is on');
+  assert.doesNotMatch(html, /À trancher/, 'no decision, no section');
+});
+
+test('the decisions to take come as lines, the ones that block most first, with the project in « Tous »', async () => {
+  const decisions = [
+    decision('q1', { blockedSubtasks: 1, subtaskLabels: ['a800·1'] }),
+    decision('q2', { blockedSubtasks: 3, subtaskLabels: ['c4be·2'], projectId: 'inconnu' }),
+    decision('q3'),
+  ];
+  const html = await home({ projectId: null, decisions, state: state({ view: view({ blockedSubtasks: 4 }) }) });
+  assert.match(html, /<h3 class="home-section warn">À trancher · 4 sous-tâches bloquées<\/h3>/);
+  const lines = [
+    ...html.matchAll(
+      /<li class="home-line"><span class="home-line-id">([^<]*)<\/span><span class="home-line-title" title="([^"]*)">([^<]*)<\/span>(?:<span class="home-line-block">([^<]*)<\/span>)?<button[^>]*>Répondre<\/button>(?:<span class="home-pcx"[^>]*>([^<]*)<\/span>)?<\/li>/g,
+    ),
+  ].map((m) => m.slice(1));
+  assert.deepEqual(lines, [
+    ['c4be·2', 'Question q2', 'Tâche q2', 'bloque 3', undefined],
+    ['a800·1', 'Question q1', 'Tâche q1', 'bloque 1', 'Alpha'],
+    ['t-q3'.slice(0, 4), 'Question q3', 'Tâche q3', undefined, 'Alpha'],
+  ]);
+  assert.match(html, /<span class="home-pcx" style="--c:#e25c6a">Alpha<\/span>/);
+  // On the home of a project the lines do not repeat it; without blocked sub-tasks the heading counts the decisions.
+  const own = await home({
+    projectId: 'p1',
+    decisions: [decision('q1'), decision('q3')],
+    state: state({ view: view() }),
+  });
+  assert.match(own, /À trancher · 2 décisions/);
+  assert.doesNotMatch(own, /home-pcx/);
+  // The reading of the decisions can fail while the pipeline is read: both are said.
+  const failed = await home({
+    projectId: null,
+    decisionsError: 'Lecture des questions impossible',
+    state: state({ view: view() }),
+  });
+  assert.match(failed, /<p class="form-error" role="alert">Lecture des questions impossible<\/p>/);
+});
+
+test('« Répondre » opens the task in the list of the Tâches space, where the question is answered', async () => {
+  const { PipelinePanel } = await createTree({
+    ...stubs,
+    'home/HomePanel.tsx': { HomePanel: ({ children }) => h('div', null, children) },
+  }).load('home/PipelinePanel.tsx');
+  const tree = PipelinePanel({
+    projectId: null,
+    state: state({ view: view() }),
+    decisions: [decision('q1', { projectId: 'p1' })],
+    decisionsError: null,
+    projectOf: (id) => projects[id],
+  });
+  const buttons = [];
+  const visit = (node) => {
+    if (Array.isArray(node)) node.forEach(visit);
+    else if (node && typeof node === 'object' && 'props' in node) {
+      if (node.type === 'button' && node.props.children === 'Répondre') buttons.push(node);
+      visit(node.props.children);
+    }
+  };
+  visit(tree);
+  assert.equal(buttons.length, 1);
+  tasksViews.length = 0;
+  buttons[0].props.onClick();
+  assert.deepEqual(tasksViews, ['list']);
+  assert.equal(globalThis.window.location.hash, '#/p/p1/tasks/t-q1');
 });
 
 test('the departures say what each task waits for, with the project in « Tous » and the rest counted', async () => {
@@ -108,33 +196,36 @@ test('the departures say what each task waits for, with the project in « Tous �
     card({ key: 'f', rank: 4, title: 'Sixième' }),
     card({ key: 'g', rank: 5, title: 'Septième' }),
   ];
-  const html = await panel({
+  const html = await home({
     projectId: null,
     state: state({ view: view({ columns: { ...view().columns, queue } }) }),
   });
-  assert.match(html, /<h3 class="home-pipeline-title">Prochains départs, sans toi<\/h3>/);
-  assert.equal([...html.matchAll(/class="home-mini"/g)].length, 5);
-  assert.match(html, /c2d8 · Une tâche<\/span><span class="meta">Alpha · sa réponse attend d’être tapée/);
-  assert.match(html, /e5f6 · Prête<\/span><span class="meta">Alpha · Prête/);
-  assert.match(html, /<span class="pill status running" title="Prête">n° 1<\/span>/);
-  assert.match(html, /<span class="pill status idle" title="Attend le quota">n° 2<\/span>/);
-  // The answer waiting to be typed (rank 0) and a card without a rank (a time not reached) say what they wait for in
-  // the pill; a project the machine does not name stays unnamed.
-  assert.match(html, /<span class="pill status idle" title="Attend une place">Attend une place<\/span>/);
-  assert.match(html, /<span class="meta">fenêtre à 18:30<\/span>/);
+  assert.match(html, /<h3 class="home-section run">Prochains départs, sans toi<\/h3>/);
+  const lines = [
+    ...html.matchAll(
+      /<li class="home-line"><a class="home-line-main"[^>]*><span class="home-line-id">([^<]*)<\/span><span class="home-line-title">([^<]*)<\/span><\/a><span class="home-line-why">([^<]*)<\/span>(?:<span class="home-pcx"[^>]*>([^<]*)<\/span>)?<\/li>/g,
+    ),
+  ].map((m) => m.slice(1));
+  assert.deepEqual(lines, [
+    ['c2d8', 'Une tâche', 'sa réponse attend d’être tapée', 'Alpha'],
+    ['e5f6', 'Prête', '1re · Prête', 'Alpha'],
+    ['c2d8', 'Attend le quota', '2e · quota à 91 %', 'Alpha'],
+    ['c2d8', 'À 18:30', 'fenêtre à 18:30', undefined],
+    ['c2d8', 'Une tâche', '3e · ' + lines[4][2].slice(5), 'Alpha'],
+  ]);
   assert.match(html, /et 2 autres en file/);
-  const scoped = await panel({
+  const scoped = await home({
     projectId: 'p1',
     state: state({ view: view({ columns: { ...view().columns, queue } }) }),
   });
-  assert.doesNotMatch(scoped, /Alpha ·/, 'the project is named only in « Tous »');
-  const empty = await panel({ projectId: null, state: state({ view: view() }) });
+  assert.doesNotMatch(scoped, /home-pcx/, 'the project is named only in « Tous »');
+  const empty = await home({ projectId: null, state: state({ view: view() }) });
   assert.match(empty, /Rien en file : aucune tâche ne partira toute seule/);
   assert.doesNotMatch(empty, /autre en file|autres en file/);
 });
 
 test('the panel says when the launch is suspended or stopped, and why the view is missing', async () => {
-  const suspended = await panel({
+  const suspended = await home({
     projectId: null,
     state: state({ view: view({ launch: { state: 'suspended', error: null } }) }),
   });
@@ -142,17 +233,19 @@ test('the panel says when the launch is suspended or stopped, and why the view i
     suspended,
     /<p class="home-pipeline-launch" role="status">Lancement automatique suspendu : rien ne part tout seul\.<\/p>/,
   );
-  const broken = await panel({
+  assert.match(suspended, /home-panel-sub">lancement suspendu · 1\/4 sessions</);
+  const broken = await home({
     projectId: null,
     state: state({ view: view({ launch: { state: 'error', error: 'JSON invalide' } }) }),
   });
   assert.match(broken, /Lancement arrêté : réglages du planificateur illisibles \(JSON invalide\)\./);
-  assert.match(await panel({ projectId: null, state: state() }), /Lecture du Pipeline…/);
-  const failed = await panel({ projectId: null, state: state({ error: 'Lecture du Pipeline impossible' }) });
+  assert.match(broken, /home-panel-sub">lancement arrêté · 1\/4 sessions</);
+  assert.match(await home({ projectId: null, state: state() }), /Lecture du Pipeline…/);
+  const failed = await home({ projectId: null, state: state({ error: 'Lecture du Pipeline impossible' }) });
   assert.match(failed, /role="alert">Lecture du Pipeline impossible/);
   assert.match(failed, />Réessayer<\/button>/);
   assert.doesNotMatch(failed, /Lecture du Pipeline…/);
-  const missing = await panel({ projectId: null, state: state({ missing: true }) });
+  const missing = await home({ projectId: null, state: state({ missing: true }) });
   assert.match(missing, /Cette machine n’a pas encore le pipeline\./);
   assert.doesNotMatch(missing, /Lecture du Pipeline…|role="alert"/);
 });
@@ -160,11 +253,14 @@ test('the panel says when the launch is suspended or stopped, and why the view i
 test('a click on a count opens the Pipeline view before the link goes to the Tâches space', async () => {
   const { PipelinePanel } = await createTree({
     ...stubs,
-    'home/HomePanel.tsx': { HomePanel: ({ children }) => h('div', null, children) },
+    'home/HomePanel.tsx': { HomePanel: ({ tools, children }) => h('div', null, tools, children) },
   }).load('home/PipelinePanel.tsx');
   const tree = PipelinePanel({
     projectId: null,
     state: state({ view: view({ columns: { ...view().columns, queue: [card()] } }) }),
+    decisions: [],
+    decisionsError: null,
+    projectOf: (id) => projects[id],
   });
   const anchors = [];
   const visit = (node) => {
@@ -178,7 +274,7 @@ test('a click on a count opens the Pipeline view before the link goes to the Tâ
     }
   };
   visit(tree);
-  assert.ok(anchors.length >= 9, 'seven columns, the decisions and the departures');
+  assert.ok(anchors.length >= 8, 'six counts, « Ouvrir » and the departures');
   tasksViews.length = 0;
   for (const anchor of anchors) anchor.props.onClick();
   assert.equal(tasksViews.length, anchors.length);

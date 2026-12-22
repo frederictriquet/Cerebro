@@ -197,6 +197,7 @@ Ajoutés au lot 5 (21/12/2026), détaillés dans [SPEC-PL-18] :
 
 Ajoutés à l'alignement sur les maquettes (22/12/2026), écran par écran ; la maquette fait foi, seuls ces écarts restent :
 
+- Accueil : « Rendez-vous » au lieu de « Outlook » dans la légende d'Aujourd'hui (le flux est un ICS quelconque) et seules les lignes pas finies d'Aujourd'hui (réunions et exécutions, [SPEC-AG-6], même modèle que le téléphone), pas de source ni de lieu des réunions ; nom de la machine absent de l'en-tête de Sessions (arrive avec les onglets de machine) ; Todo perso garde sa ligne d'ajout, sans échéances (la todo n'en a pas) ; « Répondre » ouvre la tâche dans l'espace Tâches au lieu de répondre dans le panneau ([SPEC-UI-4], [SPEC-PL-10])
 - Pipeline : bascule des vues sans icônes ; champ « Précision » absent des questions de « À trancher » ; boutons « Monter » et « Descendre » gardés avec le glisser-déposer ; gestes d'une carte montrés quand elle est choisie, sauf dans « À valider » ; « Sur une autre machine » lu par `GET /api/pipeline` des machines de `remotes.json`, donc sans la dépendance entre machines des maquettes ([SPEC-PL-10], [SPEC-DP-5]).
 
 Ajoutés au lot 7 (22/12/2026), détaillés dans [SPEC-TP-12] :

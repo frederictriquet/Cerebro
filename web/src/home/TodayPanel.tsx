@@ -1,37 +1,58 @@
+import { useState } from 'react';
 import type { AgendaView } from '../../../shared/agenda.ts';
 import type { TodayAgenda } from '../agenda/useTodayAgenda.ts';
 import { useNow } from '../polling.tsx';
+import { href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { HomePanel } from './HomePanel.tsx';
-import { todayPlan, type TodayEntry } from './today-model.ts';
+import { todayPlan, visibleEntries, type TodayEntry, type TodayKinds } from './today-model.ts';
 
-function EntryRow({ entry }: { entry: TodayEntry }) {
+const Icon = ({ kind }: { kind: TodayEntry['kind'] }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.7"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    {kind === 'meeting' ? (
+      <>
+        <rect x="5" y="11" width="14" height="9" rx="2" />
+        <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+      </>
+    ) : (
+      <>
+        <path d="M4 12a8 8 0 0 1 14-5.3L20 9" />
+        <path d="M20 4v5h-5" />
+        <path d="M20 12a8 8 0 0 1-14 5.3L4 15" />
+        <path d="M4 20v-5h5" />
+      </>
+    )}
+  </svg>
+);
+
+function EntryRow({ entry, showProject }: { entry: TodayEntry; showProject: boolean }) {
   const { phase } = entry;
+  const title = entry.kind === 'meeting' ? `${entry.title} · ${entry.hours}` : entry.title;
   return (
-    <li className={`home-event${entry.kind === 'run' ? ' run' : ''}${phase === null ? '' : ` ${phase.tone}`}`}>
+    <li className={`home-event ${entry.kind}${phase === null ? '' : ` ${phase.tone}`}`}>
       <time className="home-event-hours" dateTime={new Date(entry.start).toISOString()}>
-        {entry.hours}
+        {entry.hours.split('–')[0]}
       </time>
-      <span
-        className="home-event-title"
-        title={entry.project === null ? entry.title : `${entry.title} · ${entry.project}`}
-      >
-        {entry.kind === 'run' ? (
-          <>
-            <span className="home-event-kind">Exécution</span>{' '}
-          </>
-        ) : null}
-        {entry.title}
-        {entry.project === null ? null : (
-          <>
-            {' '}
-            <span className="home-event-project">{entry.project}</span>
-          </>
-        )}
+      <span className="home-event-icon" title={entry.kind === 'meeting' ? 'Rendez-vous' : 'Exécution planifiée'}>
+        <Icon kind={entry.kind} />
       </span>
-      {phase === null ? null : (
-        <span className={`pill status ${phase.tone === 'current' ? 'running' : 'waiting'}`}>{phase.label}</span>
-      )}
+      <span className="home-event-title" title={entry.project === null ? title : `${title} · ${entry.project}`}>
+        {title}
+      </span>
+      <span className="home-event-end">
+        {phase === null ? null : (
+          <span className={`pill status ${phase.tone === 'current' ? 'running' : 'waiting'}`}>{phase.label}</span>
+        )}
+        {showProject && entry.project !== null ? <span className="home-pcx">{entry.project}</span> : null}
+      </span>
     </li>
   );
 }
@@ -83,8 +104,11 @@ export function TodayView({
   projectId: string | null;
   nameOf: (projectId: string | null) => string | null;
 }) {
-  const plan = view === null ? null : todayPlan(view, now, projectId, nameOf);
-  const entries = plan === null ? [] : [...plan.today, ...plan.tomorrow];
+  // The two kinds of line, as the mockup's legend: each can be hidden.
+  const [shown, setShown] = useState<TodayKinds>({ meeting: true, run: true });
+  const full = view === null ? null : todayPlan(view, now, projectId, nameOf);
+  const plan = full === null ? null : visibleEntries(full, shown);
+  const entries = full === null ? [] : [...full.today, ...full.tomorrow];
   const readError = failure ?? view?.calendar.error ?? null;
   // A reading that failed leaves the last good one on show; the machine's own failure to read the feed leaves its meetings.
   const note =
@@ -97,7 +121,31 @@ export function TodayView({
         : null;
 
   return (
-    <HomePanel title="Aujourd’hui" className="home-today">
+    <HomePanel
+      title="Aujourd’hui"
+      className="home-today"
+      sub={new Date(now).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}
+      tools={
+        <>
+          {(['meeting', 'run'] as const).map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              className={`home-legend ${kind}`}
+              aria-pressed={shown[kind]}
+              title={kind === 'meeting' ? 'Rendez-vous de l’agenda' : 'Exécutions planifiées'}
+              onClick={() => setShown({ ...shown, [kind]: !shown[kind] })}
+            >
+              <Icon kind={kind} />
+              {kind === 'meeting' ? 'Rendez-vous' : 'Planifiées'}
+            </button>
+          ))}
+          <a className="home-more-link" href={href(scopeHash(projectId, 'agenda'))}>
+            Agenda ›
+          </a>
+        </>
+      }
+    >
       {readError !== null ? (
         <p className="form-error" role="alert">
           Lecture de l’agenda impossible : {readError}
@@ -114,12 +162,14 @@ export function TodayView({
             <p className="empty-hint">
               {view !== null && !view.calendar.enabled && entries.length === 0
                 ? `Aucun agenda n’est configuré sur cette machine (CEREBRO_CALENDAR_ICS_URL)${planningUnavailable ? '.' : ' et aucune exécution n’est planifiée aujourd’hui ni demain.'}`
-                : 'Rien de prévu aujourd’hui.'}
+                : full !== null && full.today.length > 0
+                  ? 'Tout ce qui est prévu aujourd’hui est masqué par la légende.'
+                  : 'Rien de prévu aujourd’hui.'}
             </p>
           ) : (
             <ul className="home-events">
               {plan.today.map((entry) => (
-                <EntryRow key={entry.key} entry={entry} />
+                <EntryRow key={entry.key} entry={entry} showProject={projectId === null} />
               ))}
             </ul>
           )}
@@ -128,7 +178,7 @@ export function TodayView({
               <h3>Demain</h3>
               <ul className="home-events">
                 {plan.tomorrow.map((entry) => (
-                  <EntryRow key={entry.key} entry={entry} />
+                  <EntryRow key={entry.key} entry={entry} showProject={projectId === null} />
                 ))}
               </ul>
             </section>

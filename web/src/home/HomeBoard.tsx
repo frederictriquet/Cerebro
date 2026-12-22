@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from 'react';
 import { AttentionPanel } from '../attention/AttentionPanel.tsx';
 import type { AttentionFilter } from '../attention-items.ts';
 import { decisionsToTake } from '../backlog/decision-signal.ts';
-import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
 import { useTodayAgenda } from '../agenda/useTodayAgenda.ts';
@@ -85,50 +84,40 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         }}
       />
       <div className="home-grid">
-        <div className="home-col">
-          {toDecide.length > 0 || questionsError !== null ? (
-            <ErrorBoundary zone="À trancher" resetKey={resetKey}>
-              <HomePanel title="À trancher" count={toDecide.length} className="home-decide">
-                {questionsError === null ? null : (
-                  <p className="form-error" role="alert">
-                    {questionsError}
-                  </p>
-                )}
-                <PendingQuestions pending={toDecide} />
-              </HomePanel>
-            </ErrorBoundary>
-          ) : null}
-          <ErrorBoundary zone="À traiter" resetKey={resetKey}>
-            <AttentionPanel
-              variant="home"
-              projectId={projectId}
-              filter={filter}
-              onFilterChange={setFilter}
-              panelRef={attention}
-            />
-          </ErrorBoundary>
-          <ErrorBoundary zone="Sessions" resetKey={resetKey}>
-            <SessionsPanel projectId={projectId} sessions={scoped} />
-          </ErrorBoundary>
-        </div>
-        <div className="home-col">
-          <ErrorBoundary zone="Pipeline" resetKey={resetKey}>
-            <PipelinePanel projectId={projectId} state={pipeline} />
-          </ErrorBoundary>
-          <ErrorBoundary zone="Aujourd’hui" resetKey={resetKey}>
-            <TodayPanel projectId={projectId} reading={planner} />
-          </ErrorBoundary>
-          <ErrorBoundary zone="Topics actifs" resetKey={resetKey}>
-            <TopicsPanel
-              projectId={projectId}
-              state={topics}
-              toClassify={toClassify(proposals.proposals.length, topics.items, projectId)}
-              now={now}
-              nameOf={(id) => projects.find((project) => project.id === id)?.name ?? null}
-            />
-          </ErrorBoundary>
-        </div>
-        <div className="home-col">
+        <ErrorBoundary zone="À traiter" resetKey={resetKey}>
+          <AttentionPanel
+            variant="home"
+            projectId={projectId}
+            filter={filter}
+            onFilterChange={setFilter}
+            panelRef={attention}
+          />
+        </ErrorBoundary>
+        <ErrorBoundary zone="Sessions" resetKey={resetKey}>
+          <SessionsPanel projectId={projectId} sessions={scoped} />
+        </ErrorBoundary>
+        <ErrorBoundary zone="Aujourd’hui" resetKey={resetKey}>
+          <TodayPanel projectId={projectId} reading={planner} />
+        </ErrorBoundary>
+        <ErrorBoundary zone="Pipeline" resetKey={resetKey}>
+          <PipelinePanel
+            projectId={projectId}
+            state={pipeline}
+            decisions={toDecide}
+            decisionsError={questionsError}
+            projectOf={(id) => projects.find((project) => project.id === id)}
+          />
+        </ErrorBoundary>
+        <ErrorBoundary zone="Topics actifs" resetKey={resetKey}>
+          <TopicsPanel
+            projectId={projectId}
+            state={topics}
+            toClassify={toClassify(proposals.proposals.length, topics.items, projectId)}
+            now={now}
+            projectOf={(id) => projects.find((project) => project.id === id)}
+          />
+        </ErrorBoundary>
+        <div className="home-split">
           <ErrorBoundary zone="Git et pipelines" resetKey={resetKey}>
             <GitPipelinesPanel
               projectId={projectId}
