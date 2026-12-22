@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -18,6 +18,8 @@ const execFileAsync = promisify(execFile);
 const SETTINGS_FILE = join(DATA_DIR, 'updates.json');
 const CHECK_INTERVAL_MS = 60 * 60_000;
 const COMMAND_TIMEOUT_MS = 30_000;
+/** `stop()` waits this long for a process that was told to end, then kills it. */
+const STOP_GRACE_MS = 2_000;
 const UPDATE_TIMEOUT_MS = 5 * 60_000;
 const OUTPUT_TAIL = 2_000;
 
@@ -57,16 +59,30 @@ export function isNewer(candidate: string, current: string): boolean {
   return false;
 }
 
-async function installedVersion(agent: Agent): Promise<string> {
-  const { stdout } = await execFileAsync(AGENT_COMMAND[agent], ['--version'], { timeout: COMMAND_TIMEOUT_MS });
+/** What the checks of a manager run with, so that its `stop()` can end them: an abort signal and the processes it started. */
+interface Checking {
+  signal: AbortSignal;
+  children: Set<ChildProcess>;
+}
+
+function execChecked(checking: Checking, file: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
+  const pending = execFileAsync(file, args, { timeout: COMMAND_TIMEOUT_MS, signal: checking.signal });
+  const { child } = pending;
+  checking.children.add(child);
+  child.once('close', () => checking.children.delete(child));
+  return pending;
+}
+
+async function installedVersion(agent: Agent, checking: Checking): Promise<string> {
+  const { stdout } = await execChecked(checking, AGENT_COMMAND[agent], ['--version']);
   const match = VERSION.exec(stdout);
   if (match === null) throw new Error(`version illisible : ${stdout.trim().slice(0, 80)}`);
   return match[0];
 }
 
-async function npmDistTag(pkg: string, tag: string): Promise<string> {
+async function npmDistTag(pkg: string, tag: string, { signal }: Checking): Promise<string> {
   const res = await fetch(`https://registry.npmjs.org/-/package/${pkg}/dist-tags`, {
-    signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
+    signal: AbortSignal.any([AbortSignal.timeout(COMMAND_TIMEOUT_MS), signal]),
   });
   if (!res.ok) throw new Error(`registre npm : HTTP ${res.status}`);
   const tags: unknown = await res.json();
@@ -86,8 +102,8 @@ function claudeChannel(): string {
   return 'latest';
 }
 
-async function grokLatest(): Promise<string> {
-  const { stdout } = await execFileAsync('grok', ['update', '--check', '--json'], { timeout: COMMAND_TIMEOUT_MS });
+async function grokLatest(_installed: string, checking: Checking): Promise<string> {
+  const { stdout } = await execChecked(checking, 'grok', ['update', '--check', '--json']);
   const result: unknown = JSON.parse(stdout);
   if (!isRecord(result)) throw new Error('sortie de `grok update --check` illisible');
   if (typeof result.error === 'string' && result.error !== '') throw new Error(result.error);
@@ -108,9 +124,9 @@ async function geminiLatest(installed: string): Promise<string> {
   return version[0];
 }
 
-const LATEST: Record<Agent, (installed: string) => Promise<string>> = {
-  claude: () => npmDistTag('@anthropic-ai/claude-code', claudeChannel()),
-  codex: () => npmDistTag('@openai/codex', 'latest'),
+const LATEST: Record<Agent, (installed: string, checking: Checking) => Promise<string>> = {
+  claude: (_installed, checking) => npmDistTag('@anthropic-ai/claude-code', claudeChannel(), checking),
+  codex: (_installed, checking) => npmDistTag('@openai/codex', 'latest', checking),
   grok: grokLatest,
   gemini: geminiLatest,
 };
@@ -150,6 +166,10 @@ export class UpdateManager {
   private readonly state: Map<Agent, AgentUpdate>;
   private checking: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
+  /** Aborted by `stop()`: the checks under way end with their processes, none is left running. */
+  private readonly closing = new AbortController();
+  private readonly children = new Set<ChildProcess>();
+  private readonly running: Checking = { signal: this.closing.signal, children: this.children };
 
   constructor() {
     const auto = loadAuto();
@@ -163,8 +183,28 @@ export class UpdateManager {
     this.timer.unref();
   }
 
-  stop(): void {
+  /**
+   * Ends the hourly check and the check under way: the `<cli> --version` and `grok update --check` processes it
+   * started are stopped, and the returned promise settles once they have exited, so nothing of this manager still
+   * runs (nor writes into the user's folders) when the server has closed. An update that is under way goes on.
+   */
+  async stop(): Promise<void> {
     if (this.timer !== null) clearInterval(this.timer);
+    this.closing.abort();
+    await this.checking;
+    // The abort settles the commands at once, before their processes have exited (and have stopped writing).
+    await Promise.all(
+      [...this.children].map(
+        (child) =>
+          new Promise<void>((resolve) => {
+            const kill = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
+            child.once('close', () => {
+              clearTimeout(kill);
+              resolve();
+            });
+          }),
+      ),
+    );
   }
 
   list(): AgentUpdate[] {
@@ -207,7 +247,7 @@ export class UpdateManager {
     const current = this.get(agent);
     let installed: string;
     try {
-      installed = await installedVersion(agent);
+      installed = await installedVersion(agent, this.running);
     } catch (cause) {
       const missing = (cause as NodeJS.ErrnoException).code === 'ENOENT';
       Object.assign(current, {
@@ -221,7 +261,7 @@ export class UpdateManager {
     }
     current.installed = installed;
     try {
-      current.latest = await LATEST[agent](installed);
+      current.latest = await LATEST[agent](installed, this.running);
       current.error = null;
     } catch (cause) {
       current.error = `Vérification impossible : ${errorMessage(cause)}`;
