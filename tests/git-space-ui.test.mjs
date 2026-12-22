@@ -316,7 +316,7 @@ test('« Dépôts » : une ligne par projet avec Git, les sessions et la CI, et 
   assert.match(rows[0], /class="git-ci-link failure"[^>]*>[^<]*<span aria-hidden="true">✕<\/span> MR !8</);
   assert.match(rows[0], /class="git-ci-more"[^>]*>\+1</);
   // A repository that served no last commit and has no watched pipeline has dashes in all three cells.
-  assert.equal(count(rows[1], /<td>—<\/td>/g), 3);
+  assert.equal(count(rows[1], /<td(?: class="git-optional")?(?: title="[^"]*")?>—<\/td>/g), 3);
   assert.match(rows[1], />0 active<\/a>/);
   // The row that was not read yet says so and keeps VS Code.
   assert.match(rows[2], /aria-busy="true">Lecture de l’état Git…</);
@@ -967,8 +967,11 @@ test('[SPEC-UI-8] the inspector column is drawn only while a copy is selected, a
   assert.match(gitSpaceCss, /\.git-main \{[^}]*container: gitmain \/ inline-size;/s);
   assert.match(
     gitSpaceCss,
-    /@container gitmain \(max-width: 1000px\) \{\s*\.git-copies \.git-optional \{\s*display: none;/,
+    /@container gitmain \(max-width: 1000px\) \{\s*\.git-main \.git-copies \.git-optional,\s*\.git-main \.git-repositories \.git-optional \{\s*display: none;/,
   );
+  // « Quand » of a repository is one of the columns that leave the table in a narrow column; the others take its width.
+  assert.match(gitSpaceCss, /\.git-main \.git-repositories \{\s*min-width: 0;/);
+  assert.match(gitSpaceCss, /\.git-main \.git-pipelines \{\s*min-width: 0;/);
   assert.match(
     gitSpaceCss,
     /\.git-copies-body\.has-inspector \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);/,
