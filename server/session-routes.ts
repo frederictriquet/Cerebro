@@ -575,8 +575,12 @@ export function registerSessionRoutes(ctx: RouteContext): void {
           const { typed, commit } = prompt
             ? withNews(sessions, id, record.data)
             : { typed: record.data, commit: () => {} };
-          if (sessions.writeUserInput(id, typed)) commit();
-          if (prompt) topics.sessionPrompt(id, record.data);
+          // A message that was not written is not a prompt: the route answers 409 and collects nothing, the socket has
+          // no answer to give and collects nothing either.
+          if (sessions.writeUserInput(id, typed)) {
+            commit();
+            if (prompt) topics.sessionPrompt(id, record.data);
+          }
         } else if (record?.type === 'resize' && typeof record.cols === 'number' && typeof record.rows === 'number') {
           sessions.resize(id, record.cols, record.rows, record.force === true);
         }

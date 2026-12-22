@@ -506,6 +506,7 @@ test('the terminal socket does not move the session on when the message could no
   await new Promise((resolve) => setTimeout(resolve, 50));
   socket.terminate();
   assert.equal(lastVersion(topic, 'codex-1'), 0);
+  assert.deepEqual(items(), [], 'a message that was not written is not a prompt');
 });
 
 test('the manager hands the news to what Cerebro types for the other agents, and never to Claude', () => {
