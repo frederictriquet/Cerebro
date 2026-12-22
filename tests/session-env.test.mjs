@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { writtenBy } from './fixtures/fake-agent-output.mjs';
 
-// Un faux « claude » relève l'environnement réellement reçu par le PTY de la session, ainsi que celui
+// Un faux « claude » relève l'environnement réellement reçu par le PTY de la session, ainsi que, sous Linux, celui
 // de son parent direct (le holder), que l'agent peut lire dans /proc/$PPID/environ.
 const root = mkdtempSync(join(tmpdir(), 'cerebro-session-env-'));
 const bin = join(root, 'bin');
@@ -16,7 +18,7 @@ writeFileSync(
   join(bin, 'claude'),
   `#!/usr/bin/env node
 const fs = require('node:fs');
-const holder = fs.readFileSync('/proc/' + process.ppid + '/environ', 'utf8');
+const holder = process.platform === 'linux' ? fs.readFileSync('/proc/' + process.ppid + '/environ', 'utf8') : null;
 fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ env: process.env, holder }));
 `,
   { mode: 0o755 },
@@ -49,8 +51,10 @@ const { INTERNAL_URL, ROOT } = await import('../server/config.ts');
 
 after(() => rmSync(root, { recursive: true, force: true }));
 
-test('le PTY d’une session ne reçoit que les variables Cerebro de la liste blanche', async () => {
-  const db = new CerebroDatabase(join(root, 'cerebro.db'));
+/** Lance une session de « claude » sur une base neuve et rend ce que le faux agent a relevé. */
+async function withSession(check) {
+  rmSync(capture, { force: true });
+  const db = new CerebroDatabase(join(root, `cerebro-${randomUUID()}.db`));
   const manager = new SessionManager(db, createServices(db));
   try {
     const created = db.createProject('Projet', project);
@@ -63,9 +67,16 @@ test('le PTY d’une session ne reçoit que les variables Cerebro de la liste bl
       undefined,
       { rememberDefaults: false },
     );
-    const deadline = Date.now() + 10_000;
-    while (!existsSync(capture) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-    const { env, holder } = JSON.parse(readFileSync(capture, 'utf8'));
+    const { env, holder } = JSON.parse(await writtenBy(capture));
+    await check({ db, session, env, holder });
+  } finally {
+    await manager.shutdown();
+    db.close();
+  }
+}
+
+test('le PTY d’une session ne reçoit que les variables Cerebro de la liste blanche', () =>
+  withSession(({ db, session, env }) => {
     const cerebro = Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('CEREBRO_')));
     assert.deepEqual(cerebro, {
       CEREBRO_SESSION_ID: session.id,
@@ -77,16 +88,20 @@ test('le PTY d’une session ne reçoit que les variables Cerebro de la liste bl
       CEREBRO_BACKLOG: join(ROOT, 'bin', 'cerebro-backlog'),
     });
     for (const value of Object.values(secrets)) assert.ok(!JSON.stringify(env).includes(value));
-    assert.ok(holder.includes(`HOME=${root}`), 'L’environnement relevé est bien celui du holder.');
-    assert.deepEqual(
-      holder.split('\0').filter((entry) => entry.startsWith('CEREBRO_')),
-      [],
-      'Le holder ne porte aucune variable Cerebro.',
-    );
     for (const [key, value] of Object.entries(secrets))
       assert.equal(process.env[key], value, 'L’environnement du serveur reste intact.');
-  } finally {
-    await manager.shutdown();
-    db.close();
-  }
-});
+  }));
+
+test(
+  'le holder, parent direct de l’agent, ne porte aucune variable Cerebro',
+  { skip: process.platform !== 'linux' && 'Linux : l’environnement d’un processus se lit dans /proc/<pid>/environ' },
+  () =>
+    withSession(({ holder }) => {
+      assert.ok(holder.includes(`HOME=${root}`), 'L’environnement relevé est bien celui du holder.');
+      assert.deepEqual(
+        holder.split('\0').filter((entry) => entry.startsWith('CEREBRO_')),
+        [],
+        'Le holder ne porte aucune variable Cerebro.',
+      );
+    }),
+);

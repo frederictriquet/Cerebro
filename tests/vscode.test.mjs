@@ -50,7 +50,7 @@ after(() => {
 
 test(
   'VS Code : port choisi par le serveur, seuls nos processus sont arrêtés, SIGKILL en repli',
-  { skip: process.platform !== 'linux' },
+  { skip: process.platform !== 'linux' && 'Linux : les processus sont retrouvés par /proc (server/proc.ts)' },
   async () => {
     // Programme de l'utilisateur qui nomme le dossier sans avoir été lancé par Cerebro.
     const decoy = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', serverDataDir], { stdio: 'ignore' });

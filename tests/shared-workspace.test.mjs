@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { writtenBy } from './fixtures/fake-agent-output.mjs';
 const root = mkdtempSync(join(tmpdir(), 'cerebro-shared-workspace-'));
 process.env.HOME = root;
 process.env.CEREBRO_DATA_DIR = join(root, 'data');
@@ -142,7 +143,7 @@ test('resuming a shared conversation keeps its directory even after the project 
     const manager = new SessionManager(f.db, createServices(f.db));
     try {
       await manager.resume('resume');
-      assert.equal(readFileSync(capture, 'utf8').trim(), f.repo);
+      assert.equal((await writtenBy(capture)).trim(), f.repo);
       assert.equal(git(f.repo, 'branch', '--show-current'), 'feature/long-lived');
     } finally {
       process.env.PATH = previous;
@@ -210,7 +211,7 @@ test('new epic sessions keep their original cwd after a preference change and re
           { agent: 'codex', prompt: 'Corriger' },
           { title: 'Correction', epicId: epic.id },
         );
-        assert.equal(readFileSync(capture, 'utf8').trim(), original.path);
+        assert.equal((await writtenBy(capture)).trim(), original.path);
         assert.equal(workspaceFor(f.db, session.id).path, original.path);
         assert.equal(workspaceFor(f.db, session.id).mode, mode);
         assert.equal(

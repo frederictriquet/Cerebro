@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -18,7 +19,8 @@ import { join } from 'node:path';
 import { after, mock, test } from 'node:test';
 
 // Environnement entièrement isolé : aucun fichier utilisateur réel touché.
-const root = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'cerebro-trust-'));
+// On macOS the socket paths of the holders must stay short, so the root is under /tmp: its real path is /private/tmp.
+const root = realpathSync(mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'cerebro-trust-')));
 process.env.HOME = join(root, 'home');
 process.env.CEREBRO_DATA_DIR = join(root, 'data');
 process.env.CODEX_HOME = join(root, 'codex');

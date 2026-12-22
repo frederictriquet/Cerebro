@@ -22,6 +22,9 @@ require('node:fs').writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ ..
 `,
   { mode: 0o755 },
 );
+// Sous macOS, les identifiants du compte principal se cherchent dans le trousseau : un faux `security` répond « introuvable »
+// (code 44), si bien que le test ne lit jamais le trousseau réel de la machine.
+writeFileSync(join(bin, 'security'), '#!/bin/sh\nexit 44\n', { mode: 0o755 });
 // Compte principal sans identifiants (non connecté) ; compte « second » connecté, jeton d'accès expiré : aucun
 // appel réseau, charge inconnue donc 0.
 writeFileSync(
@@ -225,7 +228,13 @@ test('UsageTracker.claudeLoads : non connecté ou connexion expirée → null, j
     ],
   );
   assert.match(claude[1].error, /expiré/);
-  assert.equal(claude[0].error, 'Non connecté. Reconnexion : claude auth login');
+  // Linux lit un fichier absent (« Non connecté »), macOS cherche dans le trousseau et le dit.
+  assert.equal(
+    claude[0].error,
+    process.platform === 'darwin'
+      ? 'Identifiants Claude introuvables dans le trousseau macOS. Reconnexion : claude auth login'
+      : 'Non connecté. Reconnexion : claude auth login',
+  );
 });
 
 async function nextCapture() {

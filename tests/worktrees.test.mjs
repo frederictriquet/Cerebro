@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { writtenBy } from './fixtures/fake-agent-output.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'cerebro-worktree-tests-'));
 process.env.CEREBRO_DATA_DIR = join(root, 'data');
@@ -561,7 +562,7 @@ test('resume after merge keeps the same conversation and cwd (fake CLI, no model
     try {
       const resumed = await sessions.resume(f.id);
       assert.equal(resumed.id, f.id);
-      assert.equal(readFileSync(captured, 'utf8').trim(), f.workspace.path);
+      assert.equal((await writtenBy(captured)).trim(), f.workspace.path);
       await sessions.terminate(f.id);
     } finally {
       process.env.PATH = previous;
@@ -1034,7 +1035,7 @@ test('resuming a conversation whose copy was cleaned recreates it in place from 
     process.env.PATH = `${bin}:${previous}`;
     try {
       await sessions.resume(f.id);
-      assert.equal(readFileSync(capture, 'utf8').trim(), f.workspace.path);
+      assert.equal((await writtenBy(capture)).trim(), f.workspace.path);
       assert.equal(git(own.path, 'branch', '--show-current'), f.workspace.branch);
       assert.equal(git(own.path, 'rev-parse', 'HEAD'), branch);
       assert.equal(lstatSync(join(own.path, 'node_modules')).isSymbolicLink(), true);
