@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { DEFAULT_TOPIC_MACHINE_SETTINGS } from '../shared/topic-settings.ts';
-import { TOPICS_FILE, TopicSettingsStore } from '../server/topic-settings.ts';
+import { TOPICS_FILE, TopicSettingsStore, topicsHeld } from '../server/topic-settings.ts';
 
 // [SPEC-TP-8] The machine settings of the topics: a file read again when it changes, merged by a patch, never
 // silently replaced by the defaults when it cannot be read.
@@ -101,4 +101,45 @@ test('a file that cannot be opened is reported, not taken for a missing one', ()
   } finally {
     chmodSync(file, 0o600);
   }
+});
+
+test('the batches are held when the file says so, when it cannot be read, and not otherwise', () => {
+  const missing = new TopicSettingsStore(directory());
+  assert.equal(topicsHeld(missing.read()), false, 'no file: nothing is held');
+  const open = directory();
+  mkdirSync(open, { recursive: true });
+  writeFileSync(join(open, 'topics.json'), JSON.stringify({ held: false }));
+  assert.equal(topicsHeld(new TopicSettingsStore(open).read()), false);
+  const held = directory();
+  mkdirSync(held, { recursive: true });
+  writeFileSync(join(held, 'topics.json'), JSON.stringify({ held: true, batchMinutes: 7 }));
+  const state = new TopicSettingsStore(held).read();
+  assert.equal(topicsHeld(state), true);
+  assert.equal(state.settings.batchMinutes, 7);
+  const broken = directory();
+  mkdirSync(broken, { recursive: true });
+  writeFileSync(join(broken, 'topics.json'), '{ not json');
+  const unreadable = new TopicSettingsStore(broken).read();
+  assert.equal(unreadable.settings.held, false, 'the defaults say nothing of a hold');
+  assert.notEqual(unreadable.error, null);
+  assert.equal(topicsHeld(unreadable), true, 'a file nobody can read holds the batches');
+  const wrong = directory();
+  mkdirSync(wrong, { recursive: true });
+  writeFileSync(join(wrong, 'topics.json'), '[]');
+  assert.equal(topicsHeld(new TopicSettingsStore(wrong).read()), true);
+});
+
+test('saving the settings keeps the hold, and a request cannot lift it', () => {
+  const dir = directory();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'topics.json'), JSON.stringify({ held: true, model: 'sonnet' }));
+  const store = new TopicSettingsStore(dir);
+  const saved = store.update({ batchMinutes: 9 });
+  assert.equal(saved.error, null);
+  assert.equal(saved.settings.held, true);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'topics.json'), 'utf8')).held, true, 'the file still says it');
+  assert.equal(topicsHeld(store.read()), true);
+  const refused = store.update({ held: false });
+  assert.match(refused.error, /hold-launches/);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'topics.json'), 'utf8')).held, true);
 });

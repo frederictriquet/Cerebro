@@ -11,6 +11,15 @@ import { errorMessage, isEnoent } from './util.ts';
 
 export const TOPICS_FILE = 'topics.json';
 
+/**
+ * [SPEC-TP-8] Whether the batches and the syntheses are held: the `held` key of the file, or a file that cannot be read.
+ * A hold nobody can read is kept (the other settings take their defaults then): nothing leaves for an agent until the
+ * file says so. The only place that decides it.
+ */
+export function topicsHeld(state: TopicSettingsState): boolean {
+  return state.error !== null || state.settings.held;
+}
+
 export interface TopicSettingsState {
   settings: TopicMachineSettings;
   /** Why the file could not be read; the settings are then the defaults and the cause is shown. */

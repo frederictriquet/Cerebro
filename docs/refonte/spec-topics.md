@@ -83,7 +83,8 @@ Choix de cette spec (22/12/2026, lot 7 étape 2), pour ce que le code observe :
 ## [SPEC-TP-8] Réglages
 
 - Projet › Topics du projet : sources par défaut d'un nouveau topic (Slack, pipelines CI, prompts, fins de tour cochés ; notes de réunion cochées une fois [SPEC-AG-1] livré), seuil (0,75), rétention « À classer » (30 j), injection des nouveautés au début du tour des sessions abonnées (cochée).
-- Machine › Topics de la machine : collecte Slack au rythme de la carte Slack, pipelines suivis toutes les 30 s ; règles de rattachement (réponse dans un fil rattaché, pipeline d'une branche liée) ; lots (2 min) ; agent et modèle (claude, Haiku 5.5) ; création (proposer, ou créer seule ≥ 0,90, dès 3 éléments venant de 2 fils ou sources) ; archivage (30 j sans contribution).
+- Machine › Topics de la machine : « Lots retenus sur cette machine » (ligne d'état, voir ci-dessous) ; collecte Slack au rythme de la carte Slack, pipelines suivis toutes les 30 s ; règles de rattachement (réponse dans un fil rattaché, pipeline d'une branche liée) ; lots (2 min) ; agent et modèle (claude, Haiku 5.5) ; création (proposer, ou créer seule ≥ 0,90, dès 3 éléments venant de 2 fils ou sources) ; archivage (30 j sans contribution).
+- Retenue des lots (choix de cette spec, 22/12/2026, décision du pilote de la refonte). Les lots de classement et les synthèses n'envoient rien à un agent tant que la clé `held` de `topics.json` vaut `true`, quel que soit le nombre d'éléments en attente ; la collecte, les règles de rattachement, la rétention et l'archivage continuent, aucun ne lance d'agent. `held` est écrite par `scripts/hold-launches.mjs` (qui la pose avec les autres verrous de l'instance de test et la contrôle avec `--check`, « lots de topics : retenus ») ou à la main dans le fichier ; une requête `PATCH /api/topic-settings` ne la change pas et l'enregistrement des réglages la conserve. « Suspendre » ([SPEC-PL-11]) reste les lancements du Pipeline seuls. Écart à la lecture des réglages ci-dessus : un `topics.json` illisible donne les défauts pour tout le reste, mais retient les lots (la retenue que personne ne peut lire n'est pas levée) ; la cause s'affiche à côté de la ligne d'état « Lots retenus sur cette machine », avec le nombre d'éléments en attente (`pending` de `GET /api/topic-settings`).
 
 ## [SPEC-TP-9] Routes, événements
 
@@ -101,6 +102,7 @@ Choix de cette spec (22/12/2026, lot 7 étape 2), pour ce que le code observe :
 | POST, DELETE | /api/topics/:id/subscriptions | `{sessionId}` |
 | GET | /api/topic-session/:sessionId | jeton de la session : topics abonnés et synthèses, pour `cerebro-topic` |
 | GET, POST | /api/meetings/notes | lecture par `eventKey` ; écriture `{eventKey, title, start, text}` |
+| GET, PATCH | /api/topic-settings | réglages de la machine ([SPEC-TP-8]) : `{settings, error, held, pending}` |
 
 - `/ws/events` diffuse `{type:'topics'}` à chaque nouvel élément, lot, synthèse ou décision.
 - Choix de cette spec (22/12/2026, lot 7 étape 3), routes livrées à l'étape 3 : `/api/topics*`, `/api/topic-items*` et `/api/meetings/notes`. Les routes `topic-proposals` viennent avec les lots (étape 4), `subscriptions` et `topic-session` avec la livraison aux sessions (étape 6). Les préfixes `topics`, `topic-items`, `topic-proposals` et `meetings/notes` sont relayés vers une autre machine ; `topic-session`, que seule une session lit, ne l'est pas.

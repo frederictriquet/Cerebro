@@ -13,6 +13,7 @@ process.env.CEREBRO_DATA_DIR = join(root, 'unused');
 mkdirSync(process.env.CEREBRO_DATA_DIR, { recursive: true });
 const { CerebroDatabase } = await import('../server/db.ts');
 const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
+const { TopicSettingsStore, topicsHeld } = await import('../server/topic-settings.ts');
 const { parseAutomationSettings } = await import('../shared/types.ts');
 const { holdLaunches, parseArguments } = await import('../scripts/hold-launches.mjs');
 const { Refusal } = await import('../scripts/refonte-guard.mjs');
@@ -101,6 +102,41 @@ test('a cap at 0 or a suspension alone is not held: --check wants both, the proj
   }
 });
 
+test('it holds the batches of the topics: held goes to true in topics.json, the other keys stay, --check wants it', () => {
+  const { dataDir } = instance();
+  writeFileSync(join(dataDir, 'topics.json'), JSON.stringify({ batchMinutes: 5, model: 'sonnet' }));
+  holdLaunches({ dataDir, check: false }, root);
+  assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'topics.json'), 'utf8')), {
+    batchMinutes: 5,
+    model: 'sonnet',
+    held: true,
+  });
+  assert.equal(statSync(join(dataDir, 'topics.json')).mode & 0o777, 0o600);
+  const state = new TopicSettingsStore(dataDir).read();
+  assert.equal(state.settings.batchMinutes, 5);
+  assert.equal(topicsHeld(state), true, 'what the classifier reads');
+  const result = holdLaunches({ dataDir, check: true }, root);
+  assert.deepEqual([result.held, result.topics.held], [true, true]);
+  for (const file of [{ batchMinutes: 5 }, { held: false }, { held: 'true' }]) {
+    writeFileSync(join(dataDir, 'topics.json'), JSON.stringify(file));
+    assert.equal(holdLaunches({ dataDir, check: true }, root).held, false, JSON.stringify(file));
+  }
+  const fresh = instance();
+  assert.equal(holdLaunches({ dataDir: fresh.dataDir, check: false }, root).topics.held, true, 'no file yet: created');
+  assert.deepEqual(JSON.parse(readFileSync(join(fresh.dataDir, 'topics.json'), 'utf8')), { held: true });
+});
+
+test('--check does not create topics.json, and an unreadable one is refused before anything is written', () => {
+  const { dataDir, read } = instance();
+  holdLaunches({ dataDir, check: true }, root);
+  assert.equal(existsSync(join(dataDir, 'topics.json')), false);
+  writeFileSync(join(dataDir, 'topics.json'), '{ not json');
+  assert.throws(() => holdLaunches({ dataDir, check: false }, root), /topics\.json .* illisible/);
+  assert.equal(read().plain.automationSettings.launch, 'auto', 'the projects were not touched');
+  assert.equal(existsSync(join(dataDir, 'scheduler.json')), false);
+  assert.equal(readFileSync(join(dataDir, 'topics.json'), 'utf8'), '{ not json', 'the file is left as it was');
+});
+
 test('it refuses the main data directory, a missing database and an unreadable scheduler.json, writing nothing', () => {
   assert.throws(() => holdLaunches({ dataDir: join(root, '.cerebro'), check: false }, root), Refusal);
   assert.throws(
@@ -127,7 +163,13 @@ test('run as a command it prints what it holds, and refuses the main data direct
   assert.equal(held.status, 0, held.stderr);
   assert.match(held.stdout, /"maxSessions":0,"suspended":true/);
   assert.match(held.stdout, /Plain : lancement auto \(défaut\) → validated/);
+  assert.match(held.stdout, /lots de topics : retenus/);
+  assert.match(held.stdout, /topics\.json : \{"held":true\}/);
   assert.equal(run('--data-dir', dataDir, '--check').status, 0);
+  const loose = instance();
+  const notHeld = run('--data-dir', loose.dataDir, '--check');
+  assert.equal(notHeld.status, 1);
+  assert.match(notHeld.stdout, /lots de topics : non retenus/);
   const refused = run('--data-dir', join(root, '.cerebro'));
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /^Refusé : /);

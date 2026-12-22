@@ -88,6 +88,7 @@ const RELAYED_API_ROUTES = new Set([
   'todos',
   'topic-items',
   'topic-proposals',
+  'topic-settings',
   'topics',
   'trust-folders',
   'updates',

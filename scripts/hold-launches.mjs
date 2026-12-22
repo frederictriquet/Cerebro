@@ -4,12 +4,16 @@
 //   - scheduler.json: the machine cap of sessions (maxSessions) goes to 0 and the suspension (suspended) is on, « Suspendre »
 //     of the Pipeline screen: no automatic launch, the runs of the agenda included (a command task or a message typed into
 //     an imposed session takes no place, so the cap alone does not stop them); the other keys of the file are kept;
-//   - every project: automation_settings.launch goes to « validated » (after my validation); the other settings are kept.
+//   - every project: automation_settings.launch goes to « validated » (after my validation); the other settings are kept;
+//   - topics.json: held goes to true ([SPEC-TP-8]): the batches and the syntheses of the topics send nothing to an agent,
+//     whatever waits. A file that cannot be read holds them too; the other keys of the file are kept. Lifting it is a
+//     change of this key by hand, once the user has said so.
 // With these, the scheduler starts nothing by itself, at start-up or after a validation: only the « Lancer » gesture of the
 // user does. The command is idempotent. It reads and writes the files directly (node:sqlite and fs) and imports no
 // code of the server, so it does not migrate the database it holds: it can run before the scheduler is deposited.
 //   node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs [--data-dir <dossier>] [--check]
-// `--check` writes nothing, prints the state and exits 1 unless every launch is held. The data directory defaults to
+// `--check` writes nothing, prints the state (« lots de topics : retenus » when the topics are held) and exits 1 unless
+// every launch is held. The data directory defaults to
 // ~/.cerebro-refonte and is refused when it belongs to the main instance (scripts/refonte-guard.mjs).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -85,10 +89,14 @@ export function holdLaunches({ dataDir, check }, home = homedir()) {
     const schedulerFile = join(target, 'scheduler.json');
     const scheduler = readJsonFile(schedulerFile, 'scheduler.json') ?? {};
     const nextScheduler = { ...scheduler, maxSessions: 0, suspended: true };
+    const topicsFile = join(target, 'topics.json');
+    const topics = readJsonFile(topicsFile, 'topics.json') ?? {};
+    const nextTopics = { ...topics, held: true };
     const held =
       planned.every((project) => project.before === 'validated') &&
       scheduler.maxSessions === 0 &&
-      scheduler.suspended === true;
+      scheduler.suspended === true &&
+      topics.held === true;
 
     if (!check) {
       database.exec('BEGIN IMMEDIATE');
@@ -104,12 +112,16 @@ export function holdLaunches({ dataDir, check }, home = homedir()) {
       const temporary = `${schedulerFile}.${process.pid}.tmp`;
       writeFileSync(temporary, `${JSON.stringify(nextScheduler, null, 2)}\n`, { mode: 0o600 });
       renameSync(temporary, schedulerFile);
+      const temporaryTopics = `${topicsFile}.${process.pid}.tmp`;
+      writeFileSync(temporaryTopics, `${JSON.stringify(nextTopics, null, 2)}\n`, { mode: 0o600 });
+      renameSync(temporaryTopics, topicsFile);
     }
     return {
       target,
       held,
       projects: planned.map(({ name, before }) => ({ name, before, after: check ? before : 'validated' })),
       scheduler: check ? scheduler : nextScheduler,
+      topics: check ? topics : nextTopics,
     };
   } finally {
     database.close();
@@ -122,6 +134,8 @@ function main() {
     const result = holdLaunches(options);
     console.log(`${options.check ? 'Contrôle' : 'Lancements retenus'} : ${result.target}`);
     console.log(`scheduler.json : ${JSON.stringify(result.scheduler)}`);
+    console.log(`topics.json : ${JSON.stringify(result.topics)}`);
+    console.log(`lots de topics : ${result.topics.held === true ? 'retenus' : 'non retenus'}`);
     for (const project of result.projects)
       console.log(
         `  ${project.name} : lancement ${project.before}${project.before === project.after ? '' : ` → ${project.after}`}`,

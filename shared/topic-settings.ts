@@ -26,6 +26,11 @@ export interface TopicMachineSettings {
   proposeSources: number;
   /** Days without a contribution after which a topic is archived ([SPEC-TP-6]). */
   archiveDays: number;
+  /**
+   * The batches and the syntheses are held: nothing is sent to an agent, whatever is waiting. Written by
+   * `scripts/hold-launches.mjs` and by hand in the file, never through a request; kept when the settings are saved.
+   */
+  held: boolean;
 }
 
 export const DEFAULT_TOPIC_MACHINE_SETTINGS: Readonly<TopicMachineSettings> = {
@@ -40,6 +45,7 @@ export const DEFAULT_TOPIC_MACHINE_SETTINGS: Readonly<TopicMachineSettings> = {
   proposeItems: 3,
   proposeSources: 2,
   archiveDays: 30,
+  held: false,
 };
 
 const KEYS = Object.keys(DEFAULT_TOPIC_MACHINE_SETTINGS);
@@ -66,6 +72,7 @@ export function parseTopicMachineSettings(v: unknown): TopicMachineSettings {
     proposeItems: isInteger(v.proposeItems, 1, 20) ? v.proposeItems : d.proposeItems,
     proposeSources: isInteger(v.proposeSources, 1, 10) ? v.proposeSources : d.proposeSources,
     archiveDays: isInteger(v.archiveDays, 1, 365) ? v.archiveDays : d.archiveDays,
+    held: typeof v.held === 'boolean' ? v.held : d.held,
   };
 }
 
@@ -74,6 +81,11 @@ export function patchTopicMachineSettings(
   previous: TopicMachineSettings,
   raw: unknown,
 ): TopicMachineSettings | { error: string } {
+  // The hold is what the file says; a request does not change it.
+  if (isRecord(raw) && 'held' in raw)
+    return {
+      error: 'Les lots ne se retiennent pas par une requête : scripts/hold-launches.mjs, ou la clé held du fichier',
+    };
   if (!isRecord(raw) || Object.keys(raw).some((key) => !KEYS.includes(key)))
     return { error: 'Réglages des topics de la machine invalides' };
   const merged = { ...previous };

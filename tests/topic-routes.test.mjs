@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -617,8 +617,47 @@ test('the clients are told of each change that was made, and of none that was re
   }
 });
 
+test('the machine settings are read with the hold and what waits, saved by a patch that cannot lift the hold', async () => {
+  const file = join(process.env.CEREBRO_DATA_DIR, 'topics.json');
+  const view = async () => (await call('GET', '/api/topic-settings')).body;
+  try {
+    item({ sourceRef: 'w1' });
+    item({ sourceRef: 'w2' });
+    const tried = item({ sourceRef: 'w3' });
+    db.connection.prepare('INSERT INTO topic_lots (id, started_at) VALUES (1, 1)').run();
+    db.connection.prepare('UPDATE topic_items SET lot_id = 1 WHERE id = ?').run(tried.id);
+    const open = await view();
+    assert.deepEqual([open.held, open.error, open.pending, open.settings.batchMinutes], [false, null, 2, 2]);
+    writeFileSync(file, JSON.stringify({ held: true }));
+    assert.equal((await view()).held, true);
+    const saved = await call('PATCH', '/api/topic-settings', { batchMinutes: 7 });
+    assert.deepEqual([saved.status, saved.body.settings.batchMinutes, saved.body.held], [200, 7, true]);
+    const lifted = await call('PATCH', '/api/topic-settings', { held: false });
+    assert.equal(lifted.status, 400);
+    assert.match(lifted.body.error, /hold-launches/);
+    assert.equal((await call('PATCH', '/api/topic-settings', { batchMinutes: 0 })).status, 400);
+    assert.equal((await view()).held, true);
+    writeFileSync(file, '{ not json');
+    const broken = await view();
+    assert.equal(broken.held, true, 'a file that cannot be read holds');
+    assert.match(broken.error, /topics\.json/);
+    assert.equal((await call('PATCH', '/api/topic-settings', { batchMinutes: 5 })).status, 400);
+  } finally {
+    rmSync(file, { force: true });
+    db.connection.prepare('DELETE FROM topic_items').run();
+    db.connection.prepare('DELETE FROM topic_lots').run();
+  }
+});
+
 test('the routes of the topics are relayed to a remote machine, the ones of an agent are not', () => {
-  for (const path of ['topics', 'topics/abc/items', 'topic-items', 'topic-proposals/p/create', 'meetings/notes'])
+  for (const path of [
+    'topics',
+    'topics/abc/items',
+    'topic-items',
+    'topic-proposals/p/create',
+    'topic-settings',
+    'meetings/notes',
+  ])
     assert.equal(relayableApiPath(path), true, path);
   assert.equal(relayableApiPath('topic-session/abc'), false);
   assert.equal(relayableApiPath('meetings/other'), false);

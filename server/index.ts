@@ -528,6 +528,7 @@ export async function buildServer(
     reminders,
     topics: topicCollector,
     topicStore,
+    topicSettings,
     broadcast,
   });
   registerTopicRoutes(context);

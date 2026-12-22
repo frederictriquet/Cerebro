@@ -415,6 +415,15 @@ export class TopicStore {
     ).map(itemFromRow);
   }
 
+  /** How many items wait for a batch. */
+  pendingCount(): number {
+    return (
+      this.sql.prepare('SELECT COUNT(*) AS n FROM topic_items WHERE topic_id IS NULL AND lot_id IS NULL').get() as {
+        n: number;
+      }
+    ).n;
+  }
+
   /** « À classer »: the items attached to no topic, waiting for a batch or tried by one, the latest first. */
   unclassifiedItems(): TopicItem[] {
     return (

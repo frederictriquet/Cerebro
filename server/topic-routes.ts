@@ -11,6 +11,7 @@ import type { Topic, TopicSource, TopicStatus } from '../shared/topics.ts';
 import type { RouteContext } from './route-context.ts';
 import { error, routeErrors } from './routes-util.ts';
 import { WatchError } from './slack.ts';
+import { topicsHeld } from './topic-settings.ts';
 import { syncSlackWatches } from './topic-watches.ts';
 import { asRecord } from './util.ts';
 
@@ -36,7 +37,7 @@ const sameSource = (left: TopicSource, right: TopicSource): boolean =>
  * topics. Nothing here calls an agent; each change tells the clients with `{ type: 'topics' }`.
  */
 export function registerTopicRoutes(context: RouteContext, now: () => number = Date.now): void {
-  const { app, db, notifier, topics, topicStore: store, broadcast } = context;
+  const { app, db, notifier, topics, topicStore: store, topicSettings, broadcast } = context;
   const changed = (): void => broadcast({ type: 'topics' });
 
   const entries = (list: Topic[]): TopicListEntry[] => {
@@ -85,6 +86,26 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
       }
     }
   };
+
+  /** What « Topics de la machine » shows: the settings, why they could not be read, whether the batches are held. */
+  const settingsView = () => {
+    const state = topicSettings.read();
+    return {
+      settings: state.settings,
+      error: state.error,
+      held: topicsHeld(state),
+      pending: store.pendingCount(),
+    };
+  };
+
+  app.get('/api/topic-settings', async (_request, reply) => reply.send(settingsView()));
+
+  app.patch('/api/topic-settings', async (request, reply) => {
+    const updated = topicSettings.update(request.body);
+    if ('error' in updated && !('settings' in updated)) return error(reply, 400, updated.error);
+    changed();
+    return reply.send(settingsView());
+  });
 
   app.get<{ Querystring: { status?: string } }>('/api/topics', async (request, reply) => {
     const status = request.query.status ?? 'active';

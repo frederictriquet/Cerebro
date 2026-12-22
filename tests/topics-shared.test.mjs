@@ -101,6 +101,7 @@ test('the machine settings default as the spec says and a patch refuses what can
     proposeItems: 3,
     proposeSources: 2,
     archiveDays: 30,
+    held: false,
   });
   assert.deepEqual(parseTopicMachineSettings(undefined), DEFAULT_TOPIC_MACHINE_SETTINGS);
   assert.deepEqual(
@@ -111,6 +112,12 @@ test('the machine settings default as the spec says and a patch refuses what can
   assert.equal(parseTopicMachineSettings({ effort: null }).effort, null);
   assert.equal(parseTopicMachineSettings({ batchMinutes: 60 }).batchMinutes, 60);
   assert.equal(parseTopicMachineSettings({ batchMinutes: 61 }).batchMinutes, 2);
+  assert.equal(parseTopicMachineSettings({ held: true }).held, true);
+  assert.equal(parseTopicMachineSettings({ held: 'yes' }).held, false, 'only true holds');
+  assert.equal(
+    patchTopicMachineSettings({ ...DEFAULT_TOPIC_MACHINE_SETTINGS, held: true }, { batchMinutes: 5 }).held,
+    true,
+  );
   const base = { ...DEFAULT_TOPIC_MACHINE_SETTINGS };
   assert.deepEqual(patchTopicMachineSettings(base, { batchMinutes: 5, createAlone: true, model: null }), {
     ...base,
@@ -131,6 +138,8 @@ test('the machine settings default as the spec says and a patch refuses what can
     [{ ruleThread: 'yes' }, /ruleThread/],
     [{ createAlone: 1 }, /createAlone/],
     [{ suspended: true }, /invalides/],
+    [{ held: false }, /hold-launches/],
+    [{ held: true, batchMinutes: 5 }, /hold-launches/],
   ]) {
     const result = patchTopicMachineSettings(base, body);
     assert.ok('error' in result, JSON.stringify(body));

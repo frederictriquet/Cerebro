@@ -38,6 +38,7 @@ import type { CommitResult } from '../shared/git.ts';
 import { asRecord } from './util.ts';
 import { parseExtensionIds } from './extension-routes.ts';
 import type { TopicCollector } from './topic-collector.ts';
+import type { TopicSettingsStore } from './topic-settings.ts';
 import type { TopicStore } from './topic-store.ts';
 import { error, routeErrors, type Outcome } from './routes-util.ts';
 
@@ -83,6 +84,8 @@ export interface RouteServices {
   topics: TopicCollector;
   /** [SPEC-TP-9] The store of the topics, read and written by their routes. */
   topicStore: TopicStore;
+  /** [SPEC-TP-8] The settings of the machine for the topics (`topics.json`). */
+  topicSettings: TopicSettingsStore;
   broadcast: (event: unknown) => void;
 }
 
