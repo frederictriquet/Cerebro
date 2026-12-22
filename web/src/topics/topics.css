@@ -489,3 +489,69 @@
 .topic-item-source {
   font-weight: 600;
 }
+
+.topic-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topic-feed .meta,
+.topic-feed .empty-hint {
+  margin: 0;
+}
+
+.topic-feed-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.topic-feed-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.topic-feed-form textarea,
+.topic-feed-form input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.topic-feed-actions,
+.topic-feed-follow,
+.topic-merge-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.topic-feed-follow input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.topic-feed > .btn {
+  align-self: flex-start;
+}
+
+.topic-neighbours {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic-neighbour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

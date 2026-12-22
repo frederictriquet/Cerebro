@@ -233,6 +233,34 @@ test('a Slack that cannot be read refuses a Slack source before anything is chan
   }
 });
 
+test('a source the topic already follows is not asked again: a branch is stopped while Slack cannot be read', async () => {
+  const topic = await create({
+    title: 'Agenda',
+    sources: [
+      { kind: 'slack', ref: THREAD },
+      { kind: 'branch', ref: 'main' },
+    ],
+  });
+  const requiring = mock.method(SlackNotifier.prototype, 'requireWatches', () => {
+    throw new WatchError(503, 'Slack n’est pas configuré');
+  });
+  try {
+    const stopped = await call('PATCH', `/api/topics/${topic.id}`, { sources: [{ kind: 'slack', ref: THREAD }] });
+    assert.equal(stopped.status, 200);
+    assert.deepEqual(store.getTopic(topic.id).sources, [{ kind: 'slack', ref: THREAD }]);
+    const added = await call('PATCH', `/api/topics/${topic.id}`, {
+      sources: [
+        { kind: 'slack', ref: THREAD },
+        { kind: 'slack', ref: 'C9' },
+      ],
+    });
+    assert.equal(added.status, 503, 'a Slack source that is new still needs a Slack that can be read');
+    assert.deepEqual(store.getTopic(topic.id).sources, [{ kind: 'slack', ref: THREAD }]);
+  } finally {
+    requiring.mock.restore();
+  }
+});
+
 test('a topic can be archived and deleted when Slack cannot be read, but not brought back with its Slack sources', async () => {
   const kept = await create({ title: 'Gardé', sources: [{ kind: 'slack', ref: THREAD }] });
   const gone = await create({ title: 'Supprimé', sources: [{ kind: 'slack', ref: 'C0123ABD' }] });
@@ -395,6 +423,12 @@ test('a source that cannot be followed refuses the whole change', async () => {
   });
   const detached = await call('PATCH', `/api/topics/${withProject.id}`, { projectId: null });
   assert.equal(detached.status, 400, 'a topic that follows a file keeps its project');
+  assert.equal(store.getTopic(withProject.id).projectId, project.id);
+  const listed = await call('PATCH', `/api/topics/${withProject.id}`, {
+    projectId: null,
+    sources: [{ kind: 'file', ref: 'A.md' }],
+  });
+  assert.equal(listed.status, 400, 'a file already followed is asked again when the project goes');
   assert.equal(store.getTopic(withProject.id).projectId, project.id);
 });
 

@@ -1,9 +1,11 @@
 import { api, apiParsed, apiPath } from '../api.ts';
 import type { TopicItemsPage, TopicListEntry } from '../../../shared/topic-api.ts';
 import type { SynthesisVersion } from '../../../shared/topic-synthesis.ts';
-import type { ItemSource } from '../../../shared/topics.ts';
+import type { ClassifiedSource, ItemSource, TopicSource, TopicStatus } from '../../../shared/topics.ts';
 import {
   parseSynthesisVersions,
+  parseTopicNeighbours,
+  type TopicNeighbourEntry,
   parseTopicTaskMade,
   type TopicTaskMade,
   parseTopicEntry,
@@ -92,4 +94,27 @@ export async function subscribeSession(topicId: string, sessionId: string): Prom
 /** The session stops reading the topic. */
 export async function unsubscribeSession(topicId: string, sessionId: string): Promise<void> {
   await api(apiPath`/api/topics/${topicId}/subscriptions`, send('DELETE', { sessionId }));
+}
+
+/** What the tab « Alimentation » can change of a topic: `PATCH /api/topics/:id`, `sources` being the whole list. */
+export interface TopicFeedFields {
+  description?: string;
+  keywords?: string[];
+  threshold?: number;
+  accepts?: ClassifiedSource[];
+  sources?: TopicSource[];
+  status?: TopicStatus;
+}
+
+export async function patchTopic(topicId: string, fields: TopicFeedFields): Promise<void> {
+  await api(apiPath`/api/topics/${topicId}`, send('PATCH', fields));
+}
+
+/** The topics close to this one, the candidates of a merge. */
+export const loadTopicNeighbours = (topicId: string): Promise<TopicNeighbourEntry[]> =>
+  apiParsed(apiPath`/api/topics/${topicId}/neighbours`, parseTopicNeighbours);
+
+/** « Proposer une fusion »: the contributions, the sources and the subscriptions of `fromId` pass to `intoId`. */
+export async function mergeTopic(fromId: string, intoId: string): Promise<void> {
+  await api(apiPath`/api/topics/${fromId}/merge`, send('POST', { into: intoId }));
 }

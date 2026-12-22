@@ -453,6 +453,15 @@ const detailStubs = {
         onClick: () => props,
       }),
   },
+  'topics/TopicFeed.tsx': {
+    TopicFeed: (props) =>
+      h('div', {
+        'data-feed': props.topic.id,
+        'data-keep': String(props.keepDays),
+        'data-archive': String(props.archiveDays),
+        'data-now': String(props.now),
+      }),
+  },
   'topics/TopicHistory.tsx': {
     TopicHistory: (props) =>
       h('div', {
@@ -985,18 +994,22 @@ test('the right pane has the chronology, the links and the history as tabs, the 
     [
       ['Chronologie', true],
       ['Liens', false],
+      ['Alimentation', false],
       ['Historique', false],
     ],
   );
   assert.equal(findAll(first.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 1);
+  assert.equal(findAll(first.tree, (node) => node.props?.['data-feed'] !== undefined).length, 0);
   assert.equal(findAll(first.tree, (node) => node.props?.['data-links'] !== undefined).length, 0);
   assert.equal(findAll(first.tree, (node) => node.props?.['data-history'] !== undefined).length, 0);
   radios[1].props.onClick();
   radios[2].props.onClick();
+  radios[3].props.onClick();
   assert.deepEqual(
     first.updates.filter((update) => update.index === 5),
     [
       { index: 5, value: 'links' },
+      { index: 5, value: 'feed' },
       { index: 5, value: 'history' },
     ],
   );
@@ -1064,8 +1077,41 @@ test('the history tab gets the topics of the machine to name the merges', async 
   assert.equal(findAll(read.tree, (node) => node.props?.['data-history'] !== undefined)[0].props['data-versions'], '1');
   assert.deepEqual(
     findAll(tabs(read), (node) => node.props?.role === 'radio').map((node) => node.props['aria-checked']),
-    [false, false, true],
+    [false, false, false, true],
     'the tab shown is the one that is checked',
   );
   assert.equal(findAll(history.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 0);
+});
+
+test('the feed tab gets the topic, the retention of its project, the archiving of the machine and the clock', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  store.projects = [
+    { id: 'p1', topicSettings: { keepUnclassifiedDays: 14 } },
+    { id: 'p2', topicSettings: { keepUnclassifiedDays: 90 } },
+  ];
+  settings.view = { settings: { archiveDays: 21 } };
+  const states = [undefined, undefined, undefined, undefined, undefined, 'feed'];
+  const feed = (await mountDetail({}, { states })).tree;
+  const [part] = findAll(feed, (node) => node.props?.['data-feed'] !== undefined);
+  assert.deepEqual(
+    [part.props['data-feed'], part.props['data-keep'], part.props['data-archive'], part.props['data-now']],
+    ['t1', '14', '21', String(NOW)],
+  );
+  assert.equal(findAll(feed, (node) => node.props?.['data-timeline'] !== undefined).length, 0);
+  const other = await mountDetail({ topic: topic({ projectId: 'p2' }) }, { states });
+  assert.equal(findAll(other.tree, (node) => node.props?.['data-feed'] !== undefined)[0].props['data-keep'], '90');
+  const bare = await mountDetail({ topic: topic({ projectId: null }) }, { states });
+  assert.equal(findAll(bare.tree, (node) => node.props?.['data-feed'] !== undefined)[0].props['data-keep'], 'null');
+  settings.view = null;
+  const unread = await mountDetail({}, { states });
+  assert.equal(
+    findAll(unread.tree, (node) => node.props?.['data-feed'] !== undefined)[0].props['data-archive'],
+    'null',
+  );
+  assert.deepEqual(
+    findAll(tabs(unread), (node) => node.props?.role === 'radio').map((node) => node.props['aria-checked']),
+    [false, false, true, false],
+    'the tab shown is the one that is checked',
+  );
 });

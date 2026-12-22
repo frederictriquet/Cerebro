@@ -10,6 +10,7 @@ import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { subscriberNames, subscribersLine, synthesisOf } from './topic-detail-model.ts';
 import { INSPECTOR_TABS, type InspectorTab } from './topic-inspector-model.ts';
 import { TopicGesturesRow } from './TopicGestures.tsx';
+import { TopicFeed } from './TopicFeed.tsx';
 import { TopicHistory } from './TopicHistory.tsx';
 import { TopicLinks } from './TopicLinks.tsx';
 import { TopicSynthesis } from './TopicSynthesis.tsx';
@@ -141,6 +142,15 @@ export function TopicDetail({
               versions={detail.versions}
               injectNews={projects.find((project) => project.id === topic.projectId)?.topicSettings.injectNews ?? null}
               gestures={gestures}
+            />
+          ) : tab === 'feed' ? (
+            <TopicFeed
+              topic={topic}
+              keepDays={
+                projects.find((project) => project.id === topic.projectId)?.topicSettings.keepUnclassifiedDays ?? null
+              }
+              archiveDays={settings.view?.settings.archiveDays ?? null}
+              now={now}
             />
           ) : (
             <TopicHistory topic={topic} versions={detail.versions} others={allTopics} />

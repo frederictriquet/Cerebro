@@ -322,3 +322,30 @@ export const parseTopicTaskMade: Parser<TopicTaskMade> = (v) => {
   if (taskId === null) return null;
   return { global: v.global, taskId, projectId: v.global ? null : asString(v.task.projectId) };
 };
+
+/** A topic close to another, a candidate of a merge: `GET /api/topics/:id/neighbours`. */
+export interface TopicNeighbourEntry {
+  topic: TopicListEntry;
+  /** Share of the words (title and keywords) the two topics have in common, 0 to 1. */
+  score: number;
+  sharedWords: string[];
+  /** Sources both topics follow. */
+  sharedSources: number;
+}
+
+function parseNeighbour(v: unknown): TopicNeighbourEntry | null {
+  if (!isRecord(v)) return null;
+  const topic = parseTopicEntry(v.topic);
+  const score = asNumber(v.score);
+  const sharedSources = asNumber(v.sharedSources);
+  if (topic === null || score === null || sharedSources === null || !Array.isArray(v.sharedWords)) return null;
+  return {
+    topic,
+    score,
+    sharedWords: v.sharedWords.filter((word): word is string => typeof word === 'string'),
+    sharedSources,
+  };
+}
+
+export const parseTopicNeighbours: Parser<TopicNeighbourEntry[]> = (v) =>
+  Array.isArray(v) ? parseItems(v, parseNeighbour) : null;

@@ -209,7 +209,14 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
       const projectId = fields.projectId === undefined ? topic.projectId : fields.projectId;
       // A topic that comes back follows its Slack sources again, which needs a Slack that can be read.
       const reactivated = fields.status === 'active' && topic.status !== 'active';
-      checkSources(projectId, sources ?? topic.sources.filter((source) => reactivated || source.kind === 'file'));
+      // What the topic already follows is not asked again: a branch can be stopped while Slack cannot be read.
+      const followed = (source: TopicSource): boolean => topic.sources.some((other) => sameSource(source, other));
+      checkSources(
+        projectId,
+        sources === undefined
+          ? topic.sources.filter((source) => reactivated || source.kind === 'file')
+          : sources.filter((source) => reactivated || source.kind === 'file' || !followed(source)),
+      );
       store.updateTopic(topic.id, fields, now());
       if (sources !== undefined) applySources(topic, sources);
       const updated = store.getTopic(topic.id) as Topic;
