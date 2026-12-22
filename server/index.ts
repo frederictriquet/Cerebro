@@ -480,8 +480,8 @@ export async function buildServer(
   if (options.scheduler !== undefined) scheduler.start();
   sessions.onPromptTyped = (id) => scheduler.execution.answeredByHand(id);
   // [SPEC-TP-5] Claude gets the news through its hook; the other agents, in front of what Cerebro types.
-  sessions.promptNews = (id) =>
-    db.getSession(id)?.agent === 'claude' ? null : topicCollector.readNews(id, NEWS_TYPED_MAX);
+  sessions.promptNews = (id, max = NEWS_TYPED_MAX) =>
+    db.getSession(id)?.agent === 'claude' ? null : topicCollector.readNews(id, max);
   sessions.onSessionReleased = (id, root) => {
     void worktrees.releaseSession(id, root);
   };

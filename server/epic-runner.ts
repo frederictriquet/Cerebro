@@ -9,13 +9,14 @@ import {
   type SessionEvent,
   type SessionManager,
 } from './sessions.ts';
-import { delay } from './session-input.ts';
+import { delay, withNews } from './session-input.ts';
 import { workspaceFor } from './provenance.ts';
 import { EpicWorkspaceConflict, type EpicWorkspaces } from './epic-workspace.ts';
 import { epicReviewInstructions, epicReviewScope } from './epic-review.ts';
 import { isReviewTask } from '../shared/epic-review.ts';
 import { taskExcerpt, waitingSubtaskIds, type TaskSubtask } from '../shared/analysis.ts';
-import { launchMessage } from '../shared/launch-message.ts';
+import { launchMessage, topicsBlock } from '../shared/launch-message.ts';
+import { NEWS_TYPED_MAX } from '../shared/topic-news.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
 import { TaskRunStore } from './task-runs.ts';
 import { loadTriageInputs } from './task-triage.ts';
@@ -866,10 +867,14 @@ export class EpicRunner {
     const review = isReview
       ? `\n\n${epicReviewInstructions(epic.title, await epicReviewScope(this.db, run).catch(() => null))}`
       : '';
+    // [SPEC-TP-5] The topics the task is linked to, read once: their synthesis is in the prompt, and the session follows
+    // them once it exists.
+    const linked = this.topics?.launchTopics(next.id) ?? null;
+    const topics = linked?.text == null ? '' : `${topicsBlock(linked.text)}\n\n`;
     const prompt =
       run.singleSession && !isReview
-        ? this.initialSingleSessionPrompt(run, epic, next)
-        : `[CEREBRO_EPIC_STEP ${run.id} ${next.id}]\nTraite uniquement cette étape de l’epic « ${epic.title} ».\n${epic.description}\n\n${next.text}${review}\n\nIdentifiant : ${next.id}\nRéalise et vérifie cette tâche, puis exécute cerebro-backlog --done ${next.id} uniquement si elle est terminée. En cas d’échec utilise cerebro-backlog --fail <id> "raison" ; en cas de blocage utilise --block ; pour une validation nécessaire utilise --await-validation. Explique le résultat et termine ton tour. Le serveur pilote l’enchaînement : ne traite aucune autre tâche.\n\nInstructions supplémentaires : ${run.options.prompt}`;
+        ? this.initialSingleSessionPrompt(run, epic, next, topics)
+        : `[CEREBRO_EPIC_STEP ${run.id} ${next.id}]\nTraite uniquement cette étape de l’epic « ${epic.title} ».\n${epic.description}\n\n${next.text}${review}\n\n${topics}Identifiant : ${next.id}\nRéalise et vérifie cette tâche, puis exécute cerebro-backlog --done ${next.id} uniquement si elle est terminée. En cas d’échec utilise cerebro-backlog --fail <id> "raison" ; en cas de blocage utilise --block ; pour une validation nécessaire utilise --await-validation. Explique le résultat et termine ton tour. Le serveur pilote l’enchaînement : ne traite aucune autre tâche.\n\nInstructions supplémentaires : ${run.options.prompt}`;
     this.changeTask(next.id, { status: 'started', sessionId: null });
     const { extensionIds, claudeOptions, claudeAccount, ...launchDefaults } = run.options;
     const session = await this.sessions.create(
@@ -906,11 +911,12 @@ export class EpicRunner {
         ...(claudeAccount === undefined ? {} : { claudeAccount }),
       },
     );
+    linked?.subscribe(session.id);
     run.sessionId = session.id;
     if (!isReview && (this.stored(run.id)?.singleSession ?? run.singleSession)) run.epicSessionId = session.id;
     this.changeTask(next.id, { sessionId: session.id });
   }
-  private initialSingleSessionPrompt(run: EpicRunView, epic: Epic, next: Task): string {
+  private initialSingleSessionPrompt(run: EpicRunView, epic: Epic, next: Task, topics: string): string {
     const overview = run.order
       .map((id, index) => {
         const item = this.db.getTask(id);
@@ -930,6 +936,7 @@ export class EpicRunner {
       `Vue d’ensemble des étapes de l’epic :\n${overview}\n\n` +
       `Pour ce tour, traite uniquement l’étape courante ci-dessous ; le serveur t’enverra la suivante dans cette même conversation dès que celle-ci sera clôturée.\n\n` +
       `${next.text}\n\n` +
+      topics +
       `Identifiant : ${next.id}\n` +
       `Réalise et vérifie cette tâche, puis exécute cerebro-backlog --done ${next.id} uniquement si elle est terminée. ` +
       'En cas d’échec utilise cerebro-backlog --fail <id> "raison" ; en cas de blocage utilise --block ; pour une validation nécessaire utilise --await-validation. ' +
@@ -957,7 +964,10 @@ export class EpicRunner {
         throw new Error('Epic arrêté avant l’envoi de l’étape suivante.');
       if (!run.imposed) this.sessions.rename?.(shared.id, title);
       this.changeTask(next.id, { status: 'started', sessionId: shared.id });
-      const message = this.followUpStepPrompt(run, epic, next, stepNumber);
+      // [SPEC-TP-5] The topics of the task the session does not follow yet: their synthesis goes in the message, and the
+      // session follows them once it is sent. The ones it follows reach it by its hook, or in front of the message.
+      const linked = this.topics?.launchTopics(next.id, shared.id) ?? null;
+      const message = this.followUpStepPrompt(run, epic, next, stepNumber, linked?.text ?? null);
       const sent = await this.sendStepPrompt(shared.id, message, run.id);
       if (!sent) {
         this.changeTask(next.id, { status: 'todo', sessionId: null });
@@ -966,27 +976,35 @@ export class EpicRunner {
         if (this.closed || !after || after.status === 'stopped') return;
         throw new Error('Impossible d’envoyer l’étape suivante à la session de l’epic.');
       }
+      linked?.subscribe(shared.id);
       this.sessions.setRunning?.(shared.id);
       run.sessionId = shared.id;
     });
   }
   // Typed into a live PTY: must stay on a single line and well under OS PTY input buffer limits.
-  private followUpStepPrompt(run: EpicRunView, epic: Epic, next: Task, stepNumber: number): string {
+  private followUpStepPrompt(
+    run: EpicRunView,
+    epic: Epic,
+    next: Task,
+    stepNumber: number,
+    topics: string | null,
+  ): string {
     const closing =
       `Identifiant : ${next.id}. Réalise et vérifie uniquement cette étape, puis exécute cerebro-backlog --done ${next.id} ` +
       `uniquement si elle est terminée (en cas d’échec : cerebro-backlog --fail ${next.id} "raison" ; blocage : --block ; ` +
       'validation requise : --await-validation), explique le résultat et termine ton tour.';
     const inline = next.text.trim().replace(/\s*\n+\s*/g, ' · ');
+    const linked = topics === null ? '' : topicsBlock(topics);
     const direct =
       `[CEREBRO_EPIC_STEP ${run.id} ${next.id}] Étape suivante (${stepNumber}/${run.order.length}) de l’epic « ${epic.title} » : ` +
-      `« ${inline} ». ${closing}`;
+      `« ${inline} ». ${linked === '' ? '' : `${linked.replace(/\s*\n+\s*/g, ' · ')} · `}${closing}`;
     if (Buffer.byteLength(direct, 'utf8') <= 1800) return direct;
     const dir = join(ATTACHMENTS_DIR, `project-${run.projectId}`, `epic-run-${run.id}`);
     const file = join(dir, `step-${stepNumber}-${next.id}.md`);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(
       file,
-      `# Epic « ${epic.title} » — Étape ${stepNumber}/${run.order.length}\n\nIdentifiant : ${next.id}\n\n${next.text}\n`,
+      `# Epic « ${epic.title} » — Étape ${stepNumber}/${run.order.length}\n\nIdentifiant : ${next.id}\n\n${next.text}\n${linked === '' ? '' : `\n${linked}\n`}`,
       { mode: 0o600 },
     );
     return (
@@ -1356,7 +1374,17 @@ export class EpicRunner {
     return false;
   }
   private async sendStepPrompt(sessionId: string, text: string, runId: string): Promise<boolean> {
-    if (!this.sessions.writeInput(sessionId, text)) return false;
+    // [SPEC-TP-5] The news of the topics the session follows go in front, on one line, for the agents whose hook cannot add
+    // them. A step is at most 1 800 bytes: what is left of NEWS_TYPED_MAX (1 199 characters at least) is the room of the
+    // news, so that the line stays as long as what Cerebro types elsewhere. The session is moved on once the text is written.
+    const { typed, commit } = withNews(
+      this.sessions,
+      sessionId,
+      text,
+      NEWS_TYPED_MAX - Buffer.byteLength(text, 'utf8') - 1,
+    );
+    if (!this.sessions.writeInput(sessionId, typed)) return false;
+    commit();
     if (this.inputDelayMs > 0) await delay(this.inputDelayMs);
     const latest = this.stored(runId);
     if (this.closed || !latest || latest.status === 'stopped') return false;

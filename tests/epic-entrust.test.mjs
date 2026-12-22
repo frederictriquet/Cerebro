@@ -478,3 +478,168 @@ test('an epic run with no topics wired, or a task with none, sends the message a
     { topics: true },
   );
 });
+
+// [SPEC-TP-5] A task with no sub-task is one step, sent whole (to the session an epic is entrusted to, or to the one a run
+// opens): the synthesis of the topics its task is linked to goes in that message too.
+test('a task with no sub-task carries the synthesis of its linked topics, once, and the session follows them when it is sent', async () =>
+  fixture(
+    async (f) => {
+      const first = f.task('Première', []);
+      const second = f.task('Seconde', []);
+      f.db.setTaskDependencies(second.id, [first.id]);
+      const lié = linkedTopic(f, first, 'Migration', 'Le point de la migration.');
+      // The second task is linked to the same topic: the session follows it by then.
+      f.topicStore.addSource(lié.id, { kind: 'task', ref: second.id });
+      const autre = linkedTopic(f, second, 'Agenda', 'Le point de l’agenda.');
+      const mine = f.session();
+      await entrust(f, mine);
+      await f.until(() => f.sent().length === 1);
+      assert.match(
+        f.sent()[0],
+        /Sujets liés · \[Topic « Migration » · synthèse\] · Le point de la migration\. · Identifiant/,
+      );
+      assert.doesNotMatch(f.sent()[0], /Agenda/);
+      assert.equal(f.topicStore.receivedVersion(lié.id, mine.id), 1, 'followed once the message is sent');
+      assert.equal(f.topicStore.receivedVersion(autre.id, mine.id), null);
+
+      f.db.updateTask(first.id, { status: 'done' });
+      f.endTurn(mine.id);
+      await f.until(() => f.sent().length === 2);
+      assert.match(f.sent()[1], /Sujets liés · \[Topic « Agenda » · synthèse\] · Le point de l’agenda\./);
+      assert.doesNotMatch(f.sent()[1], /Migration/, 'already followed: its news come by the hook');
+      assert.equal(f.topicStore.receivedVersion(autre.id, mine.id), 1);
+    },
+    { topics: true },
+  ));
+
+test('a step with no sub-task that could not be sent leaves the session unsubscribed', async () =>
+  fixture(
+    async (f) => {
+      const plain = f.task('Sans découpage', []);
+      const topic = linkedTopic(f, plain, 'Migration', 'Le point.');
+      f.sessions.writeInput = () => false;
+      await entrust(f, f.session());
+      await f.until(() => f.latest().status === 'blocked');
+      assert.match(f.latest().error, /Impossible d’envoyer l’étape suivante/);
+      assert.deepEqual(f.topicStore.subscribersOf(topic.id), []);
+    },
+    { topics: true },
+  ));
+
+test('a step with no sub-task too long for one line keeps its topics in the file the session is told to read', async () =>
+  fixture(
+    async (f) => {
+      const plain = f.task('Sans découpage', []);
+      f.db.updateTask(plain.id, { text: `Tâche longue ${'détail '.repeat(400)}` });
+      linkedTopic(f, plain, 'Migration', 'Le point de la migration.');
+      const mine = f.session();
+      await entrust(f, mine);
+      await f.until(() => f.sent().length === 1);
+      const [pointer] = f.sent();
+      const path = /enregistrée dans (\S+\.md)/.exec(pointer)?.[1];
+      assert.ok(path !== undefined, pointer);
+      assert.doesNotMatch(pointer, /Migration/, 'the line only points to the file');
+      assert.match(
+        readFileSync(path, 'utf8'),
+        /## Sujets liés\n\[Topic « Migration » · synthèse\]\nLe point de la migration\./,
+      );
+      assert.equal(f.topicStore.subscribersOf(f.topicStore.listTopics()[0].id).length, 1);
+    },
+    { topics: true },
+  ));
+
+test('a run that opens its session puts the synthesis of the task’s topics in the first prompt, and the session follows them', async () => {
+  for (const singleSession of [true, false]) {
+    await fixture(
+      async (f) => {
+        const first = f.task('Première', []);
+        const topic = linkedTopic(f, first, 'Migration', 'Le point de la migration.');
+        await f.runner.start(f.epic.id, DEFAULT_SESSION_DEFAULTS, { singleSession });
+        await f.until(() => f.launches.length === 1);
+        const [opened] = f.launches;
+        assert.match(
+          opened.prompt,
+          /\n\n## Sujets liés\n\[Topic « Migration » · synthèse\]\nLe point de la migration\.\n\nIdentifiant : /,
+        );
+        assert.deepEqual(
+          f.topicStore.subscribersOf(topic.id).map((entry) => [entry.sessionId, entry.lastVersion]),
+          [[opened.id, 1]],
+          `followed at the version read (singleSession ${singleSession})`,
+        );
+      },
+      { topics: true },
+    );
+  }
+});
+
+test('a run that opens its session sends the next step with the topics the session does not follow yet', async () =>
+  fixture(
+    async (f) => {
+      const first = f.task('Première', []);
+      const second = f.task('Seconde', []);
+      f.db.setTaskDependencies(second.id, [first.id]);
+      linkedTopic(f, first, 'Migration', 'Le point de la migration.');
+      const autre = linkedTopic(f, second, 'Agenda', 'Le point de l’agenda.');
+      await f.runner.start(f.epic.id, DEFAULT_SESSION_DEFAULTS, { singleSession: true });
+      await f.until(() => f.launches.length === 1);
+      const [opened] = f.launches;
+      f.db.updateTask(first.id, { status: 'done' });
+      f.endTurn(opened.id);
+      await f.until(() => f.sent().length === 1);
+      assert.match(f.sent()[0], /Sujets liés · \[Topic « Agenda » · synthèse\] · Le point de l’agenda\./);
+      assert.doesNotMatch(f.sent()[0], /Migration/);
+      assert.equal(f.topicStore.receivedVersion(autre.id, opened.id), 1);
+    },
+    { topics: true },
+  ));
+
+test('a run with no topic linked to its task opens its session and sends its steps as before', async () =>
+  fixture(
+    async (f) => {
+      f.task('Première', []);
+      await f.runner.start(f.epic.id, DEFAULT_SESSION_DEFAULTS, { singleSession: true });
+      await f.until(() => f.launches.length === 1);
+      assert.doesNotMatch(f.launches[0].prompt, /Sujets liés/);
+    },
+    { topics: true },
+  ));
+
+// [SPEC-TP-5] The agents whose hook cannot add context get the news of the topics they follow in front of a step.
+test('the news of the followed topics go in front of a step, within what is typed elsewhere, and the session moves on once it is written', async () =>
+  fixture(async (f) => {
+    f.task('Tâche', ['todo']);
+    const mine = f.session();
+    const asked = [];
+    const committed = [];
+    f.sessions.promptNews = (id, max) => {
+      asked.push([id, max]);
+      return { text: '[Topic « X » · nouveautés]\n- une décision', commit: () => committed.push(f.inputs.length) };
+    };
+    await entrust(f, mine);
+    await f.until(() => f.sent().length === 1);
+    const typed = f.sent()[0];
+    assert.match(typed, /^\[Topic « X » · nouveautés\] - une décision \[CEREBRO_EPIC_STEP /);
+    const step = typed.slice('[Topic « X » · nouveautés] - une décision '.length);
+    assert.deepEqual(asked, [[mine.id, 3000 - Buffer.byteLength(step) - 1]], 'the room left to the news');
+    assert.deepEqual(committed, [1], 'committed once the text was written, before the Enter');
+  }));
+
+test('a step that could not be written does not move the session on', async () =>
+  fixture(async (f) => {
+    f.task('Tâche', ['todo']);
+    const committed = [];
+    f.sessions.promptNews = () => ({ text: '[Topic « X » · nouveautés]', commit: () => committed.push(true) });
+    f.sessions.writeInput = () => false;
+    await entrust(f, f.session());
+    await f.until(() => f.latest().status === 'blocked');
+    assert.deepEqual(committed, []);
+  }));
+
+test('a step goes as it was when the session follows nothing new', async () =>
+  fixture(async (f) => {
+    f.task('Tâche', ['todo']);
+    f.sessions.promptNews = () => null;
+    await entrust(f, f.session());
+    await f.until(() => f.sent().length === 1);
+    assert.match(f.sent()[0], /^\[CEREBRO_EPIC_STEP /);
+  }));

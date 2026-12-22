@@ -389,7 +389,7 @@ Slack doit être configuré sur la machine (jeton utilisateur).
 
 ### Autres agents
 
-Avec un Codex, un Gemini ou un Grok en cours, abonné à un topic qui a une synthèse. Attendu : le bloc, sur une ligne, précède le prochain texte que Cerebro tape dans la session (réponse à une question, message Slack, surveillance de pipeline) ; il est plafonné à 3 000 caractères. Non fait au lot : le champ « Envoyer un message » de l'interface et les messages d'étape d'un epic n'y ajoutent pas de bloc.
+Avec un Codex, un Gemini ou un Grok en cours, abonné à un topic qui a une synthèse. Attendu : le bloc, sur une ligne, précède le prochain texte que Cerebro tape dans la session (réponse à une question, message Slack, surveillance de pipeline) ; il est plafonné à 3 000 caractères. Le champ « Envoyer un message » de l'interface, la consigne mobile et les envois d'étape d'un epic y ajoutent aussi le bloc (complément du lot 6, 22/12/2026) : à constater avec le vrai agent, un message écrit dans le champ doit partir précédé du bloc sans que celui-ci apparaisse comme prompt de l'utilisateur dans la chronologie du topic.
 
 ### Palette et accueil
 

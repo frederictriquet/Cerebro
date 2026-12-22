@@ -295,9 +295,9 @@ export class SessionManager {
   onPromptTyped: ((id: string) => void) | null = null;
   /**
    * [SPEC-TP-5] The news of the topics a session follows, for the agents whose hook cannot add context: they precede the
-   * next text Cerebro types. `commit` is called once the text was written.
+   * next text Cerebro types. `commit` is called once the text was written. `max`: the characters the text may hold.
    */
-  promptNews: ((id: string) => { text: string; commit: () => void } | null) | null = null;
+  promptNews: ((id: string, max?: number) => { text: string; commit: () => void } | null) | null = null;
   /** A paused project was automatically resumed because a session started on it. */
   onProjectResumed: (projectId: string) => void = () => {};
   /** Stop project-scoped background work and prevent new starts until removal finishes. */

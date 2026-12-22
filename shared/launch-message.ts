@@ -37,6 +37,9 @@ export interface LaunchMessageInput {
 
 const block = (title: string, body: string): string => `## ${title}\n${body.trim()}`;
 
+/** [SPEC-TP-5] The block of the synthesis of the topics a task is linked to, as the launch message and the epic steps carry it. */
+export const topicsBlock = (text: string): string => block('Sujets liés', text);
+
 export function launchMessage(input: LaunchMessageInput): string {
   const { subtask } = input;
   const parts = [
@@ -74,7 +77,7 @@ export function launchMessage(input: LaunchMessageInput): string {
           : `Dossier : ${input.copy.path}${input.copy.branch === null ? '' : `\nBranche : ${input.copy.branch}`}\nChaque sous-tâche reprend le code laissé par la précédente.`,
     ),
   );
-  if (input.topics !== null && input.topics.trim() !== '') parts.push(block('Sujets liés', input.topics));
+  if (input.topics !== null && input.topics.trim() !== '') parts.push(topicsBlock(input.topics));
   parts.push(
     block(
       'Consignes',

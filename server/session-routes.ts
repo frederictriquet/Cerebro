@@ -14,7 +14,7 @@ import { MAX_CONTEXT_LENGTH } from './council-runner.ts';
 import { findPeerName } from './peer-name.ts';
 import { claudeConfigDir, listClaudeAccounts } from './claude-accounts.ts';
 import { interpretAnswer } from './questions.ts';
-import { answerQuestions, typeIntoSession } from './session-input.ts';
+import { answerQuestions, typeIntoSession, withNews } from './session-input.ts';
 import { getSessionTask, sessionTaskPrompt } from './session-tasks.ts';
 import {
   defaultTranscriptRoots,
@@ -422,11 +422,18 @@ export function registerSessionRoutes(ctx: RouteContext): void {
     if (session === null) return reply;
     const body = asRecord(request.body);
     if (body === null || typeof body.data !== 'string') return error(reply, 400, 'Le champ data est requis');
-    if (session.status === 'exited' || !sessions.writeUserInput(session.id, body.data)) {
+    // [SPEC-TP-2] [SPEC-TP-5] The message of the field « Envoyer un message » or of the mobile instruction, not a key of
+    // the terminal: the other agents than Claude get the news of their topics in front of it, and the topics collect the
+    // message alone.
+    const prompt = body.prompt === true;
+    const { typed, commit } = prompt
+      ? withNews(sessions, session.id, body.data)
+      : { typed: body.data, commit: () => {} };
+    if (session.status === 'exited' || !sessions.writeUserInput(session.id, typed)) {
       return error(reply, 409, "La session n'est pas active");
     }
-    // [SPEC-TP-2] The message of the field « Envoyer un message » or of the mobile instruction, not a key of the terminal.
-    if (body.prompt === true) topics.sessionPrompt(session.id, body.data);
+    commit();
+    if (prompt) topics.sessionPrompt(session.id, body.data);
     return reply.code(204).send();
   });
 
@@ -564,8 +571,12 @@ export function registerSessionRoutes(ctx: RouteContext): void {
         const message: unknown = JSON.parse(raw.toString());
         const record = asRecord(message);
         if (record?.type === 'input' && typeof record.data === 'string') {
-          sessions.writeUserInput(id, record.data);
-          if (record.prompt === true) topics.sessionPrompt(id, record.data);
+          const prompt = record.prompt === true;
+          const { typed, commit } = prompt
+            ? withNews(sessions, id, record.data)
+            : { typed: record.data, commit: () => {} };
+          if (sessions.writeUserInput(id, typed)) commit();
+          if (prompt) topics.sessionPrompt(id, record.data);
         } else if (record?.type === 'resize' && typeof record.cols === 'number' && typeof record.rows === 'number') {
           sessions.resize(id, record.cols, record.rows, record.force === true);
         }

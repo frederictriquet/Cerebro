@@ -409,21 +409,102 @@ test('cerebro-topic: unknown or archived topics are not found, and the session t
   assert.equal(wrong.statusCode, 403);
 });
 
-test("the field of the interface never adds the news to what the user writes, and the prompt stays the user's", async () => {
+// [SPEC-TP-5] The field « Envoyer un message » and the mobile instruction: the agents whose hook cannot add context get the
+// news of their topics in front of the message, and the topics collect the message alone.
+const writtenSince = (count) =>
+  SessionManager.prototype.writeUserInput.mock.calls.slice(count).map((call) => call.arguments);
+
+test("the field of the interface puts the news in front of what the user writes for Codex, and the prompt stays the user's", async () => {
   const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
   store.subscribe(topic.id, 'codex-1', 0);
-  publish(topic, [decided(1, 'Un')]);
+  publish(topic, [decided(1, 'Un')], 'Le point.');
   const written = SessionManager.prototype.writeUserInput.mock.calls.length;
   assert.equal((await input('codex-1', { data: 'dit à Codex', prompt: true })).statusCode, 204);
-  const calls = SessionManager.prototype.writeUserInput.mock.calls.slice(written);
-  assert.deepEqual(
-    calls.map((call) => call.arguments),
-    [['codex-1', 'dit à Codex']],
-  );
+  assert.deepEqual(writtenSince(written), [['codex-1', '[Topic « Agenda » · synthèse] Le point. dit à Codex']]);
   assert.deepEqual(
     items().map((row) => [row.source, row.text]),
     [['prompt', 'dit à Codex']],
   );
+  assert.equal(lastVersion(topic, 'codex-1'), 1, 'moved on once the text is written');
+  assert.equal((await input('codex-1', { data: 'encore', prompt: true })).statusCode, 204);
+  assert.deepEqual(writtenSince(written).slice(1), [['codex-1', 'encore']], 'nothing new, nothing in front');
+});
+
+test('the field of the interface leaves a key of the terminal, and Claude, with the text as it is', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'codex-1', 0);
+  store.subscribe(topic.id, 'claude-1', 0);
+  publish(topic, [decided(1, 'Un')], 'Le point.');
+  const written = SessionManager.prototype.writeUserInput.mock.calls.length;
+  assert.equal((await input('codex-1', { data: 'une touche' })).statusCode, 204);
+  assert.equal((await input('codex-1', { data: 'sans drapeau', prompt: false })).statusCode, 204);
+  assert.equal((await input('claude-1', { data: 'pour Claude', prompt: true })).statusCode, 204);
+  assert.deepEqual(writtenSince(written), [
+    ['codex-1', 'une touche'],
+    ['codex-1', 'sans drapeau'],
+    ['claude-1', 'pour Claude'],
+  ]);
+  assert.equal(lastVersion(topic, 'codex-1'), 0);
+  assert.equal(lastVersion(topic, 'claude-1'), 0, 'its hook gives the news');
+});
+
+test('a message that could not be written does not move the session on, and is not collected', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'codex-1', 0);
+  publish(topic, [decided(1, 'Un')], 'Le point.');
+  SessionManager.prototype.writeUserInput.mock.mockImplementationOnce(() => false);
+  assert.equal((await input('codex-1', { data: 'perdu', prompt: true })).statusCode, 409);
+  assert.equal(lastVersion(topic, 'codex-1'), 0);
+  assert.deepEqual(items(), []);
+  assert.equal((await input('codex-1', { data: 'reçu', prompt: true })).statusCode, 204);
+  assert.equal(lastVersion(topic, 'codex-1'), 1);
+});
+
+test('the news given to a text of the manager never exceed the room it is told it has', () => {
+  const [manager] = managers;
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'codex-1', 1);
+  publish(topic, [], 'Le point.');
+  const added = Array.from({ length: 30 }, (_, n) => decided(n + 1, `Décision numéro ${n + 1} ${'é'.repeat(80)}`));
+  publish(topic, added);
+  const news = manager.promptNews('codex-1', 1200);
+  assert.ok(news.text.length <= 1200);
+  assert.match(news.text, /Suite coupée \(1200 caractères\)/);
+  assert.equal(lastVersion(topic, 'codex-1'), 1, 'asking is not receiving');
+});
+
+test('the terminal socket puts the news in front of a message of the user the same way', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'codex-1', 0);
+  publish(topic, [decided(1, 'Un')], 'Le point.');
+  const send = async (id, message) => {
+    const socket = await app.injectWS(`/ws/term/${id}`);
+    socket.send(JSON.stringify(message));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    socket.terminate();
+  };
+  const written = SessionManager.prototype.writeUserInput.mock.calls.length;
+  await send('codex-1', { type: 'input', data: 'une touche' });
+  assert.equal(lastVersion(topic, 'codex-1'), 0);
+  await send('codex-1', { type: 'input', data: 'dit à Codex', prompt: true });
+  await until(() => items().length === 1, 'the prompt');
+  assert.deepEqual(writtenSince(written), [
+    ['codex-1', 'une touche'],
+    ['codex-1', '[Topic « Agenda » · synthèse] Le point. dit à Codex'],
+  ]);
+  assert.equal(items()[0].text, 'dit à Codex');
+  assert.equal(lastVersion(topic, 'codex-1'), 1);
+});
+
+test('the terminal socket does not move the session on when the message could not be written', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'codex-1', 0);
+  publish(topic, [decided(1, 'Un')], 'Le point.');
+  SessionManager.prototype.writeUserInput.mock.mockImplementationOnce(() => false);
+  const socket = await app.injectWS('/ws/term/codex-1');
+  socket.send(JSON.stringify({ type: 'input', data: 'perdu', prompt: true }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  socket.terminate();
   assert.equal(lastVersion(topic, 'codex-1'), 0);
 });
 
