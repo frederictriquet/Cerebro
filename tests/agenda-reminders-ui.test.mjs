@@ -623,6 +623,21 @@ test('the chip reminds at the lead of the machine, by the channels of this brows
   assert.deepEqual(calls, [], 'a machine without a calendar has nothing to remind');
 });
 
+test('the title of the meeting can leave the chip, its hour and countdown cannot; a message keeps its words', async () => {
+  const trigger = () => popovers.at(-1).trigger({ open: false, toggle() {}, panelId: 'panneau' });
+  const spans = () => findAll(trigger(), (node) => node.type === 'span').map((node) => node.props.className);
+  await chip(readStatus());
+  assert.deepEqual(spans(), ['meeting-title meeting-name', 'meeting-when']);
+  // « Aucun rendez-vous » and « Agenda indisponible » are the chip's whole text: they stay.
+  await chip(readStatus({ events: [] }));
+  assert.deepEqual(spans(), ['meeting-title']);
+  await chip(readStatus({ error: 'Délai dépassé' }));
+  assert.deepEqual(
+    spans().filter((name) => name.includes('meeting-name')),
+    [],
+  );
+});
+
 test('each reading of the calendar tells the silence which meetings there are, and none when there is no calendar', async () => {
   await chip(readStatus());
   const { onData } = polls.at(-1).options;

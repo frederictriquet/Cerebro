@@ -154,7 +154,7 @@ export function NextMeetingChip({ machine }: { machine: string | null }) {
             <span className="meeting-title">Aucun rendez-vous</span>
           ) : (
             <>
-              <span className="meeting-title">{summary.title}</span>
+              <span className="meeting-title meeting-name">{summary.title}</span>
               <span className="meeting-when">{summary.when}</span>
             </>
           )}

@@ -114,6 +114,7 @@ test('the top bar styles keep the machines in one group and drop the labels unde
   assert.match(css, /\.topbar \.machine-name \{\s*max-width: 18ch;/);
   assert.match(css, /@media \(max-width: 1680px\) \{\s*\.topbar-search-text \{\s*display: none;/);
   assert.match(css, /@media \(max-width: 1680px\) \{\s*\.statusbar \.planner:not\(\.failing\) \{\s*display: none;/);
+  assert.match(css, /@media \(max-width: 1680px\) \{\s*\.meeting-chip \.meeting-name \{\s*display: none;/);
   assert.match(css, /@media \(max-width: 1700px\) \{\s*\.topbar-label \{\s*display: none;/);
   assert.match(
     css,

@@ -984,6 +984,13 @@ a.status-button:hover {
   overflow: hidden;
 }
 
+/* Under 1680 px the chip of the next meeting keeps its hour and its countdown, as in the mockup. */
+@media (max-width: 1680px) {
+  .meeting-chip .meeting-name {
+    display: none;
+  }
+}
+
 /* Under 1680 px the runs of the planner leave the bar to the gauges, as in the mockup; a failing reading stays. */
 @media (max-width: 1680px) {
   .statusbar .planner:not(.failing) {
