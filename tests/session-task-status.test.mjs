@@ -253,7 +253,8 @@ test('each status has a mark of its own, hidden from screen readers, and says it
   assert.equal(new Set(marks.values()).size, 5, 'five statuses, five drawings');
   assert.match(marks.get('done'), /<path d="m5 12.5 4.5 4.5L19 7">/, 'a check');
   assert.match(marks.get('in_progress'), /M12 7.5V12l3 2/, 'a clock');
-  assert.doesNotMatch(marks.get('todo'), /<path/, 'an empty circle');
+  assert.match(marks.get('todo'), /<circle [^>]*r="8.5"><\/circle><\/svg>/, 'an empty circle');
+  assert.doesNotMatch(marks.get('todo'), /<path/);
 });
 
 const ROWS = [
