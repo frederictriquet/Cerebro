@@ -24,6 +24,7 @@ import {
   type WatchRequest,
 } from './slack-state.ts';
 import { SlackWatcher, type BotIdentity } from './slack-watches.ts';
+import type { TopicCollector } from './topic-collector.ts';
 
 export { decodeSlackText } from './slack-format.ts';
 export { POLL_CALLS_PER_MINUTE } from './slack-polling.ts';
@@ -64,6 +65,8 @@ export class SlackNotifier {
   private readonly poller: SlackPoller;
   private readonly watcher: SlackWatcher;
   private botIdentity: Promise<BotIdentity> | null = null;
+  // [SPEC-TP-2] Stores the messages read as items of the topics; absent until the server sets it.
+  private collector: TopicCollector | null = null;
   private readonly unsubscribe: (() => void) | null;
   private readonly pollTimer: NodeJS.Timeout | null;
   private readonly settingsStore = new SlackSettingsStore((error) => this.logError(error));
@@ -107,6 +110,7 @@ export class SlackNotifier {
         posting: (sessionId) => this.projectSlack(this.projectOf(sessionId))?.mode !== 'off',
         post: (sessionId, mode, text) => this.alerts.watchMessage(sessionId, mode, text),
         cerebroBot: () => this.cerebroBot(),
+        collect: (entry) => this.collector?.slackMessage(entry.watch, entry.message, entry.author, entry.permalink),
       },
     );
     this.operations = new OperationResults(db);
@@ -237,8 +241,70 @@ export class SlackNotifier {
       enabled: SLACK_WATCH_ENABLED,
       defaultDeliver: this.settings.watchDeliveryLive,
       botEnabled: SLACK_ENABLED,
-      watches: [...this.state.watches.values()].flat(),
+      // The watches of the topics are not the sessions': they have their own list ([SPEC-TP-7]).
+      watches: [...this.state.watches.values()].flat().filter((watch) => watch.topicId === undefined),
     };
+  }
+
+  setTopicCollector(collector: TopicCollector | null): void {
+    this.collector = collector;
+  }
+
+  /** The watches of a topic, or of every topic, oldest first. */
+  topicWatches(topicId?: string): SlackWatch[] {
+    return [...this.state.watches.values()]
+      .flat()
+      .filter((watch) => watch.topicId !== undefined && (topicId === undefined || watch.topicId === topicId));
+  }
+
+  /**
+   * [SPEC-TP-2] Follows a thread (or the top level of a channel) for a topic, from now or `since`: its messages become
+   * contributions of the topic, typed into no session, read by the same reader and on the same budget as the sessions'
+   * watches. Asked again, the watch is the same; it never expires and is not counted in the limit of a session.
+   */
+  addTopicWatch(topicId: string, request: WatchRequest): { watch: SlackWatch; renewed: boolean } {
+    this.requireWatches();
+    const { since, label, threadTs, channel } = request;
+    const key = `topic:${topicId}`;
+    const watches = this.state.watches.get(key) ?? [];
+    const existing = watches.find((watch) => watch.channel === channel && watch.threadTs === threadTs);
+    if (existing !== undefined) {
+      if (label !== undefined) existing.label = label;
+      if (since !== undefined && laterThan(existing.lastTs, since)) existing.lastTs = since;
+      this.state.changed();
+      return { watch: existing, renewed: true };
+    }
+    const watch = newWatch(
+      {
+        sessionId: '',
+        topicId,
+        channel,
+        threadTs,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        ...(label === undefined ? {} : { label }),
+        ...(since === undefined ? {} : { lastTs: since }),
+      },
+      0,
+    );
+    this.state.watches.set(key, [...watches, watch]);
+    this.state.changed();
+    return { watch, renewed: false };
+  }
+
+  /** Stops the watches of the topic named by `ref`: their id, thread timestamp, or channel for a top level. */
+  removeTopicWatches(topicId: string, ref: string): SlackWatch[] {
+    this.requireWatches();
+    const key = `topic:${topicId}`;
+    const watches = this.state.watches.get(key) ?? [];
+    const removed = watches.filter(
+      (watch) => watch.id === ref || watch.threadTs === ref || (watch.threadTs === null && watch.channel === ref),
+    );
+    if (removed.length === 0) return [];
+    const kept = watches.filter((watch) => !removed.includes(watch));
+    if (kept.length === 0) this.state.watches.delete(key);
+    else this.state.watches.set(key, kept);
+    this.state.changed();
+    return removed;
   }
 
   /** Watches of the session, oldest first. */

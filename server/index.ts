@@ -62,6 +62,9 @@ import { registerDelegationRoutes } from './delegation-routes.ts';
 import { registerGlobalBacklogRoutes } from './global-backlog-routes.ts';
 import { registerHookRoutes } from './hook-routes.ts';
 import { PipelineWatcher } from './pipeline-watches.ts';
+import { TopicCollector } from './topic-collector.ts';
+import { TopicSettingsStore } from './topic-settings.ts';
+import { TopicStore } from './topic-store.ts';
 import { registerSystemRoutes } from './system-routes.ts';
 import { registerTranscriptRoutes } from './transcript-routes.ts';
 import { registerWeeklyMetricsRoutes } from './weekly-metrics.ts';
@@ -148,6 +151,15 @@ export async function buildServer(
   };
   const peers = new PeerSync(db, () => broadcast({ type: 'peers' }));
   const notifier = new SlackNotifier(sessions, db, peers, () => broadcast({ type: 'slack-watches' }));
+  // [SPEC-TP-2] What the server observes is stored as items of the topics, before any classification.
+  const topicStore = new TopicStore(db);
+  const topicSettings = new TopicSettingsStore();
+  const topicCollector = new TopicCollector(db, topicStore, {
+    settings: () => topicSettings.read().settings,
+    onChange: () => broadcast({ type: 'topics' }),
+    log: (cause, message) => app.log.error(cause, message),
+  });
+  notifier.setTopicCollector(topicCollector);
   const pipelines = new PipelineWatcher(
     db,
     sessions,

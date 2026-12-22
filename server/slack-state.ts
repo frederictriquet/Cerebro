@@ -308,7 +308,10 @@ export function armReply(thread: ActiveThread, queued: boolean): void {
  */
 export interface SlackWatch {
   id: string;
+  /** The session the messages go to; empty for the watch of a topic ([SPEC-TP-10]). */
   sessionId: string;
+  /** [SPEC-TP-2] The topic that follows this thread or channel: its messages are collected, delivered to no session. */
+  topicId?: string;
   channel: string;
   // null: the top level of the channel.
   threadTs: string | null;
@@ -323,13 +326,19 @@ export interface SlackWatch {
 
 export const WATCH_LABEL_MAX = 200;
 
+/** Where `SlackState.watches` keeps a watch: under its session, or under `topic:<id>` for the watch of a topic. */
+export function watchKey(watch: Pick<SlackWatch, 'sessionId' | 'topicId'>): string {
+  return watch.topicId === undefined ? watch.sessionId : `topic:${watch.topicId}`;
+}
+
 export function slackWatchFrom(value: unknown): SlackWatch | null {
   if (
     !isRecord(value) ||
     typeof value.id !== 'string' ||
     value.id === '' ||
     typeof value.sessionId !== 'string' ||
-    value.sessionId === '' ||
+    (value.topicId === undefined ? value.sessionId === '' : value.sessionId !== '') ||
+    (value.topicId !== undefined && (typeof value.topicId !== 'string' || value.topicId === '')) ||
     typeof value.channel !== 'string' ||
     value.channel === '' ||
     (value.threadTs !== null && !isSlackTimestamp(value.threadTs)) ||
@@ -347,6 +356,7 @@ export function slackWatchFrom(value: unknown): SlackWatch | null {
   return {
     id: value.id,
     sessionId: value.sessionId,
+    ...(value.topicId === undefined ? {} : { topicId: value.topicId as string }),
     channel: value.channel,
     threadTs: value.threadTs,
     lastTs: value.lastTs,
@@ -407,10 +417,17 @@ export function newWatch(
   };
 }
 
+/** Whether the session, or the topic (`topic:<id>`), a key of `SlackState.watches` names is still there. */
+export function watcherExists(db: CerebroDatabase, key: string): boolean {
+  return key.startsWith('topic:')
+    ? db.connection.prepare('SELECT 1 FROM topics WHERE id = ?').get(key.slice('topic:'.length)) !== undefined
+    : db.getSession(key) !== null;
+}
+
 /** Session threads and watches, kept in a file so a restart resumes reading Slack where it stopped. */
 export class SlackState {
   readonly threads = new Map<string, ActiveThread>();
-  /** Watched threads and channels, by session id: several per session, unlike `threads`. */
+  /** Watched threads and channels, by `watchKey` (session id, or `topic:<id>`): several per key, unlike `threads`. */
   readonly watches = new Map<string, SlackWatch[]>();
   /** While a poll runs, changes are only saved at its end. */
   polling = false;
@@ -464,24 +481,24 @@ export class SlackState {
     }
     const ids = new Set<string>();
     const now = Date.now();
-    for (const [sessionId, rawWatches] of Object.entries(value)) {
+    for (const [key, rawWatches] of Object.entries(value)) {
       if (!Array.isArray(rawWatches)) {
-        this.logError(`état Slack invalide : surveillances de ${sessionId} ignorées`);
+        this.logError(`état Slack invalide : surveillances de ${key} ignorées`);
         continue;
       }
-      if (db.getSession(sessionId) === null) continue;
+      if (!watcherExists(db, key)) continue;
       const watches: SlackWatch[] = [];
       for (const rawWatch of rawWatches) {
         const watch = slackWatchFrom(rawWatch);
-        if (watch === null || watch.sessionId !== sessionId || ids.has(watch.id)) {
-          this.logError(`état Slack invalide : surveillance de ${sessionId} ignorée`);
+        if (watch === null || watchKey(watch) !== key || ids.has(watch.id)) {
+          this.logError(`état Slack invalide : surveillance de ${key} ignorée`);
           continue;
         }
         if (watch.expiresAt <= now) continue;
         ids.add(watch.id);
         watches.push(watch);
       }
-      if (watches.length > 0) this.watches.set(sessionId, watches);
+      if (watches.length > 0) this.watches.set(key, watches);
     }
   }
 

@@ -5,7 +5,7 @@ import type { SessionManager } from './sessions.ts';
 import type { SlackClient, SlackMessage } from './slack-api.ts';
 import { decodeSlackText, escapeMrkdwn } from './slack-format.ts';
 import { readMessages, typeIntoSession } from './slack-polling.ts';
-import type { SlackSettings, SlackState, SlackWatch } from './slack-state.ts';
+import { watchKey, watcherExists, type SlackSettings, type SlackState, type SlackWatch } from './slack-state.ts';
 import { isRecord } from './util.ts';
 
 // Reads of the user token (history and replies pages) over a sliding minute: below Slack's Tier 3 limit, and
@@ -24,20 +24,23 @@ export interface BotIdentity {
   botId: string | null;
 }
 
+/** A message read for a watch, with who wrote it and where to read it. */
+export interface WatchedMessage {
+  watch: SlackWatch;
+  message: SlackMessage;
+  author: string;
+  permalink: string | null;
+}
+
 export interface WatchHooks {
+  /** [SPEC-TP-2] Called for every message read, before it is delivered: it becomes an item of the topics. */
+  collect?: (entry: WatchedMessage) => void;
   /** Posts the delivery of a watch in Slack with the bot token (`SlackAlerts.watchMessage`). */
   post: (sessionId: string, mode: 'dm' | 'notify', text: string) => Promise<void>;
   /** Cerebro's bot, or null without a bot token. */
   cerebroBot: () => Promise<BotIdentity | null>;
   /** False when the session's project posts nothing to Slack: its watches' own delivery is ignored too. */
   posting: (sessionId: string) => boolean;
-}
-
-interface WatchedMessage {
-  watch: SlackWatch;
-  message: SlackMessage;
-  author: string;
-  permalink: string | null;
 }
 
 // A message waiting to be typed into its session, and the modes it already went through.
@@ -145,7 +148,9 @@ export class SlackWatcher {
           const before = watch.lastTs;
           const items = await this.read(watch, bot);
           if (watch.lastTs !== before) changed = true;
-          if (items.length > 0) received.set(watch.sessionId, [...(received.get(watch.sessionId) ?? []), ...items]);
+          // The watch of a topic delivers to no session: its messages are collected as they are read.
+          if (items.length > 0 && watch.topicId === undefined)
+            received.set(watch.sessionId, [...(received.get(watch.sessionId) ?? []), ...items]);
         } catch (error) {
           this.reader.logError(error);
         }
@@ -175,17 +180,17 @@ export class SlackWatcher {
     return true;
   }
 
-  /** Drops expired watches and those of deleted sessions; true when one was dropped. */
+  /** Drops expired watches and those of deleted sessions or topics; true when one was dropped. */
   private dropExpired(): boolean {
     let dropped = false;
     const now = Date.now();
-    for (const [sessionId, watches] of [...this.state.watches]) {
-      const kept = this.db.getSession(sessionId) === null ? [] : watches.filter((watch) => watch.expiresAt > now);
+    for (const [key, watches] of [...this.state.watches]) {
+      const kept = watcherExists(this.db, key) ? watches.filter((watch) => watch.expiresAt > now) : [];
       if (kept.length === watches.length) continue;
       dropped = true;
       for (const watch of watches) if (!kept.includes(watch)) this.polledAt.delete(watch.id);
-      if (kept.length === 0) this.state.watches.delete(sessionId);
-      else this.state.watches.set(sessionId, kept);
+      if (kept.length === 0) this.state.watches.delete(key);
+      else this.state.watches.set(key, kept);
     }
     for (const sessionId of [...this.pending.keys()]) {
       if (this.db.getSession(sessionId) === null) this.pending.delete(sessionId);
@@ -194,7 +199,7 @@ export class SlackWatcher {
   }
 
   private watched(watch: SlackWatch): boolean {
-    return this.state.watches.get(watch.sessionId)?.includes(watch) === true;
+    return this.state.watches.get(watchKey(watch))?.includes(watch) === true;
   }
 
   /** New messages of a watch from others; its cursor moves past every message read, delivered or not. */
@@ -223,14 +228,25 @@ export class SlackWatcher {
       // Top level of a channel: thread replies belong to their threads.
       if (topLevel && message.thread_ts !== undefined && message.thread_ts !== message.ts) continue;
       if (!this.wanted(message, bot)) continue;
-      items.push({
+      const entry: WatchedMessage = {
         watch,
         message,
         author: await this.author(message),
         permalink: await this.permalink(watch.channel, message.ts),
-      });
+      };
+      this.collect(entry);
+      items.push(entry);
     }
     return items;
+  }
+
+  // A failure of the topics never stops a delivery: the collector keeps it for its screen.
+  private collect(entry: WatchedMessage): void {
+    try {
+      this.hooks.collect?.(entry);
+    } catch (error) {
+      this.reader.logError(error);
+    }
   }
 
   /** Messages of others, bots included; not the user's own posts (their sessions' ones) nor Cerebro's bot. */
