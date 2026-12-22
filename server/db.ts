@@ -985,6 +985,7 @@ export class CerebroDatabase {
         topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
         kind TEXT NOT NULL CHECK (kind IN ('slack', 'branch', 'file', 'task', 'meeting')),
         ref TEXT NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (topic_id, kind, ref)
       );
       CREATE INDEX IF NOT EXISTS topic_sources_ref ON topic_sources(kind, ref);
@@ -1060,6 +1061,7 @@ export class CerebroDatabase {
       );
     `);
     this.addColumnIfMissing('projects', 'topic_settings', 'TEXT');
+    this.addColumnIfMissing('topic_sources', 'created_at', 'INTEGER NOT NULL DEFAULT 0');
   }
 
   private hasColumn(table: string, column: string): boolean {

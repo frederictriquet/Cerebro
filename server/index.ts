@@ -160,6 +160,8 @@ export async function buildServer(
     log: (cause, message) => app.log.error(cause, message),
   });
   notifier.setTopicCollector(topicCollector);
+  db.onTaskChange((change) => topicCollector.taskChanged(change));
+  sessions.setLaunchPromptListener((session, prompt, user) => topicCollector.launchPrompt(session, prompt, user));
   const pipelines = new PipelineWatcher(
     db,
     sessions,
@@ -167,7 +169,10 @@ export async function buildServer(
       modes: (sessionId) => notifier.pipelineDeliveries(sessionId),
       post: (sessionId, mode, text) => notifier.postPipelineMessage(sessionId, mode, text),
     },
-    { onChange: () => broadcast({ type: 'pipeline-watches' }) },
+    {
+      onChange: () => broadcast({ type: 'pipeline-watches' }),
+      onEnded: (ended) => topicCollector.pipelineEnded(ended),
+    },
   );
   pipelines.start();
   const vscode = new VscodeServer();
@@ -489,7 +494,10 @@ export async function buildServer(
     // Sessions, their copies and project folders all feed the recovery of an epic's folder.
     epicRunner.sessionChanged(event);
     epicRunner.poke();
-    if (event.type === 'turn-complete') return;
+    if (event.type === 'turn-complete') {
+      topicCollector.turnEnded(event.id, event.message);
+      return;
+    }
     broadcast(event);
   });
 
@@ -515,6 +523,7 @@ export async function buildServer(
     epicWorkspaces,
     calendar,
     reminders,
+    topics: topicCollector,
     broadcast,
   });
   registerSessionTaskRoutes(app, db, context.sessionTokenValid, (sessionId) => {

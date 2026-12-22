@@ -7,6 +7,7 @@ import {
   type AttachMode,
   type ClassifiedSource,
   type ItemSource,
+  type MeetingNote,
   type Topic,
   type TopicItem,
   type TopicSource,
@@ -116,6 +117,28 @@ function itemFromRow(row: ItemRow): TopicItem {
     nearestTopicId: row.nearest_topic_id,
     nearestScore: row.nearest_score,
     lotId: row.lot_id,
+  };
+}
+
+interface NoteRow {
+  id: string;
+  event_key: string;
+  title: string;
+  start: number;
+  text: string;
+  created_at: number;
+  updated_at: number;
+}
+
+function noteFromRow(row: NoteRow): MeetingNote {
+  return {
+    id: row.id,
+    eventKey: row.event_key,
+    title: row.title,
+    start: row.start,
+    text: row.text,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -273,15 +296,32 @@ export class TopicStore {
     ).map((row) => ({ kind: row.kind, ref: row.ref }));
   }
 
-  /** False when the topic already follows it. */
-  addSource(topicId: string, source: TopicSource): boolean {
+  /** False when the topic already follows it. A source brings in what happens from `now` on, not what came before. */
+  addSource(topicId: string, source: TopicSource, now = Date.now()): boolean {
     return (
       Number(
         this.sql
-          .prepare('INSERT OR IGNORE INTO topic_sources (topic_id, kind, ref) VALUES (?, ?, ?)')
-          .run(topicId, source.kind, source.ref).changes,
+          .prepare('INSERT OR IGNORE INTO topic_sources (topic_id, kind, ref, created_at) VALUES (?, ?, ?, ?)')
+          .run(topicId, source.kind, source.ref, now).changes,
       ) > 0
     );
+  }
+
+  /** The sources of this kind that active topics follow, with the project of their topic and when they were added. */
+  followedSources(kind: TopicSourceKind): { topicId: string; projectId: string | null; ref: string; since: number }[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT topic_sources.topic_id, topics.project_id, topic_sources.ref, topic_sources.created_at
+         FROM topic_sources JOIN topics ON topics.id = topic_sources.topic_id
+         WHERE topic_sources.kind = ? AND topics.status = 'active' ORDER BY topics.rowid, topic_sources.rowid`,
+      )
+      .all(kind) as { topic_id: string; project_id: string | null; ref: string; created_at: number }[];
+    return rows.map((row) => ({
+      topicId: row.topic_id,
+      projectId: row.project_id,
+      ref: row.ref,
+      since: row.created_at,
+    }));
   }
 
   removeSource(topicId: string, source: TopicSource): boolean {
@@ -406,6 +446,89 @@ export class TopicStore {
 
   deleteItem(id: string): boolean {
     return Number(this.sql.prepare('DELETE FROM topic_items WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /** The item a source stored under `ref`, if any. */
+  findItem(source: ItemSource, ref: string): TopicItem | null {
+    const row = this.sql
+      .prepare('SELECT * FROM topic_items WHERE source = ? AND source_ref = ?')
+      .get(source, ref) as unknown as ItemRow | undefined;
+    return row === undefined ? null : itemFromRow(row);
+  }
+
+  /**
+   * Replaces the text of an item (a note edited after it was collected), cut as every item text is. An attached item
+   * counts as a new contribution of its topic, so the next synthesis reads it again.
+   */
+  setItemText(id: string, text: string, now = Date.now()): boolean {
+    return this.db.transaction(() => {
+      const changed =
+        Number(this.sql.prepare('UPDATE topic_items SET text = ? WHERE id = ?').run(clipItemText(text), id).changes) >
+        0;
+      if (changed)
+        this.sql
+          .prepare(
+            'UPDATE topics SET last_contribution_at = ?, updated_at = ? WHERE id = (SELECT topic_id FROM topic_items WHERE id = ?)',
+          )
+          .run(now, now, id);
+      return changed;
+    });
+  }
+
+  // Sessions subscribed to a topic ([SPEC-TP-5])
+
+  /** False when the session is already subscribed. `lastVersion`: the synthesis it has received. */
+  subscribe(topicId: string, sessionId: string, lastVersion: number, now = Date.now()): boolean {
+    return (
+      Number(
+        this.sql
+          .prepare(
+            'INSERT OR IGNORE INTO topic_subscriptions (topic_id, session_id, last_version, created_at) VALUES (?, ?, ?, ?)',
+          )
+          .run(topicId, sessionId, lastVersion, now).changes,
+      ) > 0
+    );
+  }
+
+  unsubscribe(topicId: string, sessionId: string): boolean {
+    return (
+      Number(
+        this.sql
+          .prepare('DELETE FROM topic_subscriptions WHERE topic_id = ? AND session_id = ?')
+          .run(topicId, sessionId).changes,
+      ) > 0
+    );
+  }
+
+  /** The active topics a session is subscribed to, the oldest subscription first. */
+  subscribedTopics(sessionId: string): Topic[] {
+    const ids = this.sql
+      .prepare(
+        `SELECT topics.id FROM topic_subscriptions JOIN topics ON topics.id = topic_subscriptions.topic_id
+         WHERE topic_subscriptions.session_id = ? AND topics.status = 'active'
+         ORDER BY topic_subscriptions.created_at, topic_subscriptions.rowid`,
+      )
+      .all(sessionId) as { id: string }[];
+    return ids.map(({ id }) => this.getTopic(id) as Topic);
+  }
+
+  // Notes of meetings ([SPEC-TP-2])
+
+  getNote(eventKey: string): MeetingNote | null {
+    const row = this.sql.prepare('SELECT * FROM meeting_notes WHERE event_key = ?').get(eventKey) as unknown as
+      NoteRow | undefined;
+    return row === undefined ? null : noteFromRow(row);
+  }
+
+  /** One note per meeting: writing again replaces the text and keeps the note, its id and its creation time. */
+  saveNote(input: { eventKey: string; title: string; start: number; text: string }, now = Date.now()): MeetingNote {
+    this.sql
+      .prepare(
+        `INSERT INTO meeting_notes (id, event_key, title, start, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (event_key) DO UPDATE SET title = excluded.title, start = excluded.start, text = excluded.text, updated_at = excluded.updated_at`,
+      )
+      .run(randomUUID(), input.eventKey, input.title, input.start, input.text, now, now);
+    return this.getNote(input.eventKey) as MeetingNote;
   }
 
   private touch(topicId: string, now: number): void {

@@ -78,6 +78,7 @@ export function registerSessionRoutes(ctx: RouteContext): void {
     git,
     pushes,
     sessionGit,
+    topics,
     broadcast,
     requireProject,
     requireSession,
@@ -424,6 +425,8 @@ export function registerSessionRoutes(ctx: RouteContext): void {
     if (session.status === 'exited' || !sessions.writeUserInput(session.id, body.data)) {
       return error(reply, 409, "La session n'est pas active");
     }
+    // [SPEC-TP-2] The message of the field « Envoyer un message » or of the mobile instruction, not a key of the terminal.
+    if (body.prompt === true) topics.sessionPrompt(session.id, body.data);
     return reply.code(204).send();
   });
 
@@ -562,6 +565,7 @@ export function registerSessionRoutes(ctx: RouteContext): void {
         const record = asRecord(message);
         if (record?.type === 'input' && typeof record.data === 'string') {
           sessions.writeUserInput(id, record.data);
+          if (record.prompt === true) topics.sessionPrompt(id, record.data);
         } else if (record?.type === 'resize' && typeof record.cols === 'number' && typeof record.rows === 'number') {
           sessions.resize(id, record.cols, record.rows, record.force === true);
         }

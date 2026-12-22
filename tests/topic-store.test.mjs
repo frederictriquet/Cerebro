@@ -422,3 +422,104 @@ test('a list stored by an older or broken write reads as empty instead of throwi
     db.close();
   }
 });
+
+test('a session subscribes once to a topic; the active topics it follows are listed by subscription order', () => {
+  const { db, project, store } = setup();
+  try {
+    makeSession(db, project, { id: 's1' });
+    makeSession(db, project, { id: 's2' });
+    const first = store.createTopic({ title: 'Premier' }, 1);
+    const second = store.createTopic({ title: 'Second' }, 2);
+    const archived = store.createTopic({ title: 'Archivé' }, 3);
+    assert.equal(store.subscribe(second.id, 's1', 4, 10), true);
+    assert.equal(store.subscribe(first.id, 's1', 2, 11), true);
+    assert.equal(store.subscribe(second.id, 's1', 9, 12), false, 'subscribed already: nothing changes');
+    store.subscribe(archived.id, 's1', 0, 13);
+    store.subscribe(first.id, 's2', 0, 14);
+    store.updateTopic(archived.id, { status: 'archived' }, 15);
+    assert.deepEqual(
+      store.subscribedTopics('s1').map((topic) => topic.title),
+      ['Second', 'Premier'],
+    );
+    assert.equal(
+      db.connection
+        .prepare('SELECT last_version FROM topic_subscriptions WHERE topic_id = ? AND session_id = ?')
+        .get(second.id, 's1').last_version,
+      4,
+      'the version received is the one of the first subscription',
+    );
+    assert.equal(store.unsubscribe(second.id, 's1'), true);
+    assert.equal(store.unsubscribe(second.id, 's1'), false);
+    assert.deepEqual(
+      store.subscribedTopics('s1').map((topic) => topic.title),
+      ['Premier'],
+    );
+    assert.deepEqual(store.subscribedTopics('inconnue'), []);
+  } finally {
+    db.close();
+  }
+});
+
+test('a meeting has one note: saving again replaces its text and keeps its id and its creation time', () => {
+  const { db, store } = setup();
+  try {
+    assert.equal(store.getNote('cal-1'), null);
+    const first = store.saveNote({ eventKey: 'cal-1', title: 'Point', start: 100, text: 'un' }, 10);
+    assert.deepEqual(
+      [first.eventKey, first.title, first.start, first.text, first.createdAt, first.updatedAt],
+      ['cal-1', 'Point', 100, 'un', 10, 10],
+    );
+    const again = store.saveNote({ eventKey: 'cal-1', title: 'Point v2', start: 200, text: 'un, deux' }, 20);
+    assert.deepEqual(
+      [again.id, again.title, again.start, again.text, again.createdAt, again.updatedAt],
+      [first.id, 'Point v2', 200, 'un, deux', 10, 20],
+    );
+    assert.equal(store.saveNote({ eventKey: 'cal-2', title: 'Autre', start: 1, text: '' }, 30).id === first.id, false);
+    assert.equal(store.getNote('cal-1').text, 'un, deux');
+  } finally {
+    db.close();
+  }
+});
+
+test('an item is found by its source and reference, and its text can be replaced, cut and counted as a contribution', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Agenda' }, 1);
+    const { item } = store.addItem(message({ source: 'meeting', sourceRef: 'note:1', topicId: topic.id }), 5);
+    assert.equal(store.findItem('meeting', 'note:1').id, item.id);
+    assert.equal(store.findItem('slack', 'note:1'), null, 'the source is part of the key');
+    assert.equal(store.findItem('meeting', 'note:2'), null);
+    assert.equal(store.setItemText(item.id, 'x'.repeat(5000), 50), true);
+    assert.equal(store.getItem(item.id).text.length <= 4000, true);
+    assert.equal(store.getTopic(topic.id).lastContributionAt, 50);
+    assert.equal(store.setItemText('inconnu', 'y', 60), false);
+    const loose = store.addItem(message({ sourceRef: 'C1:9.9' }), 7).item;
+    store.setItemText(loose.id, 'seul', 70);
+    assert.equal(store.getItem(loose.id).text, 'seul');
+    assert.equal(store.getTopic(topic.id).lastContributionAt, 50, 'an item of no topic touches no topic');
+  } finally {
+    db.close();
+  }
+});
+
+test('the sources an active topic follows are listed with their topic, its project and when they were added', () => {
+  const { db, project, store } = setup();
+  try {
+    const first = store.createTopic({ title: 'Premier', projectId: project.id }, 1);
+    const second = store.createTopic({ title: 'Second' }, 2);
+    const archived = store.createTopic({ title: 'Archivé' }, 3);
+    store.addSource(second.id, { kind: 'file', ref: 'B.md' }, 30);
+    store.addSource(first.id, { kind: 'file', ref: 'A.md' }, 20);
+    store.addSource(first.id, { kind: 'branch', ref: 'main' }, 21);
+    store.addSource(archived.id, { kind: 'file', ref: 'C.md' }, 22);
+    store.updateTopic(archived.id, { status: 'archived' }, 40);
+    assert.deepEqual(store.followedSources('file'), [
+      { topicId: first.id, projectId: project.id, ref: 'A.md', since: 20 },
+      { topicId: second.id, projectId: null, ref: 'B.md', since: 30 },
+    ]);
+    assert.equal(store.addSource(first.id, { kind: 'file', ref: 'A.md' }, 99), false);
+    assert.equal(store.followedSources('file')[0].since, 20, 'following again does not change the date');
+  } finally {
+    db.close();
+  }
+});

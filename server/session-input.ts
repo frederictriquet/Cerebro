@@ -1,4 +1,5 @@
 // Saisie dans une session depuis Slack ou l'interface web : texte tapé, réponse aux questions de l'agent.
+import { markComposed } from './composed-texts.ts';
 import type { AgentQuestion } from './questions.ts';
 import type { SessionManager } from './sessions.ts';
 
@@ -18,6 +19,8 @@ export async function typeIntoSession(
     sessions.setPendingQuestions(sessionId, null);
     await delay(800);
   }
+  // [SPEC-TP-2] Not a prompt of the user: the hook of the agent will report it, the topics must not collect it.
+  markComposed(sessionId, text);
   if (!sessions.writeInput(sessionId, text)) return false;
   await delay(150);
   return sessions.writeInput(sessionId, '\r');

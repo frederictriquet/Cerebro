@@ -244,6 +244,8 @@ export function handleHook(
   agent: Agent,
   event: string,
   payload: HookPayload,
+  /** [SPEC-TP-2] Told of each prompt a Claude session receives, as the hook reports it. */
+  onPrompt: (sessionId: string, prompt: string) => void = () => {},
 ): void {
   if (agent === 'codex') {
     // Codex also notifies for short-lived helper threads (e.g. title generation): ignore any
@@ -270,7 +272,11 @@ export function handleHook(
   }
   if (event === 'UserPromptSubmit' || event === 'PostToolUse') {
     // PostToolUse also follows the cerebro-notify call itself: only a new prompt answers the question.
-    if (event === 'UserPromptSubmit') sessions.clearAsked(sessionId);
+    if (event === 'UserPromptSubmit') {
+      sessions.clearAsked(sessionId);
+      const prompt = stringField(payload, 'prompt');
+      if (agent === 'claude' && prompt !== null) onPrompt(sessionId, prompt);
+    }
     sessions.setPendingQuestions(sessionId, null);
     sessions.setRunning(sessionId);
     return;

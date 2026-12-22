@@ -1,12 +1,19 @@
 import type { TopicMachineSettings } from '../shared/topic-settings.ts';
 import {
+  CLASSIFIED_SOURCES,
   slackSourceRef,
   type AttachMode,
   type ItemSource,
+  type MeetingNote,
+  type Topic,
   type TopicItem,
   type TopicSourceKind,
 } from '../shared/topics.ts';
-import type { CerebroDatabase } from './db.ts';
+import type { Session, Task } from '../shared/types.ts';
+import type { CerebroDatabase, TaskChange } from './db.ts';
+import { markComposed, takeComposed } from './composed-texts.ts';
+import { git } from './git.ts';
+import type { EndedPipeline } from './pipeline-watches.ts';
 import type { SlackMessage } from './slack-api.ts';
 import { decodeSlackText } from './slack-format.ts';
 import type { SlackWatch } from './slack-state.ts';
@@ -20,6 +27,8 @@ export interface AttachRule {
   mode: AttachMode;
   /** The machine setting that switches the rule off leaves the item waiting for a batch. */
   enabled: boolean;
+  /** Narrows the topics the rule may attach to (the ones of the item's project). */
+  accept?: (topic: Topic) => boolean;
 }
 
 /** What the screen « Collecte et classement » says when a source could not be stored. */
@@ -35,9 +44,15 @@ export interface CollectorOptions {
   onChange?: () => void;
   log?: (cause: unknown, message: string) => void;
   now?: () => number;
+  /** Runs git in a folder; the tests of the tracked files put a repository there. */
+  git?: (folder: string, args: string[]) => Promise<string>;
 }
 
 const MAX_ERRORS = 20;
+/** Where the time of the last log read of a project is kept (table `settings`). */
+const FILE_CURSOR_KEY = 'topic_files_checked';
+/** A commit can reach the branch (a pull, a merge) a while after its date: the log is read from this much earlier. */
+const FILE_REREAD_MS = 86_400_000;
 
 /**
  * [SPEC-TP-2] [SPEC-TP-3] Stores what Cerebro itself observes (Slack messages, ends of pipelines, prompts, ends of turns,
@@ -79,13 +94,15 @@ export class TopicCollector {
       if (topicId === null) {
         for (const rule of rules) {
           if (!rule.enabled) continue;
-          const topic = this.store.following(rule.kind, rule.ref)[0];
+          const topic = this.store.following(rule.kind, rule.ref).find((candidate) => rule.accept?.(candidate) ?? true);
           if (topic === undefined) continue;
           topicId = topic.id;
           attachMode = rule.mode;
           break;
         }
       }
+      // A tracked file or a linked task only matters to the topic that follows it: nothing is left to classify.
+      if (topicId === null && !(CLASSIFIED_SOURCES as readonly string[]).includes(input.source)) return null;
       const { item, created } = this.store.addItem({ ...input, topicId, attachMode }, this.now());
       if (!created) return null;
       this.options.onChange?.();
@@ -132,5 +149,274 @@ export class TopicCollector {
         },
       ],
     );
+  }
+
+  /** The session when it still exists: a deleted one cannot be named by an item. */
+  private known(sessionId: string | null | undefined): string | null {
+    return sessionId === null || sessionId === undefined || this.db.getSession(sessionId) === null ? null : sessionId;
+  }
+
+  private sameProject(projectId: string | null): (topic: Topic) => boolean {
+    return (topic) => topic.projectId === null || topic.projectId === projectId;
+  }
+
+  /**
+   * The end of a pipeline or run a session watched: the text the session gets, attached to the topic that follows one of
+   * its branches (rule `branch`, switched off by `ruleBranch`).
+   */
+  pipelineEnded(ended: EndedPipeline): TopicItem | null {
+    try {
+      const sessionId = this.known(ended.sessionId);
+      const projectId = this.projectOf(sessionId);
+      return this.record(
+        {
+          source: 'ci',
+          sourceRef: ended.id,
+          projectId,
+          sessionId,
+          text: ended.text,
+          url: ended.link,
+          occurredAt: ended.endedAt,
+        },
+        ended.branches.map((branch) => ({
+          kind: 'branch',
+          ref: branch,
+          mode: 'branch',
+          enabled: this.options.settings().ruleBranch,
+          accept: this.sameProject(projectId),
+        })),
+      );
+    } catch (cause) {
+      this.fail('ci', cause);
+      return null;
+    }
+  }
+
+  /**
+   * A prompt of the user: one item to classify, unless Cerebro typed that text itself a moment ago. Claude reports it
+   * through its hook; the other agents, through the routes that carry the field « Envoyer un message » and the
+   * instruction of the mobile view (`sessionPrompt`) and the form of a new session (`launchPrompt`).
+   */
+  userPrompt(sessionId: string, prompt: string, at = this.now()): TopicItem | null {
+    const text = prompt.trim();
+    if (text === '') return null;
+    try {
+      if (takeComposed(sessionId, text)) return null;
+      const known = this.known(sessionId);
+      return this.record({
+        source: 'prompt',
+        sourceRef: `${sessionId}:${at}`,
+        projectId: this.projectOf(known),
+        sessionId: known,
+        text,
+        occurredAt: at,
+      });
+    } catch (cause) {
+      this.fail('prompt', cause);
+      return null;
+    }
+  }
+
+  /** A message sent from the interface to a session; Claude's own hook reports it, the other agents' do not. */
+  sessionPrompt(sessionId: string, prompt: string): TopicItem | null {
+    try {
+      const session = this.db.getSession(sessionId);
+      return session === null || session.agent === 'claude' ? null : this.userPrompt(sessionId, prompt);
+    } catch (cause) {
+      this.fail('prompt', cause);
+      return null;
+    }
+  }
+
+  /**
+   * The first prompt of a launch. What Cerebro composed is remembered, so the hook of Claude does not report it as the
+   * user's; what the user wrote in the form is collected here for the agents whose hook does not report it.
+   */
+  launchPrompt(session: Session, prompt: string, user: boolean): TopicItem | null {
+    if (!user) {
+      markComposed(session.id, prompt);
+      return null;
+    }
+    return session.agent === 'claude' ? null : this.userPrompt(session.id, prompt);
+  }
+
+  /**
+   * The last message of a turn of a session: one contribution of each active topic the session is subscribed to, at
+   * once, whatever the sources the topic accepts from a batch (mode `session`).
+   */
+  turnEnded(sessionId: string, message: string | null, at = this.now()): TopicItem[] {
+    const text = message?.trim() ?? '';
+    if (text === '') return [];
+    try {
+      const projectId = this.projectOf(sessionId);
+      const items: TopicItem[] = [];
+      for (const topic of this.store.subscribedTopics(sessionId)) {
+        const item = this.record({
+          source: 'turn',
+          sourceRef: `${sessionId}:${at}:${topic.id}`,
+          projectId,
+          sessionId: this.known(sessionId),
+          text,
+          occurredAt: at,
+          topicId: topic.id,
+          attachMode: 'session',
+        });
+        if (item !== null) items.push(item);
+      }
+      return items;
+    } catch (cause) {
+      this.fail('turn', cause);
+      return [];
+    }
+  }
+
+  /** A task that reaches « Terminée » is a contribution of the topic it is linked to (rule `task`). */
+  taskChanged(change: TaskChange): TopicItem | null {
+    if (change.kind !== 'done') return null;
+    const { task } = change;
+    try {
+      return this.record(
+        {
+          source: 'task',
+          // One contribution per completion: a task reopened and done again is a new one.
+          sourceRef: `done:${task.id}:${task.updatedAt}`,
+          projectId: task.projectId,
+          sessionId: this.known(task.sessionId),
+          text: `Tâche terminée : ${task.text}`,
+          occurredAt: this.now(),
+        },
+        [{ kind: 'task', ref: task.id, mode: 'task', enabled: true }],
+      );
+    } catch (cause) {
+      this.fail('task', cause);
+      return null;
+    }
+  }
+
+  /** A task linked to a topic: its creation is the contribution, the link being what makes it the topic's. */
+  taskLinked(topicId: string, task: Task): TopicItem | null {
+    try {
+      return this.record({
+        source: 'task',
+        sourceRef: `linked:${task.id}`,
+        projectId: task.projectId,
+        sessionId: this.known(task.sessionId),
+        text: `Tâche liée : ${task.text}`,
+        occurredAt: this.now(),
+        topicId,
+        attachMode: 'task',
+      });
+    } catch (cause) {
+      this.fail('task', cause);
+      return null;
+    }
+  }
+
+  /**
+   * The note of a meeting, written again as often as the user edits it: the note is replaced and its item follows, with
+   * the topic that holds it counting a new contribution. A failure to save the note reaches the caller.
+   */
+  meetingNote(input: { eventKey: string; title: string; start: number; text: string }): {
+    note: MeetingNote;
+    item: TopicItem | null;
+  } {
+    const note = this.store.saveNote(input, this.now());
+    const text = `${note.title}\n${note.text}`;
+    try {
+      const ref = `note:${note.id}`;
+      const existing = this.store.findItem('meeting', ref);
+      if (existing !== null) {
+        if (existing.text !== text) {
+          this.store.setItemText(existing.id, text, this.now());
+          this.options.onChange?.();
+        }
+        return { note, item: this.store.getItem(existing.id) };
+      }
+      const item = this.record({ source: 'meeting', sourceRef: ref, projectId: null, text, occurredAt: note.start }, [
+        { kind: 'meeting', ref: note.eventKey, mode: 'meeting', enabled: true },
+      ]);
+      return { note, item };
+    } catch (cause) {
+      this.fail('meeting', cause);
+      return { note, item: null };
+    }
+  }
+
+  /**
+   * The commits that touch a file a topic follows, read from the log of the project's folder: one contribution per
+   * commit and per followed file, attached to the topics of the project that follow the file since before the commit
+   * (rule `file`). Called at each batch. It reads from the last time it ran, less a day for the commits that reach the
+   * branch later; a commit read twice is stored once. Returns the number of items stored.
+   */
+  async collectFiles(): Promise<number> {
+    const sources = this.store.followedSources('file').filter((source) => source.projectId !== null);
+    const byProject = new Map<string, typeof sources>();
+    for (const source of sources) {
+      const projectId = source.projectId as string;
+      byProject.set(projectId, [...(byProject.get(projectId) ?? []), source]);
+    }
+    let stored = 0;
+    for (const [projectId, followed] of byProject) {
+      try {
+        stored += await this.collectProjectFiles(projectId, followed);
+      } catch (cause) {
+        this.fail('file', cause);
+      }
+    }
+    return stored;
+  }
+
+  private async collectProjectFiles(
+    projectId: string,
+    followed: { topicId: string; ref: string; since: number }[],
+  ): Promise<number> {
+    const project = this.db.getProject(projectId);
+    if (project === null) return 0;
+    const run = this.options.git ?? ((folder: string, args: string[]) => git(folder, args));
+    const key = `${FILE_CURSOR_KEY}:${projectId}`;
+    const checkedAt = this.db.getSetting<number>(key);
+    const started = this.now();
+    let stored = 0;
+    for (const path of new Set(followed.map((source) => source.ref))) {
+      const sinceByTopic = new Map(
+        followed.filter((source) => source.ref === path).map((source) => [source.topicId, source.since]),
+      );
+      const oldest = Math.min(...sinceByTopic.values());
+      const from = checkedAt === null ? oldest : Math.max(oldest, checkedAt - FILE_REREAD_MS);
+      const log = await run(project.path, [
+        'log',
+        `--since=${new Date(from).toISOString()}`,
+        '--reverse',
+        '--format=%H%x1f%ct%x1f%an%x1f%s',
+        '--',
+        path,
+      ]);
+      for (const line of log.split('\n').filter((entry) => entry !== '')) {
+        const [sha, seconds, author, subject] = line.split('\x1f');
+        const item = this.record(
+          {
+            source: 'file',
+            sourceRef: `${sha}:${path}`,
+            projectId,
+            author,
+            text: `Commit ${sha.slice(0, 8)} sur ${path} : ${subject}`,
+            occurredAt: Number(seconds) * 1000,
+          },
+          [
+            {
+              kind: 'file',
+              ref: path,
+              mode: 'file',
+              enabled: true,
+              // Only the topics of this project that were already following the file when the commit was made.
+              accept: (topic) => (sinceByTopic.get(topic.id) ?? Infinity) <= Number(seconds) * 1000,
+            },
+          ],
+        );
+        if (item !== null) stored += 1;
+      }
+    }
+    this.db.putSetting(key, started);
+    return stored;
   }
 }

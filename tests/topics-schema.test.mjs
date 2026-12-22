@@ -105,6 +105,41 @@ for (const kind of ['real', 'fresh', 'lot6']) {
   });
 }
 
+test('a source remembers when it was followed, 0 when nobody said, and a table written without the column gets it', () => {
+  const file = join(root, 'sources-since.db');
+  const first = topics('sources-since.db');
+  try {
+    const id = first.topic();
+    first.sql.prepare("INSERT INTO topic_sources (topic_id, kind, ref) VALUES (?, 'file', 'A.md')").run(id);
+    first.sql
+      .prepare("INSERT INTO topic_sources (topic_id, kind, ref, created_at) VALUES (?, 'file', 'B.md', 7)")
+      .run(id);
+    assert.deepEqual(
+      first.sql
+        .prepare('SELECT ref, created_at FROM topic_sources ORDER BY ref')
+        .all()
+        .map((row) => ({ ...row })),
+      [
+        { ref: 'A.md', created_at: 0 },
+        { ref: 'B.md', created_at: 7 },
+      ],
+    );
+    first.sql.exec('DROP INDEX topic_sources_ref; ALTER TABLE topic_sources DROP COLUMN created_at');
+  } finally {
+    first.db.close();
+  }
+  assert.equal(columnsOf(file, 'topic_sources').includes('created_at'), false);
+  new CerebroDatabase(file).close();
+  assert.equal(columnsOf(file, 'topic_sources').includes('created_at'), true);
+  assert.deepEqual(
+    rowsOf(file, 'SELECT ref, created_at FROM topic_sources ORDER BY ref').map((row) => ({ ...row })),
+    [
+      { ref: 'A.md', created_at: 0 },
+      { ref: 'B.md', created_at: 0 },
+    ],
+  );
+});
+
 /** A database with a project and a session, and the rows of the topics added by hand. */
 function topics(name) {
   const db = new CerebroDatabase(join(root, name));

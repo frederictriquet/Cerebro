@@ -37,6 +37,7 @@ import {
 import type { CommitResult } from '../shared/git.ts';
 import { asRecord } from './util.ts';
 import { parseExtensionIds } from './extension-routes.ts';
+import type { TopicCollector } from './topic-collector.ts';
 import { error, routeErrors, type Outcome } from './routes-util.ts';
 
 // Erreurs métier connues : session protégée (409), council (son code) ; 500 pour les autres.
@@ -77,6 +78,8 @@ export interface RouteServices {
   calendar: CalendarFeed;
   /** [SPEC-AG-4] The meeting reminders and the notices of the agenda in Slack. */
   reminders: AgendaReminders;
+  /** [SPEC-TP-2] Stores what the routes observe (the prompts of the hooks and of the input routes) as topic items. */
+  topics: TopicCollector;
   broadcast: (event: unknown) => void;
 }
 

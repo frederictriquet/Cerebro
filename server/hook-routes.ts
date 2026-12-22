@@ -15,7 +15,8 @@ const { orError: pipelineOrError } = routeErrors(statusCodeOf(PipelineWatchError
 
 // Routes appelées par les agents (hooks, cerebro-notify), authentifiées par le jeton de la session.
 export function registerHookRoutes(ctx: RouteContext): void {
-  const { app, sessions, scheduler, notifier, pipelines, requireSession, sessionTokenValid, tokenSession } = ctx;
+  const { app, sessions, scheduler, notifier, pipelines, topics, requireSession, sessionTokenValid, tokenSession } =
+    ctx;
 
   app.post<{ Params: { id: string } }>('/api/notify/:id', async (request, reply) => {
     const checked = tokenSession(request, reply);
@@ -142,7 +143,9 @@ export function registerHookRoutes(ctx: RouteContext): void {
       event: body.event,
       payload: body.payload,
     });
-    handleHook(sessions, session.id, body.agent, body.event, body.payload);
+    handleHook(sessions, session.id, body.agent, body.event, body.payload, (sessionId, prompt) =>
+      topics.userPrompt(sessionId, prompt),
+    );
     if (body.event === 'PostToolUse') notifier.watchAfterPost(session.id, body.payload);
     return reply.code(204).send();
   });

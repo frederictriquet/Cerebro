@@ -284,6 +284,7 @@ export class SessionManager {
   private readonly permissionRequests = new Map<string, { tool: string | null; summary: string | null }>();
   /** Free-text question sent by the agent (`cerebro-notify --ask`), unanswered yet. */
   private readonly askedQuestions = new Map<string, string>();
+  private launchPromptListener: ((session: Session, prompt: string, user: boolean) => void) | null = null;
   /** Estimated length of the unsent draft typed in the terminal, per session (see writeUserInput). */
   private readonly draftLength = new Map<string, number>();
   private readonly eventListeners = new Set<(event: SessionEvent) => void>();
@@ -389,6 +390,7 @@ export class SessionManager {
     // An explicit workspace (a copy to repair) is joined whatever the project's current preference.
     const context = epicId ? this.services.epicWorkspaces.current(epicId) : (options.workspace ?? null);
     if (epicId && context) this.services.epicWorkspaces.assert(context);
+    const userPrompt = options.rememberDefaults !== false;
     // Automated launches must not replace the user's form settings with generated instructions.
     // rememberPrompt:false keeps the settings but leaves the form's remembered prompt untouched.
     const { prompt, ...settings } = overrides;
@@ -407,7 +409,7 @@ export class SessionManager {
     const selectedExtensionIds = this.db
       .getStoredExtensionsByIds(options.extensionIds ?? current.extensionIds)
       .map((ext) => ext.id);
-    return this.launch(
+    const launched = await this.launch(
       { ...activeProject, path },
       {
         agent: defaults.agent,
@@ -426,6 +428,16 @@ export class SessionManager {
         ...(options.subtaskId === undefined ? {} : { subtaskId: options.subtaskId }),
       },
     );
+    this.launchPromptListener?.(launched, defaults.prompt, userPrompt);
+    return launched;
+  }
+
+  /**
+   * [SPEC-TP-2] Told of the prompt of each launch, and whether the user wrote it (the form « Nouvelle session ») or
+   * Cerebro composed it (a task, a step of an epic, a review, a recurring model: `rememberDefaults: false`).
+   */
+  setLaunchPromptListener(listener: ((session: Session, prompt: string, user: boolean) => void) | null): void {
+    this.launchPromptListener = listener;
   }
 
   /**

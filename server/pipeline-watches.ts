@@ -106,6 +106,20 @@ interface Observation {
   startedAt: number | null;
   durationMs: number | null;
   units: Unit[];
+  /** Branches the pipeline or run was started for, for the topics that follow a branch ([SPEC-TP-3]). */
+  branches: string[];
+}
+
+/** [SPEC-TP-2] What a watch that came to its end tells the topics: its final text and the branches it ran on. */
+export interface EndedPipeline {
+  /** The finished watch, `allFinished()`. */
+  id: string;
+  sessionId: string;
+  url: string;
+  link: string | null;
+  text: string;
+  branches: string[];
+  endedAt: number;
 }
 
 export type AddResult =
@@ -171,6 +185,12 @@ export function formatDuration(milliseconds: number): string {
 
 function text(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** The branch a read names, as a list: nothing for a missing or empty name. */
+function branchesOf(value: unknown): string[] {
+  const branch = text(value);
+  return branch === null ? [] : [branch];
 }
 
 function record(value: unknown, what: string): Record<string, unknown> {
@@ -364,6 +384,7 @@ export class PipelineWatcher {
   private readonly apiHosts = new Map<string, string>();
   // Told when the watches shown by the web UI change (added, removed, read further).
   private readonly onChange: () => void;
+  private readonly onEnded: (ended: EndedPipeline) => void;
   private shownSignature = '';
   private timer: NodeJS.Timeout | null = null;
   private running = false;
@@ -373,7 +394,14 @@ export class PipelineWatcher {
     db: CerebroDatabase,
     sessions: SessionManager,
     delivery: PipelineDelivery,
-    options: { run?: ToolRunner; intervalMs?: number; file?: string; onChange?: () => void } = {},
+    options: {
+      run?: ToolRunner;
+      intervalMs?: number;
+      file?: string;
+      onChange?: () => void;
+      /** Told of every watch that came to its end, before the session is; must not throw. */
+      onEnded?: (ended: EndedPipeline) => void;
+    } = {},
   ) {
     this.db = db;
     this.sessions = sessions;
@@ -382,6 +410,7 @@ export class PipelineWatcher {
     this.intervalMs = options.intervalMs ?? PIPELINE_POLL_INTERVAL_MS;
     this.file = options.file ?? STATE_FILE;
     this.onChange = options.onChange ?? (() => {});
+    this.onEnded = options.onEnded ?? (() => {});
     this.load();
     this.shownSignature = this.signature();
   }
@@ -537,7 +566,17 @@ export class PipelineWatcher {
         failedJobs: observation.units.flatMap((unit) => unit.failedJobs),
       });
       this.save();
-      await this.deliver(watch.sessionId, finishedText(watch, observation), ended.id);
+      const text = finishedText(watch, observation);
+      this.onEnded({
+        id: ended.id,
+        sessionId: watch.sessionId,
+        url: watch.url,
+        link: watch.link,
+        text,
+        branches: observation.branches,
+        endedAt: ended.endedAt,
+      });
+      await this.deliver(watch.sessionId, text, ended.id);
       return;
     }
     this.save();
@@ -704,6 +743,7 @@ export class PipelineWatcher {
       startedAt: started,
       durationMs,
       units: [{ title, state, url: text(pipeline.web_url) ?? '', failedJobs }],
+      branches: branchesOf(pipeline.ref),
     };
   }
 
@@ -736,7 +776,8 @@ export class PipelineWatcher {
         ? head.id
         : null;
     if (followed === null) return waiting(`aucun pipeline pour le commit ${shortSha(sha)}`);
-    return this.gitlabPipeline(target, followed);
+    // The pipeline of a merge request runs on a ref of its own: the branch to follow is the request's.
+    return { ...(await this.gitlabPipeline(target, followed)), branches: branchesOf(mr.source_branch) };
   }
 
   private async githubRun(target: PipelineTarget): Promise<Observation> {
@@ -752,6 +793,7 @@ export class PipelineWatcher {
       startedAt: runStart(run),
       durationMs: run.status === 'completed' ? runDuration([run]) : null,
       units: [unit],
+      branches: branchesOf(run.head_branch),
     };
   }
 
@@ -793,6 +835,7 @@ export class PipelineWatcher {
     const runs = (Array.isArray(response.workflow_runs) ? response.workflow_runs : []).filter(isRecord);
     if (runs.length === 0) return waiting(`aucun run GitHub Actions pour le commit ${shortSha(sha)}`);
     const current = `commit ${shortSha(sha)} (${runs.length} run${runs.length > 1 ? 's' : ''})`;
+    const branches = branchesOf(isRecord(pull.head) ? pull.head.ref : null);
     const finished = runs.every((run) => run.status === 'completed');
     // One start only when there is a single run to follow.
     const startedAt = runs.length === 1 ? runStart(runs[0]) : null;
@@ -805,6 +848,7 @@ export class PipelineWatcher {
         startedAt,
         durationMs: null,
         units: [],
+        branches,
       };
     }
     const units: Unit[] = [];
@@ -817,7 +861,7 @@ export class PipelineWatcher {
         : states.includes('action_required')
           ? 'action_required'
           : 'success';
-    return { finished, state, current, startedAt, durationMs: runDuration(runs), units };
+    return { finished, state, current, startedAt, durationMs: runDuration(runs), units, branches };
   }
 
   // ---- [SPEC-PW-4] Delivery ----
@@ -1049,7 +1093,15 @@ export function finishedWatchInfo(entry: FinishedWatch): FinishedPipelineWatchIn
 }
 
 function waiting(reason: string): Observation {
-  return { finished: false, state: 'waiting', current: reason, startedAt: null, durationMs: null, units: [] };
+  return {
+    finished: false,
+    state: 'waiting',
+    current: reason,
+    startedAt: null,
+    durationMs: null,
+    units: [],
+    branches: [],
+  };
 }
 
 function runStart(run: Record<string, unknown>): number | null {
