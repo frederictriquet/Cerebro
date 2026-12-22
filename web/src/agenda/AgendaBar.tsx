@@ -85,6 +85,25 @@ export function RemindersGroup({ reminders }: { reminders: Reminders }) {
   );
 }
 
+/** The filters with their count after the label, when the period is read. */
+export function filterOptions(
+  counts: Readonly<Record<Exclude<AgendaFilter, 'past'>, number>> | null,
+): Toggle<AgendaFilter>[] {
+  return FILTER_OPTIONS.map((option) => {
+    const count = counts === null || option.value === 'past' ? undefined : counts[option.value];
+    return count === undefined
+      ? option
+      : {
+          ...option,
+          label: (
+            <>
+              {option.label} <span className="agenda-filter-count">{count}</span>
+            </>
+          ),
+        };
+  });
+}
+
 export function AgendaBar({
   period,
   filters,
@@ -94,6 +113,7 @@ export function AgendaBar({
   onFilter,
   onPlan,
   reminders,
+  counts,
 }: {
   period: Period;
   /** The filters that are on: what the screen shows. */
@@ -105,6 +125,8 @@ export function AgendaBar({
   /** « Planifier »: opens the editor on a new item. */
   onPlan: () => void;
   reminders: Reminders;
+  /** What each filter would show in the period: « Réunions Outlook 14 ». Absent before the reading. */
+  counts?: Readonly<Record<Exclude<AgendaFilter, 'past'>, number>> | null;
 }) {
   const unit = UNITS[period.mode];
   const week = periodWeek(period);
@@ -146,11 +168,18 @@ export function AgendaBar({
       >
         Planifier
       </button>
-      <RemindersGroup reminders={reminders} />
+      <span className="agenda-bar-break" aria-hidden="true" />
       <div className="agenda-filters">
         <span className="agenda-reminders-label">Afficher</span>
-        <ToggleGroup compact label="Afficher" options={FILTER_OPTIONS} pressed={filters} onToggle={onFilter} />
+        <ToggleGroup
+          compact
+          label="Afficher"
+          options={filterOptions(counts ?? null)}
+          pressed={filters}
+          onToggle={onFilter}
+        />
       </div>
+      <RemindersGroup reminders={reminders} />
     </div>
   );
 }

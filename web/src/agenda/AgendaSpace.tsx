@@ -33,6 +33,7 @@ import {
 } from './drop-model.ts';
 import {
   ALL_FILTERS,
+  filterCounts,
   filterItems,
   gridDays,
   listDays,
@@ -172,11 +173,14 @@ export function AgendaScreen({
 }) {
   const { view } = reading;
   const nameOf = (id: string | null): string | null => projects.find((project) => project.id === id)?.name ?? null;
-  const items = useMemo(
-    () => filterItems(view === null ? [] : viewItems(view, nameOf, now, sessions), filters),
+  const everything = useMemo(
+    () => (view === null ? [] : viewItems(view, nameOf, now, sessions)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `nameOf` is made of `projects`.
-    [view, projects, now, sessions, filters],
+    [view, projects, now, sessions],
   );
+  const items = useMemo(() => filterItems(everything, filters), [everything, filters]);
+  // What each filter would show, whatever is on: the chips of the bar say it.
+  const counts = useMemo(() => (view === null ? null : filterCounts(everything)), [view, everything]);
   const columns = useMemo(() => gridDays(period, items, now), [period, items, now]);
   const spans = useMemo(() => spanBars(columns, view?.spans ?? []), [columns, view]);
   // The entries a « +N » of the grid folds, listed in the inspector until another entry is picked.
@@ -205,7 +209,7 @@ export function AgendaScreen({
 
   return (
     <section className="agenda-space" aria-label="Agenda">
-      <header className="space-head">
+      <header className="space-head sr-only">
         <h1>Agenda</h1>
         {view === null ? null : (
           <>
@@ -226,6 +230,7 @@ export function AgendaScreen({
         onFilter={onFilter}
         onPlan={onPlan}
         reminders={reminders}
+        counts={counts}
       />
       {notes.map((note) =>
         note.error ? (

@@ -36,8 +36,20 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  margin: 0 0 12px;
+  gap: 6px 12px;
+  margin: 0 0 10px;
+}
+
+/* The mockup's bar has two lines: the period, the display and « Planifier »; then the filters and the reminders. */
+.agenda-bar-break {
+  flex-basis: 100%;
+  height: 0;
+}
+
+.agenda-bar .btn {
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .agenda-nav {
@@ -85,13 +97,26 @@
   max-width: 44em;
 }
 
-/* The filters of what is shown take a line of their own under the period and the reminders. */
+/* The filters of what is shown, on the second line, with the reminders at the right: the chips carry their label. */
 .agenda-filters {
   display: flex;
-  flex-basis: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+}
+
+.agenda-filters .agenda-reminders-label {
+  display: none;
+}
+
+.agenda-filter-count {
+  margin-left: 2px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agenda-filters .choice.checked .agenda-filter-count {
+  color: inherit;
 }
 
 .agenda-hint {
@@ -891,11 +916,22 @@ button.as-row:focus-visible {
   overflow: visible;
 }
 
+/* One line per field, as the mockup draws it: the caption in a narrow column at the left, the control at its right and its
+   hint under it. The fields that share a line (« Jour », « Heure », « Durée max. ») keep their caption above. */
 .ae-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: start;
+  gap: 3px 8px;
   min-width: 0;
+}
+
+.ae-field > .field-label {
+  padding-top: 4px;
+}
+
+.ae-field > :not(.field-label) {
+  grid-column: 2;
 }
 
 .ae-row {
@@ -906,7 +942,13 @@ button.as-row:focus-visible {
 }
 
 .ae-row > .ae-field {
+  display: flex;
   flex: 1 1 6rem;
+  flex-direction: column;
+}
+
+.ae-row > .ae-field > .field-label {
+  padding-top: 0;
 }
 
 /* The date field shows « 21/12/2026 » and its icon whole. */

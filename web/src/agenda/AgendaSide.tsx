@@ -208,18 +208,6 @@ export function AgendaSide({
         </p>
       )}
       {hung ? null : (
-        <Section title="À venir" count={ready ? upcoming.length : undefined}>
-          {wait(<Rows rows={upcoming} empty="Rien dans les trois jours à venir." onGoTo={onGoTo} />)}
-        </Section>
-      )}
-      {hung ? null : (
-        <Section title="Non lancées" count={ready ? missed.length : undefined}>
-          {wait(
-            <Rows rows={missed} empty="Aucune exécution manquée cette semaine." onGoTo={onGoTo} onRunNow={onRunNow} />,
-          )}
-        </Section>
-      )}
-      {hung ? null : (
         <Section title="Planifiables" count={ready ? plannable.length : undefined}>
           {wait(
             plannable.length === 0 ? (
@@ -315,6 +303,18 @@ export function AgendaSide({
                 ))}
               </ul>
             ),
+          )}
+        </Section>
+      )}
+      {hung ? null : (
+        <Section title="À venir" count={ready ? upcoming.length : undefined}>
+          {wait(<Rows rows={upcoming} empty="Rien dans les trois jours à venir." onGoTo={onGoTo} />)}
+        </Section>
+      )}
+      {hung ? null : (
+        <Section title="Non lancées" count={ready ? missed.length : undefined}>
+          {wait(
+            <Rows rows={missed} empty="Aucune exécution manquée cette semaine." onGoTo={onGoTo} onRunNow={onRunNow} />,
           )}
         </Section>
       )}

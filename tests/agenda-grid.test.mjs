@@ -1055,6 +1055,9 @@ test('each entry belongs to one filter, and « Passées » hides what is over', 
   ]);
   assert.deepEqual(grid.filterItems(items, new Set()), []);
   assert.deepEqual(grid.filterItems(items, new Set(['past'])), []);
+  // [SPEC-AG-6] The chips of the bar say how many entries each filter would show: past ones included, whatever is on.
+  assert.deepEqual(grid.filterCounts(items), { meetings: 1, recurring: 2, once: 2, unplanned: 1 });
+  assert.deepEqual(grid.filterCounts([]), { meetings: 0, recurring: 0, once: 0, unplanned: 0 });
 });
 
 test('the sessions take a strip of their own beside the blocks, and the to-do items are counted apart', () => {

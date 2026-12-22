@@ -281,6 +281,13 @@ export function filterItems(items: readonly GridItem[], on: ReadonlySet<AgendaFi
   return items.filter((item) => on.has(filterOf(item)) && (on.has('past') || !item.past));
 }
 
+/** How many entries of the period each filter but « Passées » would show, whatever is switched on. */
+export function filterCounts(items: readonly GridItem[]): Record<Exclude<AgendaFilter, 'past'>, number> {
+  const counts = { meetings: 0, recurring: 0, once: 0, unplanned: 0 };
+  for (const item of items) counts[filterOf(item)] += 1;
+  return counts;
+}
+
 /** The shape of a reading of `GET /api/calendar` as that of `GET /api/agenda`, for a machine that has no agenda route. */
 export function calendarOnlyView(status: CalendarStatus, period: Pick<Period, 'from' | 'to'>): AgendaView {
   return {

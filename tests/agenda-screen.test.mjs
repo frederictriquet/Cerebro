@@ -824,6 +824,8 @@ test('the screen puts the bar, the grid and the inspector under the counts of th
     html,
     /<h1>Agenda<\/h1><span class="space-count">2 réunions<\/span><span class="space-count">3 exécutions<\/span><span class="space-count">calendrier lu à 09:58<\/span>/,
   );
+  // [SPEC-AG-6] The mockup has no title line: the title and the counts stay for the screen readers.
+  assert.match(html, /<header class="space-head sr-only"><h1>Agenda<\/h1>/);
   assert.match(html, /<section class="agenda-space" aria-label="Agenda">/);
   assert.ok(html.indexOf('class="agenda-bar"') < html.indexOf('class="agenda-side"'));
   assert.ok(html.indexOf('class="agenda-side"') < html.indexOf('class="agenda-grid"'));
@@ -1414,6 +1416,54 @@ test('the filters are five buttons that say what is shown, and switch it off or 
   ]);
 });
 
+test('[SPEC-AG-6] the bar has two lines: the period, then the filters with their counts and the reminders', async () => {
+  const { tree } = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
+    period: await periodOf('week', at(12, 21)),
+    reminders,
+    filters: ALL,
+    counts: { meetings: 14, recurring: 30, once: 6, unplanned: 0 },
+    onToday() {},
+    onShift() {},
+    onMode() {},
+    onFilter() {},
+  });
+  const [bar] = findAll(tree, (node) => node.props?.className === 'agenda-bar');
+  const parts = [].concat(bar.props.children).flat();
+  const kinds = parts.map((part) => part.props?.className ?? part.props?.['aria-label'] ?? part.type?.name);
+  const brk = kinds.indexOf('agenda-bar-break');
+  assert.ok(brk > 0, 'a break ends the first line');
+  assert.ok(kinds.indexOf('Période') < brk && kinds.indexOf('agenda-period') < brk);
+  assert.ok(kinds.indexOf('agenda-filters') > brk, 'the filters open the second line');
+  assert.ok(
+    kinds.indexOf('agenda-reminders') > kinds.indexOf('agenda-filters'),
+    'the reminders come after the filters, at the right of the second line',
+  );
+  const [filters] = findAll(tree, (node) => node.props?.className === 'agenda-filters');
+  const toggles = findAll(filters, (node) => node.type === 'button');
+  assert.deepEqual(toggles.map(textOf), [
+    'Réunions Outlook 14',
+    'Récurrentes 30',
+    'Ponctuelles 6',
+    'Non planifiées 0',
+    'Passées',
+  ]);
+  const bare = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
+    period: await periodOf('week', at(12, 21)),
+    reminders,
+    filters: ALL,
+    onToday() {},
+    onShift() {},
+    onMode() {},
+    onFilter() {},
+  });
+  const [bareFilters] = findAll(bare.tree, (node) => node.props?.className === 'agenda-filters');
+  assert.deepEqual(
+    findAll(bareFilters, (node) => node.type === 'button').map(textOf),
+    ['Réunions Outlook', 'Récurrentes', 'Ponctuelles', 'Non planifiées', 'Passées'],
+    'before the reading, the chips carry no count',
+  );
+});
+
 test('the month and the list have their own arrows and title', async () => {
   const handlers = { filters: ALL, onToday() {}, onShift: (d) => calls.push(['shift', d]), onMode() {}, onFilter() {} };
   const month = await render('agenda/AgendaBar.tsx', 'AgendaBar', {
@@ -1655,10 +1705,25 @@ test('the filters decide what the screen shows, and the sessions and the to-do i
   assert.deepEqual(
     [
       ...unplanned.matchAll(
-        /aria-pressed="(true|false)" class="choice[^"]*" title="[^"]*">(Réunions Outlook|Récurrentes|Ponctuelles|Non planifiées|Passées)</g,
+        /aria-pressed="(true|false)" class="choice[^"]*" title="[^"]*">(Réunions Outlook|Récurrentes|Ponctuelles|Non planifiées|Passées)(?: <span class="agenda-filter-count">\d+<\/span>)?</g,
       ),
     ].map((match) => match[1]),
     ['false', 'false', 'false', 'true', 'false'],
+  );
+  // Each chip but « Passées » says how many entries of the period it would show, whatever is switched on.
+  assert.deepEqual(
+    [
+      ...unplanned.matchAll(
+        /(Réunions Outlook|Récurrentes|Ponctuelles|Non planifiées|Passées)(?: <span class="agenda-filter-count">(\d+)<\/span>)?</g,
+      ),
+    ].map((match) => [match[1], match[2] ?? null]),
+    [
+      ['Réunions Outlook', '2'],
+      ['Récurrentes', '3'],
+      ['Ponctuelles', '1'],
+      ['Non planifiées', '1'],
+      ['Passées', null],
+    ],
   );
   // The counts of the head are those of the reading, not of the filters.
   assert.match(meetings, /2 réunions<\/span><span class="space-count">3 exécutions/);
@@ -1713,7 +1778,7 @@ test('the left column has the mini-calendar and the six sections, each with its 
   assert.match(html, /^<aside class="agenda-side" aria-label="Colonne de gauche de l’agenda">/);
   assert.deepEqual(
     [...html.matchAll(/<section class="as-section" aria-label="([^"]*)"/g)].map((match) => match[1]),
-    ['Agendas', 'À venir', 'Non lancées', 'Planifiables', 'Ma todo-list', 'Modèles récurrents'],
+    ['Agendas', 'Planifiables', 'Ma todo-list', 'Modèles récurrents', 'À venir', 'Non lancées'],
   );
   assert.deepEqual(
     [...html.matchAll(/<h3 class="as-title">([^<]*)(?:<span class="as-count">(\d+)<\/span>)?<\/h3>/g)].map((match) => [
@@ -1722,11 +1787,11 @@ test('the left column has the mini-calendar and the six sections, each with its 
     ]),
     [
       ['Agendas', null],
-      ['À venir', '1'],
-      ['Non lancées', '1'],
       ['Planifiables', '1'],
       ['Ma todo-list', '2'],
       ['Modèles récurrents', '1'],
+      ['À venir', '1'],
+      ['Non lancées', '1'],
     ],
   );
   // The mini-calendar: the month of the day, today marked, the week of the screen, the arrows.
@@ -1786,11 +1851,11 @@ test('a click on a row or a day of the column moves the screen', async () => {
   rows.forEach((row) => row.props.onClick());
   assert.deepEqual(calls, [
     ['pick', at(12, 24)],
-    ['goto', 'run:r3', at(12, 21, 21, 30)],
-    ['goto', 'run:r9', at(12, 20, 9)],
     ['plan-task', 'k1'],
     ['goto', 'todo:t1', at(12, 21, 14)],
     ['edit-model', 'i1'],
+    ['goto', 'run:r3', at(12, 21, 21, 30)],
+    ['goto', 'run:r9', at(12, 20, 9)],
   ]);
 });
 
@@ -1833,7 +1898,7 @@ test('the column says that it waits, and why it cannot read', async () => {
     [...waiting.matchAll(/<h3 class="as-title">([^<]*)(?:<span class="as-count">(\d+)<\/span>)?<\/h3>/g)].map(
       (match) => match[2] ?? null,
     ),
-    [null, null, null, null, '2', null],
+    [null, null, '2', null, null, null],
   );
   const failed = sideOf(
     await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ ready: false, failure: 'HTTP 502' })),
