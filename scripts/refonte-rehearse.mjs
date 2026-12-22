@@ -34,6 +34,18 @@ const SQLITE_HEADER = 'SQLite format 3\0';
 
 const count = (db, sql) => Number(db.prepare(sql).get().n);
 
+/** The tables `migrateTopics` creates ([SPEC-TP-10]). */
+export const TOPIC_TABLES = [
+  'topics',
+  'topic_sources',
+  'topic_lots',
+  'topic_items',
+  'topic_proposals',
+  'topic_syntheses',
+  'topic_subscriptions',
+  'meeting_notes',
+];
+
 /**
  * Invariants of the lots, each `({ before, after, db }) => string[]` returning one line per violation, with `before`
  * and `after` the row counts per table and `db` a read-only handle on the migrated copy. A lot that changes the
@@ -58,6 +70,20 @@ export const LOT_INVARIANTS = [
       const rows = count(db, `SELECT COUNT(*) AS n FROM ${table}`);
       if (rows > 0) lines.push(`${table} contient ${rows} ligne(s) après la seule migration`);
     }
+    return lines;
+  },
+  // [SPEC-TP-10] Lot 7: a copy written before the lot gets the tables of the topics, all empty and with no project
+  // carrying topic settings: nothing is collected, classified or synthesized by the migration alone.
+  ({ before, db }) => {
+    // A copy already migrated by this lot's code holds what was collected since: only a database from before checks.
+    if (before.topics !== undefined) return [];
+    const lines = [];
+    for (const table of TOPIC_TABLES) {
+      const rows = count(db, `SELECT COUNT(*) AS n FROM ${table}`);
+      if (rows > 0) lines.push(`${table} contient ${rows} ligne(s) après la seule migration`);
+    }
+    const withSettings = count(db, 'SELECT COUNT(*) AS n FROM projects WHERE topic_settings IS NOT NULL');
+    if (withSettings > 0) lines.push(`${withSettings} projet(s) existant(s) avec des réglages de topics`);
     return lines;
   },
 ];

@@ -17,7 +17,7 @@ for (const name of Object.keys(process.env)) {
   if (name.startsWith('CEREBRO_') && name !== 'CEREBRO_DATA_DIR') delete process.env[name];
 }
 const { CerebroDatabase } = await import('../server/db.ts');
-const { compareSchemas, extractChecks, fingerprint, lostRows, snapshot } =
+const { LOT_INVARIANTS, TOPIC_TABLES, compareSchemas, extractChecks, fingerprint, lostRows, snapshot } =
   await import('../scripts/refonte-rehearse.mjs');
 after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -91,6 +91,60 @@ test('an older schema is upgraded without losing a row, the column order being i
   assert.match(result.stdout, /ok {5}lignes : aucune perdue/);
   assert.match(result.stdout, /info {3}ordre des colonnes différent : projects/);
   assert.match(result.stdout, /résultat : RÉUSSITE/);
+});
+
+/** What a database written before the lot 7 lacks: the tables of the topics and the setting column of the projects. */
+function dropTopics(raw) {
+  for (const table of [...TOPIC_TABLES].reverse()) raw.exec(`DROP TABLE ${table}`);
+  raw.exec('ALTER TABLE projects DROP COLUMN topic_settings');
+}
+
+test('a database from before the topics gets their tables empty, and the invariant of the lot says so [SPEC-TP-10]', () => {
+  const file = makeDatabase(dropTopics);
+  const result = run(scratchHome(), file);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /ok {5}invariants du lot : \d+ vérifiés/);
+  assert.match(result.stdout, /ok {5}lignes : aucune perdue/);
+  assert.match(result.stdout, /ok {5}schéma identique à celui d'une base neuve/);
+  assert.match(result.stdout, /résultat : RÉUSSITE/);
+});
+
+test('the tables the invariant of the topics looks at are all those the code creates for them [SPEC-TP-10]', () => {
+  const handle = new DatabaseSync(makeDatabase(), { readOnly: true });
+  try {
+    const created = handle
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'topic%' OR name = 'meeting_notes')")
+      .all()
+      .map((row) => row.name);
+    assert.deepEqual([...TOPIC_TABLES].sort(), created.sort());
+  } finally {
+    handle.close();
+  }
+});
+
+test('the invariant of the topics names what the migration alone would have filled [SPEC-TP-10]', () => {
+  const invariant = LOT_INVARIANTS.at(-1);
+  const file = makeDatabase((raw) => {
+    raw.exec(
+      `INSERT INTO topic_lots (started_at, items, by_rule, classified, unclassified, proposals) VALUES (1, 0, 0, 0, 0, 0)`,
+    );
+    raw.exec(`UPDATE projects SET topic_settings = '{}'`);
+  });
+  const handle = new DatabaseSync(file, { readOnly: true });
+  try {
+    const lines = invariant({ before: {}, db: handle });
+    assert.deepEqual(lines, [
+      'topic_lots contient 1 ligne(s) après la seule migration',
+      '1 projet(s) existant(s) avec des réglages de topics',
+    ]);
+    assert.deepEqual(
+      invariant({ before: { topics: 0 }, db: handle }),
+      [],
+      'a copy already migrated holds what was collected since',
+    );
+  } finally {
+    handle.close();
+  }
 });
 
 // Rebuilds `table` with its first column definition moved last, every constraint kept as the code wrote it.
