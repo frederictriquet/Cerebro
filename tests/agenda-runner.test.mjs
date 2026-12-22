@@ -1608,39 +1608,271 @@ test('the quota of the main account is told without a name', async () => {
   assert.equal(f.only(template.id).reason, 'Quota : claude à 95 %, plafond 90 %');
 });
 
-test('an epic whose session is deleted fails, and one whose account is over the quota is not run', async () => {
+test('an epic whose account is over the quota is not run', async () => {
   const f = fixture({ quota: 90 });
   const owner = f.project();
-  const gone = f.session(owner, 'idle');
   const tired = f.session(owner, 'idle', { claudeAccount: 'work' });
-  const epics = ['Un', 'Deux'].map((title) => f.db.createEpic(owner.id, title, '', null));
-  const entry = (epic, session) =>
-    f.item(
-      {
-        kind: 'epic',
-        epicId: epic.id,
-        title: '',
-        instructions: '',
-        maxMinutes: null,
-        recurrence: { kind: 'once', at: local(10, 8, 30) },
-        execution: { type: 'imposed-session', sessionId: session.id },
-      },
-      local(10, 8),
-    );
-  const lost = entry(epics[0], gone);
-  const over = entry(epics[1], tired);
-  f.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(gone.id);
+  const epic = f.db.createEpic(owner.id, 'Deux', '', null);
+  const over = f.item(
+    {
+      kind: 'epic',
+      epicId: epic.id,
+      title: '',
+      instructions: '',
+      maxMinutes: null,
+      recurrence: { kind: 'once', at: local(10, 8, 30) },
+      execution: { type: 'imposed-session', sessionId: tired.id },
+    },
+    local(10, 8),
+  );
   f.loads.set('claude:work', 100);
   await f.tick();
-  assert.deepEqual(
-    [f.only(lost.id).status, f.only(lost.id).reason],
-    ['failed', 'La session imposée n’existe plus : confier l’epic à une autre session'],
-  );
   assert.deepEqual(
     [f.only(over.id).status, f.only(over.id).reason],
     ['missed', 'Quota : claude work à 100 %, plafond 90 %'],
   );
   assert.deepEqual(f.calls.entrust, []);
+  assert.deepEqual(f.calls.create, []);
+});
+
+/** An epic given to `session` at 8:30, today. */
+const epicItem = (f, owner, session, title = 'Poser les étagères') => {
+  const epic = f.db.createEpic(owner.id, title, '', null);
+  const entry = f.item(
+    {
+      kind: 'epic',
+      epicId: epic.id,
+      title: '',
+      instructions: '',
+      maxMinutes: null,
+      recurrence: { kind: 'once', at: local(10, 8, 30) },
+      execution: { type: 'imposed-session', sessionId: session.id },
+    },
+    local(10, 8),
+  );
+  return { epic, entry };
+};
+
+test('[SPEC-AG-3] an epic whose session is deleted or cannot be resumed gets a new session, and is entrusted to it at its prompt [SPEC-AG-11]', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const gone = f.session(owner, 'idle');
+  const stuck = f.session(owner, 'exited');
+  const lost = epicItem(f, owner, gone, 'Supprimée');
+  const unresumable = epicItem(f, owner, stuck, 'Sans reprise');
+  f.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(gone.id);
+  f.failures.resume = 'Rien à reprendre';
+  await f.tick();
+  assert.equal(f.calls.create.length, 2, 'one new session for each');
+  for (const call of f.calls.create) {
+    assert.equal(call.overrides.prompt, '', 'it opens at its prompt: the epic sends its steps');
+    assert.equal(call.project, 'Atelier');
+    assert.equal(call.options.rememberDefaults, false);
+  }
+  assert.deepEqual(
+    f.calls.create.map((call) => call.options.title),
+    ['Supprimée', 'Sans reprise'],
+  );
+  assert.ok(
+    f.calls.notify.includes('« Supprimée » s’exécute dans une nouvelle session : la session imposée a été supprimée'),
+  );
+  assert.ok(
+    f.calls.notify.some((text) =>
+      text.startsWith(
+        '« Sans reprise » s’exécute dans une nouvelle session : la reprise de la session est impossible : Rien à reprendre',
+      ),
+    ),
+  );
+  const first = f.only(lost.entry.id);
+  const second = f.only(unresumable.entry.id);
+  assert.deepEqual([first.status, second.status], ['pending', 'pending']);
+  assert.deepEqual([first.reason, second.reason], Array(2).fill('Nouvelle session : attend son invite'));
+  assert.deepEqual(f.calls.entrust, [], 'not before the new session is at its prompt');
+  assert.notEqual(first.sessionId, second.sessionId);
+  assert.equal(f.db.getSession(first.sessionId).projectId, owner.id);
+
+  // The new sessions are at work: the epic waits for them, and no other session opens.
+  await f.tick();
+  assert.equal(f.calls.create.length, 2);
+  assert.equal(f.only(lost.entry.id).reason, 'Attend la fin du tour de la session imposée');
+  assert.deepEqual(f.calls.entrust, []);
+
+  // At their prompt: the epic is entrusted to the session that was opened, not to the one that was imposed.
+  f.db.updateSession(first.sessionId, { status: 'idle' });
+  f.db.updateSession(second.sessionId, { status: 'idle' });
+  await f.tick();
+  assert.deepEqual(f.calls.entrust, [
+    [lost.epic.id, first.sessionId],
+    [unresumable.epic.id, second.sessionId],
+  ]);
+  assert.deepEqual(
+    [f.only(lost.entry.id).status, f.only(lost.entry.id).sessionId, f.only(lost.entry.id).startedAt],
+    ['running', first.sessionId, f.clock.at],
+  );
+  assert.equal(f.calls.create.length, 2, 'the session is replaced once');
+  assert.equal(f.calls.notify.length, 2, 'and the owner is told once');
+});
+
+test('[SPEC-AG-3] an epic in a session that has exited resumes it, and is entrusted once it is back at its prompt', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const closed = f.session(owner, 'exited');
+  const { epic, entry } = epicItem(f, owner, closed);
+  await f.tick();
+  assert.deepEqual(f.calls.resume, [closed.id]);
+  assert.deepEqual(
+    [f.only(entry.id).status, f.only(entry.id).reason],
+    ['pending', 'Session reprise : attend son invite'],
+  );
+  assert.deepEqual([f.calls.entrust, f.calls.create], [[], []]);
+  await f.tick();
+  assert.deepEqual(f.calls.resume, [closed.id], 'resumed once');
+  assert.deepEqual(f.calls.entrust, [], 'the session is starting: the epic waits');
+  f.db.updateSession(closed.id, { status: 'idle' });
+  await f.tick();
+  assert.deepEqual(f.calls.entrust, [[epic.id, closed.id]]);
+  assert.deepEqual([f.only(entry.id).status, f.only(entry.id).sessionId], ['running', closed.id]);
+  assert.deepEqual(f.calls.notify, [], 'nothing was replaced: nobody is told');
+});
+
+test('[SPEC-AG-3] a machine that does not resume sessions replaces the closed session of an epic', async () => {
+  const f = fixture({ without: ['resume'] });
+  const owner = f.project();
+  const closed = f.session(owner, 'exited');
+  const { entry } = epicItem(f, owner, closed);
+  await f.tick();
+  assert.equal(f.calls.create.length, 1);
+  assert.ok(f.calls.notify.some((text) => text.includes('cette machine ne reprend pas les sessions')));
+  assert.equal(f.only(entry.id).status, 'pending');
+});
+
+test('the new session of an epic is resumed like any session, or the run fails with the reason [SPEC-AG-11]', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const gone = f.session(owner, 'idle');
+  const { entry } = epicItem(f, owner, gone);
+  f.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(gone.id);
+  await f.tick();
+  const opened = f.only(entry.id).sessionId;
+  // The new session ends before the epic reaches it.
+  f.db.updateSession(opened, { status: 'exited', exitCode: 1 });
+  await f.tick();
+  assert.deepEqual(f.calls.resume, [opened], 'it is resumed like any session');
+  f.db.updateSession(opened, { status: 'exited', exitCode: 1 });
+  f.failures.resume = 'Plus de transcript';
+  await f.tick();
+  assert.equal(f.only(entry.id).status, 'failed');
+  assert.match(
+    f.only(entry.id).reason,
+    /^La nouvelle session de l’epic ne peut pas être reprise : la reprise de la session est impossible : Plus de transcript/,
+  );
+  assert.equal(f.calls.create.length, 1, 'no third session');
+
+  // A new session that is deleted before the epic reaches it: the run lets go of it, and another one opens.
+  const vanished = fixture();
+  const home = vanished.project();
+  const first = vanished.session(home, 'idle');
+  const lost = epicItem(vanished, home, first);
+  vanished.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(first.id);
+  await vanished.tick();
+  const second = vanished.only(lost.entry.id).sessionId;
+  vanished.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(second);
+  await vanished.tick();
+  const third = vanished.only(lost.entry.id).sessionId;
+  assert.deepEqual([vanished.only(lost.entry.id).status, vanished.calls.create.length], ['pending', 2]);
+  assert.ok(third !== null && third !== second);
+  assert.deepEqual(vanished.calls.entrust, []);
+});
+
+test('the new session of an epic waits for a place, and no session opens over the quota or past the caps [SPEC-AG-11]', async () => {
+  const full = fixture({ maxSessions: 1 });
+  const owner = full.project();
+  const worker = full.session(owner, 'running');
+  const gone = full.session(owner, 'idle');
+  const { entry } = epicItem(full, owner, gone);
+  full.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(gone.id);
+  await full.tick();
+  assert.deepEqual(
+    [full.only(entry.id).status, full.only(entry.id).reason],
+    ['waiting-place', 'Plafond de sessions atteint (1/1)'],
+  );
+  assert.deepEqual([full.calls.create, full.calls.notify], [[], []]);
+  full.db.updateSession(worker.id, { status: 'idle' });
+  await full.tick();
+  assert.equal(full.calls.create.length, 1);
+  assert.equal(full.only(entry.id).status, 'pending');
+
+  // Two epics lose their session in the same pass: the first takes the only place, the second waits for it.
+  const pair = fixture({ maxSessions: 1 });
+  const shop = pair.project();
+  const firstGone = pair.session(shop, 'idle');
+  const secondGone = pair.session(shop, 'idle');
+  const firstEpic = epicItem(pair, shop, firstGone, 'Premier');
+  const secondEpic = epicItem(pair, shop, secondGone, 'Second');
+  pair.db.connection.prepare('DELETE FROM sessions WHERE id IN (?, ?)').run(firstGone.id, secondGone.id);
+  await pair.tick();
+  assert.equal(pair.calls.create.length, 1, 'the place the first one took counts for the second');
+  assert.deepEqual(
+    [pair.only(firstEpic.entry.id).status, pair.only(secondEpic.entry.id).status],
+    ['pending', 'waiting-place'],
+  );
+
+  const tired = fixture({ quota: 90 });
+  const home = tired.project();
+  const lost = tired.session(home, 'idle');
+  const over = epicItem(tired, home, lost);
+  tired.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(lost.id);
+  tired.loads.set('claude', 100);
+  await tired.tick();
+  assert.deepEqual(
+    [tired.only(over.entry.id).status, tired.only(over.entry.id).reason],
+    ['missed', 'Quota : claude second à 100 %, plafond 90 %'],
+  );
+  assert.deepEqual(tired.calls.create, []);
+
+  const broken = fixture();
+  const base = broken.project();
+  const missing = broken.session(base, 'idle');
+  const failing = epicItem(broken, base, missing);
+  broken.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(missing.id);
+  broken.failures.create = 'Plus de place sur le disque';
+  await broken.tick();
+  assert.deepEqual(
+    [broken.only(failing.entry.id).status, broken.only(failing.entry.id).reason],
+    ['failed', 'Plus de place sur le disque'],
+  );
+  assert.deepEqual(broken.calls.logged, [], 'an expected failure is the reason of the run, not an interruption');
+
+  // The project of the epic is gone (its row, with the foreign keys off): nothing can receive the epic.
+  const orphan = fixture();
+  const place = orphan.project();
+  const vanishedSession = orphan.session(place, 'idle');
+  const homeless = epicItem(orphan, place, vanishedSession);
+  orphan.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(vanishedSession.id);
+  orphan.db.connection.exec('PRAGMA foreign_keys = OFF');
+  orphan.db.connection.prepare('DELETE FROM epics WHERE id = ?').run(homeless.epic.id);
+  await orphan.tick();
+  assert.deepEqual(
+    [orphan.only(homeless.entry.id).status, orphan.only(homeless.entry.id).reason],
+    [
+      'failed',
+      'Aucune session ne peut recevoir l’epic (la session imposée a été supprimée) et son projet est introuvable',
+    ],
+  );
+  assert.deepEqual(orphan.calls.create, []);
+
+  // The new session has the agent of the settings of the project.
+  const other = fixture();
+  const lab = other.project();
+  other.db.connection
+    .prepare('UPDATE projects SET session_defaults = ? WHERE id = ?')
+    .run(JSON.stringify({ ...lab.sessionDefaults, agent: 'codex' }), lab.id);
+  const away = other.session(lab, 'idle');
+  epicItem(other, lab, away);
+  other.db.connection.prepare('DELETE FROM sessions WHERE id = ?').run(away.id);
+  await other.tick();
+  assert.equal(other.calls.create[0].overrides.agent, 'codex');
+  assert.equal(other.calls.create[0].options.claudeAccount, undefined, 'a claude account is for claude only');
 });
 
 test('an epic run is the first one that began since the item went, not a later one', async () => {

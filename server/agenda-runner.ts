@@ -468,7 +468,12 @@ export class AgendaRunner {
     return this.open(run, item, project, {}, item.instructions, settings, places, manual);
   }
 
-  /** [SPEC-PL-8] An epic given to a session at an hour: it takes a place like any other run. */
+  /**
+   * [SPEC-PL-8] An epic given to a session at an hour: it takes a place like any other run. The imposed session is
+   * handled as for a template ([SPEC-AG-3]): an `exited` one is resumed, the epic being entrusted once it is back at
+   * its prompt; one that is deleted, or cannot be resumed, is replaced by a new session with the settings of the project
+   * (kept in `run.sessionId` until the epic is entrusted to it), and the owner is told ([SPEC-AG-11]).
+   */
   private async beginEpic(
     run: ScheduledRun,
     item: ReadyItem,
@@ -478,9 +483,12 @@ export class AgendaRunner {
     manual: boolean,
   ): Promise<boolean> {
     if (item.execution.type !== 'imposed-session' || item.epicId === null) return false;
-    const session = this.db.getSession(item.execution.sessionId);
+    // The session opened in place of the imposed one by an earlier pass, when there is one: it is not replaced again.
+    const replacement = run.sessionId !== null;
+    const session = this.db.getSession(replacement ? run.sessionId! : item.execution.sessionId);
+    // A new session that is deleted in turn clears `run.sessionId` (ON DELETE SET NULL): another one opens.
     if (session === null)
-      return this.fail(run, item, 'La session imposée n’existe plus : confier l’epic à une autre session');
+      return this.replaceForEpic(run, item, 'la session imposée a été supprimée', now, settings, places, manual);
     const outcome = this.sessionBusy(run, item, session, now);
     if (outcome !== null) return outcome;
     if (!manual) {
@@ -493,12 +501,80 @@ export class AgendaRunner {
       if (picked.load >= settings.quotaPercent)
         return this.miss(run, item, this.quotaReason(session.agent, picked, settings));
     }
+    if (session.status === 'exited') {
+      const why =
+        this.options.resume === undefined
+          ? 'cette machine ne reprend pas les sessions'
+          : await this.resumeFailure(session.id);
+      if (why !== null)
+        return replacement
+          ? this.fail(run, item, `La nouvelle session de l’epic ne peut pas être reprise : ${why}`)
+          : this.replaceForEpic(run, item, why, now, settings, places, manual);
+      return this.hold(run, item, 'Session reprise : attend son invite', now);
+    }
     if (this.options.entrust === undefined)
       return this.fail(run, item, 'Cette machine ne confie pas d’epic à une session');
     this.store.updateRun(run.id, { status: 'launching', reason: null, startedAt: this.options.now() });
     await this.options.entrust(item.epicId, session.id);
     this.store.updateRun(run.id, { status: 'running', sessionId: session.id });
     places.atWork++;
+    return true;
+  }
+
+  /** Resumes `sessionId`: null when it is back, why not otherwise. */
+  private async resumeFailure(sessionId: string): Promise<string | null> {
+    try {
+      await this.options.resume!(sessionId);
+      return null;
+    } catch (cause) {
+      return `la reprise de la session est impossible : ${errorMessage(cause)}`;
+    }
+  }
+
+  /**
+   * A session for an epic whose imposed session is gone: a new one opens with the settings of the project of the epic,
+   * on the account under the quota, and the epic is entrusted to it on a later pass, once it is at its prompt.
+   */
+  private async replaceForEpic(
+    run: ScheduledRun,
+    item: ReadyItem,
+    why: string,
+    now: number,
+    settings: SchedulerSettings,
+    places: { atWork: number },
+    manual: boolean,
+  ): Promise<boolean> {
+    const epic = item.epicId === null ? null : this.db.getEpic(item.epicId);
+    const project = epic === null ? null : this.db.getProject(epic.projectId);
+    if (project === null)
+      return this.fail(run, item, `Aucune session ne peut recevoir l’epic (${why}) et son projet est introuvable`);
+    if (!manual) {
+      const hold = this.noPlace(project, settings, places);
+      if (hold !== null) return this.waitForPlace(run, hold);
+    }
+    const agent = project.sessionDefaults.agent;
+    const picked = await this.options.pickAccount(agent, undefined);
+    if (!manual && picked.load >= settings.quotaPercent)
+      return this.miss(run, item, this.quotaReason(agent, picked, settings));
+    let sessionId: string;
+    try {
+      const session = await this.options.createSession(
+        project,
+        { prompt: '', agent },
+        {
+          rememberDefaults: false,
+          title: itemLabel(this.db, item),
+          ...(agent === 'claude' ? { claudeAccount: picked.account } : {}),
+        },
+      );
+      sessionId = session.id;
+    } catch (cause) {
+      return this.fail(run, item, errorMessage(cause));
+    }
+    places.atWork++;
+    this.tell(item, `s’exécute dans une nouvelle session : ${why}`);
+    // The epic goes to it once it is at its prompt: the run keeps the session and waits for it like a resumed one.
+    this.store.updateRun(run.id, { status: 'pending', reason: 'Nouvelle session : attend son invite', sessionId });
     return true;
   }
 
