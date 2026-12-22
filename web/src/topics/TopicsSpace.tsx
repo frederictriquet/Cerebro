@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { consumeFocus, usePendingFocus } from '../focus-request.ts';
 import { CLASSIFIED_SOURCES } from '../../../shared/topics.ts';
 import type { Project, Session } from '../../../shared/types.ts';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
@@ -12,6 +13,7 @@ import { SlackWatchesPanel, useSlackWatchList } from '../SlackWatches.tsx';
 import { useStore } from '../store.tsx';
 import { CollectSection } from './CollectSection.tsx';
 import { inScope } from './topic-list-model.ts';
+import { TopicDetail } from './TopicDetail.tsx';
 import { TopicList } from './TopicList.tsx';
 import { UnclassifiedSection } from './UnclassifiedSection.tsx';
 import { useTopicList } from './useTopicList.ts';
@@ -50,6 +52,15 @@ export function TopicsSpace({ project }: { project?: Project }) {
   const projectName = (projectId: string): string =>
     projects.find((entry) => entry.id === projectId)?.name ?? 'Projet inconnu';
   const topics = inScope(state.topics, scopeId);
+  // [SPEC-TP-7] « Open » on a topic of the palette, or a link `#/topics/<topicId>`: the space picks the topic once it is
+  // read. A scope that does not hold it leaves the request for the right one.
+  const focus = usePendingFocus('topics');
+  useEffect(() => {
+    if (focus === null || !topics.some((topic) => topic.id === focus.key)) return;
+    consumeFocus(focus.seq);
+    setSelectedId(focus.key);
+  }, [focus, topics]);
+  const selected = topics.find((topic) => topic.id === selectedId) ?? null;
   const items =
     scopeId === null
       ? state.items
@@ -72,31 +83,42 @@ export function TopicsSpace({ project }: { project?: Project }) {
           Lecture des topics…
         </p>
       ) : (
-        <div className="topics-main">
-          <ErrorBoundary zone="Liste des topics" resetKey={project?.id}>
-            <TopicList
-              entries={topics}
-              projectId={scopeId}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              projectName={projectName}
-              now={now}
-            />
-          </ErrorBoundary>
-          <ErrorBoundary zone="À classer" resetKey={project?.id}>
-            <UnclassifiedSection
-              topics={topics}
-              items={items}
-              keepDays={project === undefined ? null : project.topicSettings.keepUnclassifiedDays}
-              projectName={projectName}
-            />
-          </ErrorBoundary>
-          <ErrorBoundary zone="Collecte et classement" resetKey={project?.id}>
-            <CollectSection
-              topics={topics}
-              sources={project === undefined ? CLASSIFIED_SOURCES : project.topicSettings.sources}
-            />
-          </ErrorBoundary>
+        <div className="topics-layout">
+          <div className="topics-side">
+            <ErrorBoundary zone="Liste des topics" resetKey={project?.id}>
+              <TopicList
+                entries={topics}
+                projectId={scopeId}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                projectName={projectName}
+                now={now}
+              />
+            </ErrorBoundary>
+            <ErrorBoundary zone="À classer" resetKey={project?.id}>
+              <UnclassifiedSection
+                topics={topics}
+                items={items}
+                keepDays={project === undefined ? null : project.topicSettings.keepUnclassifiedDays}
+                projectName={projectName}
+              />
+            </ErrorBoundary>
+            <ErrorBoundary zone="Collecte et classement" resetKey={project?.id}>
+              <CollectSection
+                topics={topics}
+                sources={project === undefined ? CLASSIFIED_SOURCES : project.topicSettings.sources}
+              />
+            </ErrorBoundary>
+          </div>
+          {selected === null ? (
+            topics.length === 0 ? null : (
+              <p className="empty-hint topics-hint">Choisissez un topic pour lire sa synthèse et sa chronologie.</p>
+            )
+          ) : (
+            <ErrorBoundary zone="Détail du topic" resetKey={selected.id}>
+              <TopicDetail key={selected.id} topic={selected} projectName={projectName} now={now} />
+            </ErrorBoundary>
+          )}
         </div>
       )}
       <ErrorBoundary zone="Fils Slack surveillés" resetKey={project?.id}>

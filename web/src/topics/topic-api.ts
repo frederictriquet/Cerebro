@@ -1,6 +1,14 @@
 import { api, apiParsed, apiPath } from '../api.ts';
-import type { TopicListEntry } from '../../../shared/topic-api.ts';
-import { parseTopicEntry, parseTopicItemList, parseTopicList } from '../../../shared/topic-views.ts';
+import type { TopicItemsPage, TopicListEntry } from '../../../shared/topic-api.ts';
+import type { SynthesisVersion } from '../../../shared/topic-synthesis.ts';
+import type { ItemSource } from '../../../shared/topics.ts';
+import {
+  parseSynthesisVersions,
+  parseTopicEntry,
+  parseTopicItemList,
+  parseTopicItemsPage,
+  parseTopicList,
+} from '../../../shared/topic-views.ts';
 
 // [SPEC-TP-7] [SPEC-TP-9] The calls of the Topics space. The server broadcasts `{ type: 'topics' }` after each change,
 // which the store counts and the lists read again: nothing is kept here.
@@ -35,4 +43,29 @@ export async function followSlackThread(
   if (topic.sources.some((source) => source.kind === 'slack' && source.ref === ref))
     throw new Error(`« ${topic.title} » suit déjà ce fil`);
   await api(apiPath`/api/topics/${topic.id}`, send('PATCH', { sources: [...topic.sources, { kind: 'slack', ref }] }));
+}
+
+/** « Versions de la synthèse »: the latest first. */
+export const loadTopicVersions = (topicId: string): Promise<SynthesisVersion[]> =>
+  apiParsed(apiPath`/api/topics/${topicId}/versions`, parseSynthesisVersions);
+
+/** A page of the chronology of a topic, newest first: `before` is the `next` of the page before. */
+export function loadTopicItems(
+  topicId: string,
+  { source, before, limit }: { source: ItemSource | null; before: string | null; limit: number },
+): Promise<TopicItemsPage> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (source !== null) query.set('source', source);
+  if (before !== null) query.set('before', before);
+  return apiParsed(`${apiPath`/api/topics/${topicId}/items`}?${query.toString()}`, parseTopicItemsPage);
+}
+
+/** Opening a topic marks it seen: what arrived before is no longer « new ». */
+export async function markTopicSeen(topicId: string): Promise<void> {
+  await api(apiPath`/api/topics/${topicId}/seen`, send('POST'));
+}
+
+/** « Suivre » and « Ne plus suivre » in the header of a topic. */
+export async function setTopicFollowed(topicId: string, followed: boolean): Promise<void> {
+  await api(apiPath`/api/topics/${topicId}`, send('PATCH', { followed }));
 }

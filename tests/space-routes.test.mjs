@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { isSpace, parseHash, parseMachine, scopeHash, SPACES, taskHash } = await import('../web/src/route.ts');
+const { isSpace, parseHash, parseMachine, scopeHash, SPACES, taskHash, topicHash } =
+  await import('../web/src/route.ts');
 const { INITIAL_REDIRECT_STATE, stepPinnedRedirect } = await import('../web/src/pinned-redirect-model.ts');
 
 // [SPEC-UI-15] Routes of the desktop interface: a scope (every project, or one) and a space of the rail.
@@ -59,6 +60,39 @@ test('[SPEC-UI-15] a task of a project has its own route, on this machine and on
   assert.deepEqual(parseHash('#/p/proj/tasks/'), { kind: 'project', projectId: 'proj', space: 'tasks' });
   const id = 'a b/ç';
   assert.deepEqual(parseHash(taskHash(id, id)), { kind: 'project', projectId: id, space: 'tasks', taskId: id });
+});
+
+test('[SPEC-TP-7] a topic has its own route, in « Tous » and in a project, on this machine and on another', () => {
+  assert.equal(topicHash(null, 't1'), '#/topics/t1');
+  assert.equal(topicHash('proj', 't1'), '#/p/proj/topics/t1');
+  assert.deepEqual(parseHash('#/topics/t1'), { kind: 'home', space: 'topics', topicId: 't1' });
+  assert.deepEqual(parseHash('#/m/box/topics/t1'), { kind: 'home', space: 'topics', topicId: 't1' });
+  assert.deepEqual(parseHash('#/p/proj/topics/t1'), {
+    kind: 'project',
+    projectId: 'proj',
+    space: 'topics',
+    topicId: 't1',
+  });
+  assert.deepEqual(parseHash('#/m/box/p/proj/topics/t1'), {
+    kind: 'project',
+    projectId: 'proj',
+    space: 'topics',
+    topicId: 't1',
+  });
+  // Without an id, the space alone; and the id belongs to the Topics space only, as a task id to the Tâches space.
+  assert.deepEqual(parseHash('#/topics'), { kind: 'home', space: 'topics' });
+  assert.deepEqual(parseHash('#/topics/'), { kind: 'home', space: 'topics' });
+  assert.deepEqual(parseHash('#/p/proj/topics'), { kind: 'project', projectId: 'proj', space: 'topics' });
+  assert.deepEqual(parseHash('#/git/t1'), { kind: 'home', space: 'git' });
+  assert.deepEqual(parseHash('#/p/proj/tasks/t1'), {
+    kind: 'project',
+    projectId: 'proj',
+    space: 'tasks',
+    taskId: 't1',
+  });
+  const id = 'a b/ç';
+  assert.deepEqual(parseHash(topicHash(null, id)), { kind: 'home', space: 'topics', topicId: id });
+  assert.deepEqual(parseHash(topicHash(id, id)), { kind: 'project', projectId: id, space: 'topics', topicId: id });
 });
 
 test('a hash that names no space opens the home of its scope', () => {

@@ -359,7 +359,7 @@ test('the list shows each topic with what is new, its contributions by source, i
   assert.match(page, /Topics <span class="cnt">3<\/span>/, 'the heading counts every active topic');
   assert.match(page, /<span class="topic-new-badge">\+2<\/span>/);
   assert.equal([...page.matchAll(/topic-new-badge/g)].length, 1, 'no badge for a topic without news');
-  assert.match(page, /title="Slack">14<\/span><span class="topic-source-count" title="Sessions">10/);
+  assert.match(page, /topic-source-count">Slack 14<\/span><span class="topic-source-count">Sessions 10<\/span>/);
   assert.match(page, /Atelier · il y a 2 min/);
   assert.match(page, /aucune contribution/);
   assert.match(page, /class="topic-row selected" aria-current="true"/);
@@ -812,8 +812,17 @@ test('the hook of the batches reads them once connected, says a machine without 
 });
 
 const listState = { topics: [], items: [], missing: false, error: null, loaded: true };
+const focusState = { request: null };
 const spaceStubs = {
   ...stubs,
+  'focus-request.ts': {
+    usePendingFocus: () => focusState.request,
+    consumeFocus: (seq) => calls.push(['consume', seq]),
+  },
+  'topics/TopicDetail.tsx': {
+    TopicDetail: (props) =>
+      h('section', { 'data-detail': props.topic.id, 'data-detail-names': props.projectName('p1') }),
+  },
   'ErrorBoundary.tsx': { ErrorBoundary: ({ children }) => children },
   'git/WatchedPipelines.tsx': { WatchedPipelines: () => h('div', { 'data-stub': 'pipelines' }) },
   'PipelineWatches.tsx': { usePipelineWatchList: () => null },
@@ -889,4 +898,83 @@ test('the space says it is reading, shows a failure above what it kept, and says
   assert.doesNotMatch(older, /data-list/);
   assert.match(older, /data-stub="pipelines"/, 'the watches of the machine stay');
   Object.assign(listState, { missing: false, loaded: true });
+});
+
+test('the space shows the detail of the topic picked, a hint while none is, and nothing to pick on an empty list', async () => {
+  reset();
+  Object.assign(listState, {
+    topics: [entry({ id: 'a' }), entry({ id: 'b' })],
+    items: [],
+    missing: false,
+    error: null,
+    loaded: true,
+  });
+  const hint = await space({});
+  assert.match(hint, /Choisissez un topic pour lire sa synthèse et sa chronologie\./);
+  assert.doesNotMatch(hint, /data-detail/);
+  const fake = fakeReact(['b']);
+  const tree = await createTree(spaceStubs, fake.react).load('topics/TopicsSpace.tsx');
+  store.sessions = [];
+  const picked = expand(tree.TopicsSpace({}));
+  assert.deepEqual(
+    findAll(picked, (node) => node.props?.['data-detail'] !== undefined).map((node) => node.props['data-detail']),
+    ['b'],
+  );
+  assert.doesNotMatch(textOf(picked), /Choisissez un topic/);
+  const keyed = [];
+  const walk = (node) => {
+    if (node === null || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (node.type === spaceStubs['topics/TopicDetail.tsx'].TopicDetail) keyed.push(node.key);
+    walk(node.props?.children);
+  };
+  const rawTree = await createTree(spaceStubs, fakeReact(['b']).react).load('topics/TopicsSpace.tsx');
+  walk(rawTree.TopicsSpace({}));
+  assert.deepEqual(
+    keyed,
+    ['b'],
+    'the detail of another topic starts afresh: it marks that topic seen, and keeps no filter',
+  );
+  assert.equal(findAll(picked, (node) => node.props?.['data-detail-names'] === 'Atelier').length, 1);
+  const outOfScope = fakeReact(['b']);
+  const scoped = await createTree(spaceStubs, outOfScope.react).load('topics/TopicsSpace.tsx');
+  Object.assign(listState, { topics: [entry({ id: 'a', projectId: 'p1' }), entry({ id: 'b', projectId: 'p2' })] });
+  const project = { id: 'p1', topicSettings: { keepUnclassifiedDays: 7, sources: ['slack'] } };
+  const hidden = expand(scoped.TopicsSpace({ project }));
+  assert.equal(
+    findAll(hidden, (node) => node.props?.['data-detail'] !== undefined).length,
+    0,
+    'a topic of another project is not shown in this one',
+  );
+  assert.match(textOf(hidden), /Choisissez un topic/);
+  Object.assign(listState, { topics: [] });
+  const empty = await space({});
+  assert.doesNotMatch(empty, /Choisissez un topic/);
+});
+
+test('a request of the palette or a link picks the topic once the space reads it, and a space that does not hold it leaves it', async () => {
+  reset();
+  Object.assign(listState, {
+    topics: [entry({ id: 'a', projectId: 'p1' }), entry({ id: 'b', projectId: 'p2' })],
+    loaded: true,
+  });
+  const run = async (request, props = {}) => {
+    calls.length = 0;
+    focusState.request = request;
+    const fake = fakeReact([], { effects: true });
+    const tree = await createTree(spaceStubs, fake.react).load('topics/TopicsSpace.tsx');
+    tree.TopicsSpace(props);
+    focusState.request = null;
+    return { calls: calls.slice(), updates: fake.updates };
+  };
+  const mine = await run({ space: 'topics', key: 'a', seq: 7 });
+  assert.deepEqual(mine.calls, [['consume', 7]]);
+  assert.deepEqual(mine.updates, [{ index: 0, value: 'a' }]);
+  const gone = await run({ space: 'topics', key: 'zz', seq: 8 });
+  assert.deepEqual([gone.calls, gone.updates], [[], []], 'a topic nobody holds is left for the request to expire');
+  const project = { id: 'p1', topicSettings: { keepUnclassifiedDays: 7, sources: ['slack'] } };
+  const other = await run({ space: 'topics', key: 'b', seq: 9 }, { project });
+  assert.deepEqual([other.calls, other.updates], [[], []], 'another project holds it');
+  const none = await run(null);
+  assert.deepEqual([none.calls, none.updates], [[], []]);
 });

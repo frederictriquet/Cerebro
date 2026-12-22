@@ -12,16 +12,18 @@ import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { SettingsSpace } from './settings/SettingsSpace.tsx';
 import { TopicsSpace } from './topics/TopicsSpace.tsx';
+import { useTopicRouteFocus } from './topics/useTopicRouteFocus.ts';
 import type { Space } from './route.ts';
 
 /**
  * [SPEC-UI-1] Screen of the scope « Tous »: the home (indicators and panels, [SPEC-UI-4]) without a space, then the
  * space picked in the rail.
  */
-export function HomeView({ space, councilId }: { space?: Space; councilId?: string }) {
+export function HomeView({ space, councilId, topicId }: { space?: Space; councilId?: string; topicId?: string }) {
   const { projects, sessions, hasData } = useStore();
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
+  useTopicRouteFocus(space, topicId);
 
   // [SPEC-UI-1] « Tous » and a project show the same spaces: only the board wears `home` (as in `ProjectView`), so that
   // the rules of the home (`.home h2`, `.home .empty-hint`, its padding...) do not reach the screens of the spaces.

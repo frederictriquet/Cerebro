@@ -7,6 +7,7 @@ import { HomeBoard } from './home/HomeBoard.tsx';
 import { SessionsSpace } from './sessions/SessionsSpace.tsx';
 import { SettingsSpace } from './settings/SettingsSpace.tsx';
 import { TopicsSpace } from './topics/TopicsSpace.tsx';
+import { useTopicRouteFocus } from './topics/useTopicRouteFocus.ts';
 import { requestFocus } from './focus-request.ts';
 import { href, type Space } from './route.ts';
 import { useNow } from './polling.tsx';
@@ -19,7 +20,17 @@ import { StatsSpace } from './stats/StatsSpace.tsx';
  * project) without a space, then the space picked in the rail. What the project header held lives in the Git space
  * ([SPEC-UI-8]) and in the Settings space ([SPEC-UI-9]).
  */
-export function ProjectView({ projectId, space, taskId }: { projectId: string; space?: Space; taskId?: string }) {
+export function ProjectView({
+  projectId,
+  space,
+  taskId,
+  topicId,
+}: {
+  projectId: string;
+  space?: Space;
+  taskId?: string;
+  topicId?: string;
+}) {
   const { projects, sessions } = useStore();
   const project = projects.find((p) => p.id === projectId);
   const projectSessions = sessions.filter((s) => s.projectId === projectId);
@@ -28,6 +39,7 @@ export function ProjectView({ projectId, space, taskId }: { projectId: string; s
   useEffect(() => {
     if (space === 'tasks' && taskId !== undefined) requestFocus('tasks', taskId);
   }, [space, taskId]);
+  useTopicRouteFocus(space, topicId);
 
   if (!project) {
     return (

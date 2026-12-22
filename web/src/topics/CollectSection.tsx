@@ -100,17 +100,19 @@ export function CollectSection({
         </p>
       )}
       {machine.view === null ? null : (
-        <p className={line?.held ? 'settings-warning' : 'meta'}>
-          {nextLotLine(machine.view, lots.view?.status ?? null)}
-        </p>
-      )}
-      {line === null || line.cause === null ? null : (
-        <p
-          className={machine.view?.error === null ? 'meta' : 'form-error'}
-          role={machine.view?.error === null ? undefined : 'alert'}
-        >
-          {line.cause}
-        </p>
+        <div className="topic-collect-status">
+          <p className={line?.held ? 'settings-warning' : 'meta'}>
+            {nextLotLine(machine.view, lots.view?.status ?? null)}
+          </p>
+          {line === null || line.cause === null ? null : (
+            <p
+              className={machine.view.error === null ? 'meta' : 'form-error'}
+              role={machine.view.error === null ? undefined : 'alert'}
+            >
+              {line.cause}
+            </p>
+          )}
+        </div>
       )}
       {lots.view === null || lots.view.lots.length === 0 ? (
         <p className="empty-hint">Aucun lot pour le moment.</p>

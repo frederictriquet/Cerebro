@@ -124,8 +124,8 @@ export function TopicList({
                 {entry.unseen > 0 ? <span className="topic-new-badge">+{entry.unseen}</span> : null}
                 <span className="topic-row-sources">
                   {sourceCounts(entry).map((source) => (
-                    <span key={source.source} className="topic-source-count" title={source.label}>
-                      {source.count}
+                    <span key={source.source} className="topic-source-count">
+                      {source.label} {source.count}
                     </span>
                   ))}
                 </span>

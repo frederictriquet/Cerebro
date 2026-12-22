@@ -277,6 +277,8 @@ const { TopicsSpace } = await (
   './topics.css': {},
   // The topics, « À classer » and « Collecte et classement » are in `topic-list-ui.test.mjs`.
   './CollectSection.tsx': { CollectSection: () => null },
+  './TopicDetail.tsx': { TopicDetail: () => null },
+  '../focus-request.ts': { usePendingFocus: () => null, consumeFocus: () => {} },
   './topic-list-model.ts': { inScope: (entries) => entries },
   './TopicList.tsx': { TopicList: () => null },
   './UnclassifiedSection.tsx': { UnclassifiedSection: () => null },
@@ -378,6 +380,12 @@ test('the Sessions space no longer carries the Slack threads: Topics does', asyn
     new RegExp(`space === '${space}' \\? \\(\\s*<ErrorBoundary [^>]*>\\s*${element}\\s*</ErrorBoundary>`).test(source);
   assert.ok(mounts(home, 'topics', '<TopicsSpace />'));
   assert.ok(mounts(project, 'topics', '<TopicsSpace project=\\{project\\} />'));
+  // [SPEC-TP-7] The route names the topic to pick, in « Tous » and in a project.
+  const app = await readFile(new URL('../web/src/App.tsx', import.meta.url), 'utf8');
+  assert.match(home, /useTopicRouteFocus\(space, topicId\)/);
+  assert.match(project, /useTopicRouteFocus\(space, topicId\)/);
+  assert.match(app, /<ProjectView [^>]*topicId=\{route\.topicId\}/);
+  assert.match(app, /<HomeView space=\{space\} topicId=\{route\.topicId\} \/>/);
   assert.ok(mounts(home, 'agenda', '<AgendaSpace />'));
   assert.ok(mounts(project, 'agenda', '<AgendaSpace />'));
 });

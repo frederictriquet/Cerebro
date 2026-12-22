@@ -346,6 +346,7 @@ test('un panneau flottant fermé n’affiche que son bouton', () => {
   assert.doesNotMatch(html, /Contenu/);
 });
 
+const routeFocus = [];
 const homeModules = (state) => ({
   react,
   'react/jsx-runtime': jsx,
@@ -372,6 +373,7 @@ const homeModules = (state) => ({
     SettingsSpace: ({ project }) => h('i', { 'data-part': 'settings', 'data-project': String(project) }),
   },
   './topics/TopicsSpace.tsx': { TopicsSpace: part('topics') },
+  './topics/useTopicRouteFocus.ts': { useTopicRouteFocus: (...args) => routeFocus.push(args) },
 });
 
 test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte son écran', async () => {
@@ -392,6 +394,10 @@ test('l’accueil de « Tous » monte le tableau de bord, et chaque espace monte
   assert.deepEqual(parts('tasks'), ['backlog']);
   assert.deepEqual(parts('agenda'), ['agenda']);
   assert.deepEqual(parts('topics'), ['topics']);
+  // [SPEC-TP-7] The topic named by the route is handed to the Topics space.
+  routeFocus.length = 0;
+  renderToStaticMarkup(h(HomeView, { space: 'topics', topicId: 't1' }));
+  assert.deepEqual(routeFocus, [['topics', 't1']]);
   assert.deepEqual(parts('git'), ['git']);
   assert.deepEqual(parts('council'), ['council']);
   assert.deepEqual(parts('stats'), ['stats']);

@@ -7,11 +7,11 @@ import { useSyncExternalStore } from 'react';
 // the request is made); a request nobody takes is dropped after EXPIRES_MS.
 
 /** The spaces that can be asked to pick an item. */
-export type FocusSpace = 'tasks' | 'agenda';
+export type FocusSpace = 'tasks' | 'agenda' | 'topics';
 
 export interface FocusRequest {
   space: FocusSpace;
-  /** The id of the task, or the key of the meeting. */
+  /** The id of the task, the key of the meeting or the id of the topic. */
   key: string;
   /** Distinguishes two requests for the same item. */
   seq: number;

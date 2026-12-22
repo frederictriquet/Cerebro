@@ -49,12 +49,42 @@
   font-size: 13px;
 }
 
-/* [SPEC-TP-7] The list, « À classer » and « Collecte et classement » of the Topics space. */
-.topics-main {
+/* [SPEC-TP-7] The list, « À classer » and « Collecte et classement » of the Topics space, and the topic picked. */
+.topics-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+@media (max-width: 1000px) {
+  .topics-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.topics-side {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 760px;
+  min-width: 0;
+}
+
+.topics-hint {
+  margin: 0;
+}
+
+/* The lines of a section are spaced by its gap alone: the margin of a paragraph would add to it. */
+.topic-list p,
+.topic-section p {
+  margin: 0;
+}
+
+/* The state of the batches and what explains it: one block. */
+.topic-collect-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .topic-list,
@@ -176,6 +206,7 @@
 }
 
 .topic-follow {
+  margin-top: 6px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -184,4 +215,154 @@
 
 .topic-follow input {
   width: 100%;
+}
+
+/* [SPEC-TP-7] The detail of a topic: synthesis on the left, chronology on the right. */
+.topic-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.topic-detail p {
+  margin: 0;
+}
+
+.topic-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.topic-detail-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.topic-detail-head .btn {
+  margin-left: auto;
+}
+
+.topic-detail-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+@media (max-width: 1360px) {
+  .topic-detail-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.topic-synthesis,
+.topic-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topic-detail-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.topic-detail-sec:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.topic-detail-sec h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.topic-detail-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.topic-synthesis-text,
+.topic-item-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.topic-decisions,
+.topic-questions,
+.topic-actions,
+.topic-versions,
+.topic-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic-decisions li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 10px;
+}
+
+.topic-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.topic-facts div {
+  display: contents;
+}
+
+.topic-facts dt {
+  color: var(--muted);
+}
+
+.topic-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.topic-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.topic-item.new {
+  border-left: 3px solid var(--accent);
+}
+
+.topic-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.topic-item-source {
+  font-weight: 600;
 }

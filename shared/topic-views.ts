@@ -1,7 +1,8 @@
 // [SPEC-TP-7] [SPEC-TP-9] What the routes of the topics answer, read by the web interface: forgiving, one entry at a
 // time (an entry that does not follow the contract is dropped), and null when the whole answer is not the expected one.
 import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parseItems, type Parser } from './parse.ts';
-import type { TopicList, TopicListEntry, TopicProposalEntry } from './topic-api.ts';
+import type { TopicItemsPage, TopicList, TopicListEntry, TopicProposalEntry } from './topic-api.ts';
+import type { SynthesisAddition, SynthesisVersion } from './topic-synthesis.ts';
 import { parseTopicMachineSettings, type TopicMachineSettings } from './topic-settings.ts';
 import {
   ATTACH_MODES,
@@ -277,3 +278,32 @@ export const parseTopicList: Parser<TopicList> = (v) => {
 
 /** `GET /api/topic-items?unclassified=1`. */
 export const parseTopicItemList: Parser<TopicItem[]> = (v) => (Array.isArray(v) ? parseItems(v, parseTopicItem) : null);
+
+/** One page of the chronology of a topic: the items, and the cursor of the next page (null at the end). */
+export const parseTopicItemsPage: Parser<TopicItemsPage> = (v) => {
+  if (!isRecord(v) || !Array.isArray(v.items)) return null;
+  if (v.next !== null && typeof v.next !== 'string') return null;
+  return { items: parseItems(v.items, parseTopicItem), next: v.next };
+};
+
+function parseSynthesisAddition(v: unknown): SynthesisAddition | null {
+  if (!isRecord(v)) return null;
+  const ref = asString(v.ref);
+  const text = asString(v.text);
+  if (ref === null || text === null || (v.kind !== 'decision' && v.kind !== 'fact')) return null;
+  return { kind: v.kind, ref, text };
+}
+
+function parseSynthesisVersion(v: unknown): SynthesisVersion | null {
+  if (!isRecord(v)) return null;
+  const topicId = asString(v.topicId);
+  const version = asNumber(v.version);
+  const contributions = asNumber(v.contributions);
+  const createdAt = asNumber(v.createdAt);
+  if (topicId === null || version === null || contributions === null || createdAt === null) return null;
+  return { topicId, version, added: parseItems(v.added, parseSynthesisAddition), contributions, createdAt };
+}
+
+/** The versions of the synthesis of a topic, the latest first, as `GET /api/topics/:id/versions` answers. */
+export const parseSynthesisVersions: Parser<SynthesisVersion[]> = (v) =>
+  Array.isArray(v) ? parseItems(v, parseSynthesisVersion) : null;

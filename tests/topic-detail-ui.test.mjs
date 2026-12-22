@@ -1,0 +1,831 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createTree, expand, fakeReact, findAll, h, settle, textOf } from './fixtures/component-harness.mjs';
+import { parseSynthesisVersions, parseTopicItemsPage } from '../shared/topic-views.ts';
+import { formatDateTime } from '../web/src/format.ts';
+
+// [SPEC-TP-7] The detail of a topic: what its header, synthesis, versions and chronology say, what it asks of the
+// server, and what happens when a read or a click fails.
+globalThis.window = { location: { hash: '' } };
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const NOW = 10_000_000;
+const calls = [];
+const api = { versions: [], page: { items: [], next: null }, fail: null, seenFail: null, followFail: null };
+const store = { connected: true, topicsVersion: 0 };
+const settings = { view: null };
+const stubs = {
+  'store.tsx': { useStore: () => store },
+  'api.ts': { ApiError },
+  'topics/useTopicSettings.ts': { useTopicSettings: () => settings },
+  'topics/topic-api.ts': {
+    loadTopicVersions: async (id) => {
+      calls.push(['versions', id]);
+      if (api.fail !== null) throw api.fail;
+      return api.versions;
+    },
+    loadTopicItems: async (id, query) => {
+      calls.push(['items', id, query]);
+      if (api.fail !== null) throw api.fail;
+      return api.page;
+    },
+    markTopicSeen: async (id) => {
+      calls.push(['seen', id]);
+      if (api.seenFail !== null) throw api.seenFail;
+    },
+    setTopicFollowed: async (id, followed) => {
+      calls.push(['follow', id, followed]);
+      if (api.followFail !== null) throw api.followFail;
+    },
+  },
+};
+
+const topic = (over = {}) => ({
+  id: 't1',
+  slug: 't-1',
+  projectId: 'p1',
+  title: 'Agenda Outlook',
+  description: '',
+  keywords: [],
+  threshold: 0.75,
+  status: 'active',
+  followed: true,
+  seenAt: 5000,
+  mergedInto: null,
+  synthesis: null,
+  synthesisVersion: 0,
+  accepts: [],
+  createdAt: 1,
+  updatedAt: 2,
+  lastContributionAt: NOW - 60_000,
+  sources: [],
+  items: 4,
+  unseen: 0,
+  bySource: { slack: 3, turn: 1 },
+  subscribers: [],
+  ...over,
+});
+const item = (over = {}) => ({
+  id: 'i1',
+  source: 'slack',
+  sourceRef: null,
+  projectId: null,
+  sessionId: null,
+  author: 'Ana',
+  text: 'un texte',
+  url: null,
+  occurredAt: 1_000_000,
+  collectedAt: 9000,
+  topicId: 't1',
+  attachMode: null,
+  score: null,
+  nearestTopicId: null,
+  nearestScore: null,
+  lotId: null,
+  ...over,
+});
+const version = (over = {}) => ({
+  topicId: 't1',
+  version: 2,
+  added: [],
+  contributions: 4,
+  createdAt: NOW - 120_000,
+  ...over,
+});
+const synthesis = (over = {}) => ({
+  text: 'Le chantier ajoute des tâches planifiées.',
+  decisions: [{ id: 'D1', date: '2026-12-18', statement: 'Lecture seule', itemIds: ['i1', 'i2'] }],
+  questions: ['Que faire du changement d’heure ?'],
+  facts: [{ label: 'CI', text: '2 échecs', itemIds: ['i3'] }],
+  actions: [{ kind: 'task', label: 'Corriger le test' }],
+  ...over,
+});
+
+const reset = () => {
+  calls.length = 0;
+  Object.assign(api, { versions: [], page: { items: [], next: null }, fail: null, seenFail: null, followFail: null });
+  Object.assign(store, { connected: true, topicsVersion: 0 });
+  settings.view = null;
+};
+
+const model = await createTree(stubs).load('topics/topic-detail-model.ts');
+
+test('the filters of the chronology are the five sources of the spec after « Tout »', () => {
+  assert.deepEqual(
+    model.TIMELINE_FILTERS.map((entry) => [entry.value, entry.label]),
+    [
+      ['all', 'Tout'],
+      ['slack', 'Slack'],
+      ['ci', 'CI'],
+      ['prompt', 'Prompts'],
+      ['meeting', 'Réunions'],
+      ['turn', 'Sessions'],
+    ],
+  );
+  assert.equal(model.TIMELINE_PAGE, 50);
+});
+
+test('the synthesis of a topic is read from what it stores, and a text that no longer reads is none', () => {
+  assert.equal(model.synthesisOf(topic()), null);
+  assert.equal(model.synthesisOf(topic({ synthesis: '{broken' })), null);
+  assert.equal(model.synthesisOf(topic({ synthesis: JSON.stringify(synthesis()) })).decisions[0].id, 'D1');
+});
+
+test('the line of the synthesis says its age and what it read, or that there is none yet', () => {
+  const withText = topic({ synthesis: '{}' });
+  assert.equal(model.synthesisLine(topic(), [version()], NOW), 'pas encore de synthèse');
+  assert.equal(model.synthesisLine(withText, null, NOW), '', 'nothing to say while the versions are read');
+  assert.equal(model.synthesisLine(withText, [], NOW), '');
+  assert.equal(
+    model.synthesisLine(withText, [version(), version({ version: 1, createdAt: 1 })], NOW),
+    'mise à jour il y a 2 min · 4 contributions intégrées',
+  );
+  assert.equal(
+    model.synthesisLine(withText, [version({ contributions: 1 })], NOW),
+    'mise à jour il y a 2 min · 1 contribution intégrée',
+  );
+});
+
+test('a version says what it added and how many contributions it had read', () => {
+  const added = [
+    { kind: 'decision', ref: 'D5', text: 'x' },
+    { kind: 'fact', ref: 'flux ICS 403', text: 'y' },
+  ];
+  assert.equal(model.versionLine({ added, contributions: 2 }), '+ D5, fait « flux ICS 403 » · 2 contributions');
+  assert.equal(model.versionLine({ added: [added[0]], contributions: 1 }), '+ D5 · 1 contribution');
+  assert.equal(model.versionLine({ added: [], contributions: 3 }), 'texte mis à jour · 3 contributions');
+  assert.match(model.versionDate(version()), /^\d{1,2} [^,]+, \d{2}:\d{2}$/);
+});
+
+test('a contribution shows the decisions and the facts of the synthesis that rest on it', () => {
+  const read = synthesis();
+  assert.deepEqual(model.itemMarks(read, 'i1'), ['D1']);
+  assert.deepEqual(model.itemMarks(read, 'i3'), ['fait : CI']);
+  assert.deepEqual(model.itemMarks(read, 'nobody'), []);
+  assert.deepEqual(model.itemMarks(null, 'i1'), []);
+  const both = synthesis({ facts: [{ label: 'CI', text: '2 échecs', itemIds: ['i1'] }] });
+  assert.deepEqual(model.itemMarks(both, 'i1'), ['D1', 'fait : CI'], 'decisions first, then facts');
+});
+
+test('a contribution is new when it was collected after the last visit, and all are new for a topic never opened', () => {
+  assert.equal(model.isNewItem({ collectedAt: 6000 }, 5000), true);
+  assert.equal(model.isNewItem({ collectedAt: 5000 }, 5000), false, 'at the very moment of the visit it was seen');
+  assert.equal(model.isNewItem({ collectedAt: 4000 }, 5000), false);
+  assert.equal(model.isNewItem({ collectedAt: 1 }, null), true);
+});
+
+test('only a web address becomes a link, and the subscribers are counted', () => {
+  assert.equal(model.safeUrl({ url: 'https://exemple.test/a' }), 'https://exemple.test/a');
+  assert.equal(model.safeUrl({ url: 'HTTP://exemple.test/a' }), 'HTTP://exemple.test/a');
+  assert.equal(model.safeUrl({ url: 'javascript:alert(1)' }), null);
+  assert.equal(model.safeUrl({ url: ' https://exemple.test' }), null);
+  assert.equal(model.safeUrl({ url: 'data:text/html,x' }), null);
+  assert.equal(model.safeUrl({ url: null }), null);
+  assert.equal(model.subscribersLine(0), 'aucune session abonnée');
+  assert.equal(model.subscribersLine(1), '1 session abonnée');
+  assert.equal(model.subscribersLine(3), '3 sessions abonnées');
+});
+
+test('a page of the chronology and the versions are read, and what does not follow the contract is dropped', () => {
+  const page = parseTopicItemsPage({ items: [item(), { id: 'broken' }], next: '12.3' });
+  assert.deepEqual([page.items.map((entry) => entry.id), page.next], [['i1'], '12.3']);
+  assert.equal(parseTopicItemsPage({ items: [], next: null }).next, null);
+  for (const refused of [null, [], {}, { items: 'x', next: null }, { items: [], next: 4 }, { items: [] }])
+    assert.equal(parseTopicItemsPage(refused), null, JSON.stringify(refused));
+  const versions = parseSynthesisVersions([
+    {
+      ...version(),
+      added: [
+        { kind: 'decision', ref: 'D1', text: 'a' },
+        { kind: 'oops', ref: 'x', text: 'b' },
+        { kind: 'fact', ref: 'f' },
+        { kind: 'fact', text: 'sans référence' },
+        { kind: 'fact', ref: 'f2', text: 'c' },
+      ],
+    },
+    { ...version(), createdAt: undefined },
+    { ...version(), topicId: undefined },
+    { ...version(), version: 'x' },
+    { ...version(), contributions: undefined },
+    null,
+  ]);
+  assert.equal(versions.length, 1);
+  assert.deepEqual(versions[0].added, [
+    { kind: 'decision', ref: 'D1', text: 'a' },
+    { kind: 'fact', ref: 'f2', text: 'c' },
+  ]);
+  assert.deepEqual(parseSynthesisVersions({ ...version(), added: 'x' }), null);
+  assert.deepEqual(parseSynthesisVersions([{ ...version(), added: 'x' }])[0].added, []);
+  assert.equal(parseSynthesisVersions(null), null);
+});
+
+test('the calls of the detail go to the routes of the topic, with the filter and the cursor in the query', async () => {
+  const sent = [];
+  const answer = async (path, init) => {
+    sent.push([path, init]);
+    return null;
+  };
+  const tree = await createTree({
+    'api.ts': {
+      ApiError,
+      api: answer,
+      apiParsed: answer,
+      apiPath: (strings, ...values) => strings.reduce((out, part, i) => `${out}${part}${values[i] ?? ''}`, ''),
+    },
+  }).load('topics/topic-api.ts');
+  await tree.loadTopicVersions('t1');
+  await tree.loadTopicItems('t1', { source: null, before: null, limit: 50 });
+  await tree.loadTopicItems('t1', { source: 'ci', before: '12.3', limit: 200 });
+  await tree.markTopicSeen('t1');
+  await tree.setTopicFollowed('t1', false);
+  assert.deepEqual(
+    sent.map(([path, init]) => [path, init?.method, init?.body]),
+    [
+      ['/api/topics/t1/versions', undefined, undefined],
+      ['/api/topics/t1/items?limit=50', undefined, undefined],
+      ['/api/topics/t1/items?limit=200&source=ci&before=12.3', undefined, undefined],
+      ['/api/topics/t1/seen', 'POST', undefined],
+      ['/api/topics/t1', 'PATCH', JSON.stringify({ followed: false })],
+    ],
+  );
+});
+
+const effectDeps = [];
+const readHook = async (source, { connected = true, unmount = false, states = [], later = null } = {}) => {
+  calls.length = 0;
+  store.connected = connected;
+  const fake = fakeReact(states, { effects: true });
+  let cleanup = () => {};
+  const react = {
+    ...fake.react,
+    // `later`: the state the hook holds when a read ends, to tell a read that comes after the filter changed.
+    useState: (initial) => {
+      const [value, set] = fake.react.useState(initial);
+      return [value, (next) => set(typeof next === 'function' && later !== null ? next(later) : next)];
+    },
+    useEffect: (effect, deps) => {
+      effectDeps.push(deps);
+      cleanup = effect() ?? cleanup;
+    },
+  };
+  const tree = await createTree(stubs, react).load('topics/useTopicDetail.ts');
+  const state = tree.useTopicDetail('t1', source);
+  if (unmount) cleanup();
+  await settle();
+  store.connected = true;
+  return { state, updates: fake.updates };
+};
+const NONE = { versions: null, items: [], next: null, source: null, loaded: false, error: null };
+
+test('the hook reads the versions and a page of the chronology once connected, for the filter asked', async () => {
+  reset();
+  api.versions = [version()];
+  api.page = { items: [item()], next: '9.1' };
+  const read = await readHook('ci');
+  assert.deepEqual(calls, [
+    ['versions', 't1'],
+    ['items', 't1', { source: 'ci', before: null, limit: 50 }],
+  ]);
+  assert.deepEqual(read.updates.at(-1).value, {
+    versions: [version()],
+    items: [item()],
+    next: '9.1',
+    source: 'ci',
+    loaded: true,
+    error: null,
+  });
+  assert.deepEqual(
+    effectDeps.at(-1),
+    [true, 0, 't1', 'ci'],
+    'read again when connected, when topics change, when the topic or the filter does',
+  );
+  const none = await readHook(null, { connected: false });
+  assert.deepEqual([calls, none.updates], [[], []], 'nothing is read while the machine is not connected');
+  assert.equal(none.state.loaded, false);
+});
+
+test('a read again asks for as many items as were showing, up to the page maximum', async () => {
+  reset();
+  const showing = (count) => [
+    { ...NONE, source: null, loaded: true, items: Array.from({ length: count }, (_, i) => item({ id: `i${i}` })) },
+  ];
+  const limitFor = async (count) => {
+    await readHook(null, { states: showing(count) });
+    return calls.find((call) => call[0] === 'items')[2].limit;
+  };
+  assert.equal(await limitFor(10), 50, 'a page at least');
+  assert.equal(await limitFor(120), 120);
+  assert.equal(await limitFor(500), 200, 'at most a page of 200');
+  await readHook('slack', { states: showing(120) });
+  assert.equal(calls.find((call) => call[0] === 'items')[2].limit, 50, 'another filter starts from a page');
+});
+
+test('a failed read keeps what was read and says what failed; a topic that is gone says it too', async () => {
+  reset();
+  api.fail = new ApiError(500, 'Base illisible');
+  const kept = await readHook(null, { states: [{ ...NONE, loaded: true, items: [item()], versions: [version()] }] });
+  assert.deepEqual(kept.updates.at(-1).value, {
+    ...NONE,
+    loaded: true,
+    items: [item()],
+    versions: [version()],
+    error: 'Base illisible',
+  });
+  api.fail = new ApiError(404, 'Topic introuvable');
+  const gone = await readHook(null);
+  assert.equal(gone.updates.at(-1).value.error, 'Topic introuvable');
+  api.fail = 'plain';
+  assert.equal((await readHook(null)).updates.at(-1).value.error, 'Lecture du topic impossible');
+});
+
+test('a read that ends after the owner left is dropped', async () => {
+  reset();
+  api.page = { items: [item()], next: null };
+  const read = await readHook(null, { unmount: true });
+  assert.deepEqual(read.updates, []);
+  api.fail = new ApiError(500, 'Base illisible');
+  assert.deepEqual((await readHook(null, { unmount: true })).updates, []);
+});
+
+test('another filter shows nothing until it is read, and the older page is appended without doubles', async () => {
+  reset();
+  const states = [{ ...NONE, source: 'slack', loaded: true, items: [item({ id: 'a' })], next: '5.1' }];
+  const other = await readHook('ci', { states });
+  assert.deepEqual([other.state.items, other.state.next, other.state.loaded], [[], null, false]);
+  api.page = { items: [item({ id: 'a' }), item({ id: 'b' })], next: null };
+  const same = await readHook('slack', { states });
+  assert.deepEqual(
+    [same.state.items.map((entry) => entry.id), same.state.next, same.state.loaded],
+    [['a'], '5.1', true],
+  );
+  calls.length = 0;
+  await same.state.loadMore();
+  assert.deepEqual(calls, [['items', 't1', { source: 'slack', before: '5.1', limit: 50 }]]);
+  assert.deepEqual(
+    same.updates.at(-1).value.items.map((entry) => entry.id),
+    ['a', 'b'],
+  );
+  assert.equal(same.updates.at(-1).value.next, null);
+  calls.length = 0;
+  await other.state.loadMore();
+  assert.deepEqual(calls, [], 'nothing to read after the end of the chronology');
+  const moved = { ...NONE, source: 'ci', loaded: true, items: [item({ id: 'z' })], next: 'x' };
+  const stale = await readHook('slack', { states, later: moved });
+  api.page = { items: [item({ id: 'old' })], next: null };
+  await stale.state.loadMore();
+  assert.deepEqual(stale.updates.at(-1).value, moved, 'a page that comes after the filter changed is not appended');
+});
+
+const mount = async (file, name, props, { states = [], effects = false } = {}) => {
+  const fake = fakeReact(states, { effects });
+  const tree = await createTree(stubs, fake.react).load(file);
+  return { tree: expand(tree[name](props)), updates: fake.updates };
+};
+const detailStub = { value: null };
+const detailArgs = [];
+const detailStubs = {
+  ...stubs,
+  'topics/useTopicDetail.ts': {
+    useTopicDetail: (id, source) => {
+      detailArgs.push([id, source]);
+      return detailStub.value;
+    },
+  },
+  'topics/TopicSynthesis.tsx': {
+    TopicSynthesis: (props) =>
+      h('div', {
+        'data-synthesis': props.synthesis === null ? 'none' : props.synthesis.text,
+        'data-versions': String(props.versions?.length ?? 'null'),
+        'data-held': String(props.held),
+      }),
+  },
+  'topics/TopicTimeline.tsx': {
+    TopicTimeline: (props) =>
+      h('div', {
+        'data-timeline': String(props.items.length),
+        'data-more': String(props.hasMore),
+        'data-opened': String(props.openedSeenAt),
+        onClick: () => props,
+      }),
+  },
+};
+const detailDefaults = { versions: null, items: [], next: null, loaded: true, error: null, loadMore: async () => {} };
+const detailDeps = [];
+const mountDetail = async (props, { states = [], connected = true, unmount = false } = {}) => {
+  calls.length = 0;
+  store.connected = connected;
+  const fake = fakeReact(states, { effects: true });
+  let cleanup = () => {};
+  const react = {
+    ...fake.react,
+    useEffect: (effect, deps) => {
+      detailDeps.push(deps);
+      cleanup = effect() ?? cleanup;
+    },
+  };
+  const tree = await createTree(detailStubs, react).load('topics/TopicDetail.tsx');
+  const rendered = expand(tree.TopicDetail({ projectName: () => 'Atelier', now: NOW, topic: topic(), ...props }));
+  if (unmount) cleanup();
+  await settle();
+  store.connected = true;
+  return { tree: rendered, updates: fake.updates };
+};
+const buttons = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label);
+
+test('the header of a topic names its project, its sessions and the way to follow it or not', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  const header = await mountDetail({ topic: topic({ subscribers: ['a', 'b'] }) });
+  const text = textOf(findAll(header.tree, (node) => node.type === 'header')[0]);
+  assert.match(text, /Agenda Outlook/);
+  assert.match(text, /Atelier/);
+  assert.match(text, /2 sessions abonnées/);
+  assert.doesNotMatch(text, /Archivé/);
+  assert.equal(buttons(header.tree, 'Ne plus suivre').length, 1);
+  const bare = await mountDetail({ topic: topic({ projectId: null, status: 'archived', followed: false }) });
+  const bareText = textOf(findAll(bare.tree, (node) => node.type === 'header')[0]);
+  assert.match(bareText, /Sans projet/);
+  assert.match(bareText, /Archivé/);
+  assert.match(bareText, /aucune session abonnée/);
+  assert.equal(buttons(bare.tree, 'Suivre').length, 1);
+});
+
+test('« Ne plus suivre » and « Suivre » ask the server for the opposite of what the topic is', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  const following = await mountDetail({ topic: topic({ followed: true }) });
+  calls.length = 0;
+  buttons(following.tree, 'Ne plus suivre')[0].props.onClick();
+  await settle();
+  assert.deepEqual(calls, [['follow', 't1', false]]);
+  const not = await mountDetail({ topic: topic({ followed: false }) });
+  calls.length = 0;
+  buttons(not.tree, 'Suivre')[0].props.onClick();
+  await settle();
+  assert.deepEqual(calls, [['follow', 't1', true]]);
+  api.followFail = new ApiError(500, 'Base illisible');
+  const failing = await mountDetail({ topic: topic({ followed: false }) });
+  buttons(failing.tree, 'Suivre')[0].props.onClick();
+  await settle();
+  assert.ok(failing.updates.some((update) => update.value === 'Base illisible'));
+  api.followFail = 'plain';
+  const plain = await mountDetail({ topic: topic({ followed: false }) });
+  buttons(plain.tree, 'Suivre')[0].props.onClick();
+  await settle();
+  assert.ok(plain.updates.some((update) => update.value === 'Impossible de suivre le topic'));
+  const plainNot = await mountDetail({ topic: topic({ followed: true }) });
+  buttons(plainNot.tree, 'Ne plus suivre')[0].props.onClick();
+  await settle();
+  assert.ok(plainNot.updates.some((update) => update.value === 'Impossible de ne plus suivre le topic'));
+  const told = await mountDetail(
+    {},
+    { states: [undefined, undefined, undefined, false, 'Impossible de suivre le topic'] },
+  );
+  assert.deepEqual(
+    findAll(told.tree, (node) => node.props?.role === 'alert').map((node) => textOf(node)),
+    ['Impossible de suivre le topic'],
+  );
+  const busy = await mountDetail(
+    { topic: topic({ followed: true }) },
+    { states: [undefined, undefined, undefined, true] },
+  );
+  assert.ok(buttons(busy.tree, 'Ne plus suivre')[0].props.disabled);
+});
+
+test('opening a topic marks it seen once, and a failure to do so is written in the header', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  const opened = await mountDetail({ topic: topic({ seenAt: 5000 }) });
+  assert.deepEqual(calls, [['seen', 't1']]);
+  assert.deepEqual(opened.updates, [{ index: 2, value: null }]);
+  assert.deepEqual(detailDeps.at(-1), [true, 't1'], 'marked again when the topic changes, not when what is read does');
+  const off = await mountDetail({}, { connected: false });
+  assert.deepEqual(calls, [], 'nothing is sent while the machine is not connected');
+  api.seenFail = new ApiError(500, 'Base illisible');
+  const failing = await mountDetail({});
+  assert.ok(failing.updates.some((update) => update.index === 2 && update.value === 'Base illisible'));
+  api.seenFail = 'plain';
+  const plain = await mountDetail({});
+  assert.ok(plain.updates.some((update) => update.value === 'Impossible de marquer le topic consulté'));
+  api.seenFail = null;
+  const left = await mountDetail({}, { unmount: true });
+  assert.deepEqual(left.updates, [], 'an answer that comes after the owner left is dropped');
+  api.seenFail = new ApiError(500, 'Base illisible');
+  const leftFailing = await mountDetail({}, { unmount: true });
+  assert.deepEqual(leftFailing.updates, [], 'and so is a failure that comes after');
+  api.seenFail = null;
+  void off;
+  const shown = await mountDetail({}, { states: [undefined, undefined, 'Base illisible'] });
+  assert.equal(findAll(shown.tree, (node) => node.props?.role === 'alert').length, 1);
+});
+
+test('the detail gives the synthesis, the versions and the chronology to its parts, with the date of the last visit', async () => {
+  reset();
+  settings.view = { held: true };
+  detailStub.value = {
+    ...detailDefaults,
+    versions: [version()],
+    items: [item(), item({ id: 'i2' })],
+    next: '3.1',
+  };
+  detailArgs.length = 0;
+  const loadMore = async () => {};
+  detailStub.value = { ...detailStub.value, loadMore };
+  const full = await mountDetail({ topic: topic({ seenAt: 777, synthesis: JSON.stringify(synthesis()) }) });
+  const part = (key) => findAll(full.tree, (node) => node.props?.[key] !== undefined)[0].props;
+  assert.deepEqual(detailArgs, [['t1', null]], 'the chronology is read for « Tout » at first');
+  const asked = part('data-timeline').onClick();
+  assert.equal(asked.onMore, loadMore);
+  asked.onFilter('slack');
+  assert.deepEqual(full.updates.at(-1), { index: 0, value: 'slack' });
+  detailArgs.length = 0;
+  await mountDetail({}, { states: ['ci'] });
+  assert.deepEqual(detailArgs, [['t1', 'ci']], 'and for the filter picked afterwards');
+  assert.equal(part('data-synthesis')['data-synthesis'], 'Le chantier ajoute des tâches planifiées.');
+  assert.equal(part('data-synthesis')['data-versions'], '1');
+  assert.equal(part('data-synthesis')['data-held'], 'true');
+  assert.deepEqual(
+    [part('data-timeline')['data-timeline'], part('data-timeline')['data-more'], part('data-timeline')['data-opened']],
+    ['2', 'true', '777'],
+  );
+  settings.view = null;
+  detailStub.value = { ...detailDefaults, error: 'Lecture du topic impossible' };
+  const failed = await mountDetail({});
+  const alerts = findAll(failed.tree, (node) => node.props?.role === 'alert');
+  assert.deepEqual(
+    alerts.map((node) => textOf(node)),
+    ['Lecture du topic impossible'],
+  );
+  assert.equal(findAll(failed.tree, (node) => node.props?.['data-held'] !== undefined)[0].props['data-held'], 'false');
+});
+
+const markup = async (file, name, props, extra = {}) => {
+  const tree = await createTree({ ...stubs, ...extra }).load(file);
+  return renderToStaticMarkup(h(tree[name], props)).replaceAll('<!-- -->', '');
+};
+const synthesisProps = (over = {}) => ({
+  topic: topic({ synthesis: '{}' }),
+  synthesis: synthesis(),
+  versions: [version()],
+  held: false,
+  now: NOW,
+  ...over,
+});
+
+test('the synthesis shows its date, the contributions by source, the decisions, the facts, the questions and the actions', async () => {
+  const page = await markup('topics/TopicSynthesis.tsx', 'TopicSynthesis', synthesisProps());
+  assert.match(page, /mise à jour il y a 2 min · 4 contributions intégrées/);
+  assert.match(
+    page,
+    /aria-label="Contributions par source"><span class="pill">Slack 3<\/span><span class="pill">Sessions 1<\/span>/,
+  );
+  assert.match(page, /Le chantier ajoute des tâches planifiées\./);
+  assert.match(page, /<h3>Décisions<\/h3><span class="meta">1<\/span>/);
+  assert.match(
+    page,
+    /<b>D1<\/b> 2026-12-18<\/span><span>Lecture seule<\/span><span class="meta">2 contributions<\/span>/,
+  );
+  assert.match(page, /<dt>CI<\/dt><dd>2 échecs<\/dd>/);
+  assert.match(page, /<h3>Questions ouvertes<\/h3><span class="meta">1<\/span>/);
+  assert.match(page, /<li>Que faire du changement d’heure \?<\/li>/);
+  assert.match(page, /<span class="pill">Tâche<\/span> Corriger le test/);
+  assert.match(page, /aria-label="Versions de la synthèse"/);
+  assert.doesNotMatch(page, /Toutes les versions/);
+  assert.doesNotMatch(page, /<select/);
+  const kinds = await markup(
+    'topics/TopicSynthesis.tsx',
+    'TopicSynthesis',
+    synthesisProps({
+      synthesis: synthesis({
+        actions: [
+          { kind: 'subscribe', label: 'a' },
+          { kind: 'other', label: 'b' },
+        ],
+      }),
+    }),
+  );
+  assert.match(kinds, /<span class="pill">Abonnement<\/span> a/);
+  assert.match(kinds, /<span class="pill">Autre<\/span> b/);
+});
+
+test('the synthesis leaves out the sections it has nothing for, and says why there is no synthesis', async () => {
+  const bare = await markup(
+    'topics/TopicSynthesis.tsx',
+    'TopicSynthesis',
+    synthesisProps({
+      topic: topic({ bySource: {} }),
+      synthesis: synthesis({ text: '  ', decisions: [], questions: [], facts: [], actions: [] }),
+      versions: [],
+    }),
+  );
+  for (const absent of [
+    /Décisions/,
+    /Faits/,
+    /Questions ouvertes/,
+    /Actions suggérées/,
+    /Versions/,
+    /Contributions par source/,
+  ])
+    assert.doesNotMatch(bare, absent);
+  assert.doesNotMatch(bare, /topic-synthesis-text/);
+  const none = await markup(
+    'topics/TopicSynthesis.tsx',
+    'TopicSynthesis',
+    synthesisProps({ synthesis: null, topic: topic() }),
+  );
+  assert.match(none, /pas encore de synthèse/);
+  assert.match(none, /<p class="empty-hint">Pas encore de synthèse\.<\/p>/);
+  const held = await markup(
+    'topics/TopicSynthesis.tsx',
+    'TopicSynthesis',
+    synthesisProps({ synthesis: null, topic: topic(), held: true }),
+  );
+  assert.match(held, /Pas encore de synthèse\. Les synthèses sont retenues sur cette machine\./);
+  const reading = await markup('topics/TopicSynthesis.tsx', 'TopicSynthesis', synthesisProps({ versions: null }));
+  assert.doesNotMatch(reading, /Versions de la synthèse/);
+});
+
+test('the versions show the five latest, and all of them on demand', async () => {
+  const many = Array.from({ length: 7 }, (_, i) => version({ version: 7 - i, added: [], contributions: 7 - i }));
+  const props = synthesisProps({ versions: many });
+  const short = await mount('topics/TopicSynthesis.tsx', 'TopicSynthesis', props);
+  const listed = (tree) =>
+    findAll(tree, (node) => node.props?.['aria-label'] === 'Versions de la synthèse')[0].props.children;
+  assert.equal(listed(short.tree).length, 5);
+  assert.match(textOf(short.tree), /Toutes les versions \(7\)/);
+  buttons(short.tree, 'Toutes les versions (7)')[0].props.onClick();
+  assert.deepEqual(
+    short.updates.map((update) => update.value),
+    [true],
+  );
+  const all = await mount('topics/TopicSynthesis.tsx', 'TopicSynthesis', props, { states: [true] });
+  buttons(all.tree, 'Dernières versions')[0].props.onClick();
+  assert.deepEqual(
+    all.updates.map((update) => update.value),
+    [false],
+  );
+  const counted = await markup('topics/TopicSynthesis.tsx', 'TopicSynthesis', props);
+  assert.match(
+    counted,
+    /<h3>Versions de la synthèse<\/h3><span class="meta">7<\/span>/,
+    'all of them are counted, not the ones shown',
+  );
+  assert.equal(listed(all.tree).length, 7);
+  assert.equal(buttons(all.tree, 'Dernières versions').length, 1);
+  const five = await mount(
+    'topics/TopicSynthesis.tsx',
+    'TopicSynthesis',
+    synthesisProps({ versions: many.slice(0, 5) }),
+  );
+  assert.equal(buttons(five.tree, 'Toutes les versions (5)').length, 0, 'no button when all are shown');
+});
+
+const timelineProps = (over = {}) => ({
+  items: [],
+  loaded: true,
+  hasMore: false,
+  filter: null,
+  onFilter: () => {},
+  onMore: async () => {},
+  synthesis: null,
+  openedSeenAt: 5000,
+  ...over,
+});
+
+test('the chronology shows each contribution with its source, its date, what is new, what rests on it and its link', async () => {
+  const items = [
+    item({ id: 'i1', text: 'premier\nsur deux lignes', collectedAt: 9000, url: 'https://exemple.test/a' }),
+    item({ id: 'i3', source: 'ci', author: null, collectedAt: 100, url: 'javascript:alert(1)' }),
+  ];
+  const page = await markup(
+    'topics/TopicTimeline.tsx',
+    'TopicTimeline',
+    timelineProps({ items, synthesis: synthesis() }),
+  );
+  assert.match(
+    page,
+    /<li class="topic-item new"><div class="topic-item-head"><span class="topic-item-source">Slack · Ana<\/span>/,
+  );
+  assert.match(page, /<span class="topic-new-badge">nouveau<\/span><span class="pill">D1<\/span>/);
+  assert.ok(page.includes(formatDateTime(1_000_000)), 'the date is the one of the contribution');
+  assert.ok(!page.includes(formatDateTime(9000)), 'not the one it was collected');
+  assert.match(page, /<p class="topic-item-text">premier sur deux lignes<\/p>/);
+  assert.match(
+    page,
+    /<a class="meta" href="https:\/\/exemple\.test\/a" target="_blank" rel="noreferrer">Ouvrir à la source<\/a>/,
+  );
+  assert.match(page, /<li class="topic-item"><div class="topic-item-head"><span class="topic-item-source">CI<\/span>/);
+  assert.match(page, /<span class="pill">fait : CI<\/span>/);
+  assert.equal([...page.matchAll(/Ouvrir à la source/g)].length, 1, 'no link for an address that is not a web one');
+  assert.equal([...page.matchAll(/topic-new-badge/g)].length, 1);
+  assert.doesNotMatch(page, /Plus anciennes/);
+  const long = await markup(
+    'topics/TopicTimeline.tsx',
+    'TopicTimeline',
+    timelineProps({ items: [item({ text: 'x'.repeat(700) })] }),
+  );
+  assert.match(long, new RegExp(`topic-item-text">${'x'.repeat(599)}…</p>`));
+});
+
+test('the chronology says it is reading, or that nothing came from the source asked', async () => {
+  const reading = await markup('topics/TopicTimeline.tsx', 'TopicTimeline', timelineProps({ loaded: false }));
+  assert.match(reading, /role="status">Lecture de la chronologie…/);
+  assert.doesNotMatch(reading, /Aucune contribution/);
+  const none = await markup('topics/TopicTimeline.tsx', 'TopicTimeline', timelineProps());
+  assert.match(none, /Aucune contribution\.<\/p>/);
+  const filtered = await markup('topics/TopicTimeline.tsx', 'TopicTimeline', timelineProps({ filter: 'ci' }));
+  assert.match(filtered, /Aucune contribution de cette source\.<\/p>/);
+});
+
+test('the filters of the chronology are buttons that ask for one source, or for all of them', async () => {
+  const asked = [];
+  const { tree } = await mount(
+    'topics/TopicTimeline.tsx',
+    'TopicTimeline',
+    timelineProps({ onFilter: (v) => asked.push(v), filter: 'ci' }),
+  );
+  const radios = findAll(tree, (node) => node.props?.role === 'radio');
+  assert.deepEqual(
+    radios.map((node) => textOf(node)),
+    ['Tout', 'Slack', 'CI', 'Prompts', 'Réunions', 'Sessions'],
+  );
+  assert.deepEqual(
+    radios.map((node) => node.props['aria-checked']),
+    [false, false, true, false, false, false],
+  );
+  radios[0].props.onClick();
+  radios[5].props.onClick();
+  assert.deepEqual(asked, [null, 'turn']);
+  const all = await mount('topics/TopicTimeline.tsx', 'TopicTimeline', timelineProps({ filter: null }));
+  assert.deepEqual(
+    findAll(all.tree, (node) => node.props?.role === 'radio').map((node) => node.props['aria-checked']),
+    [true, false, false, false, false, false],
+    '« Tout » is the one picked when no source is',
+  );
+  assert.doesNotMatch(renderToStaticMarkup(h('div', {}, 'x')), /select/);
+});
+
+test('« Plus anciennes » reads the next page and says when it could not', async () => {
+  const asked = [];
+  const more = await mount(
+    'topics/TopicTimeline.tsx',
+    'TopicTimeline',
+    timelineProps({ hasMore: true, onMore: async () => asked.push('more') }),
+  );
+  buttons(more.tree, 'Plus anciennes')[0].props.onClick();
+  await settle();
+  assert.deepEqual(asked, ['more']);
+  const failing = await mount(
+    'topics/TopicTimeline.tsx',
+    'TopicTimeline',
+    timelineProps({
+      hasMore: true,
+      onMore: async () => {
+        throw new ApiError(500, 'Base illisible');
+      },
+    }),
+  );
+  buttons(failing.tree, 'Plus anciennes')[0].props.onClick();
+  await settle();
+  assert.ok(failing.updates.some((update) => update.value === 'Base illisible'));
+  const told = await mount('topics/TopicTimeline.tsx', 'TopicTimeline', timelineProps({ hasMore: true }), {
+    states: [false, 'Base illisible'],
+  });
+  assert.equal(findAll(told.tree, (node) => node.props?.role === 'alert').length, 1);
+  const busy = await mount('topics/TopicTimeline.tsx', 'TopicTimeline', timelineProps({ hasMore: true }), {
+    states: [true],
+  });
+  assert.ok(buttons(busy.tree, 'Plus anciennes')[0].props.disabled);
+});
+
+test('the route of a topic asks the Topics space to pick it, only in that space and only with an id', async () => {
+  const asked = [];
+  const focusDeps = [];
+  const run = async (space, topicId) => {
+    asked.length = 0;
+    const fake = fakeReact([], { effects: true });
+    const tree = await createTree(
+      { 'focus-request.ts': { requestFocus: (...args) => asked.push(args) } },
+      {
+        ...fake.react,
+        useEffect: (effect, deps) => {
+          focusDeps.push(deps);
+          effect();
+        },
+      },
+    ).load('topics/useTopicRouteFocus.ts');
+    tree.useTopicRouteFocus(space, topicId);
+    return asked.slice();
+  };
+  assert.deepEqual(await run('topics', 't1'), [['topics', 't1']]);
+  assert.deepEqual(await run('topics', undefined), []);
+  assert.deepEqual(await run('tasks', 't1'), []);
+  assert.deepEqual(await run(undefined, 't1'), []);
+  assert.deepEqual(focusDeps.at(-1), [undefined, 't1'], 'asked again when the space or the topic of the route changes');
+});

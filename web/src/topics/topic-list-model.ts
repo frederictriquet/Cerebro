@@ -64,7 +64,8 @@ export function lastContribution(entry: Pick<TopicListEntry, 'lastContributionAt
   return entry.lastContributionAt === null ? 'aucune contribution' : relativeTime(entry.lastContributionAt, now);
 }
 
-const clip = (text: string, max: number): string => {
+/** `text` on one line, cut at `max` characters with an ellipsis. */
+export const clip = (text: string, max: number): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
