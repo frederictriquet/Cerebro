@@ -1,9 +1,10 @@
-import { subtaskLabel, taskExcerpt, type TaskSubtask } from '../shared/analysis.ts';
+import { subtaskLabel, taskExcerpt, type AnalysisResult, type TaskSubtask } from '../shared/analysis.ts';
 import {
   DONE_VISIBLE_HOURS,
   PIPELINE_COLUMNS,
   type PipelineCard,
   type PipelineColumn,
+  type PipelineHistoryLine,
   type PipelineView,
   type PipelineWaits,
 } from '../shared/pipeline.ts';
@@ -34,6 +35,42 @@ export function startLabel(at: number, now: number): string {
   return date.toDateString() === new Date(now).toDateString()
     ? time
     : `${two(date.getDate())}/${two(date.getMonth() + 1)} à ${time}`;
+}
+
+/** Lines of « Dernières analyses » and « Répondues aujourd'hui »: the screen keeps the latest ones. */
+const HISTORY_LINES = 12;
+
+const percent = (value: number): string => value.toFixed(2).replace('.', ',');
+
+/**
+ * [SPEC-PL-10] What a finished analysis says in « Dernières analyses »: its prerequisites, the sub-tasks and questions it
+ * found, its confidence; « échec » and the reason when it failed.
+ */
+export function analysisLine(row: {
+  status: string;
+  error: string | null;
+  confidence: number | null;
+  result: string | null;
+}): string {
+  if (row.status === 'failed') return `échec : ${taskExcerpt(row.error ?? 'raison inconnue')}`;
+  const parse = (): Partial<AnalysisResult> | null => {
+    try {
+      return row.result === null ? null : (JSON.parse(row.result) as Partial<AnalysisResult>);
+    } catch {
+      return null;
+    }
+  };
+  const result = parse();
+  const parts: string[] = [];
+  const after = (result?.dependsOn ?? []).map((id) => id.slice(0, 4));
+  if (after.length > 0) parts.push(`attend ${after.join(', ')}`);
+  const subtasks = result?.subtasks?.length ?? 0;
+  if (subtasks > 1) parts.push(`${subtasks} sous-tâches`);
+  const questions = result?.questions?.length ?? 0;
+  if (questions > 0) parts.push(questions === 1 ? '1 question' : `${questions} questions`);
+  if (parts.length === 0) parts.push('aucun prérequis');
+  if (row.confidence !== null) parts.push(percent(row.confidence));
+  return parts.join(' · ');
 }
 
 /**
@@ -486,6 +523,62 @@ export async function buildPipeline(
   for (const column of ['analysis', 'answer', 'task', 'running', 'validate', 'done'] as const)
     columns[column].sort((a, b) => b.at - a.at);
 
+  // The sessions at work say who works, with which model, since when and how far the task is.
+  for (const card of columns.running) {
+    const session = card.sessionId === null ? null : (sessions.get(card.sessionId) ?? null);
+    if (session !== null) {
+      card.agent = session.agent;
+      card.model = session.model;
+      card.at = session.createdAt;
+    }
+    if (card.taskId !== null) {
+      const counted = store.subtasks(card.taskId).filter((subtask) => subtask.status !== 'cancelled');
+      if (counted.length > 1)
+        card.progress = { done: counted.filter((subtask) => subtask.status === 'done').length, total: counted.length };
+    }
+  }
+
+  const dayStart = new Date(now).setHours(0, 0, 0, 0);
+  const history = (rows: { task_id: string; at: number; text: string }[]): PipelineHistoryLine[] =>
+    rows
+      .filter((row) => {
+        const owner = db.getTask(row.task_id)?.projectId;
+        return owner !== undefined && inScope(owner);
+      })
+      .slice(0, HISTORY_LINES)
+      .map((row) => ({ at: row.at, label: row.task_id.slice(0, 4), text: row.text }));
+  const recentAnalyses = history(
+    (
+      db.connection
+        .prepare(
+          `SELECT task_id, status, error, confidence, result, COALESCE(finished_at, created_at) AS at
+             FROM task_analyses WHERE status IN ('done', 'failed') ORDER BY at DESC LIMIT 80`,
+        )
+        .all() as unknown as {
+        task_id: string;
+        status: string;
+        error: string | null;
+        confidence: number | null;
+        result: string | null;
+        at: number;
+      }[]
+    ).map((row) => ({ task_id: row.task_id, at: row.at, text: analysisLine(row) })),
+  );
+  const answeredToday = history(
+    (
+      db.connection
+        .prepare(
+          `SELECT task_id, text, answer, answered_at FROM task_questions
+             WHERE status = 'answered' AND answered_at >= ? ORDER BY answered_at DESC LIMIT 80`,
+        )
+        .all(dayStart) as unknown as { task_id: string; text: string; answer: string | null; answered_at: number }[]
+    ).map((row) => ({
+      task_id: row.task_id,
+      at: row.answered_at,
+      text: `${taskExcerpt(row.answer ?? 'répondue')} · ${taskExcerpt(row.text)}`,
+    })),
+  );
+
   const runningLabels = columns.running.filter((card) => card.taskId !== null).map((card) => card.label);
   const used = new Map<string, number>();
   for (const run of openRuns.values()) {
@@ -523,5 +616,7 @@ export async function buildPipeline(
     nextPlace: runningLabels.length === 0 ? null : `fin de ${runningLabels.slice(0, 3).join(' ou de ')}`,
     columns,
     decisions: pendingQuestions(db, store).filter((entry) => inScope(entry.projectId)),
+    recentAnalyses,
+    answeredToday,
   };
 }

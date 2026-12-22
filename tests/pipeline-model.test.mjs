@@ -1,8 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { cardGestures, cardStatus, dropOrder, headFacts, isMovable, stepOrders, waitsText } =
-  await import('../web/src/pipeline/pipeline-model.ts');
+const {
+  BOARD_COLUMNS,
+  cardGestures,
+  cardWhy,
+  COLUMN_RULES,
+  dropOrder,
+  elapsed,
+  headFacts,
+  historyTime,
+  isMovable,
+  ordinal,
+  stepOrders,
+  waitsText,
+} = await import('../web/src/pipeline/pipeline-model.ts');
 
 // [SPEC-PL-10] The words and the gestures of the Pipeline screen, from the view the server computed.
 const card = (over = {}) => ({
@@ -243,21 +255,86 @@ test('another machine shows its sub-tasks at work, then those in its queue, with
   assert.deepEqual(remoteRows(view()), []);
 });
 
-test('a finished card says when it ended, never « Prête »; the others say what they wait for', () => {
-  const now = 10 * 3_600_000;
+test('the board has six columns, each with its rule; the finished cards have no column of their own', () => {
+  assert.deepEqual([...BOARD_COLUMNS], ['analysis', 'answer', 'task', 'queue', 'running', 'validate']);
+  assert.deepEqual(Object.keys(COLUMN_RULES), [...BOARD_COLUMNS]);
+});
+
+test('a rank is said « 1re », « 2e »', () => {
+  assert.deepEqual([1, 2, 3, 11].map(ordinal), ['1re', '2e', '3e', '11e']);
+});
+
+test('how long a session has worked: seconds, minutes, then hours with the minutes on two digits', () => {
   assert.deepEqual(
-    cardStatus(card({ column: 'done', waits: 'none', detail: 'Terminée', at: now - 3 * 3_600_000 }), now),
+    [-5_000, 0, 20_000, 59_400, 60_000, 4 * 60_000 + 20_000, 59 * 60_000, 3_600_000, 3_900_000, 26 * 3_600_000].map(
+      elapsed,
+    ),
+    ['0 s', '0 s', '20 s', '59 s', '1 min', '4 min', '59 min', '1 h 00', '1 h 05', '26 h 00'],
+  );
+});
+
+test('a moment of the history is the hour today, « hier » yesterday, the short day name before', () => {
+  const now = new Date(2027, 0, 6, 15, 30).getTime();
+  assert.equal(historyTime(new Date(2027, 0, 6, 9, 5).getTime(), now), '09:05');
+  assert.equal(historyTime(new Date(2027, 0, 6, 0, 0).getTime(), now), '00:00');
+  assert.equal(historyTime(new Date(2027, 0, 5, 23, 59).getTime(), now), 'hier');
+  assert.equal(historyTime(new Date(2027, 0, 4, 12, 0).getTime(), now), 'lun.');
+  assert.equal(
+    historyTime(new Date(2027, 0, 6, 18, 0).getTime(), now),
+    '18:00',
+    'a moment after « now » is still today',
+  );
+});
+
+test('what a card says under its title: the wait, with its tone, the rank in the queue, the question it asks', () => {
+  const now = 10 * 60_000;
+  const why = (over, decisions) => cardWhy(card(over), now, decisions);
+  assert.deepEqual(why({ column: 'task', waits: 'task', detail: 'attend a1b2·1' }), {
+    text: 'attend a1b2·1',
+    tone: 'i',
+  });
+  assert.deepEqual(why({ column: 'task', waits: 'you' }), { text: 'Attend ta réponse', tone: 'w' });
+  assert.deepEqual(why({ waits: 'place', rank: 2, detail: 'place Cerebro 2/2' }), {
+    text: '2e · place Cerebro 2/2',
+    tone: 'r',
+  });
+  assert.deepEqual(why({ waits: 'place', rank: 1, detail: '' }), { text: '1re · Attend une place', tone: 'r' });
+  assert.deepEqual(why({ waits: 'session', rank: 0, detail: 'Réponse à taper dans la session' }), {
+    text: 'Réponse à taper dans la session',
+    tone: '',
+  });
+  assert.deepEqual(why({ waits: 'window', rank: null, detail: '23/12 à 18:30' }), { text: '23/12 à 18:30', tone: 'r' });
+  assert.deepEqual(
+    why({ column: 'analysis', waits: 'analysis', detail: 'Analyse en cours', at: 10 * 60_000 - 20_000 }),
     {
-      text: 'Terminée il y a 3 h',
-      detail: '',
-      tone: 'none',
+      text: 'Analyse en cours · 20 s',
+      tone: 'r',
     },
   );
-  assert.equal(cardStatus(card({ column: 'done', waits: 'none', at: now - 10_000 }), now).text, "Terminée à l'instant");
-  assert.deepEqual(cardStatus(card({ waits: 'place', detail: 'Plafond de sessions atteint (1/1)' }), now), {
-    text: 'Attend une place',
-    detail: 'Plafond de sessions atteint (1/1)',
-    tone: 'place',
+  assert.deepEqual(why({ column: 'analysis', waits: 'you', detail: 'Analyse en échec : La réponse' }), {
+    text: 'Analyse en échec : La réponse',
+    tone: 'w',
   });
-  assert.equal(cardStatus(card({ column: 'queue', waits: 'none' }), now).text, 'Prête');
+  assert.deepEqual(why({ column: 'validate', waits: 'you', optional: true, detail: 'relecture facultative' }), {
+    text: 'relecture facultative',
+    tone: 'r',
+  });
+  const asked = (kind, blocked) => [{ question: { id: 'q1', kind }, blockedSubtasks: blocked }];
+  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('confirm', 1)), {
+    text: 'confirmer · bloque 1',
+    tone: 'w',
+  });
+  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('question', 3)), {
+    text: 'question · bloque 3',
+    tone: 'w',
+  });
+  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('action', 0)), {
+    text: 'action',
+    tone: 'w',
+  });
+  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('session', 2)), {
+    text: 'question · bloque 2',
+    tone: 'w',
+  });
+  assert.equal(why({ column: 'answer', waits: 'you', questionId: 'gone', detail: 'x' }, asked('action', 1)).text, 'x');
 });

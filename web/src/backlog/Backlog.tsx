@@ -90,6 +90,16 @@ export function Backlog({ projectId }: { projectId: string }) {
     carte.setPicked(pick);
     if (pick.projectId === projectId) setPicked(pick.selection);
   };
+  // [SPEC-PL-10] The Pipeline fills the space: no head, no composer above it (its strip holds the views and « Nouvelle tâche »).
+  if (asPipeline)
+    return (
+      <BacklogContext.Provider value={scope}>
+        <section className="backlog-space pipeline-space" aria-label="Tâches">
+          <Pipeline projectId={projectId} />
+          {launch.dialogs}
+        </section>
+      </BacklogContext.Provider>
+    );
   return (
     <BacklogContext.Provider value={scope}>
       <section className="backlog-space" aria-label="Tâches">
@@ -110,9 +120,7 @@ export function Backlog({ projectId }: { projectId: string }) {
             {launch.error}
           </p>
         ) : null}
-        {asPipeline ? (
-          <Pipeline projectId={projectId} />
-        ) : empty && projectTasks.length === 0 ? (
+        {empty && projectTasks.length === 0 ? (
           <p className="empty-hint">
             Aucune tâche. Sélectionnez du texte dans un terminal, ou demandez à l'agent de mettre ses findings dans le
             backlog.

@@ -1,14 +1,8 @@
 import { useState } from 'react';
-import {
-  PIPELINE_COLUMN_LABELS,
-  PIPELINE_COLUMNS,
-  type PipelineCard,
-  type PipelineColumn,
-  type PipelineView,
-} from '../../../shared/pipeline.ts';
-import { setTasksView } from '../backlog/tasks-view.ts';
-import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
-import { errorMessage, formatDateTime, plural } from '../format.ts';
+import { type PipelineCard, type PipelineView } from '../../../shared/pipeline.ts';
+import { TasksViewToggle } from '../backlog/TasksViewToggle.tsx';
+import { useTasksView } from '../backlog/tasks-view.ts';
+import { errorMessage } from '../format.ts';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { go, href, taskHash } from '../route.ts';
@@ -22,25 +16,27 @@ import {
   validateRun,
 } from './pipeline-api.ts';
 import { analyzeTask } from '../backlog/decision-api.ts';
-import {
-  cardGestures,
-  cardStatus,
-  dropOrder,
-  headFacts,
-  isMovable,
-  stepOrders,
-  type CardAction,
-} from './pipeline-model.ts';
+import { BOARD_COLUMNS, Column } from './PipelineBoard.tsx';
+import { dropOrder, stepOrders, type CardAction } from './pipeline-model.ts';
+import { QuestionRow } from './QuestionRow.tsx';
 import { SplitPanel } from './SplitPanel.tsx';
-import { OtherMachines } from './OtherMachines.tsx';
 import { usePipeline } from './usePipeline.ts';
 import './pipeline.css';
 
-// [SPEC-PL-10] The Pipeline screen: the tasks of the machine (or of a project) in the columns they wait in, each card
-// saying what it waits for and from whom; at the top the state of the automatic launch and the places; below, the
-// questions to settle and the splitting of the task picked.
+// [SPEC-PL-10] The Pipeline screen, as the mockup lays it out: a strip (view, state of the launch, places, who waits),
+// the columns where the tasks wait, and under them the questions to settle and the splitting of the task picked. The
+// screen fills the height of the space; every column and panel scrolls by itself.
 
-function Head({ view, onError }: { view: PipelineView; onError: (message: string | null) => void }) {
+function Strip({
+  view,
+  projectId,
+  onError,
+}: {
+  view: PipelineView;
+  projectId: string | null;
+  onError: (message: string | null) => void;
+}) {
+  const [tasksView, setTasksView] = useTasksView();
   const [busy, setBusy] = useState(false);
   const suspended = view.launch.state === 'suspended';
   const toggle = (): void => {
@@ -50,20 +46,58 @@ function Head({ view, onError }: { view: PipelineView; onError: (message: string
       .catch((cause: unknown) => onError(errorMessage(cause, 'Impossible de changer le lancement')))
       .finally(() => setBusy(false));
   };
+  const shown = view.places.projects.filter((project) => project.used > 0 || project.projectId === projectId);
+  const stopped = view.launch.state !== 'on';
   return (
-    <header className="pipeline-head">
-      <h2>Pipeline</h2>
-      <ul className="pipeline-facts" aria-label="État du Pipeline">
-        {headFacts(view).map((fact) => (
-          <li key={fact.key} className={fact.tone === 'warn' ? 'pipeline-fact warn' : 'pipeline-fact'}>
-            {fact.text}
-          </li>
+    <div className="pl-strip">
+      <TasksViewToggle view={tasksView} onChange={setTasksView} />
+      <span className="pl-vsep" aria-hidden="true" />
+      <span className={`pl-st${stopped ? ' w' : ''}`}>
+        <span className={`pl-lamp${stopped ? ' off' : ''}`} aria-hidden="true" />
+        <b>Lancement automatique</b>{' '}
+        {view.launch.state === 'error'
+          ? `arrêté : réglages illisibles${view.launch.error === null ? '' : ` (${view.launch.error})`}`
+          : suspended
+            ? 'suspendu'
+            : 'actif'}
+      </span>
+      <span className="pl-st">
+        sessions{' '}
+        <b>
+          {view.places.machine.used}/{view.places.machine.max}
+        </b>
+        {shown.map((project) => (
+          <span key={project.projectId}>
+            {' '}
+            · {project.name}{' '}
+            <b>
+              {project.used}/{project.max}
+            </b>
+          </span>
         ))}
-      </ul>
-      <div className="row-actions">
+      </span>
+      {view.waitingForYou === 0 && view.blockedSubtasks === 0 ? (
+        <span className="pl-st">Rien n’attend ta réponse</span>
+      ) : (
+        <span className="pl-st w">
+          {view.waitingForYou === 0 ? null : (
+            <span>
+              <b>{view.waitingForYou}</b> {view.waitingForYou > 1 ? 'attendent' : 'attend'} ta réponse ou ton action
+            </span>
+          )}
+          {view.waitingForYou > 0 && view.blockedSubtasks > 0 ? ' · ' : null}
+          {view.blockedSubtasks === 0 ? null : (
+            <span>
+              <b>{view.blockedSubtasks}</b> {view.blockedSubtasks > 1 ? 'sous-tâches bloquées' : 'sous-tâche bloquée'}
+            </span>
+          )}
+        </span>
+      )}
+      {view.nextPlace === null ? null : <span className="pl-st pl-opt">prochaine place : {view.nextPlace}</span>}
+      <span className="pl-end">
         <button
           type="button"
-          className="btn"
+          className="btn sm"
           disabled={busy || view.launch.state === 'error'}
           title={
             suspended
@@ -76,188 +110,35 @@ function Head({ view, onError }: { view: PipelineView; onError: (message: string
         </button>
         <button
           type="button"
-          className="btn"
-          onClick={() => setTasksView('list')}
-          title="La saisie des tâches est dans la liste"
+          className="btn sm primary"
+          onClick={() => document.querySelector<HTMLInputElement>('.pl-new input')?.focus()}
+          title="La ligne « Nouvelle tâche… » de la colonne Analyse"
         >
           Nouvelle tâche
         </button>
-      </div>
-    </header>
-  );
-}
-
-function Card({
-  card,
-  queue,
-  picked,
-  onPick,
-  onAct,
-  onDropOn,
-}: {
-  card: PipelineCard;
-  queue: readonly PipelineCard[];
-  picked: boolean;
-  onPick: (taskId: string) => void;
-  onAct: (card: PipelineCard, action: CardAction) => void;
-  /** A card dragged from `dragged` and dropped on this one: it goes in front of it. */
-  onDropOn: (dragged: string, target: string) => void;
-}) {
-  const movable = isMovable(card);
-  const steps = movable && card.taskId !== null ? stepOrders(queue, card.taskId) : { up: null, down: null };
-  const gestures = cardGestures(card);
-  const status = cardStatus(card, useNow());
-  return (
-    <li
-      className={`pipeline-card${picked ? ' picked' : ''}${movable ? ' movable' : ''}${card.optional ? ' optional' : ''}`}
-      data-wait={card.waits}
-      draggable={movable}
-      onDragStart={(event) => {
-        if (card.taskId === null) return;
-        event.dataTransfer.setData('text/plain', card.taskId);
-        event.dataTransfer.effectAllowed = 'move';
-      }}
-      onDragOver={movable ? (event) => event.preventDefault() : undefined}
-      onDrop={
-        movable
-          ? (event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (card.taskId !== null) onDropOn(event.dataTransfer.getData('text/plain'), card.taskId);
-            }
-          : undefined
-      }
-    >
-      <div className="pipeline-card-head">
-        {card.rank === null || card.rank === 0 ? null : <span className="pipeline-rank">{card.rank}</span>}
-        <span className="pipeline-label">{card.byHand ? 'à la main' : card.label}</span>
-        <span className="meta pipeline-at">{formatDateTime(card.at)}</span>
-      </div>
-      <p className="pipeline-title">
-        {card.taskId === null ? (
-          card.title
-        ) : (
-          <button type="button" className="link-button" onClick={() => onPick(card.taskId as string)}>
-            {card.title}
-          </button>
-        )}
-      </p>
-      {card.subtask === null ? null : (
-        <p className="meta">
-          {card.subtask.position}/{card.subtask.total} · {card.subtask.title}
-        </p>
-      )}
-      <p className="pipeline-detail">
-        <span className={`pipeline-wait ${status.tone}`}>{status.text}</span>
-        {status.detail === '' ? null : ` · ${status.detail}`}
-      </p>
-      {gestures.length === 0 && !movable ? null : (
-        <div className="row-actions pipeline-actions">
-          {gestures.map((gesture) => (
-            <button
-              key={gesture.action}
-              type="button"
-              className={gesture.primary ? 'btn primary' : 'btn'}
-              onClick={() => onAct(card, gesture.action)}
-            >
-              {gesture.label}
-            </button>
-          ))}
-          {steps.up === null ? null : (
-            <button
-              type="button"
-              className="btn"
-              title="Passer devant la carte précédente"
-              onClick={() => onAct(card, 'up')}
-            >
-              Monter
-            </button>
-          )}
-          {steps.down === null ? null : (
-            <button
-              type="button"
-              className="btn"
-              title="Passer derrière la carte suivante"
-              onClick={() => onAct(card, 'down')}
-            >
-              Descendre
-            </button>
-          )}
-        </div>
-      )}
-    </li>
-  );
-}
-
-function Column({
-  column,
-  cards,
-  queue,
-  pickedTask,
-  onPick,
-  onAct,
-  onDropOn,
-  onDropEnd,
-}: {
-  column: PipelineColumn;
-  cards: readonly PipelineCard[];
-  queue: readonly PipelineCard[];
-  pickedTask: string | null;
-  onPick: (taskId: string) => void;
-  onAct: (card: PipelineCard, action: CardAction) => void;
-  onDropOn: (dragged: string, target: string) => void;
-  onDropEnd: (dragged: string) => void;
-}) {
-  return (
-    <section
-      className={cards.length === 0 ? 'pipeline-column empty' : 'pipeline-column'}
-      data-column={column}
-      aria-label={PIPELINE_COLUMN_LABELS[column]}
-      onDragOver={column === 'queue' ? (event) => event.preventDefault() : undefined}
-      onDrop={
-        column === 'queue'
-          ? (event) => {
-              event.preventDefault();
-              onDropEnd(event.dataTransfer.getData('text/plain'));
-            }
-          : undefined
-      }
-    >
-      <h3>
-        {PIPELINE_COLUMN_LABELS[column]} <span className="pipeline-count">{cards.length}</span>
-      </h3>
-      {cards.length === 0 ? null : (
-        <ul className="pipeline-cards">
-          {cards.map((card) => (
-            <Card
-              key={card.key}
-              card={card}
-              queue={queue}
-              picked={card.taskId !== null && card.taskId === pickedTask}
-              onPick={onPick}
-              onAct={onAct}
-              onDropOn={onDropOn}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
+      </span>
+    </div>
   );
 }
 
 export function Pipeline({ projectId }: { projectId: string | null }) {
   const { view, error, missing, retry } = usePipeline(projectId);
-  const [pickedTask, setPickedTask] = useState<string | null>(null);
+  // `undefined`: nothing picked yet, the splitting shows the task of the first question to settle (as the mockup does).
+  const [picked, setPickedTask] = useState<string | null | undefined>(undefined);
   const [actionError, setActionError] = useState<string | null>(null);
   // [SPEC-PL-10] A new analysis replaces a splitting edited by hand only once the owner confirmed it.
   const [replacing, setReplacing] = useState<{ taskId: string; title: string } | null>(null);
-  const { tasks } = useStore();
+  const { tasks, projects } = useStore();
+  const now = useNow();
+  const colors = new Map(projects.flatMap((project) => (project.color ? [[project.id, project.color] as const] : [])));
 
   const act = (work: () => Promise<unknown>, fallback: string): void => {
     setActionError(null);
     void work().catch((cause: unknown) => setActionError(errorMessage(cause, fallback)));
   };
 
+  const decisions = [...(view?.decisions ?? [])].sort((a, b) => b.blockedSubtasks - a.blockedSubtasks);
+  const pickedTask = picked === undefined ? (decisions[0]?.question.taskId ?? null) : picked;
   const queue = view?.columns.queue ?? [];
   const drop = (dragged: string, target: string | null): void => {
     const order = dropOrder(queue, dragged, target);
@@ -307,57 +188,59 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
   };
 
   return (
-    <section className="pipeline" aria-label="Pipeline">
-      {error === null ? null : (
-        <p className="form-error" role="alert">
-          {error}{' '}
-          <button type="button" className="btn" onClick={retry}>
-            Réessayer
-          </button>
-        </p>
-      )}
-      {actionError === null ? null : (
-        <p className="form-error" role="alert">
-          {actionError}
-        </p>
-      )}
-      {replacing === null ? null : (
-        <div className="pipeline-confirm" role="group" aria-label="Remplacer le découpage">
-          <p>Le découpage de « {replacing.title} » a été modifié à la main : une nouvelle analyse le remplace.</p>
-          <div className="row-actions">
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => {
-                const { taskId } = replacing;
-                setReplacing(null);
-                act(() => analyzeTask(taskId, true), 'Analyse impossible');
-              }}
-            >
-              Remplacer le découpage
-            </button>
-            <button type="button" className="btn" onClick={() => setReplacing(null)}>
-              Annuler
-            </button>
-          </div>
+    <section className="pl" aria-label="Pipeline">
+      {error === null && actionError === null && replacing === null ? null : (
+        <div className="pl-alerts">
+          {error === null ? null : (
+            <p className="form-error" role="alert">
+              {error}{' '}
+              <button type="button" className="btn sm" onClick={retry}>
+                Réessayer
+              </button>
+            </p>
+          )}
+          {actionError === null ? null : (
+            <p className="form-error" role="alert">
+              {actionError}
+            </p>
+          )}
+          {replacing === null ? null : (
+            <div className="pl-confirm" role="group" aria-label="Remplacer le découpage">
+              <p>Le découpage de « {replacing.title} » a été modifié à la main : une nouvelle analyse le remplace.</p>
+              <button
+                type="button"
+                className="btn sm primary"
+                onClick={() => {
+                  const { taskId } = replacing;
+                  setReplacing(null);
+                  act(() => analyzeTask(taskId, true), 'Analyse impossible');
+                }}
+              >
+                Remplacer le découpage
+              </button>
+              <button type="button" className="btn sm" onClick={() => setReplacing(null)}>
+                Annuler
+              </button>
+            </div>
+          )}
         </div>
       )}
       {view === null ? (
-        missing ? (
-          <p className="meta">Cette machine n’a pas encore le pipeline.</p>
-        ) : error === null ? (
-          <p className="meta">Lecture du Pipeline…</p>
-        ) : null
+        <p className="pl-empty">
+          {missing ? 'Cette machine n’a pas encore le pipeline.' : error === null ? 'Lecture du Pipeline…' : ''}
+        </p>
       ) : (
         <>
-          <Head view={view} onError={setActionError} />
-          <div className="pipeline-board">
-            {PIPELINE_COLUMNS.map((column) => (
+          <Strip view={view} projectId={projectId} onError={setActionError} />
+          <div className="pl-cols">
+            {BOARD_COLUMNS.map((column) => (
               <Column
                 key={column}
                 column={column}
-                cards={view.columns[column]}
-                queue={queue}
+                view={view}
+                now={now}
+                colors={colors}
+                projectId={projectId}
                 pickedTask={pickedTask}
                 onPick={setPickedTask}
                 onAct={onAct}
@@ -366,23 +249,38 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
               />
             ))}
           </div>
-          <div className="pipeline-panels">
-            <section className="pipeline-panel" aria-label="À trancher">
-              <h3>
-                À trancher{' '}
-                <span className="pipeline-count">{plural(view.decisions.length, 'question', 'questions')}</span>
-              </h3>
+          <section className="pl-panel pl-trancher" aria-label="À trancher">
+            <header className="pl-ph">
+              <h3>À trancher</h3>
+              <span className={view.decisions.length > 0 ? 'pl-cnt w' : 'pl-cnt'}>{view.decisions.length}</span>
+              <span className="pl-sub2">triées par nombre de sous-tâches bloquées · posées dès l’analyse</span>
+            </header>
+            <div className="pl-pb">
               {view.decisions.length === 0 ? (
-                <p className="meta">Rien à trancher.</p>
+                <p className="pl-empty">Rien à trancher.</p>
               ) : (
-                <PendingQuestions pending={view.decisions} />
+                <ul className="pl-questions">
+                  {decisions.map((item) => (
+                    <QuestionRow
+                      key={item.question.id}
+                      item={item}
+                      color={colors.get(item.projectId)}
+                      now={now}
+                      selected={pickedTask === item.question.taskId}
+                      onPick={setPickedTask}
+                    />
+                  ))}
+                </ul>
               )}
-            </section>
-            <SplitPanel taskId={pickedTask} onClose={() => setPickedTask(null)} />
-          </div>
+              <p className="pl-note pl-foot">
+                Notifiées dans Cerebro, sur mobile et par message direct Slack · réponse dans Cerebro, sur ordinateur ou
+                mobile
+              </p>
+            </div>
+          </section>
+          <SplitPanel taskId={pickedTask} onClose={() => setPickedTask(null)} />
         </>
       )}
-      <OtherMachines />
     </section>
   );
 }

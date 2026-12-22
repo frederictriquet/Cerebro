@@ -29,11 +29,11 @@ import {
 } from './list-model.ts';
 import { ProjectInspector, ProjectSections, type ProjectPick } from './ProjectSections.tsx';
 import { Pipeline } from '../pipeline/Pipeline.tsx';
+import { TARGET_KEY } from './target-project.ts';
 import { useTasksView } from './tasks-view.ts';
 import { TasksViewToggle } from './TasksViewToggle.tsx';
 import './backlog.css';
 
-const TARGET_KEY = 'cerebro.global-backlog-target';
 const REFRESH_MS = 15_000;
 
 // [SPEC-UI-6] The Tâches space of the scope « Tous »: the global backlog, ideas without project, as a list, then the
@@ -109,6 +109,16 @@ export function GlobalBacklog() {
   // What an inspector would show: a line or an epic of the global list, or a line or a card of a project. With none the
   // list or the map takes the whole width.
   const inspected = Boolean(selectedGroup || selectedTask || projectPick);
+  // [SPEC-PL-10] The Pipeline fills the space: the global backlog, its composer and the head are in the list.
+  if (tasksView === 'pipeline' && machineTasks.length > 0)
+    return (
+      <GlobalBacklogContext.Provider value={scope}>
+        <section className="backlog-space pipeline-space" aria-label="Pipeline des projets">
+          <Pipeline projectId={null} />
+          {launch.dialogs}
+        </section>
+      </GlobalBacklogContext.Provider>
+    );
   return (
     <GlobalBacklogContext.Provider value={scope}>
       <section className="backlog-space" aria-label="Backlog global">
@@ -179,9 +189,7 @@ export function GlobalBacklog() {
                   <h2 className="zone-title">Projets</h2>
                   <TasksViewToggle view={tasksView} onChange={setTasksView} />
                 </div>
-                {tasksView === 'pipeline' ? (
-                  <Pipeline projectId={null} />
-                ) : tasksView === 'list' ? (
+                {tasksView === 'list' ? (
                   <>
                     <ListFilters view={view} counts={counts} epics={[]} onChange={setView} />
                     <ProjectSections

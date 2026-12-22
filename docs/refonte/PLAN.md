@@ -157,7 +157,7 @@ Ajoutés à la relecture des specs (20/12/2026), marqués de même dans leur blo
 - Fenêtre Advisor de la barre d'état : un clic hors de la fenêtre enregistre le texte, Échap l'abandonne ; un clic sur un modèle l'emporte sur un texte non enregistré ([SPEC-UI-9]).
 - Palette ⌘K : ⌘1 à ⌘9 lus sur la position de la touche (⌘& sur un clavier AZERTY) ; tâches du backlog global cherchées ; filtre Topics au lot 7, « G puis C » au lot 3, « Planifier une tâche récurrente… » au lot 6 ([SPEC-UI-11]).
 - Écarts de mise en page du lot 2 avec les maquettes, acceptés : arborescence des fichiers d'une session fermée à la première ouverture, puis mémorisée ; cases à cocher au lieu d'interrupteurs et textes d'aide non repris dans la fenêtre « Nouvelle session » ; libellé au-dessus du champ dans Réglages › Général ; dans Tâches, onglets « Avec agent » et « Commande » avant le champ, « ⌘+Entrée pour ajouter », saisie réduite en « Tous » ; Council et Stats, sans maquette, suivent le schéma des autres espaces ([SPEC-UI-5], [SPEC-UI-6], [SPEC-UI-9], [SPEC-UI-10], [SPEC-UI-12]).
-- Espace Tâches en « Tous » : backlog global en tête, puis les tâches de tous les projets de la machine ([SPEC-UI-6]).
+- Espace Tâches en « Tous » : backlog global en tête, puis les tâches de tous les projets de la machine ([SPEC-UI-6]) ; en vue Pipeline, le tableau seul, comme les maquettes ([SPEC-PL-10]).
 - Défaut hérité de `master` corrigé dans la branche : lancement en copie isolée refusé au hasard, commit 857dcdb, reprenable seul sur `master`.
 
 Ajoutés au lot 4 (21/12/2026), détaillés dans [SPEC-PL-17] :
@@ -188,12 +188,16 @@ Ajoutés au lot 5 (21/12/2026), détaillés dans [SPEC-PL-18] :
 - Découpage modifié à la main gardé (`subtasks_edited_at`) ; « Ré-analyser » le remplace seulement avec `replaceEdited: true` ([SPEC-PL-10]).
 - Epic confié à une session : refus d'une session déjà prise, aucune copie ni commit, la session reste à son propriétaire ([SPEC-PL-8]).
 - Question en cours de travail : une question `session` pour `--ask`, rien pour un dialogue d'autorisation ; la réponse est tapée sous le plafond de machine, sans regarder quota ni fenêtre ([SPEC-PL-9]).
-- Écran Pipeline : la Liste reste la vue par défaut ; « Nouvelle tâche » ramène à la Liste ; pas d'écran mobile ([SPEC-PL-10]).
+- Écran Pipeline : la Liste reste la vue par défaut ; pas d'écran mobile ([SPEC-PL-10]). « Nouvelle tâche » ne ramène plus à la Liste depuis l'alignement sur les maquettes (22/12/2026) : elle place le curseur dans la colonne Analyse.
 - Accueil : panneau « Pipeline » et indicateur « en file » ; trait de plafond de quota et « hors lancements » sur les jauges ; « Sur une autre machine » relu toutes les 30 s, 404 omis ([SPEC-PL-10], [SPEC-PL-5], [SPEC-PL-15]).
 - Rechargement de la page entière à tout changement sous `web/` sur une instance qui définit `CEREBRO_VITE_PORT` ([SPEC-DEV-5]).
 - Base de test : plafonds bas à la reconstruction et par `--add-caps` ; l'instance de l'utilisateur reste verrouillée à 0 jusqu'à la clôture du lot ([SPEC-DEV-5]).
 - Un commit automatique appelle un second agent avec le réglage « Commit » du projet, pas le modèle de la tâche : constaté dans l'essai réel.
 
+
+Ajoutés à l'alignement sur les maquettes (22/12/2026), écran par écran ; la maquette fait foi, seuls ces écarts restent :
+
+- Pipeline : bascule des vues sans icônes ; champ « Précision » absent des questions de « À trancher » ; boutons « Monter » et « Descendre » gardés avec le glisser-déposer ; gestes d'une carte montrés quand elle est choisie, sauf dans « À valider » ; « Sur une autre machine » lu par `GET /api/pipeline` des machines de `remotes.json`, donc sans la dépendance entre machines des maquettes ([SPEC-PL-10], [SPEC-DP-5]).
 
 Ajoutés au lot 7 (22/12/2026), détaillés dans [SPEC-TP-12] :
 

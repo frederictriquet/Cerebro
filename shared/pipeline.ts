@@ -1,5 +1,17 @@
 import type { PendingQuestion } from './analysis.ts';
-import { array, boolean, literal, nullable, number, object, parser, schema, string, type Parser } from './parse.ts';
+import {
+  array,
+  boolean,
+  literal,
+  nullable,
+  number,
+  object,
+  optional,
+  parser,
+  schema,
+  string,
+  type Parser,
+} from './parse.ts';
 import { parsePendingQuestions } from './task-decision.ts';
 
 // [SPEC-PL-10] What the Pipeline screen shows, computed by the server: the columns and their cards, the places, the
@@ -58,6 +70,20 @@ export interface PipelineCard {
   byHand: boolean;
   /** When what the card shows began (milliseconds). */
   at: number;
+  /** The agent and the model of the session at work on the card (« claude », « Opus 5.5 »); absent from an older machine. */
+  agent?: string | null;
+  model?: string | null;
+  /** Sub-tasks of the task that are done, over those that count (not the cancelled ones), for a card at work. */
+  progress?: { done: number; total: number } | null;
+}
+
+/** One line of a history of the screen (« Dernières analyses », « Répondues aujourd'hui »). */
+export interface PipelineHistoryLine {
+  /** Milliseconds. */
+  at: number;
+  /** `c2d8`, `c2d8·2`. */
+  label: string;
+  text: string;
 }
 
 export interface PipelinePlaces {
@@ -78,6 +104,10 @@ export interface PipelineView {
   columns: Record<PipelineColumn, PipelineCard[]>;
   /** « À trancher ». */
   decisions: PendingQuestion[];
+  /** [SPEC-PL-10] « Dernières analyses » of the column Analyse, the latest first; absent from an older machine. */
+  recentAnalyses?: PipelineHistoryLine[];
+  /** [SPEC-PL-10] « Répondues aujourd'hui » of the column Attend ta réponse, the latest first; absent from an older machine. */
+  answeredToday?: PipelineHistoryLine[];
 }
 
 /** The hours a finished task stays in « Terminées ». */
@@ -102,7 +132,12 @@ const cardSchema = object<PipelineCard>({
   optional: boolean,
   byHand: boolean,
   at: number,
+  agent: optional(nullable(string)),
+  model: optional(nullable(string)),
+  progress: optional(nullable(object<NonNullable<PipelineCard['progress']>>({ done: number, total: number }))),
 });
+
+const historySchema = object<PipelineHistoryLine>({ at: number, label: string, text: string });
 
 const viewSchema = object<PipelineView>({
   generatedAt: number,
@@ -129,6 +164,8 @@ const viewSchema = object<PipelineView>({
     done: array(cardSchema),
   }),
   decisions: schema<PendingQuestion[]>(parsePendingQuestions),
+  recentAnalyses: optional(array(historySchema)),
+  answeredToday: optional(array(historySchema)),
 });
 
 /** `GET /api/pipeline`, here or relayed from another machine: a body that does not follow the contract is refused. */

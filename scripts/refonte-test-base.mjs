@@ -79,6 +79,7 @@ export const SCENARIO = {
     {
       name: 'Fournil',
       slug: 'fournil',
+      color: '#e25c6a',
       mode: 'isolated',
       epics: [
         {
@@ -158,6 +159,7 @@ export const SCENARIO = {
     {
       name: 'Potager',
       slug: 'potager',
+      color: '#3ecf8e',
       mode: 'shared',
       epics: [
         {
@@ -187,6 +189,7 @@ export const SCENARIO = {
     {
       name: 'Cadran',
       slug: 'cadran',
+      color: '#5ea2d8',
       mode: 'isolated',
       paused: true,
       epics: [],
@@ -643,6 +646,8 @@ export function seed(db, reposDir) {
     const path = join(reposDir, spec.slug);
     createRepository(path, spec.name);
     const project = db.createProject(spec.name, path, spec.mode);
+    // The tabs and the dots of the screens carry the color of their project, as the mockups do.
+    db.updateProject(project.id, { color: spec.color });
     counts.projects += 1;
     const epics = new Map();
     for (const epic of spec.epics) {

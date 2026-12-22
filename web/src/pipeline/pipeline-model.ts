@@ -6,7 +6,8 @@ import {
   type PipelineView,
   type PipelineWaits,
 } from '../../../shared/pipeline.ts';
-import { plural, relativeTime } from '../format.ts';
+import type { PendingQuestion } from '../../../shared/analysis.ts';
+import { plural } from '../format.ts';
 
 // [SPEC-PL-10] What the Pipeline screen says about the view the server computed: the words of the header, what each
 // card waits for, the gestures a card offers, and where a dragged card lands. No state, no network.
@@ -28,10 +29,89 @@ export function waitsText(waits: PipelineWaits): string {
   return WAITS_TEXT[waits];
 }
 
-/** What a card says about its state: what it waits for, or, for a finished task, when it ended (never « Prête »). */
-export function cardStatus(card: PipelineCard, now: number): { text: string; detail: string; tone: PipelineWaits } {
-  if (card.column === 'done') return { text: `Terminée ${relativeTime(card.at, now)}`, detail: '', tone: 'none' };
-  return { text: waitsText(card.waits), detail: card.detail, tone: card.waits };
+/** The columns of the board, in the order of the screen: the finished tasks stand in the last one ([SPEC-PL-10]). */
+export const BOARD_COLUMNS = ['analysis', 'answer', 'task', 'queue', 'running', 'validate'] as const;
+export type BoardColumn = (typeof BOARD_COLUMNS)[number];
+
+/** The line under the name of a column: what makes a card come in. */
+export const COLUMN_RULES: Record<BoardColumn, string> = {
+  analysis: 'dès la création de la tâche',
+  answer: 'toute la chaîne, posée d’un coup',
+  task: 'part quand l’amont se termine',
+  queue: 'place, quota ou heure posée',
+  running: 'sessions · à la main comprises',
+  validate: 'relecture demandée par la tâche',
+};
+
+/** « 1re », « 2e »: the place of a card in the queue. */
+export function ordinal(rank: number): string {
+  return rank === 1 ? '1re' : `${rank}e`;
+}
+
+/** How long a session has worked: « 20 s », « 4 min », « 1 h 05 ». */
+export function elapsed(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
+}
+
+/** « 13:45 » for a moment of today, « hier » for yesterday, the short day name before that: the history lines. */
+export function historyTime(at: number, now: number): string {
+  const date = new Date(at);
+  const two = (value: number): string => String(value).padStart(2, '0');
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days <= 0) return `${two(date.getHours())}:${two(date.getMinutes())}`;
+  if (days === 1) return 'hier';
+  return date.toLocaleDateString('fr-FR', { weekday: 'short' });
+}
+
+export type WhyTone = 'w' | 'i' | 'r' | '';
+
+const WHY_TONES: Record<PipelineWaits, WhyTone> = {
+  you: 'w',
+  analysis: 'r',
+  task: 'i',
+  place: 'r',
+  quota: 'r',
+  window: 'r',
+  suspended: 'r',
+  session: '',
+  none: '',
+};
+
+const QUESTION_WORDS: Record<string, string> = {
+  question: 'question',
+  action: 'action',
+  confirm: 'confirmer',
+  session: 'question',
+};
+
+/**
+ * The line a card says under its title: what it waits for, in a few words. A question names how many sub-tasks it
+ * blocks, a card of the queue its rank, an analysis at work how long it has lasted.
+ */
+export function cardWhy(
+  card: PipelineCard,
+  now: number,
+  decisions: readonly PendingQuestion[] = [],
+): { text: string; tone: WhyTone } {
+  const tone = card.column === 'validate' && card.optional ? 'r' : WHY_TONES[card.waits];
+  const asked = card.questionId === null ? undefined : decisions.find((entry) => entry.question.id === card.questionId);
+  if (asked !== undefined) {
+    const word = QUESTION_WORDS[asked.question.kind] ?? 'question';
+    return {
+      text: asked.blockedSubtasks > 0 ? `${word} · bloque ${asked.blockedSubtasks}` : word,
+      tone: 'w',
+    };
+  }
+  const detail = card.detail === '' ? waitsText(card.waits) : card.detail;
+  if (card.column === 'analysis' && detail === 'Analyse en cours')
+    return { text: `${detail} · ${elapsed(now - card.at)}`, tone };
+  if (card.column === 'queue' && card.rank !== null && card.rank > 0)
+    return { text: `${ordinal(card.rank)} · ${detail}`, tone };
+  return { text: detail, tone };
 }
 
 export interface HeadFact {

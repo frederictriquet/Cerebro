@@ -1,21 +1,38 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createTree, fakeReact, findAll, h, settle } from './fixtures/component-harness.mjs';
+import { createTree, expand, fakeReact, findAll, h, settle, textOf } from './fixtures/component-harness.mjs';
 
-// [SPEC-PL-10] The board of the Pipeline screen: a column with no card is a narrow band that keeps its name and its
-// count, the columns that hold cards share the width.
+// [SPEC-PL-10] The board of the Pipeline screen as the mockup draws it: six columns of the same width, compact cards,
+// what each column explains under its cards, the strip above, and the two panels under the columns.
 globalThis.window = { location: { hash: '' } };
 const nothing = async () => {};
 let state = null;
+let stored = null;
 const moves = [];
+const created = [];
+const setViews = [];
 // Three hours after the cards were last touched (`at` is 0).
 const NOW = 3 * 3_600_000;
+const PROJECTS = [
+  { id: 'p1', name: 'Alpha', color: '#e25c6a' },
+  { id: 'p2', name: 'Beta', color: null },
+];
 const stubs = {
-  'backlog/tasks-view.ts': { setTasksView() {} },
-  'backlog/PendingQuestions.tsx': { PendingQuestions: () => null },
-  'backlog/decision-api.ts': { analyzeTask: nothing },
-  'store.tsx': { useStore: () => ({ tasks: [], pipelineVersion: 0, connected: true }) },
+  'backlog/tasks-view.ts': { useTasksView: () => ['pipeline', (view) => setViews.push(view)] },
+  'backlog/decision-api.ts': { analyzeTask: nothing, answerQuestion: nothing },
+  'store.tsx': {
+    useStore: () => ({
+      tasks: [],
+      projects: PROJECTS,
+      pipelineVersion: 0,
+      connected: true,
+      createTask: async (projectId, text) => {
+        created.push([projectId, text]);
+      },
+    }),
+  },
+  'storage.ts': { readStored: () => stored, writeStored() {} },
   'route.ts': { go() {}, href: () => '#', taskHash: () => '#' },
   'pipeline/pipeline-api.ts': {
     cancelRun: nothing,
@@ -29,7 +46,7 @@ const stubs = {
     validateRun: nothing,
   },
   'polling.tsx': { useNow: () => NOW },
-  'pipeline/SplitPanel.tsx': { SplitPanel: () => null },
+  'pipeline/SplitPanel.tsx': { SplitPanel: ({ taskId }) => h('div', { 'data-split': String(taskId) }) },
   'pipeline/OtherMachines.tsx': { OtherMachines: () => null },
   'pipeline/usePipeline.ts': { usePipeline: () => state },
 };
@@ -54,10 +71,10 @@ const card = (column, key, over = {}) => ({
   ...over,
 });
 const COLUMNS = ['analysis', 'answer', 'task', 'queue', 'running', 'validate', 'done'];
-const view = (filled, over = {}) => ({
+const view = (filled, over = {}, extra = {}) => ({
   generatedAt: 0,
   launch: { state: 'on', error: null },
-  places: { machine: { used: 0, max: 2 }, projects: [] },
+  places: { machine: { used: 1, max: 4 }, projects: [{ projectId: 'p1', name: 'Alpha', used: 1, max: 2 }] },
   waitingForYou: 0,
   blockedSubtasks: 0,
   nextPlace: null,
@@ -65,80 +82,250 @@ const view = (filled, over = {}) => ({
     COLUMNS.map((column) => [column, (filled[column] ?? []).map((key) => card(column, key, over[key]))]),
   ),
   decisions: [],
+  ...extra,
 });
 
-/** The board drawn for a view: one entry per column, in order, with its class, its heading and its cards. */
-async function board(filled, over) {
-  state = { view: view(filled, over), error: null, missing: false, retry() {} };
+const html = async (filled, over, extra, projectId = 'p1') => {
+  state = { view: view(filled, over, extra), error: null, missing: false, retry() {} };
   const { Pipeline } = await createTree(stubs).load('pipeline/Pipeline.tsx');
-  const html = renderToStaticMarkup(h(Pipeline, { projectId: 'p1' })).replaceAll('<!-- -->', '');
-  const board = /<div class="pipeline-board">(.*?)<div class="pipeline-panels">/s.exec(html)?.[1] ?? '';
-  return [...board.matchAll(/<section class="([^"]*)" data-column="([a-z]+)"[^>]*>(.*?)<\/section>/gs)].map(
-    ([, className, column, body]) => ({
+  return renderToStaticMarkup(h(Pipeline, { projectId })).replaceAll('<!-- -->', '');
+};
+/** The columns of the board: one entry per column, in order, with its heading, its count and its cards. */
+const columnsIn = (markup) =>
+  [...markup.matchAll(/<section class="pl-col" data-column="([a-z]+)"[^>]*>(.*?)<\/section>/gs)].map(
+    ([, column, body]) => ({
       column,
-      className,
       heading: /<h3>(.*?)<\/h3>/s.exec(body)?.[1] ?? null,
-      cards: [...body.matchAll(/<li /g)].length,
+      count: /<span class="pl-cnt[^"]*">(.*?)<\/span>/s.exec(body)?.[1] ?? null,
+      rule: /<p class="pl-rule"[^>]*>(.*?)<\/p>/s.exec(body)?.[1] ?? null,
+      cards: [...body.matchAll(/<li class="pl-card/g)].length,
       body,
     }),
   );
-}
 
-test('a column with no card is a narrow band that keeps its name and its count, the others keep their cards', async () => {
-  const columns = await board({ answer: ['a', 'b'], validate: ['c'], done: ['d'] });
+test('the board has six columns of the same width, each with its rule, whether it holds cards or not', async () => {
+  const markup = await html({ answer: ['a', 'b'], running: ['r'], validate: ['c'], done: ['d'] });
+  const columns = columnsIn(markup);
   assert.deepEqual(
     columns.map((column) => column.column),
-    COLUMNS,
+    ['analysis', 'answer', 'task', 'queue', 'running', 'validate'],
+    'the finished cards are in « À valider », not in a column of their own',
   );
-  const empty = columns.filter((column) => column.className === 'pipeline-column empty').map((column) => column.column);
-  assert.deepEqual(empty, ['analysis', 'task', 'queue', 'running']);
-  const held = columns.filter((column) => column.className === 'pipeline-column');
   assert.deepEqual(
-    held.map((column) => [column.column, column.cards]),
+    columns.map((column) => column.heading),
+    ['Analyse', 'Attend ta réponse', 'Attend une tâche', 'En file', 'En cours', 'À valider'],
+  );
+  assert.deepEqual(
+    columns.map((column) => column.count),
+    ['0', '2', '0', '0', '1/4', '1'],
+    'En cours counts the sessions against the places of the machine',
+  );
+  assert.deepEqual(
+    columns.map((column) => column.rule),
     [
-      ['answer', 2],
-      ['validate', 1],
-      ['done', 1],
+      'dès la création de la tâche',
+      'toute la chaîne, posée d’un coup',
+      'part quand l’amont se termine',
+      'place, quota ou heure posée',
+      'sessions · à la main comprises',
+      'relecture demandée par la tâche',
     ],
   );
-  const analysis = columns[0];
-  assert.equal(analysis.heading, 'Analyse <span class="pipeline-count">0</span>');
-  assert.equal(analysis.cards, 0);
-  assert.doesNotMatch(analysis.body, /pipeline-cards|Rien ici/);
-  assert.equal(columns[1].heading, 'Attend ta réponse <span class="pipeline-count">2</span>');
-});
-
-test('with a card in every column none is a band, and a column that gets a card stops being one', async () => {
-  const full = await board(Object.fromEntries(COLUMNS.map((column) => [column, [`k-${column}`]])));
-  assert.deepEqual(
-    full.map((column) => column.className),
-    COLUMNS.map(() => 'pipeline-column'),
-  );
-  const next = await board({ queue: ['a'] });
-  assert.deepEqual(
-    next.filter((column) => !column.className.includes('empty')).map((column) => column.column),
-    ['queue'],
+  assert.doesNotMatch(markup, /pipeline-column|class="pl-col [^"]*"/, 'no column collapses into a band');
+  assert.match(
+    columns[1].body,
+    /<span class="pl-cnt w">2<\/span>/,
+    'the count of the answers to give is in the warn tone',
   );
 });
 
-test('a finished card says when it ended instead of « Prête », a card of the queue keeps saying it is ready', async () => {
-  // The server words a finished card « Terminée » (`detail`) and has nothing left to wait for.
-  const columns = await board({ queue: ['a'], done: ['d'] }, { a: { rank: 1 }, d: { detail: 'Terminée' } });
-  const queue = columns.find((column) => column.column === 'queue');
-  const done = columns.find((column) => column.column === 'done');
-  assert.match(done.body, /<span class="pipeline-wait none">Terminée il y a 3 h<\/span><\/p>/);
-  assert.doesNotMatch(done.body, /Prête/);
-  assert.match(queue.body, /<span class="pipeline-wait none">Prête<\/span><\/p>/);
+test('a card is compact: project dot, id, title of the sub-task, what it waits for', async () => {
+  const markup = await html(
+    { task: ['a', 'b'], queue: ['c'] },
+    {
+      a: { waits: 'task', detail: 'attend 7759·1', subtask: { id: 's1', title: 'Écrire le schéma', status: 'todo' } },
+      b: { waits: 'you', detail: 'attend ta réponse' },
+      c: { waits: 'place', rank: 2, detail: 'place Cerebro 2/2' },
+    },
+  );
+  const [, , task, queue] = columnsIn(markup);
+  assert.equal(task.cards, 2);
+  assert.match(task.body, /<span class="pl-dot" style="--c:#e25c6a"/, 'the dot has the color of the project');
+  assert.match(task.body, /<span class="pl-id">c2d8<\/span>/);
+  assert.match(task.body, /class="pl-name pl-trunc"[^>]*>Écrire le schéma<\/button>/, 'a sub-task shows its own title');
+  assert.match(task.body, /<span class="pl-why pl-trunc i" title="attend 7759·1">attend 7759·1<\/span>/);
+  assert.match(task.body, /<span class="pl-why pl-trunc w"[^>]*>attend ta réponse<\/span>/);
+  assert.match(
+    queue.body,
+    /<span class="pl-why pl-trunc r" title="2e · place Cerebro 2\/2">2e · place Cerebro 2\/2<\/span>/,
+  );
+  assert.doesNotMatch(task.body, /<button class="btn/, 'the gestures show once a card is picked');
 });
 
-/** The board as plain elements (hooks faked, columns expanded one level): what a drag over a column reaches. */
-async function columnsOf(filled, over) {
+test('a card of a project without color has a neutral dot', async () => {
+  const markup = await html({ task: ['a'] }, { a: { projectId: 'p2' } });
+  assert.match(columnsIn(markup)[2].body, /style="--c:var\(--faint\)"/);
+});
+
+test('a running card shows its agent, its model, its progress and how long it runs; a session by hand says so', async () => {
+  const markup = await html(
+    { running: ['r', 'm'] },
+    {
+      r: {
+        waits: 'session',
+        agent: 'claude',
+        model: 'Opus 5.5',
+        progress: { done: 2, total: 6 },
+        at: NOW - 4 * 60_000,
+        subtask: { id: 's', title: 'Tests', status: 'in_progress' },
+      },
+      m: { byHand: true, title: 'Comparer les farines' },
+    },
+  );
+  const running = columnsIn(markup)[4];
+  assert.match(running.body, /<span class="pl-agent claude">claude<\/span><span class="pl-faint">Opus 5\.5<\/span>/);
+  assert.match(running.body, /<span class="pl-bar" aria-hidden="true"><i style="width:33%"><\/i><\/span>/);
+  assert.match(running.body, /<span class="pl-faint">2\/6<\/span><span class="pl-faint pl-end">4 min<\/span>/);
+  assert.match(running.body, /<span class="pl-hand">à la main<\/span>/);
+  assert.equal(running.body.match(/<li class="pl-card[^"]*run/g)?.length, 2, 'both are drawn as running cards');
+});
+
+test('the cards of « À valider » always have their buttons, and a finished card moves to « Terminées 48 h »', async () => {
+  const markup = await html(
+    { validate: ['v', 'o'], done: ['d'] },
+    {
+      v: { runId: 'run1', sessionId: 's1', waits: 'you' },
+      o: { optional: true, subtask: { id: 'x', title: 'Facultative', status: 'review' }, sessionId: 's2' },
+      d: { subtask: { id: 'y', title: 'Panier', status: 'done' }, label: 'a800', at: NOW - 3_600_000 },
+    },
+  );
+  const validate = columnsIn(markup)[5];
+  assert.equal(validate.cards, 2, 'the finished card is a history line, not a card');
+  assert.match(validate.body, />Valider<\/button>/);
+  assert.equal(validate.body.match(/>Relire<\/button>/g)?.length, 2);
+  assert.match(validate.body, />Classer<\/button>/);
+  assert.doesNotMatch(validate.body, />Ouvrir<\/button>/);
+  assert.match(
+    validate.body,
+    /<div class="pl-sec">Terminées 48 h<span class="pl-end">1<\/span><\/div><div class="pl-hist"[^>]*><span>\d\d:\d\d<\/span><span class="pl-trunc"><span class="pl-id">a800<\/span> Panier<\/span><\/div>/,
+  );
+});
+
+test('a column says what it does under its cards, and the running one counts the places', async () => {
+  const markup = await html(
+    {},
+    {},
+    {
+      nextPlace: 'fin de 9a77·3',
+      places: {
+        machine: { used: 2, max: 4 },
+        projects: [
+          { projectId: 'p1', name: 'Alpha', used: 2, max: 3 },
+          { projectId: 'p2', name: 'Beta', used: 0, max: 2 },
+        ],
+      },
+    },
+  );
+  const columns = columnsIn(markup);
+  assert.match(columns[0].body, /<input aria-label="Nouvelle tâche" placeholder="Nouvelle tâche…"/);
+  assert.match(columns[0].body, /Chaque tâche créée est analysée aussitôt/);
+  assert.match(columns[1].body, /Chaque réponse débloque aussitôt sa sous-tâche/);
+  assert.match(columns[3].body, /Glisser une carte pour passer devant\./);
+  const running = columns[4].body;
+  assert.match(running, /<div class="pl-sec">Places occupées<\/div>/);
+  assert.match(running, /<span>machine<\/span>.*?<i style="width:50%"><\/i>.*?<span class="[^"]*pl-num">2\/4<\/span>/s);
+  assert.match(running, /<span class="pl-proj" style="--c:#e25c6a">Alpha<\/span>.*?<i style="width:67%"><\/i>/s);
+  assert.match(running, /Prochaine place : fin de 9a77·3\./);
+  assert.match(running, /machine 4 · Alpha 3 · Beta 2 · quota 90 % · sessions ouvertes à la main comprises/);
+});
+
+test('the analyses and the answers of the day are listed under their column, newest first as the server sent them', async () => {
+  const today = new Date();
+  today.setHours(13, 45, 0, 0);
+  const markup = await html(
+    {},
+    {},
+    {
+      recentAnalyses: [{ at: today.getTime(), label: '5cf1', text: 'aucun prérequis' }],
+      answeredToday: [{ at: today.getTime(), label: '118f', text: 'Samedi matin · Quel jour ?' }],
+    },
+  );
+  const columns = columnsIn(markup);
+  assert.match(
+    columns[0].body,
+    /Dernières analyses<\/div><div class="pl-hist"[^>]*><span>13:45<\/span><span class="pl-trunc"><span class="pl-id">5cf1<\/span> aucun prérequis/,
+  );
+  assert.match(
+    columns[1].body,
+    /Répondues aujourd’hui<\/div><div class="pl-hist"[^>]*><span>13:45<\/span>.*?118f.*?Samedi matin/,
+  );
+  const older = columnsIn(await html({}, {}, {}));
+  assert.doesNotMatch(older[0].body, /Dernières analyses/, 'no history, no heading (an older machine sends none)');
+});
+
+test('the strip tells the launch, the sessions, who waits for the owner, and « Suspendre »', async () => {
+  const on = await html({}, {}, { waitingForYou: 4, blockedSubtasks: 5 });
+  assert.match(on, /<b>Lancement automatique<\/b> actif/);
+  assert.match(on, /sessions <b>1\/4<\/b><span> · Alpha <b>1\/2<\/b><\/span>/);
+  assert.match(on, /<b>4<\/b> attendent ta réponse ou ton action<\/span> · <span><b>5<\/b> sous-tâches bloquées/);
+  assert.match(on, />Suspendre<\/button><button[^>]*>Nouvelle tâche<\/button>/);
+  const onlyAsked = await html({}, {}, { waitingForYou: 1 });
+  assert.match(onlyAsked, /<b>1<\/b> attend ta réponse ou ton action<\/span><\/span>/);
+  assert.doesNotMatch(
+    onlyAsked,
+    /<span class="pl-st w">[^]*?<b>\d+<\/b> sous-tâches? bloquées?/,
+    'nothing is said about sub-tasks when none is blocked',
+  );
+  const onlyBlocked = await html({}, {}, { blockedSubtasks: 1 });
+  assert.match(onlyBlocked, /<span class="pl-st w"><span><b>1<\/b> sous-tâche bloquée<\/span><\/span>/);
+  assert.doesNotMatch(onlyBlocked, /<b>\d+<\/b> attendent? ta réponse/);
+  const quiet = await html({}, {}, {});
+  assert.match(quiet, /Rien n’attend ta réponse/);
+  const paused = await html({}, {}, { launch: { state: 'suspended', error: null } });
+  assert.match(paused, /<span class="pl-st w">.*?<b>Lancement automatique<\/b> suspendu/s);
+  assert.match(paused, />Reprendre<\/button>/);
+  const broken = await html({}, {}, { launch: { state: 'error', error: 'JSON invalide' } });
+  assert.match(broken, /arrêté : réglages illisibles \(JSON invalide\)/);
+  assert.match(
+    broken,
+    /<button[^>]*disabled=""[^>]*>Suspendre<\/button>/,
+    'nothing to change while the file is unreadable',
+  );
+});
+
+test('a project of another machine with no place used is left out of the strip unless it is the scope', async () => {
+  const places = { machine: { used: 0, max: 4 }, projects: [{ projectId: 'p2', name: 'Beta', used: 0, max: 2 }] };
+  assert.doesNotMatch(await html({}, {}, { places }, 'p1'), /Beta <b>/);
+  assert.match(await html({}, {}, { places }, 'p2'), /Beta <b>0\/2<\/b>/);
+});
+
+test('the questions to settle are listed by the number of sub-tasks they block, the first task is split on the right', async () => {
+  const ask = (id, taskId, blocked) => ({
+    question: { id, taskId, kind: 'question', text: `Texte ${id}`, options: [], status: 'open', createdAt: 0 },
+    taskTitle: `Tâche ${taskId}`,
+    projectId: 'p1',
+    blockedSubtasks: blocked,
+    subtaskLabels: ['a1b2·1'],
+  });
+  const markup = await html({}, {}, { decisions: [ask('q1', 't1', 1), ask('q2', 't2', 3)] });
+  assert.ok(markup.indexOf('Texte q2') < markup.indexOf('Texte q1'), 'the question that blocks the most comes first');
+  assert.match(markup, /<h3>À trancher<\/h3><span class="pl-cnt w">2<\/span>/);
+  assert.match(markup, /triées par nombre de sous-tâches bloquées · posées dès l’analyse/);
+  assert.match(markup, /data-split="t2"/, 'without a pick, the splitting is the one of the first question');
+  assert.match(markup, /Notifiées dans Cerebro, sur mobile et par message direct Slack/);
+  const none = await html({}, {}, {});
+  assert.match(none, /Rien à trancher\./);
+  assert.match(none, /data-split="null"/);
+});
+
+/** The board as plain nodes (hooks faked, columns run as functions): what a drag over a column reaches. */
+async function columnsOf(filled, over, pickedTask = null) {
   state = { view: view(filled, over), error: null, missing: false, retry() {} };
   const { react } = fakeReact();
   const { Pipeline } = await createTree(stubs, react).load('pipeline/Pipeline.tsx');
   const tree = Pipeline({ projectId: 'p1' });
   const found = findAll(tree, (node) => typeof node.type === 'function' && typeof node.props.column === 'string');
-  return Object.fromEntries(found.map((node) => [node.props.column, node.type(node.props)]));
+  return Object.fromEntries(found.map((node) => [node.props.column, node.type({ ...node.props, pickedTask })]));
 }
 
 /** A drag event carrying `taskId`, counting how many times the page was told to accept it. */
@@ -152,36 +339,86 @@ function dragOf(taskId) {
   return { seen, event };
 }
 
-test('a card dropped on the column « En file » goes to the end of the queue, the band of an empty queue takes the same drop', async () => {
+test('a card dropped on the column « En file » goes to the end of the queue; no other column takes a drop', async () => {
   moves.length = 0;
-  const open = await columnsOf({ queue: ['first', 'second'] }, { first: { rank: 1 }, second: { rank: 2 } });
-  assert.equal(open.queue.props.className, 'pipeline-column');
+  const columns = await columnsOf({ queue: ['first', 'second'] }, { first: { rank: 1 }, second: { rank: 2 } });
   const over = dragOf('first');
-  open.queue.props.onDragOver(over.event);
-  assert.equal(over.seen.accepted, 1, 'the open column accepts the drag');
+  columns.queue.props.onDragOver(over.event);
+  assert.equal(over.seen.accepted, 1, 'the column accepts the drag');
   const dropped = dragOf('first');
-  open.queue.props.onDrop(dropped.event);
+  columns.queue.props.onDrop(dropped.event);
   await settle();
   assert.equal(dropped.seen.accepted, 1);
   assert.deepEqual(moves, [['first', null]], 'dropped on the column itself, the card goes to the end of the queue');
-
-  // An empty queue is a band: it stays a drop target, and a card that is not in the queue is left where it is.
-  moves.length = 0;
-  const band = await columnsOf({});
-  assert.equal(band.queue.props.className, 'pipeline-column empty');
-  assert.equal(typeof band.queue.props.onDragOver, 'function', 'the band accepts a drag over it');
-  assert.equal(typeof band.queue.props.onDrop, 'function', 'the band accepts a drop');
-  const leftover = dragOf('ghost');
-  band.queue.props.onDragOver(leftover.event);
-  band.queue.props.onDrop(leftover.event);
-  await settle();
-  assert.equal(leftover.seen.accepted, 2, 'the band takes the drag and the drop like the open column');
-  assert.deepEqual(moves, [], 'a card the queue does not hold is not moved');
-
-  // Only the queue is reordered by hand: no other column, open or band, takes a drop.
-  for (const [column, element] of Object.entries(band)) {
+  for (const [column, element] of Object.entries(columns)) {
     if (column === 'queue') continue;
     assert.equal(element.props.onDrop, undefined, `${column} takes no drop`);
     assert.equal(element.props.onDragOver, undefined, `${column} takes no drag`);
   }
+});
+
+test('a card dropped on another card of the queue goes in front of it, a card out of the queue is not draggable', async () => {
+  moves.length = 0;
+  const columns = await columnsOf(
+    { queue: ['first', 'second'], task: ['waiting'] },
+    { first: { rank: 1 }, second: { rank: 2 } },
+  );
+  const cards = (column) => findAll(expand(columns[column]), (node) => node.type === 'li');
+  const [first, second] = cards('queue');
+  assert.equal(first.props.draggable, true);
+  assert.equal(second.props.draggable, true);
+  assert.equal(cards('task')[0].props.draggable, false, 'only the queue is reordered by hand');
+  const dropped = dragOf('second');
+  first.props.onDrop(dropped.event);
+  await settle();
+  assert.equal(dropped.seen.accepted, 1);
+  assert.deepEqual(moves, [['second', 'first']]);
+});
+
+test('a card shows its gestures once it is picked; « Monter » and « Descendre » only where the card can move', async () => {
+  const columns = await columnsOf(
+    { queue: ['first', 'second'] },
+    { first: { rank: 1, sessionId: 's1' }, second: { rank: 2 } },
+    'second',
+  );
+  const [first, second] = findAll(expand(columns.queue), (node) => node.type === 'li');
+  const buttons = (node) => findAll(node, (child) => child.type === 'button').map((button) => textOf(button).trim());
+  assert.deepEqual(buttons(first), ['Tâche first', '▼ Descendre'], 'the first card can only go down');
+  assert.ok(buttons(second).includes('▲ Monter'), 'the second card can go up');
+  assert.ok(buttons(second).includes('Ouvrir'), 'the picked card shows its gestures');
+  assert.ok(!buttons(first).includes('Ouvrir'), 'a card that is not picked shows none');
+});
+
+test('« Nouvelle tâche… » creates the task in the project of the scope and says when there is no project to put it in', async () => {
+  created.length = 0;
+  const submit = async (projectId, typed, target = null) => {
+    stored = target;
+    // The first three cells are the ones of the screen (pick, error, confirmation); the line comes after.
+    const { react, updates } = fakeReact([undefined, undefined, undefined, typed]);
+    const { Pipeline } = await createTree(stubs, react).load('pipeline/Pipeline.tsx');
+    state = { view: view({}), error: null, missing: false, retry() {} };
+    const board = Pipeline({ projectId });
+    const column = findAll(board, (node) => node.props.column === 'analysis')[0];
+    const form = findAll(expand(column.type({ ...column.props, pickedTask: null })), (node) => node.type === 'form')[0];
+    form.props.onSubmit({ preventDefault() {} });
+    await settle();
+    return updates;
+  };
+  const inProject = await submit('p1', 'Relire les mentions légales');
+  assert.deepEqual(created, [['p1', 'Relire les mentions légales']]);
+  assert.ok(
+    inProject.some((update) => update.value === ''),
+    'the field is emptied once the task exists',
+  );
+  created.length = 0;
+  const inAll = await submit(null, 'Une idée', 'p2');
+  assert.deepEqual(created, [['p2', 'Une idée']], 'in « Tous » the project of « Projet cible » receives it');
+  created.length = 0;
+  const lost = await submit(null, 'Sans projet', null);
+  assert.deepEqual(created, []);
+  assert.ok(
+    lost.some((update) => typeof update.value === 'string' && /Choisis un projet/.test(update.value)),
+    'the reason is shown, nothing is dropped silently',
+  );
+  assert.equal(inAll.length > 0, true);
 });

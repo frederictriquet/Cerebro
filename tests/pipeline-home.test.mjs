@@ -264,14 +264,13 @@ test('« Sur une autre machine » is drawn only when a machine answers or fails,
     ],
     error: null,
   });
-  assert.match(html, /<h3>Sur une autre machine<\/h3>/);
-  assert.match(html, /<h4>PC<\/h4>/);
+  assert.match(html, /<div class="pl-sec">Sur une autre machine<\/div>/);
   assert.match(
     html,
-    /<span class="pill status idle">en cours<\/span><span class="pipeline-label">a1b2·1<\/span><span class="pipeline-other-title">Au travail<\/span><span class="meta">Alpha · Attend la session<\/span>/,
+    /<div class="pl-hist" title="Au travail · en cours · Alpha · Attend la session"><span class="pl-trunc">PC<\/span><span class="pl-trunc"><span class="pl-id">a1b2·1<\/span> Au travail · en cours · Alpha · Attend la session<\/span><\/div>/,
   );
-  assert.match(html, /<h4>Calme<\/h4><p class="meta">Rien en cours ni en file\.<\/p>/);
-  assert.match(html, /<h4>Coupé<\/h4><p class="form-error" role="alert">Machine injoignable<\/p>/);
+  assert.match(html, /<span class="pl-trunc">Calme<\/span><span class="pl-faint">rien en cours ni en file<\/span>/);
+  assert.match(html, /<p class="form-error" role="alert">Coupé : Machine injoignable<\/p>/);
   assert.doesNotMatch(html, /<button/, 'read-only');
   const failed = await section({ machines: null, error: 'Lecture des autres machines impossible' });
   assert.match(failed, /role="alert">Lecture des autres machines impossible/);

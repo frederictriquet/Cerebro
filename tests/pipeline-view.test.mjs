@@ -727,3 +727,153 @@ test('the view the server computes follows the contract the interface reads', as
   assert.equal(parsePipelineView({ ...view, launch: { state: 'on' } }), null);
   assert.equal(parsePipelineView(null), null);
 });
+
+test('« Dernières analyses »: what each finished analysis found, newest first, only the tasks of the scope', async () => {
+  const { analysisLine } = await import('../server/pipeline.ts');
+  const f = fixture();
+  const alpha = f.project('Alpha');
+  const beta = f.project('Beta');
+  const insert = (owner, over) => {
+    const made = f.task(owner, { analysis: null });
+    f.sql
+      .prepare(
+        `INSERT INTO task_analyses (id, task_id, "trigger", status, confidence, result, error, created_at, finished_at)
+         VALUES (?, ?, 'created', ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        made.id,
+        over.status ?? 'done',
+        over.confidence ?? null,
+        over.result ?? null,
+        over.error ?? null,
+        over.at,
+        over.at,
+      );
+    return made;
+  };
+  const dependency = randomUUID();
+  const none = insert(alpha, { at: 1_000, confidence: 0.95 });
+  const split = insert(alpha, {
+    at: 3_000,
+    confidence: 0.8,
+    result: JSON.stringify({ dependsOn: [dependency], subtasks: [{}, {}, {}], questions: [{}] }),
+  });
+  const failed = insert(alpha, { at: 2_000, status: 'failed', error: 'Délai dépassé' });
+  const elsewhere = insert(beta, { at: 4_000 });
+  f.task(alpha, { analysis: 'running' });
+  f.task(alpha, { analysis: 'queued' });
+  f.task(alpha, { analysis: 'obsolete' });
+  const lines = (await f.view('' + alpha.id)).recentAnalyses;
+  assert.deepEqual(
+    lines.map((line) => [line.label, line.at, line.text]),
+    [
+      [split.id.slice(0, 4), 3_000, `attend ${dependency.slice(0, 4)} · 3 sous-tâches · 1 question · 0,80`],
+      [failed.id.slice(0, 4), 2_000, 'échec : Délai dépassé'],
+      [none.id.slice(0, 4), 1_000, 'aucun prérequis · 0,95'],
+    ],
+    'an analysis that is running, queued or replaced is not listed, nor a task of another project',
+  );
+  assert.ok(!lines.some((line) => line.label === elsewhere.id.slice(0, 4)));
+  assert.equal((await f.view()).recentAnalyses.length, 4, 'in « Tous » every project is listed');
+  for (let index = 0; index < 15; index++) insert(alpha, { at: 10_000 + index });
+  const long = (await f.view()).recentAnalyses;
+  assert.equal(long.length, 12, 'the screen keeps the twelve latest');
+  assert.equal(long[0].at, 10_014);
+  assert.equal(
+    analysisLine({ status: 'done', error: null, confidence: 0.9, result: 'pas du JSON' }),
+    'aucun prérequis · 0,90',
+  );
+  assert.equal(
+    analysisLine({ status: 'failed', error: null, confidence: null, result: null }),
+    'échec : raison inconnue',
+  );
+  assert.equal(
+    analysisLine({ status: 'done', error: null, confidence: null, result: JSON.stringify({ subtasks: [{}] }) }),
+    'aucun prérequis',
+    'a single sub-task is not worth saying',
+  );
+  assert.equal(
+    analysisLine({ status: 'done', error: null, confidence: null, result: JSON.stringify({ questions: [{}, {}] }) }),
+    '2 questions',
+  );
+});
+
+test('« Répondues aujourd’hui »: the questions answered since midnight, with the answer, newest first', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha');
+  const other = f.project('Beta');
+  const asked = f.task(owner, { analysis: null });
+  const away = f.task(other, { analysis: null });
+  const now = Date.now();
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const insert = (taskId, id, text, answer, answeredAt, status = 'answered') =>
+    f.sql
+      .prepare(
+        `INSERT INTO task_questions (id, task_id, kind, text, options, status, answer, created_at, answered_at)
+         VALUES (?, ?, 'question', ?, '[]', ?, ?, ?, ?)`,
+      )
+      .run(id, taskId, text, status, answer, midnight - 1_000, answeredAt);
+  insert(asked.id, 'old', 'Hier ?', 'Oui', midnight - 60_000);
+  insert(asked.id, 'a', 'Quel jour ?', 'Samedi matin', now - 120_000);
+  insert(asked.id, 'b', 'Quelle heure ?', 'À 9 h', now - 60_000);
+  insert(asked.id, 'open', 'Encore ?', null, null, 'open');
+  insert(away.id, 'c', 'Autre projet ?', 'Oui', now - 30_000);
+  const lines = (await f.view(owner.id)).answeredToday;
+  assert.deepEqual(
+    lines.map((line) => [line.label, line.text]),
+    [
+      [asked.id.slice(0, 4), 'À 9 h · Quelle heure ?'],
+      [asked.id.slice(0, 4), 'Samedi matin · Quel jour ?'],
+    ],
+    'yesterday, the open question and the other project are left out',
+  );
+  assert.equal((await f.view()).answeredToday.length, 3);
+});
+
+test('a running card says which agent works, with which model, since when, and how far the task is', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha');
+  const made = f.running(owner, 'running');
+  f.sql.prepare('UPDATE sessions SET model = ?, created_at = ? WHERE id = ?').run('Opus 5.5', 123_456, made.session.id);
+  const extra = (status) =>
+    f.sql
+      .prepare(
+        `INSERT INTO task_subtasks (id, task_id, position, title, detail, done_criterion, confidence, status, created_at, updated_at)
+         VALUES (?, ?, ?, 'Suite', '', 'Fait', 0.9, ?, 1, 1)`,
+      )
+      .run(randomUUID(), made.id, status === 'done' ? 2 : status === 'cancelled' ? 3 : 4, status);
+  extra('done');
+  extra('cancelled');
+  extra('todo');
+  const [running] = (await f.view()).columns.running.filter((card) => card.taskId === made.id);
+  assert.equal(running.agent, 'claude');
+  assert.equal(running.model, 'Opus 5.5');
+  assert.equal(running.at, 123_456, 'the time is the start of the session');
+  assert.deepEqual(running.progress, { done: 1, total: 3 }, 'the cancelled sub-task is not counted');
+  const alone = f.running(owner, 'running');
+  const [single] = (await f.view()).columns.running.filter((card) => card.taskId === alone.id);
+  assert.equal(single.progress ?? null, null, 'a task of one sub-task shows no progress');
+});
+
+test('an older machine that sends no history is still read: the new fields are optional', async () => {
+  const { parsePipelineView } = await import('../shared/pipeline.ts');
+  const f = fixture();
+  f.task(f.project('Alpha'), { subtasks: ['todo'] });
+  const view = JSON.parse(JSON.stringify(await f.view()));
+  delete view.recentAnalyses;
+  delete view.answeredToday;
+  assert.ok(parsePipelineView(view) !== null);
+  assert.equal(
+    parsePipelineView({ ...view, recentAnalyses: [{ at: 1, label: 'a' }] }),
+    null,
+    'a malformed line is refused',
+  );
+  assert.equal(parsePipelineView({ ...view, answeredToday: 'non' }), null);
+  const card = view.columns.queue[0];
+  assert.ok(card !== undefined, 'the fixture has a card to carry the new fields');
+  const withCard = (extra) => ({ ...view, columns: { ...view.columns, running: [{ ...card, ...extra }] } });
+  assert.ok(parsePipelineView(withCard({ agent: 'claude', model: null, progress: { done: 1, total: 3 } })) !== null);
+  assert.equal(parsePipelineView(withCard({ progress: { done: 1 } })), null, 'a progress without total is refused');
+  assert.equal(parsePipelineView(withCard({ agent: 4 })), null);
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { blockedLabels, historyLines, latestResult, launchLabel, waitsFor } =
+const { blockedLabels, historyLines, latestResult, launchLabel, splitView, waitsFor } =
   await import('../web/src/backlog/decision-model.ts');
 
 // [SPEC-PL-10] The words of the decision inspector.
@@ -132,4 +132,90 @@ test('the analysis the inspector explains is the latest finished one that has a 
   const failed = analysis({ id: 'f', status: 'failed', result: null });
   assert.equal(latestResult([old, newer, correction, failed]).id, 'new');
   assert.equal(latestResult([correction, failed]), null);
+});
+
+test('« Découpage »: each sub-task with what it waits for, the chains, and what starts without the owner', () => {
+  const subtasks = [
+    subtask('s1', 1, { title: 'Clé de regroupement' }),
+    subtask('s2', 2, { prerequisites: [{ kind: 'question', ref: 'q1' }] }),
+    subtask('s3', 3, { prerequisites: [{ kind: 'subtask', ref: 's1' }] }),
+    subtask('s4', 4, {
+      prerequisites: [
+        { kind: 'subtask', ref: 's1' },
+        { kind: 'subtask', ref: 's2' },
+      ],
+    }),
+  ];
+  const split = splitView(subtasks, [question('q1')]);
+  assert.deepEqual(
+    split.rows.map((row) => [row.short, row.needs, row.status, row.statusTone]),
+    [
+      ['·1', [{ text: 'aucun', tone: 'ok' }], 'À faire', ''],
+      ['·2', [{ text: 'ta réponse', tone: 'warn' }], 'Bloquée · question posée', 'w'],
+      ['·3', [{ text: '·1', tone: 'info' }], 'Bloquée · attend ·1', ''],
+      [
+        '·4',
+        [
+          { text: '·1', tone: 'info' },
+          { text: '·2', tone: 'warn' },
+        ],
+        'Bloquée · attend ·1 et ·2',
+        '',
+      ],
+    ],
+  );
+  assert.equal(split.rows[0].title, 'Clé de regroupement');
+  assert.deepEqual(split.chain, [
+    { after: ['·1'], short: '·3', owner: false },
+    { after: ['·1', '·2'], short: '·4', owner: true },
+  ]);
+  assert.equal(split.withoutYou, '2 sous-tâches sur 4, ·1 puis ·3 ; ta réponse libère ·2, puis ·4');
+  assert.equal(split.plan, '·1 puis ·3 partent sans toi. Ta réponse libère ·2, puis ·4.');
+});
+
+test('« Découpage »: a question that was answered, a finished sub-task and a cancelled one no longer wait for anyone', () => {
+  const subtasks = [
+    subtask('s1', 1, { status: 'done' }),
+    subtask('s2', 2, { status: 'cancelled' }),
+    subtask('s3', 3, {
+      prerequisites: [
+        { kind: 'subtask', ref: 's1' },
+        { kind: 'subtask', ref: 's2' },
+        { kind: 'question', ref: 'q1' },
+      ],
+    }),
+  ];
+  const split = splitView(subtasks, [question('q1', { status: 'answered' })]);
+  assert.deepEqual(
+    split.rows.map((row) => [row.status, row.needs[0].text]),
+    [
+      ['Terminée', 'aucun'],
+      ['Annulée', 'aucun'],
+      ['À faire', 'aucun'],
+    ],
+  );
+  assert.deepEqual(split.chain, []);
+  assert.equal(split.withoutYou, '1 sous-tâche sur 1, ·3');
+  assert.equal(split.plan, '·3 part sans toi.');
+});
+
+test('« Découpage »: nothing starts when every sub-task waits for the owner, and nothing is left when all are done', () => {
+  const waiting = splitView(
+    [
+      subtask('s1', 1, { prerequisites: [{ kind: 'question', ref: 'q1' }] }),
+      subtask('s2', 2, { prerequisites: [{ kind: 'subtask', ref: 's1' }] }),
+    ],
+    [question('q1', { kind: 'action' })],
+  );
+  assert.equal(waiting.rows[0].needs[0].text, 'ton action');
+  assert.equal(waiting.withoutYou, 'rien ne part sans ta réponse');
+  assert.equal(waiting.plan, 'Aucune sous-tâche ne part sans toi. Ta réponse libère ·1, puis ·2.');
+  const finished = splitView([subtask('s1', 1, { status: 'done' })], []);
+  assert.equal(finished.withoutYou, 'rien à faire');
+  assert.equal(finished.plan, 'Toutes les sous-tâches sont terminées ou annulées.');
+  const confirm = splitView(
+    [subtask('s1', 1, { prerequisites: [{ kind: 'question', ref: 'q1' }] })],
+    [question('q1', { kind: 'confirm' })],
+  );
+  assert.equal(confirm.rows[0].needs[0].text, 'ta validation');
 });
