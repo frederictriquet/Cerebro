@@ -201,6 +201,13 @@
   cursor: pointer;
 }
 
+.ag-more.side {
+  width: max-content;
+  padding: 1px 3px;
+  white-space: nowrap;
+  z-index: 1;
+}
+
 .ag-more:hover {
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-2));
 }

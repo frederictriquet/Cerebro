@@ -111,12 +111,11 @@ export function MoreButton({
   onMore: (items: GridItem[]) => void;
 }) {
   const box = blockBox(more, sided);
-  const style: CSSProperties = {
-    top: `${more.top}%`,
-    height: `${more.height}%`,
-    left: `${box.left}%`,
-    width: `${box.width}%`,
-  };
+  // The « +N » of the strip of the sessions is at the right edge and grows to the left when its text needs more room
+  // than the strip has (a column of 110 px has a strip of 22 px: « +15 » would be cut).
+  const style: CSSProperties = more.side
+    ? { top: `${more.top}%`, height: `${more.height}%`, right: 0, minWidth: `${box.width}%` }
+    : { top: `${more.top}%`, height: `${more.height}%`, left: `${box.left}%`, width: `${box.width}%` };
   const label = `${more.items.length} entrées de plus : ${more.items.map((item) => item.title).join(', ')}`;
   return (
     <button
@@ -279,7 +278,7 @@ export function AgendaGrid({
       ))}
       {spans.length === 0 ? null : (
         <>
-          <div className="ag-label">Plusieurs jours</div>
+          <div className="ag-label">Multi-jours</div>
           <div
             className="ag-spans"
             role="group"

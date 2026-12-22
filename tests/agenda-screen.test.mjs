@@ -3141,9 +3141,10 @@ test('the grid draws the spans in a band between the heads and the night, and no
   assert.match(band[2], /class="ag-span after" style="grid-column:1 \/ 8;grid-row:1"[^>]*>Congés</);
   assert.match(band[2], /class="ag-span" style="grid-column:3 \/ 6;grid-row:2"[^>]*>Séminaire</);
   assert.ok(html.indexOf('ag-spans') > html.lastIndexOf('class="ag-head'), 'after the heads');
+  assert.match(html, /<div class="ag-label">Multi-jours<\/div><div class="ag-spans"/, 'the band has its label');
   const none = await markup('agenda/AgendaGrid.tsx', 'AgendaGrid', props);
   assert.equal(none.includes('ag-spans'), false);
-  assert.equal(none.includes('Plusieurs jours'), false);
+  assert.equal(none.includes('Multi-jours'), false);
   void gridDays;
 });
 
@@ -3385,7 +3386,7 @@ test('a « +N » is a button over the time of what it folds, that gives the fold
   assert.match(await html({ more: more(), sided: true }), /left:40%;width:40%/);
   assert.match(
     await html({ more: more({ side: true, lane: 0, lanes: 1 }), sided: true }),
-    /class="ag-more side" style="top:10%;height:20%;left:80%;width:20%"/,
+    /class="ag-more side" style="top:10%;height:20%;right:0;min-width:20%"/,
   );
   const picked = [];
   const { tree } = await render('agenda/AgendaGrid.tsx', 'MoreButton', {
