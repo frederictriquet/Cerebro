@@ -136,7 +136,7 @@ const reminders = {
     return reminderView({ ...patch, slackOn: patch.slack ?? false });
   },
 };
-const store = { projects: [{ id: 'p1', name: 'Fournil' }], sessions: [], agendaVersion: 0, connected: true };
+const store = { projects: [{ id: 'p1', name: 'Fournil' }], sessions: [], tasks: [], agendaVersion: 0, connected: true };
 const todosState = {
   items: null,
   loadError: null,
@@ -148,7 +148,7 @@ const focus = { request: null };
 const consumed = [];
 const polls = [];
 const asked = [];
-const reading = { current: { view: null, planningUnavailable: false, failure: null } };
+const reading = { current: { view: null, planningUnavailable: false, failure: null }, queue: [] };
 // [SPEC-AG-6] What the screen writes: every call is noted, and the next one fails with `writing.failure` when it is set.
 const writes = [];
 const writing = { failure: null };
@@ -187,7 +187,8 @@ const stubs = {
   'agenda/useAgendaReading.ts': {
     useAgendaReading: (period, enabled = true) => {
       asked.push({ ...period, enabled });
-      return reading.current;
+      // A test that needs a reading for each of the three calls of the space queues them, in the order of the page.
+      return reading.queue.length === 0 ? reading.current : reading.queue.shift();
     },
   },
   'route.ts': { href: (path) => path, useMachine: () => machine.current },
@@ -479,6 +480,7 @@ const gridProps = async (items, selected = null, mode = 'week', when = now) => {
   return {
     columns: model.gridDays(period, items, when),
     selected,
+    now: when,
     onSelect: (key) => calls.push(['select', key]),
   };
 };
@@ -758,6 +760,16 @@ const actionsOf = () => ({
   remove: written('remove'),
 });
 
+/** What a drag carries and where it ends, noted in `calls`; `patch.active` is what is carried now. */
+const dragOf = (patch = {}) => ({
+  active: null,
+  start: (payload) => calls.push(['drag-start', payload]),
+  end: () => calls.push(['drag-end']),
+  drop: (payload, when) => calls.push(['drop', payload, when]),
+  refuse: (message) => calls.push(['refuse', message]),
+  ...patch,
+});
+
 const screenProps = (patch = {}) => ({
   period: undefined,
   now,
@@ -767,6 +779,7 @@ const screenProps = (patch = {}) => ({
   projects: store.projects,
   sessions: [],
   epics: [],
+  tasks: [],
   machineName: 'Poste de test',
   todos: [],
   todosFailure: null,
@@ -775,8 +788,11 @@ const screenProps = (patch = {}) => ({
   editing: null,
   horizon: { view: null, planningUnavailable: false, failure: null },
   actions: actionsOf(),
+  drag: dragOf(),
+  report: null,
   onPlan: () => calls.push(['plan']),
   onEdit: (id) => calls.push(['edit-model', id]),
+  onPlanTask: (id) => calls.push(['plan-task', id]),
   onDuplicate: (draft) => calls.push(['duplicate', draft.title]),
   onCloseEditor: () => calls.push(['close']),
   onSelect: (key) => calls.push(['select', key]),
@@ -1495,6 +1511,7 @@ const sideProps = (patch = {}) => ({
       itemId: 'i2',
     },
   ],
+  plannable: [{ id: 'k1', title: 'Huiler les gonds', meta: 'Fournil · Autonome · 0,95' }],
   todos: [
     { id: 't1', text: 'Appeler', done: false, placed: '14:00 · 30 min', at: at(12, 21, 14) },
     { id: 't2', text: 'Libre', done: false, placed: null, at: null },
@@ -1505,15 +1522,16 @@ const sideProps = (patch = {}) => ({
   onGoTo: (key, when) => calls.push(['goto', key, when]),
   onEdit: (id) => calls.push(['edit-model', id]),
   onRunNow: written('runNow'),
+  onPlanTask: (id) => calls.push(['plan-task', id]),
   ...patch,
 });
 
-test('the left column has the mini-calendar and the five sections, each with its count', async () => {
+test('the left column has the mini-calendar and the six sections, each with its count', async () => {
   const html = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps()));
   assert.match(html, /^<aside class="agenda-side" aria-label="Colonne de gauche de l’agenda">/);
   assert.deepEqual(
     [...html.matchAll(/<section class="as-section" aria-label="([^"]*)"/g)].map((match) => match[1]),
-    ['Agendas', 'À venir', 'Non lancées', 'Ma todo-list', 'Modèles récurrents'],
+    ['Agendas', 'À venir', 'Non lancées', 'Planifiables', 'Ma todo-list', 'Modèles récurrents'],
   );
   assert.deepEqual(
     [...html.matchAll(/<h3 class="as-title">([^<]*)(?:<span class="as-count">(\d+)<\/span>)?<\/h3>/g)].map((match) => [
@@ -1524,6 +1542,7 @@ test('the left column has the mini-calendar and the five sections, each with its
       ['Agendas', null],
       ['À venir', '1'],
       ['Non lancées', '1'],
+      ['Planifiables', '1'],
       ['Ma todo-list', '2'],
       ['Modèles récurrents', '1'],
     ],
@@ -1587,6 +1606,7 @@ test('a click on a row or a day of the column moves the screen', async () => {
     ['pick', at(12, 24)],
     ['goto', 'run:r3', at(12, 21, 21, 30)],
     ['goto', 'run:r9', at(12, 20, 9)],
+    ['plan-task', 'k1'],
     ['goto', 'todo:t1', at(12, 21, 14)],
     ['edit-model', 'i1'],
   ]);
@@ -1621,13 +1641,17 @@ test('the arrows of the mini-calendar browse the months, and the month of the da
 
 test('the column says that it waits, and why it cannot read', async () => {
   const waiting = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ ready: false })));
-  assert.equal([...waiting.matchAll(/Chargement…/g)].length, 3, 'the days to come, the missed runs, the models');
+  assert.equal(
+    [...waiting.matchAll(/Chargement…/g)].length,
+    4,
+    'the days to come, the missed runs, the tasks to plan, the models',
+  );
   assert.doesNotMatch(waiting, /as-count">1<\/span><\/h3><p class="empty-hint as-empty">Chargement/);
   assert.deepEqual(
     [...waiting.matchAll(/<h3 class="as-title">([^<]*)(?:<span class="as-count">(\d+)<\/span>)?<\/h3>/g)].map(
       (match) => match[2] ?? null,
     ),
-    [null, null, null, '2', null],
+    [null, null, null, null, '2', null],
   );
   const failed = sideOf(
     await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ ready: false, failure: 'HTTP 502' })),
@@ -1637,7 +1661,7 @@ test('the column says that it waits, and why it cannot read', async () => {
     /<p class="form-error as-failure" role="alert">Lecture de la colonne impossible : HTTP 502<\/p>/,
   );
   assert.doesNotMatch(failed, /Chargement/, 'a refused reading is not « Chargement… »');
-  for (const title of ['À venir', 'Non lancées', 'Modèles récurrents']) {
+  for (const title of ['À venir', 'Non lancées', 'Planifiables', 'Modèles récurrents']) {
     assert.doesNotMatch(failed, new RegExp(`aria-label="${title}"`), `${title} hangs on the reading that failed`);
   }
   for (const title of ['Agendas', 'Ma todo-list']) assert.match(failed, new RegExp(`aria-label="${title}"`));
@@ -1645,7 +1669,7 @@ test('the column says that it waits, and why it cannot read', async () => {
     await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ ready: true, failure: 'HTTP 502' })),
   );
   assert.match(stale, /Lecture de la colonne impossible : HTTP 502/);
-  for (const title of ['À venir', 'Non lancées', 'Modèles récurrents']) {
+  for (const title of ['À venir', 'Non lancées', 'Planifiables', 'Modèles récurrents']) {
     assert.match(stale, new RegExp(`aria-label="${title}"`), `${title} keeps the last reading that worked`);
   }
   const empty = sideOf(
@@ -1683,7 +1707,7 @@ test('the screen gives the column what it reads around today, and the screen wir
   assert.match(html, /<span class="as-name">Outlook<\/span><span class="as-note">lu à 09:58<\/span>/);
   // Before the first reading of the column: waiting, and the feed from the reading of the screen.
   const early = sideOf(await screen({ context: { view: null, planningUnavailable: false, failure: null } }));
-  assert.equal([...early.matchAll(/Chargement…/g)].length, 3);
+  assert.equal([...early.matchAll(/Chargement…/g)].length, 4);
   assert.match(early, /lu à 09:58/);
   const noScreen = sideOf(
     await screen({
@@ -1992,6 +2016,19 @@ test('the inspector of a to-do item gives it another length or takes it off the 
     value: 'Tâche introuvable',
   });
   writing.failure = null;
+  // The refusal stays under the buttons, and the buttons wait while the machine answers.
+  const shown = await inspectorTree(placed, {}, [false, 'Tâche introuvable']);
+  assert.equal(textOf(findAll(shown.tree, (node) => node.props?.role === 'alert')[0]), 'Tâche introuvable');
+  const free = await inspectorTree(placed);
+  assert.equal(
+    findAll(free.tree, (node) => node.type === 'button' && textOf(node) === 'Retirer de la grille')[0].props.disabled,
+    false,
+  );
+  const busy = await inspectorTree(placed, {}, [true]);
+  assert.equal(
+    findAll(busy.tree, (node) => node.type === 'button' && textOf(node) === 'Retirer de la grille')[0].props.disabled,
+    true,
+  );
 });
 
 test('a row of « Non lancées » can be started now, a model of the list opens in the editor, a row that cannot be read does not', async () => {
@@ -2043,6 +2080,45 @@ test('a row of « Non lancées » can be started now, a model of the list opens 
     value: 'Cet élément est illisible : récurrence illisible',
   });
   writing.failure = null;
+  // A refusal that says nothing is still written; a row of no item has no button; the button waits for the machine.
+  const silent = await render(
+    'agenda/AgendaSide.tsx',
+    'AgendaSide',
+    sideProps({ onRunNow: () => Promise.reject('refusé') }),
+    [0],
+  );
+  findAll(silent.tree, (node) => node.type === 'button' && textOf(node) === 'Lancer maintenant')[0].props.onClick();
+  await settle();
+  assert.deepEqual(silent.updates.filter((update) => update.index === 4).at(-1), {
+    index: 4,
+    value: 'Lancement impossible',
+  });
+  const orphan = sideOf(
+    await markup(
+      'agenda/AgendaSide.tsx',
+      'AgendaSide',
+      sideProps({ missed: [{ ...sideProps().missed[0], itemId: null }] }),
+    ),
+  );
+  assert.doesNotMatch(orphan, /as-act/);
+  const launch = (states) =>
+    render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps(), states).then(
+      ({ tree }) =>
+        findAll(tree, (node) => node.type === 'button' && textOf(node) === 'Lancer maintenant')[0].props.disabled,
+    );
+  assert.equal(await launch([0, false, null, false]), false);
+  assert.equal(await launch([0, false, null, true]), true);
+  // A model that is off is faded like a row of the past.
+  const off = sideOf(
+    await markup(
+      'agenda/AgendaSide.tsx',
+      'AgendaSide',
+      sideProps({
+        templates: [{ id: 'i4', title: 'En pause', when: 'Tous les jours à 09:00', enabled: false, problem: null }],
+      }),
+    ),
+  );
+  assert.match(off, /<button type="button" class="as-row template past" title="Modifier « En pause »">/);
   const shown = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps(), [
     0,
     false,
@@ -2275,4 +2351,550 @@ test('the space writes what the screen asks for: the item, the occurrence, the t
   ])
     await assert.rejects(act, { message: 'Cette tâche est déjà planifiée' });
   writing.failure = null;
+});
+
+// ---- Drag and drop
+
+/** A task of the backlog that an agent can run alone. */
+const taskOf = (patch = {}) => ({
+  id: 'k1',
+  projectId: 'p1',
+  text: 'Huiler les gonds',
+  status: 'todo',
+  sessionId: null,
+  execution: { type: 'llm' },
+  automation: 'auto',
+  triage: { verdict: 'autonomous', confidence: 0.95, corrected: false, openQuestions: 0, analysis: null },
+  ...patch,
+});
+const carried = { kind: 'run', id: 'r10' };
+/** What can be picked up in the grid (a run that waits, a to-do item) and what cannot, on Tuesday 22 December. */
+const dragWeek = () =>
+  viewOf({
+    meetings: [meeting('Point équipe', at(12, 22, 14), at(12, 22, 14, 30))],
+    items: [scheduled()],
+    occurrences: [
+      run({ id: 'r10', dueAt: at(12, 22, 10), originalDueAt: at(12, 22, 10) }),
+      run({ id: 'r11', dueAt: at(12, 22, 11), originalDueAt: at(12, 22, 11), status: 'waiting-confirm' }),
+      run({
+        id: 'r12',
+        dueAt: at(12, 22, 12),
+        originalDueAt: at(12, 22, 12),
+        status: 'running',
+        startedAt: at(12, 22, 12),
+        sessionId: 's1',
+      }),
+      run({ id: 'r13', dueAt: at(12, 22, 13), originalDueAt: null }),
+      run({ id: 'r14', dueAt: at(12, 22, 21, 30), originalDueAt: at(12, 22, 21, 30) }),
+      run({
+        id: 'r15',
+        dueAt: at(12, 22, 1),
+        originalDueAt: at(12, 22, 1),
+        status: 'succeeded',
+        startedAt: at(12, 22, 1),
+        finishedAt: at(12, 22, 1, 5),
+        sessionId: 's2',
+      }),
+    ],
+    todos: [
+      todoOf({ id: 'd1', plannedAt: at(12, 22, 15) }),
+      todoOf({ id: 'd2', plannedAt: at(12, 22, 16), done: true }),
+    ],
+  });
+const dragGrid = async (drag, states = []) => {
+  const props = { ...(await gridProps(await itemsOf(dragWeek()))), ...(drag === undefined ? {} : { drag }) };
+  return { props, ...(await render('agenda/AgendaGrid.tsx', 'AgendaGrid', props, states)) };
+};
+const blocksOf = (tree) =>
+  findAll(tree, (node) => node.type === 'button' && /^ag-(ev|chip)/.test(node.props.className));
+/** The pointer of a drag `down` pixels under the top of a box that is 660 high: a pixel is a minute of the hours. */
+const pointer = (down, extra = {}) => {
+  const seen = { prevented: 0 };
+  const event = {
+    clientY: 200 + down,
+    currentTarget: { getBoundingClientRect: () => ({ top: 200, height: 660 }) },
+    dataTransfer: { dropEffect: 'none' },
+    preventDefault: () => (seen.prevented += 1),
+    ...extra,
+  };
+  return { event, seen };
+};
+
+test('a block or a chip that can still move is draggable, the others are not, and without a drag nothing is', async () => {
+  const { tree } = await dragGrid(dragOf());
+  const flags = Object.fromEntries(
+    blocksOf(tree).map((node) => [/\d\d:\d\d/.exec(node.props['aria-label'])[0], node.props.draggable === true]),
+  );
+  assert.deepEqual(flags, {
+    '01:00': false, // a run that is over
+    '10:00': true,
+    '11:00': true, // a run that waits for its confirmation
+    '12:00': false, // a run that is running
+    '13:00': false, // « Lancer maintenant » has no hour to move away from
+    '14:00': false, // a meeting
+    '15:00': true, // a to-do item
+    '16:00': false, // a to-do item that is done
+    '21:30': true, // a chip of the evening band
+  });
+  const alone = await dragGrid(undefined);
+  assert.ok(
+    blocksOf(alone.tree).every((node) => node.props.draggable === undefined && node.props.onDragStart === undefined),
+  );
+  const html = await markup('agenda/AgendaGrid.tsx', 'AgendaGrid', {
+    ...(await gridProps(await itemsOf(dragWeek()))),
+    drag: dragOf(),
+  });
+  assert.equal([...html.matchAll(/ draggable="true"/g)].length, 4);
+});
+
+test('what is picked up tells the screen what it carries, puts it in the data of the drag, and says when the drag is over', async () => {
+  const { tree } = await dragGrid(dragOf());
+  const pick = (hour) => blocksOf(tree).find((node) => node.props['aria-label'].includes(hour));
+  for (const [hour, payload] of [
+    ['10:00', { kind: 'run', id: 'r10' }],
+    ['15:00', { kind: 'todo', id: 'd1' }],
+    ['21:30', { kind: 'run', id: 'r14' }],
+  ]) {
+    const data = [];
+    const transfer = { effectAllowed: 'none', setData: (type, value) => data.push([type, value]) };
+    calls.length = 0;
+    pick(hour).props.onDragStart({ dataTransfer: transfer });
+    assert.deepEqual(data, [['application/x-cerebro-agenda', JSON.stringify(payload)]], hour);
+    assert.equal(transfer.effectAllowed, 'move');
+    assert.deepEqual(calls, [['drag-start', payload]]);
+    pick(hour).props.onDragEnd();
+    assert.deepEqual(calls.at(-1), ['drag-end']);
+  }
+});
+
+test('a column takes a drag that is carried, tells the hour under the pointer, and drops there; it takes nothing else', async () => {
+  const day = at(12, 22, 14, 30);
+  const { tree, updates } = await dragGrid(dragOf({ active: carried }));
+  const [column] = named(tree, 'Mar. 22');
+  // The middle of the hours is 14:30; the hour is the nearest quarter.
+  const over = pointer(330);
+  column.props.onDragOver(over.event);
+  assert.equal(over.seen.prevented, 1, 'a target that does not say so takes no drop');
+  assert.equal(over.event.dataTransfer.dropEffect, 'move');
+  assert.deepEqual(updates, [{ index: 0, value: { key: '2026-12-22', at: day } }]);
+  // 10:07 is 10:00.
+  updates.length = 0;
+  column.props.onDragOver(pointer(67).event);
+  assert.equal(updates[0].value.at, at(12, 22, 10));
+
+  // The line is the same: no new state for the same hour of the same column.
+  const same = { key: '2026-12-22', at: day };
+  const again = await dragGrid(dragOf({ active: carried }), [same]);
+  again.updates.length = 0;
+  named(again.tree, 'Mar. 22')[0].props.onDragOver(pointer(330).event);
+  assert.equal(again.updates[0].value, same);
+
+  calls.length = 0;
+  updates.length = 0;
+  const dropped = pointer(330);
+  column.props.onDrop(dropped.event);
+  assert.equal(dropped.seen.prevented, 1);
+  assert.deepEqual(calls, [['drop', carried, day]]);
+  assert.deepEqual(updates, [], 'the line goes with the drag, when the screen says nothing is carried any more');
+
+  // A pointer that leaves for one of its own children stays; one that leaves the column takes the line away.
+  const inside = {};
+  updates.length = 0;
+  column.props.onDragLeave({ currentTarget: { contains: (node) => node === inside }, relatedTarget: inside });
+  assert.deepEqual(updates, []);
+  column.props.onDragLeave({ currentTarget: { contains: (node) => node === inside }, relatedTarget: {} });
+  column.props.onDragLeave({ currentTarget: { contains: () => false }, relatedTarget: null });
+  assert.deepEqual(updates, [
+    { index: 0, value: null },
+    { index: 0, value: null },
+  ]);
+
+  // Nothing is carried (a file from the desktop, a drag that ended), or the grid takes no drag: the column lets it be.
+  for (const drag of [dragOf(), undefined]) {
+    const idle = await dragGrid(drag);
+    const [other] = named(idle.tree, 'Mar. 22');
+    calls.length = 0;
+    const untouched = pointer(330);
+    other.props.onDragOver(untouched.event);
+    other.props.onDrop(untouched.event);
+    assert.deepEqual(
+      [untouched.seen.prevented, untouched.event.dataTransfer.dropEffect, calls, idle.updates],
+      [0, 'none', [], []],
+    );
+  }
+});
+
+test('the line of a drop says the hour where it would land, dashed when that hour is over for an execution', async () => {
+  const lines = (tree) => findAll(tree, (node) => /^ag-drop( refused)?$/.test(node.props?.className));
+  const hovered = (payload, key, when) => dragGrid(dragOf({ active: payload }), [{ key, at: when }]);
+
+  const future = lines((await hovered(carried, '2026-12-22', at(12, 22, 14, 30))).tree);
+  assert.equal(future.length, 1);
+  assert.equal(future[0].props.className, 'ag-drop');
+  assert.deepEqual(future[0].props.style, { top: '50%' });
+  assert.equal(textOf(future[0]), '14:30');
+  assert.equal(future[0].props['aria-hidden'], 'true');
+
+  // 9 h of today is before the clock of the test (10:30): an execution is refused there, a to-do item is not.
+  const over = lines((await hovered(carried, '2026-12-21', at(12, 21, 9))).tree);
+  assert.deepEqual([over.length, over[0].props.className, over[0].props.style], [1, 'ag-drop refused', { top: '0%' }]);
+  const todo = lines((await hovered({ kind: 'todo', id: 'd1' }, '2026-12-21', at(12, 21, 9))).tree);
+  assert.equal(todo[0].props.className, 'ag-drop');
+  const task = lines((await hovered({ kind: 'task', id: 'k1' }, '2026-12-21', at(12, 21, 10))).tree);
+  assert.equal(task[0].props.className, 'ag-drop refused');
+
+  // The line belongs to the column the pointer is over, and goes when nothing is carried any more.
+  const other = await hovered(carried, '2026-12-23', at(12, 23, 12));
+  assert.equal(lines(other.tree).length, 1);
+  assert.equal(lines(named(other.tree, 'Mer. 23')[0]).length, 1);
+  assert.equal(lines(named(other.tree, 'Mar. 22')[0]).length, 0);
+  const gone = await dragGrid(dragOf(), [{ key: '2026-12-22', at: at(12, 22, 14, 30) }]);
+  assert.equal(lines(gone.tree).length, 0);
+  assert.deepEqual(gone.updates, [{ index: 0, value: null }]);
+  const free = await dragGrid(undefined, [{ key: '2026-12-22', at: at(12, 22, 14, 30) }]);
+  assert.equal(lines(free.tree).length, 0);
+});
+
+test('a band of the night or of the evening takes a drop only to say why it cannot', async () => {
+  const { tree } = await dragGrid(dragOf({ active: carried }));
+  const bands = findAll(tree, (node) => node.props?.className === 'ag-band');
+  assert.equal(bands.length, 14, 'a night and an evening for each of the seven days');
+  const over = pointer(0);
+  bands[3].props.onDragOver(over.event);
+  assert.equal(over.seen.prevented, 1);
+  calls.length = 0;
+  const dropped = pointer(0);
+  bands[3].props.onDrop(dropped.event);
+  assert.equal(dropped.seen.prevented, 1);
+  assert.deepEqual(calls, [
+    ['refuse', 'Les bandes Nuit et Soirée listent ce qui tombe hors de 9 h – 20 h : déposer dans la grille.'],
+  ]);
+
+  for (const drag of [dragOf(), undefined]) {
+    const idle = await dragGrid(drag);
+    for (const band of findAll(idle.tree, (node) => node.props?.className === 'ag-band')) {
+      assert.deepEqual([band.props.onDragOver, band.props.onDrop], [undefined, undefined]);
+    }
+  }
+});
+
+test('« Planifiables » lists the tasks to plan: a drag carries the task, a click chooses its hour in the editor', async () => {
+  const drag = dragOf();
+  const { tree } = await render('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ drag }));
+  const [section] = named(tree, 'Planifiables');
+  const [row] = findAll(section, (node) => node.type === 'li');
+  assert.equal(row.props.draggable, true);
+  const [button] = findAll(row, (node) => node.type === 'button');
+  assert.equal(
+    button.props.title,
+    'Huiler les gonds · Fournil · Autonome · 0,95 : glisser dans la grille, ou cliquer pour choisir l’heure',
+  );
+  assert.deepEqual(findAll(button, (node) => node.type === 'span').map(textOf), [
+    'Huiler les gonds',
+    'Fournil · Autonome · 0,95',
+  ]);
+  calls.length = 0;
+  row.props.onDragStart({ dataTransfer: { setData() {}, effectAllowed: '' } });
+  button.props.onClick();
+  assert.deepEqual(calls, [
+    ['drag-start', { kind: 'task', id: 'k1' }],
+    ['plan-task', 'k1'],
+  ]);
+
+  // The to-do items of the list: those that are not done can be dragged.
+  const [todos] = named(tree, 'Ma todo-list');
+  const payloads = findAll(todos, (node) => node.type === 'li').map((item) => {
+    calls.length = 0;
+    item.props.onDragStart?.({ dataTransfer: { setData() {}, effectAllowed: '' } });
+    return calls[0]?.[1] ?? null;
+  });
+  assert.deepEqual(payloads, [{ kind: 'todo', id: 't1' }, { kind: 'todo', id: 't2' }, null]);
+
+  const html = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps()));
+  assert.doesNotMatch(html, /draggable/, 'a column that is given no drag draws none');
+  assert.match(
+    html,
+    /<section class="as-section" aria-label="Planifiables"><h3 class="as-title">Planifiables<span class="as-count">1<\/span><\/h3><ul class="as-rows"><li><button type="button" class="as-row plannable"/,
+  );
+  const none = sideOf(await markup('agenda/AgendaSide.tsx', 'AgendaSide', sideProps({ plannable: [] })));
+  assert.match(
+    none,
+    /aria-label="Planifiables"><h3 class="as-title">Planifiables<span class="as-count">0<\/span><\/h3><p class="empty-hint as-empty">Aucune tâche autonome à planifier\.<\/p>/,
+  );
+  const bare = sideOf(
+    await markup(
+      'agenda/AgendaSide.tsx',
+      'AgendaSide',
+      sideProps({ plannable: [{ id: 'k2', title: 'Sans projet', meta: '' }] }),
+    ),
+  );
+  assert.match(
+    bare,
+    /title="Sans projet : glisser dans la grille, ou cliquer pour choisir l’heure"><span class="as-name">Sans projet<\/span><\/button>/,
+  );
+});
+
+/** The screen rendered with a stub in place of its grid and of its column, to read what it gives them. */
+const wired = async (patch = {}) => {
+  const seen = { grid: [], side: [] };
+  const spied = {
+    ...stubs,
+    'agenda/AgendaGrid.tsx': {
+      AgendaGrid: (props) => {
+        seen.grid.push(props);
+        return null;
+      },
+    },
+    'agenda/AgendaSide.tsx': {
+      AgendaSide: (props) => {
+        seen.side.push(props);
+        return null;
+      },
+    },
+  };
+  const { AgendaScreen } = await createTree(spied, react).load('agenda/AgendaSpace.tsx');
+  const html = renderToStaticMarkup(
+    h(AgendaScreen, screenProps({ period: await periodOf('week', at(12, 21)), ...patch })),
+  );
+  return { seen, html };
+};
+
+test('the screen gives the grid the clock and the drag, and the column the tasks that can be planned and the drag', async () => {
+  const drag = dragOf({ active: carried });
+  const tasks = [
+    taskOf(),
+    taskOf({ id: 'k2', text: 'Déjà posée' }),
+    taskOf({ id: 'k3', text: 'Pour moi', automation: 'manual' }),
+    taskOf({ id: 'k4', text: 'Sans projet connu', projectId: 'inconnu' }),
+    taskOf({ id: 'k5', text: 'Sauvegarder', execution: { type: 'command' }, triage: null, automation: 'manual' }),
+  ];
+  const context = {
+    view: viewOf({ items: [scheduled({ id: 'i9', kind: 'task', taskId: 'k2', projectId: null })] }),
+    planningUnavailable: false,
+    failure: null,
+  };
+  const { seen } = await wired({ drag, tasks, context });
+  assert.equal(seen.grid.length, 1);
+  assert.equal(seen.grid[0].drag, drag);
+  assert.equal(seen.grid[0].now, now);
+  assert.equal(seen.side.length, 1);
+  assert.equal(seen.side[0].drag, drag);
+  assert.deepEqual(seen.side[0].plannable, [
+    { id: 'k1', title: 'Huiler les gonds', meta: 'Fournil · Autonome · 0,95' },
+    { id: 'k4', title: 'Sans projet connu', meta: 'Autonome · 0,95' },
+    { id: 'k5', title: 'Sauvegarder', meta: 'Fournil · Commande' },
+  ]);
+  calls.length = 0;
+  seen.side[0].onPlanTask('k1');
+  assert.deepEqual(calls, [['plan-task', 'k1']]);
+  // The threshold of the project of a task is the one the Tasks screen reads: under it the row says so.
+  const strict = [{ id: 'p1', name: 'Fournil', automationSettings: { threshold: 0.9 } }];
+  const careful = await wired({
+    projects: strict,
+    tasks: [taskOf({ triage: { ...taskOf().triage, confidence: 0.84 } })],
+  });
+  assert.deepEqual(careful.seen.side[0].plannable, [
+    { id: 'k1', title: 'Huiler les gonds', meta: 'Fournil · Autonome · 0,84 · sous le seuil' },
+  ]);
+  // The tasks are offered only once the models are read: until then nothing says which are planned.
+  const early = await wired({ tasks, context: { view: null, planningUnavailable: false, failure: null } });
+  assert.deepEqual(
+    early.seen.side[0].plannable.map((row) => row.id),
+    ['k1', 'k2', 'k4', 'k5'],
+  );
+});
+
+test('the screen writes what the last drop did, as an alert when it was refused and as a note when it was written', async () => {
+  const quiet = await screen();
+  assert.doesNotMatch(quiet, /agenda-report/);
+  const refused = await screen({
+    report: { error: true, text: 'Cette heure est passée : une exécution se pose à une heure à venir.' },
+  });
+  assert.match(
+    refused,
+    /<p class="form-error agenda-report" role="alert">Cette heure est passée : une exécution se pose à une heure à venir\.<\/p>/,
+  );
+  const written = await screen({ report: { error: false, text: 'Tâche planifiée et validée : Dem. 10:45.' } });
+  assert.match(written, /<p class="hint agenda-report" role="status">Tâche planifiée et validée : Dem\. 10:45\.<\/p>/);
+  assert.doesNotMatch(written, /form-error/);
+  // The last thing of the column of the grid, after the grid: the style keeps it in sight at the bottom of the pane.
+  for (const html of [written, refused]) {
+    assert.ok(html.indexOf('class="agenda-main"') >= 0);
+    assert.ok(html.indexOf('agenda-report') > html.indexOf('class="ag-'), 'under the grid');
+    assert.ok(html.indexOf('agenda-report') > html.indexOf('class="agenda-main"'));
+  }
+});
+
+test('the space carries a drag, refuses an hour that is over, and writes the others where they belong', async () => {
+  mock.timers.enable({ apis: ['Date'], now });
+  try {
+    store.tasks = [taskOf(), taskOf({ id: 'k2', text: 'Sauvegarder', execution: { type: 'command' } })];
+    const states = ['week', at(12, 21), null, new Set(), null];
+    const space = async (extra = []) => {
+      const { exports, updates } = await load('agenda/AgendaSpace.tsx', stubs, [...states, ...extra]);
+      return { props: exports.AgendaSpace().props, updates };
+    };
+    const first = await space();
+    assert.deepEqual([first.props.drag.active, first.props.report, first.props.tasks], [null, null, store.tasks]);
+    const reported = { error: false, text: 'Tâche planifiée : 10:45.' };
+    const carrying = await space([carried, reported]);
+    assert.deepEqual([carrying.props.drag.active, carrying.props.report], [carried, reported]);
+
+    // A drag starts: what is carried is noted and the last report goes.
+    first.props.drag.start(carried);
+    first.props.drag.end();
+    first.props.drag.refuse(
+      'Les bandes Nuit et Soirée listent ce qui tombe hors de 9 h – 20 h : déposer dans la grille.',
+    );
+    assert.deepEqual(first.updates, [
+      { index: 5, value: carried },
+      { index: 6, value: null },
+      { index: 5, value: null },
+      { index: 5, value: null },
+      {
+        index: 6,
+        value: {
+          error: true,
+          text: 'Les bandes Nuit et Soirée listent ce qui tombe hors de 9 h – 20 h : déposer dans la grille.',
+        },
+      },
+    ]);
+
+    const dropped = async (payload, when) => {
+      const { props, updates } = await space();
+      writes.length = 0;
+      calls.length = 0;
+      props.drag.drop(payload, when);
+      await settle();
+      return { updates, writes: [...writes], calls: [...calls] };
+    };
+    const ended = { index: 5, value: null };
+    // An execution is posed at an hour to come: an hour that is over is refused here, without a write.
+    const late = await dropped({ kind: 'run', id: 'r1' }, at(12, 21, 9));
+    assert.deepEqual(late.updates, [
+      ended,
+      { index: 6, value: { error: true, text: 'Cette heure est passée : une exécution se pose à une heure à venir.' } },
+    ]);
+    assert.deepEqual(late.writes, []);
+    const lateTask = await dropped({ kind: 'task', id: 'k1' }, at(12, 21, 10, 30));
+    assert.equal(lateTask.updates[1].value.error, true);
+    assert.deepEqual(lateTask.writes, []);
+
+    // An occurrence moves, and only that one.
+    const moved = await dropped({ kind: 'run', id: 'i1@100' }, at(12, 22, 10, 45));
+    assert.deepEqual(moved.writes, [['moveRun', 'i1@100', at(12, 22, 10, 45)]]);
+    assert.deepEqual(moved.updates, [
+      ended,
+      { index: 6, value: { error: false, text: 'Exécution déplacée : Dem. 10:45.' } },
+    ]);
+
+    // A to-do item takes any hour, and the list is read again.
+    const todo = await dropped({ kind: 'todo', id: 't1' }, at(12, 21, 9));
+    assert.deepEqual(todo.writes, [['updateTodo', 't1', { plannedAt: at(12, 21, 9) }]]);
+    assert.deepEqual(todo.calls, [['refresh']]);
+    assert.deepEqual(todo.updates, [
+      ended,
+      { index: 6, value: { error: false, text: 'Tâche de la todo-list posée : 09:00.' } },
+    ]);
+
+    // A task of the backlog becomes an item at that hour; the hour validates a task that an agent runs, not a command.
+    const model = await createTree({}).load('agenda/editor-model.ts');
+    const planned = await dropped({ kind: 'task', id: 'k1' }, at(12, 22, 9));
+    assert.deepEqual(planned.writes, [['createItem', model.inputOf(model.taskDraft(store.tasks[0], at(12, 22, 9)))]]);
+    assert.deepEqual(
+      [planned.writes[0][1].kind, planned.writes[0][1].taskId, planned.writes[0][1].recurrence],
+      ['task', 'k1', { kind: 'once', at: at(12, 22, 9) }],
+    );
+    assert.deepEqual(planned.updates, [
+      ended,
+      { index: 6, value: { error: false, text: 'Tâche planifiée et validée : Dem. 09:00.' } },
+    ]);
+    const command = await dropped({ kind: 'task', id: 'k2' }, at(12, 22, 9));
+    assert.equal(command.updates[1].value.text, 'Tâche planifiée : Dem. 09:00.');
+
+    // A task that is gone, and the refusal of the machine, are written where the drop was made, and nothing else is.
+    const gone = await dropped({ kind: 'task', id: 'nope' }, at(12, 22, 9));
+    assert.deepEqual(gone.updates[1].value, { error: true, text: 'Cette tâche n’existe plus' });
+    assert.deepEqual(gone.writes, []);
+    writing.failure = 'Cette tâche est déjà planifiée';
+    for (const payload of [
+      { kind: 'run', id: 'i1@100' },
+      { kind: 'todo', id: 't1' },
+      { kind: 'task', id: 'k1' },
+    ]) {
+      const refused = await dropped(payload, at(12, 22, 9));
+      assert.deepEqual(refused.updates[1].value, { error: true, text: 'Cette tâche est déjà planifiée' }, payload.kind);
+      assert.deepEqual(refused.calls, [], 'a to-do item that was not written is not read again');
+    }
+    writing.failure = null;
+
+    // « Planifiables » without a drag: the click opens the editor on the task, at the next quarter of an hour.
+    const { props, updates } = await space();
+    props.onPlanTask('k1');
+    props.onPlanTask('nope');
+    assert.equal(updates.length, 1);
+    const draft = updates[0].value.draft;
+    assert.deepEqual(
+      [
+        updates[0].index,
+        updates[0].value.key,
+        draft.kind,
+        draft.taskId,
+        draft.itemId,
+        draft.date,
+        draft.time,
+        draft.label,
+      ],
+      [4, 'new#1', 'task', 'k1', null, '2026-12-21', '10:45', 'Huiler les gonds'],
+    );
+  } finally {
+    store.tasks = [];
+    writing.failure = null;
+    mock.timers.reset();
+  }
+});
+
+test('a model of the column opens whether its item is in the period shown or only in the days around today', async () => {
+  const readingOf = (item) => ({ view: viewOf({ items: [item] }), planningUnavailable: false, failure: null });
+  const empty = { view: null, planningUnavailable: false, failure: null };
+  const shown = scheduled({ id: 'ia', title: 'Dans la période', label: 'Dans la période' });
+  const around = scheduled({ id: 'ib', title: 'Autour d’aujourd’hui', label: 'Autour d’aujourd’hui' });
+  // The period, the days around today, the days to come.
+  reading.queue = [readingOf(shown), readingOf(around), empty];
+  try {
+    const { exports, updates } = await load('agenda/AgendaSpace.tsx', stubs, ['week', at(12, 21)]);
+    const { props } = exports.AgendaSpace();
+    props.onEdit('ia');
+    props.onEdit('ib');
+    props.onEdit('absent');
+    assert.deepEqual(
+      updates.map((update) => [update.index, update.value.draft.itemId, update.value.draft.title]),
+      [
+        [4, 'ia', 'Dans la période'],
+        [4, 'ib', 'Autour d’aujourd’hui'],
+      ],
+    );
+  } finally {
+    reading.queue = [];
+  }
+});
+
+test('the editor names the machine of the screen: this one, a machine that is listed, or the id of one that is not', async () => {
+  const nameOn = async (current, info = machine.info) => {
+    machine.current = current;
+    const before = machine.info;
+    machine.info = info;
+    try {
+      const { exports } = await load('agenda/AgendaSpace.tsx', stubs, ['week', at(12, 21)]);
+      return exports.AgendaSpace().props.machineName;
+    } finally {
+      machine.current = null;
+      machine.info = before;
+    }
+  };
+  assert.equal(await nameOn(null), 'Poste de test');
+  assert.equal(await nameOn('m2'), 'Serveur');
+  assert.equal(await nameOn('m9'), 'm9', 'a machine the list does not know is named by its id');
+  assert.equal(await nameOn(null, null), 'Cette machine', 'before the machines are read');
+  assert.equal(await nameOn('m2', null), 'm2');
 });

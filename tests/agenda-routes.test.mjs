@@ -610,8 +610,19 @@ test('[SPEC-AG-6] an item says how the runs that are over went, in the list, in 
   const item = (await call('POST', '/api/scheduled-items', template())).json();
   const other = (await call('POST', '/api/scheduled-items', template({ title: 'Autre' }))).json();
   assert.deepEqual(item.history, { succeeded: 0, total: 0 }, 'a new item has no history');
-  const times = [8, 9, 10, 11, 12, 13, 14];
-  const statuses = ['succeeded', 'succeeded', 'failed', 'missed', 'skipped', 'cancelled', 'pending'];
+  const times = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+  const statuses = [
+    'succeeded',
+    'succeeded',
+    'failed',
+    'missed',
+    'skipped',
+    'cancelled',
+    'pending',
+    'running',
+    'waiting-confirm',
+    'launching',
+  ];
   times.forEach((day, index) => {
     const at = local(day, 8, 30);
     const run = store.insertRun({ itemId: item.id, dueAt: at, originalDueAt: at, status: 'pending' });
@@ -622,7 +633,7 @@ test('[SPEC-AG-6] an item says how the runs that are over went, in the list, in 
   store.updateRun(later.id, { status: 'succeeded' });
 
   const listed = (await call('GET', '/api/scheduled-items')).json();
-  // Succeeded, failed and not launched are over; skipped, cancelled and waiting runs say nothing about the item.
+  // Succeeded, failed and not launched are over; skipped, cancelled, waiting and running runs say nothing about the item.
   assert.deepEqual(listed.find((each) => each.id === item.id).history, { succeeded: 2, total: 4 });
   assert.deepEqual(listed.find((each) => each.id === other.id).history, { succeeded: 1, total: 1 });
   const agenda = (await call('GET', `/api/agenda?from=${local(15)}&to=${local(16)}`)).json();

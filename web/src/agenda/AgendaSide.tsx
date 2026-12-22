@@ -1,13 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import type { AgendaCalendar } from '../../../shared/agenda.ts';
 import { useAsyncAction } from '../async-action.ts';
+import { dragAttributes, type DragHandlers, type PlannableRow } from './drop-model.ts';
 import { dayTitle, todoKey } from './grid-model.ts';
 import { addMonths, startOfMonth, type Period } from './period.ts';
 import { feedState, miniMonth, type EntryRow, type TemplateRow, type TodoRow } from './side-model.ts';
 
 // [SPEC-AG-6] The left column of the Agenda screen: the mini-calendar, the agendas (the Outlook feed of the machine), the
-// to-do list, the recurring models, what comes next and what was not launched. It reads the week that is gone and the
-// days to come whatever period the screen shows.
+// tasks that can be put on the grid, the to-do list, the recurring models, what comes next and what was not launched.
+// It reads the week that is gone and the days to come whatever period the screen shows. A task to plan and a to-do item
+// can be dragged to the grid.
 
 function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   return (
@@ -146,12 +148,15 @@ export function AgendaSide({
   templates,
   upcoming,
   missed,
+  plannable,
   todos,
   todosFailure,
+  drag,
   onPickDay,
   onGoTo,
   onEdit,
   onRunNow,
+  onPlanTask,
 }: {
   period: Pick<Period, 'anchor' | 'from' | 'to'>;
   now: number;
@@ -164,15 +169,21 @@ export function AgendaSide({
   templates: TemplateRow[];
   upcoming: EntryRow[];
   missed: EntryRow[];
+  /** The tasks of the backlog that can be put on the grid: dragged there, or opened in the editor by a click. */
+  plannable: PlannableRow[];
   /** The to-do list of the machine; null before it is read. */
   todos: TodoRow[] | null;
   todosFailure: string | null;
+  /** What a row carries when it is dragged to the grid; without it nothing can be dragged. */
+  drag?: DragHandlers;
   onPickDay: (day: number) => void;
   onGoTo: (key: string, at: number) => void;
   /** A model of the list opens in the editor. */
   onEdit: (itemId: string) => void;
   /** « Lancer maintenant » of a row of « Non lancées »; rejects with the message to show. */
   onRunNow: (itemId: string) => Promise<void>;
+  /** A task of « Planifiables » is clicked: the editor opens on it, at the next hour. */
+  onPlanTask: (taskId: string) => void;
 }) {
   const feed = feedState(calendar);
   // Never read, and refused: the message stands where the three sections that hang on that reading would be.
@@ -208,6 +219,31 @@ export function AgendaSide({
           )}
         </Section>
       )}
+      {hung ? null : (
+        <Section title="Planifiables" count={ready ? plannable.length : undefined}>
+          {wait(
+            plannable.length === 0 ? (
+              <p className="empty-hint as-empty">Aucune tâche autonome à planifier.</p>
+            ) : (
+              <ul className="as-rows">
+                {plannable.map((row) => (
+                  <li key={row.id} {...dragAttributes({ kind: 'task', id: row.id }, drag)}>
+                    <button
+                      type="button"
+                      className="as-row plannable"
+                      title={`${row.title}${row.meta === '' ? '' : ` · ${row.meta}`} : glisser dans la grille, ou cliquer pour choisir l’heure`}
+                      onClick={() => onPlanTask(row.id)}
+                    >
+                      <span className="as-name">{row.title}</span>
+                      {row.meta === '' ? null : <span className="as-meta">{row.meta}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ),
+          )}
+        </Section>
+      )}
       <Section title="Ma todo-list" count={todos?.filter((todo) => !todo.done).length}>
         {todosFailure === null ? null : (
           <p className="form-error as-failure" role="alert">
@@ -223,7 +259,7 @@ export function AgendaSide({
         ) : (
           <ul className="as-rows">
             {todos.map((todo) => (
-              <li key={todo.id}>
+              <li key={todo.id} {...dragAttributes(todo.done ? null : { kind: 'todo', id: todo.id }, drag)}>
                 {todo.at === null ? (
                   <div className={`as-row todo${todo.done ? ' past' : ''}`}>
                     <span className="as-name">{todo.text}</span>

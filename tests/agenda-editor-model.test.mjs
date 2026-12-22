@@ -428,3 +428,29 @@ test('each session an item can type into says its state and what happens to the 
   assert.equal(model.projectOfEpic([{ id: 'e1', projectId: 'p2' }], 'e2'), null);
   assert.equal(model.projectOfEpic([], null), null);
 });
+
+test('the limits of the form are included, and the spaces around a text count for nothing', () => {
+  const input = (patch) => model.inputOf(draftOf(patch));
+  assert.equal(input({ title: 'x'.repeat(200) }).error, undefined);
+  assert.equal(input({ instructions: 'x'.repeat(20_000) }).error, undefined);
+  assert.equal(input({ maxMinutes: '1440' }).maxMinutes, 1440);
+  assert.equal(input({ maxMinutes: '1' }).maxMinutes, 1);
+  assert.equal(input({ title: ` ${'x'.repeat(200)} ` }).title.length, 200);
+  assert.equal(input({ instructions: `\n ${'x'.repeat(20_000)} ` }).instructions.length, 20_000);
+  assert.equal(input({ instructions: ' \n ' }).error, 'Consigne : un texte est attendu');
+});
+
+test('an item that names an agent, a model or an effort has settings of its own, whichever of the three it names', () => {
+  for (const [named, expected] of [
+    [{ agent: 'codex' }, ['codex', null, null]],
+    [{ model: 'm' }, ['claude', 'm', null]],
+    [{ effort: 'low' }, ['claude', null, 'low']],
+  ]) {
+    const draft = model.draftOfItem(stored({ execution: { type: 'new-session', ...named } }));
+    assert.deepEqual(
+      [draft.ownSettings, draft.agent, draft.model, draft.effort],
+      [true, ...expected],
+      JSON.stringify(named),
+    );
+  }
+});

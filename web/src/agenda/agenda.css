@@ -98,6 +98,26 @@
   margin: 0 0 8px;
 }
 
+/* The grid (or the month, or the list) and, under it, what a drop did or why it was refused. The grid is taller than the
+   window: the note is the last thing of this column and sticks to the bottom of the pane, so that it is in sight wherever
+   the pane is scrolled to, and it only covers the end of the grid. */
+.agenda-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.agenda-report {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
 /* The grid: a gutter for the hours, then a column a day (`gridColumns` gives the widths: week-ends are narrower). An hour
    is as tall as the window leaves room for (the head, the night, the evening and the margins take about 25rem), from
    3.6rem to 6rem. */
@@ -354,6 +374,11 @@
 .al-row.todo,
 .as-row.todo {
   --tone: var(--muted);
+}
+
+/* A task that an agent can run alone, offered in the left column: the tone of what is planned. */
+.as-row.plannable {
+  --tone: var(--accent);
 }
 
 .ag-ev.session,
@@ -906,4 +931,43 @@ button.as-row:focus-visible {
 
 .ae-field .choice-group.compact .choice.checked {
   border-color: var(--accent);
+}
+
+/* [SPEC-AG-6] Drag and drop: what can be picked up shows a hand, the column draws the hour where a drop would land. */
+.ag-ev[draggable='true'],
+.ag-chip[draggable='true'],
+.as-rows li[draggable='true'] {
+  cursor: grab;
+}
+
+.ag-drop {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  height: 0;
+  border-top: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+.ag-drop.refused {
+  border-top-style: dashed;
+  border-top-color: var(--danger);
+}
+
+.ag-drop-hour {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--bg-1);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  transform: translateY(-100%);
+}
+
+.ag-drop.refused .ag-drop-hour {
+  background: var(--danger);
 }

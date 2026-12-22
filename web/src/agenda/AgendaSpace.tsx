@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LabelledItem, ScheduledItemInput, ScheduledItemPatch } from '../../../shared/scheduled.ts';
 import type { TodoItem } from '../../../shared/todos.ts';
-import type { Epic, Project, Session } from '../../../shared/types.ts';
+import type { Epic, Project, Session, Task } from '../../../shared/types.ts';
+import { projectThreshold } from '../backlog/triage-cell.ts';
 import { ALERT_BEFORE_MS, clock } from '../calendar.ts';
 import { consumeFocus, usePendingFocus } from '../focus-request.ts';
-import { plural } from '../format.ts';
+import { errorMessage, plural } from '../format.ts';
 import { startOfDay } from '../home/model.ts';
 import { useMachineInfo } from '../MachineSwitcher.tsx';
 import { useNow } from '../polling.tsx';
@@ -21,6 +22,15 @@ import { AgendaInspector, type InspectorActions } from './AgendaInspector.tsx';
 import { AgendaList } from './AgendaList.tsx';
 import { AgendaMonth } from './AgendaMonth.tsx';
 import { AgendaSide } from './AgendaSide.tsx';
+import {
+  dropNotice,
+  dropProblem,
+  plannableRow,
+  plannableTasks,
+  type DragHandlers,
+  type DragPayload,
+  type DropReport,
+} from './drop-model.ts';
 import {
   ALL_FILTERS,
   filterItems,
@@ -39,11 +49,12 @@ import {
   nextRuns,
   patchOf,
   planStart,
+  taskDraft,
   type EditorDraft,
 } from './editor-model.ts';
 import { periodOf, shiftAnchor, type AgendaMode, type Period } from './period.ts';
 import { readingNotes } from './reading-notes.ts';
-import { confirmRun, createItem, deleteItem, runItemNow, skipRun, updateItem } from './schedule-api.ts';
+import { confirmRun, createItem, deleteItem, moveRun, runItemNow, skipRun, updateItem } from './schedule-api.ts';
 import { contextPeriod, missedRows, templateRows, todoRows, upcomingRows } from './side-model.ts';
 import { useAgendaReading, type AgendaReading } from './useAgendaReading.ts';
 import { useReminders, type Reminders } from './use-reminders.ts';
@@ -81,6 +92,7 @@ export function AgendaScreen({
   projects,
   sessions,
   epics,
+  tasks,
   machineName,
   todos,
   todosFailure,
@@ -89,6 +101,8 @@ export function AgendaScreen({
   editing,
   horizon,
   actions,
+  drag,
+  report,
   onSelect,
   onToday,
   onShift,
@@ -99,6 +113,7 @@ export function AgendaScreen({
   onGoTo,
   onPlan,
   onEdit,
+  onPlanTask,
   onDuplicate,
   onCloseEditor,
 }: {
@@ -112,6 +127,8 @@ export function AgendaScreen({
   /** The sessions of the machine: those that no item started are « non planifiées ». */
   sessions: readonly Session[];
   epics: readonly Epic[];
+  /** The tasks of the machine: those that an agent can run alone are « planifiables ». */
+  tasks: readonly Task[];
   /** The machine the screen is on, named in the editor. */
   machineName: string;
   /** The to-do list of the machine; null before it is read. */
@@ -124,6 +141,10 @@ export function AgendaScreen({
   /** The reading of the days to come, read while the editor is open: the runs of the item it changes. */
   horizon: AgendaReading;
   actions: ScreenActions;
+  /** What a drag carries and where it ends: the grid and the left column draw and take it. */
+  drag: DragHandlers;
+  /** What the last drop did or why it was refused; null before any. */
+  report: DropReport | null;
   onSelect: (key: string | null) => void;
   onToday: () => void;
   onShift: (direction: -1 | 1) => void;
@@ -139,6 +160,8 @@ export function AgendaScreen({
   onPlan: () => void;
   /** A model of the left column opens in the editor. */
   onEdit: (itemId: string) => void;
+  /** A task of « Planifiables » opens in the editor: the way to pick its hour without a drag. */
+  onPlanTask: (taskId: string) => void;
   /** « Dupliquer »: the copy of a model, as a new form. */
   onDuplicate: (draft: EditorDraft) => void;
   onCloseEditor: () => void;
@@ -156,6 +179,14 @@ export function AgendaScreen({
     () => (context.view === null ? [] : viewItems(context.view, nameOf, now)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `nameOf` is made of `projects`.
     [context.view, projects, now],
+  );
+  const plannable = useMemo(
+    () =>
+      plannableTasks(tasks, context.view?.items ?? []).map((task) =>
+        plannableRow(task, nameOf(task.projectId), projectThreshold(projects, task.projectId)),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `nameOf` is made of `projects`.
+    [tasks, context.view, projects],
   );
   const picked = items.find((item) => item.key === selected) ?? null;
   const notes = readingNotes(reading, period);
@@ -212,20 +243,34 @@ export function AgendaScreen({
           templates={templateRows(context.view?.items ?? [])}
           upcoming={upcomingRows(around, now)}
           missed={missedRows(around, now)}
+          plannable={plannable}
           todos={todos === null ? null : todoRows(todos, now)}
           todosFailure={todosFailure}
+          drag={drag}
           onPickDay={onAnchor}
           onGoTo={onGoTo}
           onEdit={onEdit}
           onRunNow={actions.runNow}
+          onPlanTask={onPlanTask}
         />
-        {period.mode === 'month' ? (
-          <AgendaMonth columns={columns} anchor={period.anchor} onPickDay={onOpenDay} />
-        ) : period.mode === 'list' ? (
-          <AgendaList days={days} selected={picked?.key ?? null} onSelect={onSelect} />
-        ) : (
-          <AgendaGrid columns={columns} selected={picked?.key ?? null} onSelect={onSelect} />
-        )}
+        <div className="agenda-main">
+          {period.mode === 'month' ? (
+            <AgendaMonth columns={columns} anchor={period.anchor} onPickDay={onOpenDay} />
+          ) : period.mode === 'list' ? (
+            <AgendaList days={days} selected={picked?.key ?? null} onSelect={onSelect} />
+          ) : (
+            <AgendaGrid columns={columns} selected={picked?.key ?? null} now={now} drag={drag} onSelect={onSelect} />
+          )}
+          {report === null ? null : report.error ? (
+            <p className="form-error agenda-report" role="alert">
+              {report.text}
+            </p>
+          ) : (
+            <p className="hint agenda-report" role="status">
+              {report.text}
+            </p>
+          )}
+        </div>
         {editing === null ? (
           <AgendaInspector item={picked} now={now} leadMs={lead} actions={actions} />
         ) : (
@@ -251,7 +296,7 @@ export function AgendaScreen({
 
 export function AgendaSpace() {
   const now = useNow();
-  const { projects, sessions, epics } = useStore();
+  const { projects, sessions, epics, tasks } = useStore();
   const todos = useTodos();
   const machine = useMachine();
   const machineInfo = useMachineInfo();
@@ -264,6 +309,8 @@ export function AgendaSpace() {
   const [selected, setSelected] = useState<string | null>(null);
   const [filters, setFilters] = useState<ReadonlySet<AgendaFilter>>(ALL_FILTERS);
   const [editing, setEditing] = useState<EditorState | null>(null);
+  const [dragging, setDragging] = useState<DragPayload | null>(null);
+  const [report, setReport] = useState<DropReport | null>(null);
   const openings = useRef(0);
   const open = (draft: EditorDraft): void => {
     openings.current += 1;
@@ -331,6 +378,50 @@ export function AgendaSpace() {
     },
   };
 
+  // [SPEC-AG-6] What a drop writes: a task of « Planifiables » becomes an item at that hour (the hour validates it), a
+  // to-do item takes the hour, an occurrence moves to it and no other. A refusal is written above the grid.
+  const place = async (payload: DragPayload, at: number): Promise<string> => {
+    if (payload.kind === 'todo') {
+      await updateTodo(payload.id, { plannedAt: at });
+      await todos.refresh();
+      return dropNotice(payload, at, Date.now(), false);
+    }
+    if (payload.kind === 'run') {
+      await moveRun(payload.id, at);
+      return dropNotice(payload, at, Date.now(), false);
+    }
+    const task = tasks.find((candidate) => candidate.id === payload.id);
+    if (task === undefined) throw new Error('Cette tâche n’existe plus');
+    const input: ScheduledItemInput | { error: string } = inputOf(taskDraft(task, at));
+    if ('error' in input) throw new Error(input.error);
+    await createItem(input);
+    return dropNotice(payload, at, Date.now(), task.execution.type === 'llm');
+  };
+  const drag: DragHandlers = {
+    active: dragging,
+    start: (payload) => {
+      setDragging(payload);
+      setReport(null);
+    },
+    end: () => setDragging(null),
+    drop: (payload, at) => {
+      setDragging(null);
+      const problem = dropProblem(payload, at, Date.now());
+      if (problem !== null) {
+        setReport({ error: true, text: problem });
+        return;
+      }
+      void place(payload, at).then(
+        (text) => setReport({ error: false, text }),
+        (cause: unknown) => setReport({ error: true, text: errorMessage(cause) }),
+      );
+    },
+    refuse: (message) => {
+      setDragging(null);
+      setReport({ error: true, text: message });
+    },
+  };
+
   return (
     <AgendaScreen
       period={period}
@@ -341,6 +432,7 @@ export function AgendaSpace() {
       projects={projects}
       sessions={sessions}
       epics={epics}
+      tasks={tasks}
       machineName={machineName}
       todos={todos.items}
       todosFailure={todos.loadError}
@@ -349,6 +441,8 @@ export function AgendaSpace() {
       editing={editing}
       horizon={horizon}
       actions={actions}
+      drag={drag}
+      report={report}
       onSelect={(key) => {
         setSelected(key);
         // Another entry takes the inspector: what was written in the editor and not saved is dropped.
@@ -359,6 +453,10 @@ export function AgendaSpace() {
         const item = storedItem(itemId, reading.view?.items, context.view?.items);
         const draft = item === null ? null : draftOfItem(item);
         if (draft !== null) open(draft);
+      }}
+      onPlanTask={(taskId) => {
+        const task = tasks.find((candidate) => candidate.id === taskId);
+        if (task !== undefined) open(taskDraft(task, planStart(anchor, now)));
       }}
       onDuplicate={open}
       onCloseEditor={() => setEditing(null)}

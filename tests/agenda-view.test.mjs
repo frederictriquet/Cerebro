@@ -405,3 +405,10 @@ test('a to-do item from a machine older than the planner has no place in the gri
   assert.equal(parseTodoItem({ ...old, plannedAt: '5' }), null);
   assert.equal(parseTodoItem({ ...old, plannedMinutes: 'x' }), null);
 });
+
+test('[SPEC-AG-6] an item carries its history only when the machine gives one', () => {
+  const plain = view({ items: [item()] }).items[0];
+  assert.equal('history' in plain, false);
+  const told = view({ items: [item()], historyOf: () => ({ succeeded: 1, total: 2 }) }).items[0];
+  assert.deepEqual(told.history, { succeeded: 1, total: 2 });
+});

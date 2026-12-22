@@ -60,11 +60,12 @@ const next = [
 ];
 
 const calls = [];
-const failure = { message: null };
+const failure = { message: null, raw: undefined };
 const noted =
   (name) =>
   async (...args) => {
     calls.push([name, ...args]);
+    if (failure.raw !== undefined) throw failure.raw;
     if (failure.message !== null) throw new Error(failure.message);
   };
 const actions = { save: noted('save'), remove: noted('remove'), runNow: noted('runNow') };
@@ -511,4 +512,112 @@ test('« Le jour du » proposes a last day a month after today, « Jamais » tak
     (node) => node.type === 'button' && textOf(node) === 'Jamais',
   )[0].props.onClick();
   assert.equal(draftOf(ending.updates).end, '');
+});
+
+/** The editor with its search fields replaced by what they are given, to read the choices they offer and to pick. */
+async function runSpied(patch, states = []) {
+  const seen = [];
+  const spied = {
+    ...stubs,
+    'PickerField.tsx': {
+      PickerField: (props) => {
+        seen.push(props);
+        return null;
+      },
+    },
+  };
+  const fake = fakeReact(states);
+  const { AgendaEditor } = await createTree(spied, fake.react).load('agenda/AgendaEditor.tsx');
+  const tree = expand(AgendaEditor(propsOf(patch)));
+  return { tree, updates: fake.updates, picker: (label) => seen.find((props) => props.label === label) };
+}
+const drafts = (updates) => updates.filter((update) => update.index === 0).map((update) => update.value);
+
+test('a refusal that says nothing is still written in the editor', async () => {
+  calls.length = 0;
+  failure.raw = 'refusé';
+  try {
+    const silent = await run({ item: stored() });
+    button(silent.tree, 'Enregistrer').props.onClick();
+    await settle();
+    assert.deepEqual(silent.updates.filter((update) => update.index === 2).at(-1), {
+      index: 2,
+      value: 'Enregistrement impossible',
+    });
+  } finally {
+    failure.raw = undefined;
+  }
+});
+
+test('a session is picked among those the item can type into: all for a model, those of the project of an epic', async () => {
+  const imposed = { type: 'imposed-session', sessionId: 's1' };
+  const model_ = await runSpied({ item: stored({ execution: imposed, projectId: null }) });
+  assert.deepEqual(
+    model_.picker('Session').items.map((one) => one.id),
+    ['s1', 's2'],
+  );
+  const epic = stored({
+    kind: 'epic',
+    epicId: 'e1',
+    title: '',
+    instructions: '',
+    maxMinutes: null,
+    projectId: null,
+    label: 'Migration',
+    recurrence: { kind: 'once', at: at(12, 24, 9) },
+    execution: { type: 'imposed-session', sessionId: 's2' },
+  });
+  const entrusted = await runSpied({ item: epic });
+  assert.deepEqual(
+    entrusted.picker('Session').items.map((one) => one.id),
+    ['s2'],
+    'the epic belongs to the project of s2',
+  );
+  entrusted.picker('Session').onPick({ id: 's2' });
+  assert.equal(drafts(entrusted.updates)[0].sessionId, 's2');
+});
+
+test('the project of a model is picked among the projects; « Celui de la session » only for a model that types into one', async () => {
+  const imposed = await runSpied({ item: stored({ execution: { type: 'imposed-session', sessionId: 's1' } }) });
+  const ids = imposed.picker('Projet').items.map((one) => one.id);
+  assert.equal(ids[0], '');
+  assert.deepEqual(ids.slice(1).sort(), ['p1', 'p2']);
+  assert.equal(imposed.picker('Projet').items[0].label, 'Celui de la session');
+  const fresh = await runSpied({ item: null });
+  assert.deepEqual(
+    fresh
+      .picker('Projet')
+      .items.map((one) => one.id)
+      .sort(),
+    ['p1', 'p2'],
+  );
+  // The pick goes to the form: « Celui de la session » is no project.
+  imposed.picker('Projet').onPick({ id: '' });
+  imposed.picker('Projet').onPick({ id: 'p2' });
+  assert.deepEqual(
+    drafts(imposed.updates).map((draft) => draft.projectId),
+    [null, 'p2'],
+  );
+});
+
+test('a new session has the settings of its project, shown and not to be changed', async () => {
+  const withDefaults = projects.map((project) =>
+    project.id === 'p2' ? { ...project, sessionDefaults: { agent: 'gemini', model: null, effort: null } } : project,
+  );
+  const { tree } = await run({ projects: withDefaults, item: stored({ projectId: 'p2' }) });
+  const [llm] = findAll(tree, (node) => node.props?.className === 'llm');
+  assert.deepEqual([llm.props['data-agent'], llm.props['data-disabled']], ['gemini', 'true']);
+});
+
+test('a day of a weekly item is taken off by picking it again, and another is added', async () => {
+  const { tree, updates } = await run({
+    item: stored({ recurrence: { kind: 'weekly', time: '18:00', days: [2, 4], end: null } }),
+  });
+  const day = (name) => findAll(tree, (node) => node.type === 'button' && node.props.title === name)[0];
+  day('Mardi').props.onClick();
+  day('Lundi').props.onClick();
+  assert.deepEqual(
+    drafts(updates).map((draft) => draft.days),
+    [[4], [2, 4, 1]],
+  );
 });
