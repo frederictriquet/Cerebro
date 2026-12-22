@@ -19,7 +19,8 @@ const { createServices } = await import('../server/services.ts');
 const { SlackNotifier } = await import('../server/slack.ts');
 const { TopicStore } = await import('../server/topic-store.ts');
 const { notifyTopicProposals } = await import('../server/topic-notifications.ts');
-const { proposalMessage } = await import('../server/slack-format.ts');
+const { proposalMessage, splitMessage, topicQuestionMessage, topicSummaryMessage } =
+  await import('../server/slack-format.ts');
 
 const db = new CerebroDatabase(':memory:');
 const manager = new SessionManager(db, createServices(db));
@@ -201,4 +202,52 @@ test('nothing goes out once Slack is stopped, even when it stops while the messa
     waiting.mock.restore();
   }
   assert.equal(posts().length, 0);
+});
+
+// [SPEC-TP-7] « Résumer sur Slack » and « Poser sur Slack » go to the direct message of the owner, in pieces Slack takes.
+test('a message of the Topics screen goes to the direct message in as many pieces as Slack takes, and a refusal rejects', async () => {
+  const line = 'x'.repeat(1000);
+  await notifier.topicMessage(Array.from({ length: 9 }, () => line).join('\n'));
+  assert.equal(posts().length, splitMessage(Array.from({ length: 9 }, () => line).join('\n')).length);
+  assert.ok(posts().length > 1, 'cut in pieces');
+  assert.ok(posts().every((post) => post.body.channel === 'DM' && post.body.text.length <= 4000));
+  assert.equal(
+    posts()
+      .map((post) => post.body.text)
+      .join('\n'),
+    Array.from({ length: 9 }, () => line).join('\n'),
+  );
+
+  calls.length = 0;
+  failures.set('chat.postMessage', [() => json({ ok: false, error: 'channel_not_found' })]);
+  await assert.rejects(notifier.topicMessage('Bonjour'), /channel_not_found/);
+});
+
+test('a message of the Topics screen is not queued when Slack is stopped: it rejects', async () => {
+  calls.length = 0;
+  const stopped = new SlackNotifier(manager, db, peers);
+  stopped.stop();
+  await assert.rejects(stopped.topicMessage('Bonjour'), /s’arrête/);
+  assert.deepEqual(calls, []);
+});
+
+test('the messages of a topic carry its title, its project and the address of its page, escaped', () => {
+  const topic = { id: 't 1', projectId: 'p 1', title: '<A> & B' };
+  assert.equal(
+    topicSummaryMessage(topic, 'R&D', ['[Synthèse]', 'a < b']),
+    [
+      ':memo: *&lt;A&gt; &amp; B* · R&amp;D',
+      '[Synthèse]',
+      'a &lt; b',
+      '<http://cerebro.test/#/p/p%201/topics/t%201|Ouvrir le topic dans Cerebro>',
+    ].join('\n'),
+  );
+  assert.equal(
+    topicQuestionMessage({ ...topic, projectId: null }, null, 'Qui <ici> ?\nQuand ?'),
+    [
+      ':question: *&lt;A&gt; &amp; B* · question ouverte',
+      '> Qui &lt;ici&gt; ?\n> Quand ?',
+      '<http://cerebro.test/#/topics/t%201|Ouvrir le topic dans Cerebro>',
+    ].join('\n'),
+  );
 });

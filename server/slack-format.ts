@@ -129,6 +129,46 @@ export function splitMessage(text: string): string[] {
   return balanced;
 }
 
+/** [SPEC-TP-7] The page of a topic in Cerebro, from a message of Slack. */
+export function topicLink(topic: { id: string; projectId: string | null }, label: string): string {
+  const id = encodeURIComponent(topic.id);
+  return cerebroLink(
+    topic.projectId === null ? `#/topics/${id}` : `#/p/${encodeURIComponent(topic.projectId)}/topics/${id}`,
+    label,
+  );
+}
+
+/**
+ * [SPEC-TP-7] « Résumer sur Slack »: the synthesis of a topic, the lines a session reads (`lines`), then the link to the
+ * topic. Sent to the owner alone.
+ */
+export function topicSummaryMessage(
+  topic: { id: string; projectId: string | null; title: string },
+  projectName: string | null,
+  lines: readonly string[],
+): string {
+  const where = projectName === null ? '' : ` · ${escapeMrkdwn(projectName)}`;
+  return [
+    `:memo: *${escapeMrkdwn(topic.title)}*${where}`,
+    ...lines.map((line) => escapeMrkdwn(line)),
+    topicLink(topic, 'Ouvrir le topic dans Cerebro'),
+  ].join('\n');
+}
+
+/** [SPEC-TP-7] « Poser sur Slack »: an open question of a topic, as a reminder for the owner alone. */
+export function topicQuestionMessage(
+  topic: { id: string; projectId: string | null; title: string },
+  projectName: string | null,
+  question: string,
+): string {
+  const where = projectName === null ? '' : ` · ${escapeMrkdwn(projectName)}`;
+  return [
+    `:question: *${escapeMrkdwn(topic.title)}*${where} · question ouverte`,
+    `> ${escapeMrkdwn(question).replaceAll('\n', '\n> ')}`,
+    topicLink(topic, 'Ouvrir le topic dans Cerebro'),
+  ].join('\n');
+}
+
 export function sessionHeader(db: CerebroDatabase, session: Session): string {
   const project = db.getProject(session.projectId);
   return `*${escapeMrkdwn(project?.name ?? 'Projet inconnu')}* · ${escapeMrkdwn(session.title)} (${session.agent})`;

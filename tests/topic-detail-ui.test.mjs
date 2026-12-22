@@ -17,8 +17,18 @@ class ApiError extends Error {
 
 const NOW = 10_000_000;
 const calls = [];
-const api = { versions: [], page: { items: [], next: null }, fail: null, seenFail: null, followFail: null };
-const store = { connected: true, topicsVersion: 0 };
+const api = {
+  versions: [],
+  page: { items: [], next: null },
+  fail: null,
+  seenFail: null,
+  followFail: null,
+  slackFail: null,
+  taskFail: null,
+  subscribeFail: null,
+  made: { global: false, taskId: 'k1', projectId: 'p1' },
+};
+const store = { connected: true, topicsVersion: 0, sessions: [] };
 const settings = { view: null };
 const stubs = {
   'store.tsx': { useStore: () => store },
@@ -42,6 +52,19 @@ const stubs = {
     setTopicFollowed: async (id, followed) => {
       calls.push(['follow', id, followed]);
       if (api.followFail !== null) throw api.followFail;
+    },
+    sendToSlack: async (id, message) => {
+      calls.push(['slack', id, message]);
+      if (api.slackFail !== null) throw api.slackFail;
+    },
+    createTaskFromTopic: async (id, text) => {
+      calls.push(['task', id, text]);
+      if (api.taskFail !== null) throw api.taskFail;
+      return api.made;
+    },
+    subscribeSession: async (id, sessionId) => {
+      calls.push(['subscribe', id, sessionId]);
+      if (api.subscribeFail !== null) throw api.subscribeFail;
     },
   },
 };
@@ -109,9 +132,20 @@ const synthesis = (over = {}) => ({
 
 const reset = () => {
   calls.length = 0;
-  Object.assign(api, { versions: [], page: { items: [], next: null }, fail: null, seenFail: null, followFail: null });
-  Object.assign(store, { connected: true, topicsVersion: 0 });
+  Object.assign(api, {
+    versions: [],
+    page: { items: [], next: null },
+    fail: null,
+    seenFail: null,
+    followFail: null,
+    slackFail: null,
+    taskFail: null,
+    subscribeFail: null,
+    made: { global: false, taskId: 'k1', projectId: 'p1' },
+  });
+  Object.assign(store, { connected: true, topicsVersion: 0, sessions: [] });
   settings.view = null;
+  gesturesStub.value = quietGestures;
 };
 
 const model = await createTree(stubs).load('topics/topic-detail-model.ts');
@@ -388,6 +422,8 @@ const mount = async (file, name, props, { states = [], effects = false } = {}) =
   return { tree: expand(tree[name](props)), updates: fake.updates };
 };
 const detailStub = { value: null };
+const gesturesStub = { value: null };
+const quietGestures = { notice: null, error: null, busy: false, ask: async () => true, createTask: async () => true };
 const detailArgs = [];
 const detailStubs = {
   ...stubs,
@@ -403,7 +439,13 @@ const detailStubs = {
         'data-synthesis': props.synthesis === null ? 'none' : props.synthesis.text,
         'data-versions': String(props.versions?.length ?? 'null'),
         'data-held': String(props.held),
+        'data-busy': String(props.busy),
+        onClick: () => props,
       }),
+  },
+  'topics/useTopicGestures.ts': { useTopicGestures: () => gesturesStub.value },
+  'topics/TopicGestures.tsx': {
+    TopicGesturesRow: (props) => h('div', { 'data-gestures': String(props.hasSynthesis), onClick: () => props }),
   },
   'topics/TopicTimeline.tsx': {
     TopicTimeline: (props) =>
@@ -436,11 +478,14 @@ const mountDetail = async (props, { states = [], connected = true, unmount = fal
   store.connected = true;
   return { tree: rendered, updates: fake.updates };
 };
+const part2 = (mounted) =>
+  findAll(mounted.tree, (node) => node.props?.['data-synthesis'] !== undefined)[0].props.onClick();
 const buttons = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label);
 
 test('the header of a topic names its project, its sessions and the way to follow it or not', async () => {
   reset();
   detailStub.value = { ...detailDefaults };
+  gesturesStub.value = quietGestures;
   const header = await mountDetail({ topic: topic({ subscribers: ['a', 'b'] }) });
   const text = textOf(findAll(header.tree, (node) => node.type === 'header')[0]);
   assert.match(text, /Agenda Outlook/);
@@ -454,6 +499,64 @@ test('the header of a topic names its project, its sessions and the way to follo
   assert.match(bareText, /Archivé/);
   assert.match(bareText, /aucune session abonnée/);
   assert.equal(buttons(bare.tree, 'Suivre').length, 1);
+  assert.deepEqual(
+    findAll(bare.tree, (node) => node.props?.['aria-label'] === 'Sessions abonnées'),
+    [],
+  );
+});
+
+test('the header names the sessions subscribed, links the ones that still exist, and says the others are gone', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  gesturesStub.value = quietGestures;
+  store.sessions = [
+    { id: 'a b', title: 'Refonte agenda', status: 'idle', createdAt: 1 },
+    { id: 'c', title: '[CEREBRO_EPIC_STEP] Étape de l’epic « Agenda »', status: 'idle', createdAt: 2 },
+  ];
+  const named = await mountDetail({ topic: topic({ subscribers: ['a b', 'c', 'gone'] }) });
+  const list = findAll(named.tree, (node) => node.props?.['aria-label'] === 'Sessions abonnées')[0];
+  assert.deepEqual(
+    findAll(list, (node) => node.type === 'li').map((node) => textOf(node)),
+    ['Refonte agenda', 'Étape de l’epic « Agenda »', 'Session terminée ou supprimée'],
+  );
+  assert.deepEqual(
+    findAll(list, (node) => node.type === 'a').map((node) => node.props.href),
+    ['#/s/a%20b', '#/s/c'],
+    'only a session that is still there has a page',
+  );
+});
+
+test('what a gesture did is told under the header, with the link to what it made, and what stopped it is an alert', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  gesturesStub.value = {
+    ...quietGestures,
+    notice: { text: 'Tâche créée dans le projet et liée au topic.', href: '/p/p1/tasks/k 1' },
+  };
+  const made = await mountDetail({});
+  const status = findAll(made.tree, (node) => node.props?.role === 'status')[0];
+  assert.match(textOf(status), /^Tâche créée dans le projet et liée au topic\. Ouvrir la tâche$/);
+  assert.deepEqual(
+    findAll(status, (node) => node.type === 'a').map((node) => node.props.href),
+    ['#/p/p1/tasks/k 1'],
+  );
+  gesturesStub.value = { ...quietGestures, notice: { text: 'Résumé envoyé en message direct sur Slack.', href: null } };
+  const sent = await mountDetail({});
+  assert.equal(findAll(sent.tree, (node) => node.type === 'a').length, 0);
+  assert.equal(
+    textOf(findAll(sent.tree, (node) => node.props?.role === 'status')[0]),
+    'Résumé envoyé en message direct sur Slack.',
+  );
+  gesturesStub.value = { ...quietGestures, error: 'Slack n’est pas configuré sur cette machine : rien n’a été envoyé' };
+  const failed = await mountDetail({});
+  assert.deepEqual(
+    findAll(failed.tree, (node) => node.props?.role === 'alert').map((node) => textOf(node)),
+    ['Slack n’est pas configuré sur cette machine : rien n’a été envoyé'],
+  );
+  assert.deepEqual(
+    findAll(failed.tree, (node) => node.props?.role === 'status'),
+    [],
+  );
 });
 
 test('« Ne plus suivre » and « Suivre » ask the server for the opposite of what the topic is', async () => {
@@ -550,6 +653,23 @@ test('the detail gives the synthesis, the versions and the chronology to its par
   assert.equal(part('data-synthesis')['data-synthesis'], 'Le chantier ajoute des tâches planifiées.');
   assert.equal(part('data-synthesis')['data-versions'], '1');
   assert.equal(part('data-synthesis')['data-held'], 'true');
+  const given = part('data-synthesis').onClick();
+  assert.equal(given.onAsk, quietGestures.ask, 'the questions are asked on Slack through the gestures of the topic');
+  assert.equal(given.onTask, quietGestures.createTask);
+  assert.equal(given.busy, false);
+  assert.equal(
+    findAll(full.tree, (node) => node.props?.['data-gestures'] !== undefined)[0].props['data-gestures'],
+    'true',
+  );
+  gesturesStub.value = { ...quietGestures, busy: true };
+  const waiting = await mountDetail({ topic: topic({ synthesis: JSON.stringify(synthesis()) }) });
+  assert.equal(part2(waiting).busy, true, 'the buttons wait for the gesture under way');
+  gesturesStub.value = quietGestures;
+  const without = await mountDetail({});
+  assert.equal(
+    findAll(without.tree, (node) => node.props?.['data-gestures'] !== undefined)[0].props['data-gestures'],
+    'false',
+  );
   assert.deepEqual(
     [part('data-timeline')['data-timeline'], part('data-timeline')['data-more'], part('data-timeline')['data-opened']],
     ['2', 'true', '777'],
@@ -575,6 +695,9 @@ const synthesisProps = (over = {}) => ({
   versions: [version()],
   held: false,
   now: NOW,
+  busy: false,
+  onAsk: async () => true,
+  onTask: async () => true,
   ...over,
 });
 
@@ -593,8 +716,8 @@ test('the synthesis shows its date, the contributions by source, the decisions, 
   );
   assert.match(page, /<dt>CI<\/dt><dd>2 échecs<\/dd>/);
   assert.match(page, /<h3>Questions ouvertes<\/h3><span class="meta">1<\/span>/);
-  assert.match(page, /<li>Que faire du changement d’heure \?<\/li>/);
-  assert.match(page, /<span class="pill">Tâche<\/span> Corriger le test/);
+  assert.match(page, /<li><span>Que faire du changement d’heure \?<\/span><span class="topic-row-actions">/);
+  assert.match(page, /<span class="pill">Tâche<\/span> Corriger le test<\/span>/);
   assert.match(page, /aria-label="Versions de la synthèse"/);
   assert.doesNotMatch(page, /Toutes les versions/);
   assert.doesNotMatch(page, /<select/);
@@ -603,6 +726,7 @@ test('the synthesis shows its date, the contributions by source, the decisions, 
     'TopicSynthesis',
     synthesisProps({
       synthesis: synthesis({
+        questions: [],
         actions: [
           { kind: 'subscribe', label: 'a' },
           { kind: 'other', label: 'b' },
@@ -610,8 +734,9 @@ test('the synthesis shows its date, the contributions by source, the decisions, 
       }),
     }),
   );
-  assert.match(kinds, /<span class="pill">Abonnement<\/span> a/);
-  assert.match(kinds, /<span class="pill">Autre<\/span> b/);
+  assert.match(kinds, /<span class="pill">Abonnement<\/span> a<\/span><\/li>/);
+  assert.match(kinds, /<span class="pill">Autre<\/span> b<\/span><\/li>/);
+  assert.doesNotMatch(kinds, /Créer une tâche/, 'only a suggested task can be made into one');
 });
 
 test('the synthesis leaves out the sections it has nothing for, and says why there is no synthesis', async () => {

@@ -9,10 +9,14 @@ import {
   type TopicListEntry,
   type TopicProposalEntry,
 } from '../shared/topic-api.ts';
+import { synthesisLines } from '../shared/topic-news.ts';
 import { topicNeighbours } from '../shared/topic-neighbours.ts';
+import { SYNTHESIS_STATEMENT_MAX, parseSynthesis } from '../shared/topic-synthesis.ts';
 import type { Topic, TopicSource, TopicStatus } from '../shared/topics.ts';
 import type { RouteContext } from './route-context.ts';
 import { error, routeErrors } from './routes-util.ts';
+import { MAX_TASK_LENGTH, taskText } from './task-routes.ts';
+import { topicQuestionMessage, topicSummaryMessage } from './slack-format.ts';
 import { WatchError } from './slack.ts';
 import { topicsHeld } from './topic-settings.ts';
 import { syncSlackWatches } from './topic-watches.ts';
@@ -324,6 +328,60 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
     if (!result.ok) return result.reply;
     changed();
     return reply.send(result.value);
+  });
+
+  // [SPEC-TP-7] « Créer une tâche »: a task of the project of the topic, linked to it, or of the global backlog when the
+  // topic has no project (a task of that backlog has no project to link from: it carries the title of the topic).
+  app.post<{ Params: { id: string } }>('/api/topics/:id/tasks', async (request, reply) => {
+    const result = await orError(reply, () => {
+      const topic = topicOf(request.params.id);
+      const text = taskText(asRecord(request.body)?.text);
+      if (text === null) throw new TopicError(400, `Le texte doit contenir entre 1 et ${MAX_TASK_LENGTH} caractères`);
+      if (topic.projectId === null) {
+        const labelled = `${text} (topic « ${topic.title} »)`;
+        const task = db.createGlobalTask(labelled.length <= MAX_TASK_LENGTH ? labelled : text, null);
+        return { global: true, task };
+      }
+      const task = db.createTask(topic.projectId, text, null);
+      store.addSource(topic.id, { kind: 'task', ref: task.id }, now());
+      topics.taskLinked(topic.id, task);
+      broadcast({ type: 'task', task });
+      changed();
+      return { global: false, task };
+    });
+    return result.ok ? reply.code(201).send(result.value) : result.reply;
+  });
+
+  // [SPEC-TP-7] « Résumer sur Slack » and « Poser sur Slack »: a direct message to the owner, never a channel, only when
+  // the owner clicks. Slack not set up, or refusing, is told in the answer.
+  app.post<{ Params: { id: string } }>('/api/topics/:id/slack', async (request, reply) => {
+    const result = await orError(reply, async () => {
+      const topic = topicOf(request.params.id);
+      const body = asRecord(request.body);
+      const projectName = topic.projectId === null ? null : (db.getProject(topic.projectId)?.name ?? null);
+      let text: string;
+      if (body?.kind === 'summary') {
+        const synthesis = parseSynthesis(topic.synthesis);
+        if (synthesis === null) throw new TopicError(409, 'Ce topic n’a pas encore de synthèse');
+        text = topicSummaryMessage(topic, projectName, synthesisLines(synthesis));
+      } else if (body?.kind === 'question') {
+        const question = typeof body.question === 'string' ? body.question.trim() : '';
+        if (question === '' || question.length > SYNTHESIS_STATEMENT_MAX)
+          throw new TopicError(400, `question attendue, de 1 à ${SYNTHESIS_STATEMENT_MAX} caractères`);
+        text = topicQuestionMessage(topic, projectName, question);
+      } else throw new TopicError(400, 'kind est summary ou question');
+      if (!notifier.status().enabled)
+        throw new TopicError(409, 'Slack n’est pas configuré sur cette machine : rien n’a été envoyé');
+      try {
+        await notifier.topicMessage(text);
+      } catch (cause) {
+        throw new TopicError(
+          502,
+          `Slack n’a pas reçu le message : ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+    });
+    return result.ok ? reply.code(204).send() : result.reply;
   });
 
   // [SPEC-TP-5] A session follows a topic: its next turn reads the synthesis, then the news of each version.

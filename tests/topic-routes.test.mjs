@@ -640,6 +640,18 @@ test('the clients are told of each change that was made, and of none that was re
       [409, 0],
       'settled already',
     );
+    const linked = await create({ title: 'Lié', projectId: project.id });
+    const [linkedStatus, linkedTold] = await told(() =>
+      call('POST', `/api/topics/${linked.id}/tasks`, { text: 'Faire' }),
+    );
+    assert.equal(linkedStatus, 201);
+    assert.ok(linkedTold >= 1, 'a task linked to the topic changes the topic: its sources and its contributions');
+    assert.deepEqual(
+      await told(() => call('POST', `/api/topics/${other.id}/tasks`, { text: 'Faire' })),
+      [201, 0],
+      'a task of the global backlog is not linked to a topic',
+    );
+    assert.deepEqual(await told(() => call('POST', `/api/topics/${linked.id}/tasks`, {})), [400, 0], 'refused');
     assert.deepEqual(await told(() => call('PATCH', '/api/topics/inconnu', { description: 'x' })), [404, 0], 'refused');
     assert.deepEqual(await told(() => call('POST', '/api/topics', { title: '' })), [400, 0], 'refused');
   } finally {
@@ -1071,4 +1083,97 @@ test('the topic settings of a project are saved part by part through the project
   const back = await call('PATCH', url, { topicSettings: null });
   assert.equal(back.status, 200);
   assert.deepEqual(back.body.topicSettings, defaults);
+});
+
+// [SPEC-TP-7] « Résumer sur Slack » and « Poser sur Slack »: a direct message to the owner, and a refusal that is told.
+test('a summary or a question of a topic goes to the owner by Slack, and what stops it is answered', async () => {
+  const sent = [];
+  const send = mock.method(SlackNotifier.prototype, 'topicMessage', async (text) => {
+    sent.push(text);
+  });
+  const empty = { text: 'Le flux est lu.', decisions: [], questions: [], facts: [], actions: [] };
+  const topic = await create({ title: 'Agenda & co', projectId: project.id });
+  const post = (id, payload) => call('POST', `/api/topics/${id}/slack`, payload);
+
+  assert.equal((await post(topic.id, { kind: 'summary' })).status, 409, 'nothing to summarise before a synthesis');
+  store.saveSynthesis(topic.id, { synthesis: empty, added: [] }, [], 100);
+  const summary = await post(topic.id, { kind: 'summary' });
+  assert.equal(summary.status, 204);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^:memo: \*Agenda &amp; co\* · Demo\nLe flux est lu\./);
+  assert.match(sent[0], new RegExp(`/#/p/${project.id}/topics/${topic.id}\\|Ouvrir le topic dans Cerebro>$`));
+
+  const question = await post(topic.id, { kind: 'question', question: '  Quel fuseau <UTC> ?  ' });
+  assert.equal(question.status, 204);
+  assert.equal(sent[1].split('\n')[1], '> Quel fuseau &lt;UTC&gt; ?', 'trimmed and escaped');
+
+  const alone = await create({ title: 'Sans projet' });
+  assert.equal((await post(alone.id, { kind: 'question', question: 'Q' })).status, 204);
+  assert.match(sent[2], new RegExp(`/#/topics/${alone.id}\\|`), 'a topic of no project has the address of « Tous »');
+  assert.doesNotMatch(sent[2].split('\n')[0], / · Demo/);
+
+  sent.length = 0;
+  for (const bad of [{}, { kind: 'autre' }, { kind: 'question' }, { kind: 'question', question: '   ' }]) {
+    assert.equal((await post(topic.id, bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await post(topic.id, { kind: 'question', question: 'x'.repeat(501) })).status, 400);
+  assert.equal((await post('inconnu', { kind: 'summary' })).status, 404);
+  assert.deepEqual(sent, [], 'a refused request sends nothing');
+
+  send.mock.mockImplementation(async () => {
+    throw new Error('channel_not_found');
+  });
+  const refused = await post(topic.id, { kind: 'summary' });
+  assert.equal(refused.status, 502);
+  assert.equal(refused.body.error, 'Slack n’a pas reçu le message : channel_not_found');
+
+  send.mock.restore();
+  const off = mock.method(SlackNotifier.prototype, 'status', () => ({ enabled: false, watchEnabled: false }));
+  const unset = await post(topic.id, { kind: 'summary' });
+  assert.equal(unset.status, 409);
+  assert.match(unset.body.error, /Slack n’est pas configuré sur cette machine/);
+  off.mock.restore();
+});
+
+// [SPEC-TP-7] « Créer une tâche » from a topic: a task of its project, linked to it; of the global backlog without one.
+test('a task made from a topic is one of its project, linked to it, or of the global backlog when it has no project', async () => {
+  const topic = await create({ title: 'Agenda', projectId: project.id });
+  const before = db.listTasks(project.id).length;
+  const made = await call('POST', `/api/topics/${topic.id}/tasks`, { text: '  Lire le flux ICS  ' });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.global, false);
+  assert.equal(made.body.task.text, 'Lire le flux ICS');
+  assert.equal(made.body.task.projectId, project.id);
+  assert.equal(db.getTask(made.body.task.id).text, 'Lire le flux ICS');
+  const entry = (await call('GET', `/api/topics/${topic.id}`)).body;
+  assert.deepEqual(
+    entry.sources.map((source) => [source.kind, source.ref]),
+    [['task', made.body.task.id]],
+    'the task is a source of the topic',
+  );
+  const items = (await call('GET', `/api/topics/${topic.id}/items`)).body.items;
+  assert.deepEqual(
+    items.map((entry) => entry.text),
+    ['Tâche liée : Lire le flux ICS'],
+  );
+
+  const alone = await create({ title: 'Sans projet' });
+  const global = await call('POST', `/api/topics/${alone.id}/tasks`, { text: 'Trancher' });
+  assert.equal(global.status, 201);
+  assert.equal(global.body.global, true);
+  assert.equal(global.body.task.text, 'Trancher (topic « Sans projet »)');
+  assert.ok(db.getGlobalTask(global.body.task.id) !== null);
+  assert.deepEqual((await call('GET', `/api/topics/${alone.id}`)).body.sources, [], 'nothing to link it from');
+  const long = await call('POST', `/api/topics/${alone.id}/tasks`, { text: 'x'.repeat(20_000) });
+  assert.equal(
+    long.body.task.text,
+    'x'.repeat(20_000),
+    'a text that fills the limit is not cut to make room for the title',
+  );
+
+  for (const body of [{}, { text: '' }, { text: '   ' }, { text: 'x'.repeat(20_001) }, { text: 4 }]) {
+    assert.equal((await call('POST', `/api/topics/${topic.id}/tasks`, body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await call('POST', '/api/topics/inconnu/tasks', { text: 'a' })).status, 404);
+  assert.equal(db.listTasks(project.id).length, before + 1, 'a refused request creates nothing');
 });

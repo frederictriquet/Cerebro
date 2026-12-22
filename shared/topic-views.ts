@@ -307,3 +307,18 @@ function parseSynthesisVersion(v: unknown): SynthesisVersion | null {
 /** The versions of the synthesis of a topic, the latest first, as `GET /api/topics/:id/versions` answers. */
 export const parseSynthesisVersions: Parser<SynthesisVersion[]> = (v) =>
   Array.isArray(v) ? parseItems(v, parseSynthesisVersion) : null;
+
+/** What « Créer une tâche » made: a task of the project of the topic (linked to it) or of the global backlog. */
+export interface TopicTaskMade {
+  global: boolean;
+  taskId: string;
+  /** The project of a task linked to the topic; null for a task of the global backlog. */
+  projectId: string | null;
+}
+
+export const parseTopicTaskMade: Parser<TopicTaskMade> = (v) => {
+  if (!isRecord(v) || typeof v.global !== 'boolean' || !isRecord(v.task)) return null;
+  const taskId = asString(v.task.id);
+  if (taskId === null) return null;
+  return { global: v.global, taskId, projectId: v.global ? null : asString(v.task.projectId) };
+};

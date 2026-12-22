@@ -11,7 +11,7 @@ import { SlackAlerts } from './slack-alerts.ts';
 import { postedWatchRequest } from './slack-auto-watch.ts';
 import { SlackClient, SlackTransport, slackUserTransport, type SlackResponse } from './slack-api.ts';
 import { POLL_INTERVAL_MS, SlackPoller } from './slack-polling.ts';
-import { escapeMrkdwn, laterThan } from './slack-format.ts';
+import { escapeMrkdwn, laterThan, splitMessage } from './slack-format.ts';
 import {
   DAY_MS,
   newWatch,
@@ -226,6 +226,18 @@ export class SlackNotifier {
   agendaMessage(text: string): Promise<void> {
     if (this.client.stopped) return Promise.reject(new Error('Le serveur s’arrête'));
     return this.client.serial('agenda', () => this.client.postToDm(text));
+  }
+
+  /**
+   * [SPEC-TP-7] A message of the Topics screen (« Résumer sur Slack », « Poser sur Slack ») in the direct message of the
+   * owner. It rejects when Slack refuses, or when the server is stopping: the owner who clicked reads the refusal where they
+   * clicked. The route tells before that when Slack is not set up.
+   */
+  topicMessage(text: string): Promise<void> {
+    if (this.client.stopped) return Promise.reject(new Error('Le serveur s’arrête'));
+    return this.client.serial('topics', async () => {
+      for (const chunk of splitMessage(text)) await this.client.postToDm(chunk);
+    });
   }
 
   /**

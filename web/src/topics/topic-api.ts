@@ -4,6 +4,8 @@ import type { SynthesisVersion } from '../../../shared/topic-synthesis.ts';
 import type { ItemSource } from '../../../shared/topics.ts';
 import {
   parseSynthesisVersions,
+  parseTopicTaskMade,
+  type TopicTaskMade,
   parseTopicEntry,
   parseTopicItemList,
   parseTopicItemsPage,
@@ -68,4 +70,26 @@ export async function markTopicSeen(topicId: string): Promise<void> {
 /** « Suivre » and « Ne plus suivre » in the header of a topic. */
 export async function setTopicFollowed(topicId: string, followed: boolean): Promise<void> {
   await api(apiPath`/api/topics/${topicId}`, send('PATCH', { followed }));
+}
+
+/** « Résumer sur Slack » (`summary`) and « Poser sur Slack » (`question`): a direct message to the owner. */
+export async function sendToSlack(
+  topicId: string,
+  message: { kind: 'summary' } | { kind: 'question'; question: string },
+): Promise<void> {
+  await api(apiPath`/api/topics/${topicId}/slack`, send('POST', message));
+}
+
+/** « Créer une tâche »: a task of the project of the topic, linked to it; of the global backlog for a topic of no project. */
+export const createTaskFromTopic = (topicId: string, text: string): Promise<TopicTaskMade> =>
+  apiParsed(apiPath`/api/topics/${topicId}/tasks`, parseTopicTaskMade, send('POST', { text }));
+
+/** « Injecter dans une session… »: the session reads the synthesis of the topic at its next turn. */
+export async function subscribeSession(topicId: string, sessionId: string): Promise<void> {
+  await api(apiPath`/api/topics/${topicId}/subscriptions`, send('POST', { sessionId }));
+}
+
+/** The session stops reading the topic. */
+export async function unsubscribeSession(topicId: string, sessionId: string): Promise<void> {
+  await api(apiPath`/api/topics/${topicId}/subscriptions`, send('DELETE', { sessionId }));
 }

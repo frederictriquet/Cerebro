@@ -19,6 +19,9 @@ export function TopicSynthesis({
   versions,
   held,
   now,
+  busy,
+  onAsk,
+  onTask,
 }: {
   topic: TopicListEntry;
   synthesis: Synthesis | null;
@@ -27,6 +30,12 @@ export function TopicSynthesis({
   /** The batches and the syntheses are held on this machine: the reason why a synthesis may not come. */
   held: boolean;
   now: number;
+  /** A gesture is under way: the buttons wait for it. */
+  busy: boolean;
+  /** « Poser sur Slack » on an open question. */
+  onAsk: (question: string) => Promise<boolean>;
+  /** « Créer une tâche » from an open question or a suggested action. */
+  onTask: (text: string) => Promise<boolean>;
 }) {
   const [allVersions, setAllVersions] = useState(false);
   const counts = sourceCounts(topic);
@@ -95,7 +104,29 @@ export function TopicSynthesis({
               </div>
               <ul className="topic-questions" aria-label="Questions ouvertes">
                 {synthesis.questions.map((question, index) => (
-                  <li key={`${index}-${question}`}>{question}</li>
+                  <li key={`${index}-${question}`}>
+                    <span>{question}</span>
+                    <span className="topic-row-actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-label={`Poser sur Slack : ${question}`}
+                        disabled={busy}
+                        onClick={() => void onAsk(question)}
+                      >
+                        Poser sur Slack
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-label={`Créer une tâche : ${question}`}
+                        disabled={busy}
+                        onClick={() => void onTask(question)}
+                      >
+                        Créer une tâche
+                      </button>
+                    </span>
+                  </li>
                 ))}
               </ul>
             </>
@@ -108,7 +139,22 @@ export function TopicSynthesis({
               <ul className="topic-actions" aria-label="Actions suggérées">
                 {synthesis.actions.map((action, index) => (
                   <li key={`${index}-${action.label}`}>
-                    <span className="pill">{ACTION_KINDS[action.kind]}</span> {action.label}
+                    <span>
+                      <span className="pill">{ACTION_KINDS[action.kind]}</span> {action.label}
+                    </span>
+                    {action.kind === 'task' ? (
+                      <span className="topic-row-actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          aria-label={`Créer une tâche : ${action.label}`}
+                          disabled={busy}
+                          onClick={() => void onTask(action.label)}
+                        >
+                          Créer une tâche
+                        </button>
+                      </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>

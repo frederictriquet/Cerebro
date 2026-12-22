@@ -1,7 +1,7 @@
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
 import { parseSynthesis, type Synthesis, type SynthesisVersion } from '../../../shared/topic-synthesis.ts';
 import type { ItemSource, TopicItem } from '../../../shared/topics.ts';
-import { formatDateTime, plural, relativeTime } from '../format.ts';
+import { formatDateTime, plural, relativeTime, sessionTitle } from '../format.ts';
 
 // [SPEC-TP-7] The detail of a topic: the lines its synthesis, its versions and its chronology show.
 
@@ -59,6 +59,18 @@ export const isNewItem = (item: Pick<TopicItem, 'collectedAt'>, openedSeenAt: nu
 /** The link of a contribution when it is a web address, null otherwise. */
 export const safeUrl = (item: Pick<TopicItem, 'url'>): string | null =>
   item.url !== null && /^https?:\/\//i.test(item.url) ? item.url : null;
+
+/** The sessions subscribed to a topic, by name; one that is no longer in the list is told as such, without a link. */
+export const subscriberNames = (
+  ids: readonly string[],
+  sessions: readonly { id: string; title: string }[],
+): { id: string; title: string; known: boolean }[] =>
+  ids.map((id) => {
+    const session = sessions.find((candidate) => candidate.id === id);
+    return session === undefined
+      ? { id, title: 'Session terminée ou supprimée', known: false }
+      : { id, title: sessionTitle(session.title), known: true };
+  });
 
 /** « 2 sessions abonnées », or that no session follows the topic. */
 export const subscribersLine = (count: number): string =>
