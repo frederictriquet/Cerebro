@@ -101,7 +101,8 @@ const TONES: Record<ScheduledRunStatus, GridTone> = {
 
 /** A run that has not started waits for its time: it is drawn as long as the item lets it run. */
 export const WAITING_RUN_STATUSES: readonly ScheduledRunStatus[] = ['pending', 'waiting-confirm', 'waiting-place'];
-const OPEN: readonly ScheduledRunStatus[] = ['launching', 'running'];
+/** A run that has started and is not over. */
+export const OPEN_RUN_STATUSES: readonly ScheduledRunStatus[] = ['launching', 'running'];
 const SETTLED: readonly ScheduledRunStatus[] = ['succeeded', 'failed', 'missed', 'skipped', 'cancelled'];
 
 /** How a run is said on its second line: « 14 min ✓ », « à valider », « non lancée · machine en veille ». */
@@ -143,7 +144,7 @@ export function runItem(
   const planned = (item?.maxMinutes ?? DEFAULT_MAX_MINUTES) * 60_000;
   const end =
     occurrence.finishedAt ??
-    (OPEN.includes(occurrence.status)
+    (OPEN_RUN_STATUSES.includes(occurrence.status)
       ? now
       : start + (WAITING_RUN_STATUSES.includes(occurrence.status) ? planned : MIN_ENTRY_MS));
   const state = runState(occurrence);
@@ -158,7 +159,7 @@ export function runItem(
     tone: TONES[occurrence.status],
     meta: [project, state].filter((part): part is string => part !== null && part !== '').join(' · '),
     // A run that is going on ends now, and is not over.
-    past: SETTLED.includes(occurrence.status) || (!OPEN.includes(occurrence.status) && end <= now),
+    past: SETTLED.includes(occurrence.status) || (!OPEN_RUN_STATUSES.includes(occurrence.status) && end <= now),
     source: { kind: 'run', occurrence, item, project },
   };
 }

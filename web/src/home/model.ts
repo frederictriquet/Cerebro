@@ -6,9 +6,9 @@ import { failingTargets, latestTargets, targetsOfSessions, type CiTarget } from 
 import { sessionBucket } from '../sessions/model.ts';
 
 // [SPEC-UI-4] What the indicator strip and the panels of the home read from the data the machine serves. Whatever
-// has no source yet (indicators « en file », « à trancher », « exécutions restantes », « topics enrichis ») is not
-// computed here: the frame does not show an element before the lot that creates its data. « copies à intégrer »
-// counts `copiesToIntegrate` (`web/src/git/copies.ts`) and « pipelines en échec » `failingPipelines`, below.
+// has no source yet (indicator « topics enrichis ») is not computed here: the frame does not show an element before the
+// lot that creates its data. « copies à intégrer » counts `copiesToIntegrate` (`web/src/git/copies.ts`), « pipelines en
+// échec » `failingPipelines`, below, and « exécutions restantes » `remainingToday` (`web/src/agenda/runs-today.ts`).
 
 /** The numbers of the strip. Each one counts the lines of the list it leads to. */
 export interface HomeIndicators {
@@ -71,8 +71,8 @@ export interface AgendaPlan {
 const DAY_MS = 86_400_000;
 
 /**
- * How far ahead the plan looks. The machine reads the calendar further ([SPEC-AG-1]); the panel and the list keep the
- * former 48 hours until the Agenda screen and the panel are rebuilt ([SPEC-AG-6]).
+ * How far ahead the plan of the palette looks. The machine reads the calendar further ([SPEC-AG-1]); the palette keeps
+ * the former 48 hours, the panel « Aujourd'hui » of the home reads today and tomorrow ([SPEC-AG-6], `today-model.ts`).
  */
 export const PLAN_AHEAD_MS = 48 * 3_600_000;
 
@@ -112,10 +112,21 @@ export function agendaPlan(events: readonly CalendarEvent[], now: number): Agend
 /** Within the hour the row counts down; a meeting in progress says so. */
 const SOON_MS = 60 * 60_000;
 
-export function eventPhase(event: CalendarEvent, now: number): { label: string; tone: 'current' | 'soon' } | null {
-  if (event.start <= now) return { label: 'en cours', tone: 'current' };
-  if (event.start - now <= SOON_MS) return { label: countdown(event.start, now), tone: 'soon' };
+/** What a row says on its right: « en cours » (`current`), or the countdown within the hour (`soon`). */
+export interface Phase {
+  label: string;
+  tone: 'current' | 'soon';
+}
+
+/** A thing that starts at `start`: going on once it has started, counting down within the hour, nothing before. */
+export function startPhase(start: number, now: number): Phase | null {
+  if (start <= now) return { label: 'en cours', tone: 'current' };
+  if (start - now <= SOON_MS) return { label: countdown(start, now), tone: 'soon' };
   return null;
+}
+
+export function eventPhase(event: CalendarEvent, now: number): Phase | null {
+  return startPhase(event.start, now);
 }
 
 /** A project of the scope with commits to pull (`GET /api/projects/git`, already read for the scope tabs). */

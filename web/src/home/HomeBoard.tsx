@@ -107,7 +107,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
             <PipelinePanel projectId={projectId} state={pipeline} />
           </ErrorBoundary>
           <ErrorBoundary zone="Aujourd’hui" resetKey={resetKey}>
-            <TodayPanel />
+            <TodayPanel projectId={projectId} reading={planner} />
           </ErrorBoundary>
         </div>
         <div className="home-col">

@@ -1,20 +1,33 @@
-import { useMemo } from 'react';
-import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
-import { useCalendarReading } from '../agenda/useCalendar.ts';
-import { clock } from '../calendar.ts';
+import type { AgendaView } from '../../../shared/agenda.ts';
+import type { TodayAgenda } from '../agenda/useTodayAgenda.ts';
 import { useNow } from '../polling.tsx';
+import { useStore } from '../store.tsx';
 import { HomePanel } from './HomePanel.tsx';
-import { agendaPlan, eventPhase } from './model.ts';
+import { todayPlan, type TodayEntry } from './today-model.ts';
 
-function EventRow({ event, now }: { event: CalendarEvent; now: number }) {
-  const phase = eventPhase(event, now);
+function EntryRow({ entry }: { entry: TodayEntry }) {
+  const { phase } = entry;
   return (
-    <li className={`home-event${phase === null ? '' : ` ${phase.tone}`}`}>
-      <time className="home-event-hours" dateTime={new Date(event.start).toISOString()}>
-        {clock(event.start)}–{clock(event.end)}
+    <li className={`home-event${entry.kind === 'run' ? ' run' : ''}${phase === null ? '' : ` ${phase.tone}`}`}>
+      <time className="home-event-hours" dateTime={new Date(entry.start).toISOString()}>
+        {entry.hours}
       </time>
-      <span className="home-event-title" title={event.title}>
-        {event.title}
+      <span
+        className="home-event-title"
+        title={entry.project === null ? entry.title : `${entry.title} · ${entry.project}`}
+      >
+        {entry.kind === 'run' ? (
+          <>
+            <span className="home-event-kind">Exécution</span>{' '}
+          </>
+        ) : null}
+        {entry.title}
+        {entry.project === null ? null : (
+          <>
+            {' '}
+            <span className="home-event-project">{entry.project}</span>
+          </>
+        )}
       </span>
       {phase === null ? null : (
         <span className={`pill status ${phase.tone === 'current' ? 'running' : 'waiting'}`}>{phase.label}</span>
@@ -24,70 +37,102 @@ function EventRow({ event, now }: { event: CalendarEvent; now: number }) {
 }
 
 /**
- * [SPEC-UI-4] [SPEC-AG-6] « Aujourd'hui » panel: the meetings of the day read by `GET /api/calendar`, then those of the
- * following days the machine serves, so that the panel is not left with an empty band. The planned runs join them with
- * the lot of the planner.
+ * [SPEC-UI-4] [SPEC-AG-6] « Aujourd'hui » panel: the meetings and the runs of the day, then those of tomorrow, from the
+ * reading of the agenda that the home makes once (`useTodayAgenda`, also the source of the number « exécutions
+ * restantes »). On the home of a project only the runs of its items are listed; the meetings belong to no project.
  */
-export function TodayPanel() {
+export function TodayPanel({
+  projectId,
+  reading,
+}: {
+  projectId: string | null;
+  reading: Pick<TodayAgenda, 'view' | 'failure' | 'planningUnavailable'>;
+}) {
   const now = useNow();
-  const { status, failure } = useCalendarReading();
-  return <TodayView status={status} failure={failure} now={now} />;
+  const { projects } = useStore();
+  const nameOf = (id: string | null): string | null => projects.find((project) => project.id === id)?.name ?? null;
+  return (
+    <TodayView
+      view={reading.view}
+      failure={reading.failure}
+      planningUnavailable={reading.planningUnavailable}
+      now={now}
+      projectId={projectId}
+      nameOf={nameOf}
+    />
+  );
 }
 
 /**
- * What the panel shows for the last reading: `status` is the last one that succeeded (null before the first), `failure`
- * the error of the reading that followed it, if any.
+ * What the panel shows for the last reading: `view` is the last one that succeeded (null before the first), `failure` the
+ * error of the reading that followed it, if any. `planningUnavailable`: the machine has no agenda route, `view` holds its
+ * meetings alone.
  */
 export function TodayView({
-  status,
+  view,
   failure,
+  planningUnavailable = false,
   now,
+  projectId,
+  nameOf,
 }: {
-  status: CalendarStatus | null;
+  view: AgendaView | null;
   failure: string | null;
+  planningUnavailable?: boolean;
   now: number;
+  projectId: string | null;
+  nameOf: (projectId: string | null) => string | null;
 }) {
-  const events = status?.enabled ? status.events : null;
-  const plan = useMemo(() => agendaPlan(events ?? [], now), [events, now]);
-  const readError = failure ?? status?.error ?? null;
+  const plan = view === null ? null : todayPlan(view, now, projectId, nameOf);
+  const entries = plan === null ? [] : [...plan.today, ...plan.tomorrow];
+  const readError = failure ?? view?.calendar.error ?? null;
+  // A reading that failed leaves the last good one on show; the machine's own failure to read the feed leaves its meetings.
+  const note =
+    failure !== null
+      ? entries.length > 0
+        ? 'Ce qui est affiché est la dernière lecture réussie.'
+        : null
+      : entries.some((entry) => entry.kind === 'meeting')
+        ? 'Les rendez-vous affichés sont ceux de la dernière lecture réussie.'
+        : null;
 
   return (
     <HomePanel title="Aujourd’hui" className="home-today">
       {readError !== null ? (
         <p className="form-error" role="alert">
           Lecture de l’agenda impossible : {readError}
-          {events !== null && events.length > 0 ? (
-            <span className="home-error-note">Les rendez-vous affichés sont ceux de la dernière lecture réussie.</span>
-          ) : null}
+          {note === null ? null : <span className="home-error-note">{note}</span>}
         </p>
       ) : null}
-      {status === null && failure === null ? (
+      {view === null && failure === null ? (
         <p className="empty-hint" role="status">
           Chargement…
         </p>
-      ) : status !== null && !status.enabled ? (
-        <p className="empty-hint">Aucun agenda n’est configuré sur cette machine (CEREBRO_CALENDAR_ICS_URL).</p>
-      ) : events === null ? null : (
+      ) : plan === null ? null : (
         <>
           {plan.today.length === 0 ? (
-            <p className="empty-hint">Aucun rendez-vous aujourd’hui.</p>
+            <p className="empty-hint">
+              {view !== null && !view.calendar.enabled && entries.length === 0
+                ? `Aucun agenda n’est configuré sur cette machine (CEREBRO_CALENDAR_ICS_URL)${planningUnavailable ? '.' : ' et aucune exécution n’est planifiée aujourd’hui ni demain.'}`
+                : 'Rien de prévu aujourd’hui.'}
+            </p>
           ) : (
             <ul className="home-events">
-              {plan.today.map((event) => (
-                <EventRow key={`${event.start}|${event.title}`} event={event} now={now} />
+              {plan.today.map((entry) => (
+                <EntryRow key={entry.key} entry={entry} />
               ))}
             </ul>
           )}
-          {plan.following.map((day) => (
-            <section key={day.label} className="home-day" aria-label={day.label}>
-              <h3>{day.label}</h3>
+          {plan.tomorrow.length === 0 ? null : (
+            <section className="home-day" aria-label="Demain">
+              <h3>Demain</h3>
               <ul className="home-events">
-                {day.events.map((event) => (
-                  <EventRow key={`${event.start}|${event.title}`} event={event} now={now} />
+                {plan.tomorrow.map((entry) => (
+                  <EntryRow key={entry.key} entry={entry} />
                 ))}
               </ul>
             </section>
-          ))}
+          )}
         </>
       )}
     </HomePanel>

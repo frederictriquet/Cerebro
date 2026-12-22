@@ -5,6 +5,7 @@ import {
   behindRows,
   byActivity,
   eventPhase,
+  startPhase,
   failingPipelines,
   homeIndicators,
   scopedWatches,
@@ -130,6 +131,18 @@ test('a meeting says that it is in progress, or counts down within the hour', ()
     tone: 'soon',
   });
   assert.equal(eventPhase(event('e', now + 2 * 3_600_000, now + 3 * 3_600_000), now), null);
+});
+
+test('a start in progress says so, counts down within the hour, and says nothing before', () => {
+  assert.deepEqual(startPhase(now - 1, now), { label: 'en cours', tone: 'current' });
+  assert.deepEqual(startPhase(now, now), { label: 'en cours', tone: 'current' });
+  assert.deepEqual(startPhase(now + minutes(12), now), { label: 'dans 12 min', tone: 'soon' });
+  // The hour itself still counts down; one millisecond more is too far.
+  assert.equal(startPhase(now + minutes(60), now)?.tone, 'soon');
+  assert.equal(startPhase(now + minutes(60) + 1, now), null);
+  // A meeting is read through its start.
+  const meeting = event('f', now + minutes(12), now + minutes(40));
+  assert.deepEqual(eventPhase(meeting, now), startPhase(meeting.start, now));
 });
 
 const projects = [

@@ -5,11 +5,11 @@ import * as react from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
-import * as calendar from '../web/src/calendar.ts';
 import * as format from '../web/src/format.ts';
 import * as gitCopies from '../web/src/git/copies.ts';
 import * as decisionSignal from '../web/src/backlog/decision-signal.ts';
 import * as homeModel from '../web/src/home/model.ts';
+import * as todayModel from '../web/src/home/today-model.ts';
 import * as routeModule from '../web/src/route.ts';
 import * as sessionsModel from '../web/src/sessions/model.ts';
 import * as worktreesModel from '../web/src/worktrees/model.ts';
@@ -189,77 +189,321 @@ test('the strip adds the copies to integrate and the failing pipelines when some
   assert.equal([...project.matchAll(/href="#\/p\/fournil\/git"/g)].length, 2);
 });
 
-const { TodayView } = await (
+const { TodayPanel, TodayView } = await (
   await compile('home/TodayPanel')
 )({
   react,
   'react/jsx-runtime': jsx,
-  '../agenda/useCalendar.ts': { useCalendarReading: () => ({ status: null, failure: null }) },
-  '../calendar.ts': calendar,
   '../polling.tsx': { useNow: () => now },
+  '../store.tsx': { useStore: () => ({ projects }) },
   './HomePanel.tsx': { HomePanel },
-  './model.ts': homeModel,
+  './today-model.ts': todayModel,
 });
 
 const event = (title, start, end) => ({ title, start, end });
-const readable = (events, patch = {}) => ({ enabled: true, events, fetchedAt: now, error: null, ...patch });
-const renderToday = (status, failure = null) => renderToStaticMarkup(h(TodayView, { status, failure, now }));
+const nameOf = (id) => projects.find((project) => project.id === id)?.name ?? null;
+const labelled = (id, label, projectId = 'fournil') => ({ id, label, projectId });
+const occurrence = (id, itemId, dueAt, status = 'pending', patch = {}) => ({
+  id,
+  itemId,
+  dueAt,
+  status,
+  startedAt: null,
+  finishedAt: null,
+  ...patch,
+});
+const agenda = ({ meetings = [], items = [], occurrences = [], calendar: patch = {} } = {}) => ({
+  from: at(20, 0),
+  to: at(22, 0),
+  calendar: { enabled: true, error: null, fetchedAt: now, windowFrom: at(1, 0), windowTo: at(31, 0), ...patch },
+  meetings,
+  items,
+  occurrences,
+  truncated: [],
+  todos: [],
+});
+const renderToday = (view, failure = null, projectId = null) =>
+  renderToStaticMarkup(h(TodayView, { view, failure, now, projectId, nameOf }));
+const stripTags = (fragment) => fragment.replace(/<[^>]+>/g, '');
+/** The rows of the panel: class, hours, the words of the title (kind, name, project) and the words of the pill. */
+const todayRows = (html) =>
+  [...html.matchAll(/<li class="(home-event[^"]*)">(.*?)<\/li>/g)].map(([, cls, inner]) => ({
+    cls,
+    hours: inner.match(/<time[^>]*>([^<]*)<\/time>/)?.[1],
+    title: stripTags(
+      inner.match(/<span class="home-event-title"[^>]*>(.*?)<\/span>(?:<span class="pill|$)/)?.[1] ?? '',
+    ),
+    pill: inner.match(/<span class="pill status (?:running|waiting)">([^<]*)<\/span>/)?.[1] ?? null,
+  }));
 
-test('the « Aujourd’hui » panel lists the meetings of the day, then those of the following days', () => {
+const items = [
+  labelled('i1', 'Sauvegarde du carnet', 'fournil'),
+  labelled('i2', 'Relecture des fiches', 'potager'),
+  labelled('i3', 'Nettoyage des brouillons', null),
+];
+
+test('the « Aujourd’hui » panel lists the meetings and the runs of the day by hour, then those of tomorrow', () => {
   const html = renderToday(
-    readable([
-      event('Point en cours', at(20, 9, 30), at(20, 10, 30)),
-      event('Revue proche', at(20, 10, 12), at(20, 10, 40)),
-      event('Atelier de l’après-midi', at(20, 15), at(20, 16)),
-      event('Rendez-vous de demain', at(21, 9), at(21, 9, 30)),
-    ]),
+    agenda({
+      meetings: [
+        event('Point en cours', at(20, 9, 30), at(20, 10, 30)),
+        event('Revue proche', at(20, 10, 12), at(20, 10, 40)),
+        event('Atelier de l’après-midi', at(20, 15), at(20, 16)),
+        event('Rendez-vous de demain', at(21, 9), at(21, 9, 30)),
+        event('Réunion finie', at(20, 8), at(20, 9)),
+      ],
+      items,
+      occurrences: [
+        occurrence('r1', 'i1', at(20, 10), 'running', { startedAt: at(20, 10) }),
+        occurrence('r2', 'i2', at(20, 10, 30), 'waiting-confirm'),
+        occurrence('r3', 'i1', at(20, 14)),
+        occurrence('r4', 'i3', at(20, 21, 30)),
+        occurrence('r5', 'i1', at(21, 9, 15)),
+        // Over, or never started: not listed, as a meeting that ended is not.
+        occurrence('r6', 'i1', at(20, 2), 'succeeded', { startedAt: at(20, 2), finishedAt: at(20, 2, 12) }),
+        occurrence('r7', 'i2', at(20, 7, 30), 'failed'),
+        occurrence('r8', 'i2', at(20, 8), 'missed'),
+        occurrence('r9', 'i2', at(20, 18), 'skipped'),
+        occurrence('r10', 'i2', at(20, 19), 'cancelled'),
+      ],
+    }),
   );
   assert.match(html, /<h2 id="[^"]+">Aujourd’hui<\/h2>/);
-  const titles = [...html.matchAll(/class="home-event-title"[^>]*>([^<]+)</g)].map((match) => match[1]);
-  assert.deepEqual(titles, ['Point en cours', 'Revue proche', 'Atelier de l’après-midi', 'Rendez-vous de demain']);
+  const [today, tomorrow] = html.split('<section class="home-day"');
+  assert.deepEqual(todayRows(today), [
+    { cls: 'home-event current', hours: '09:30–10:30', title: 'Point en cours', pill: 'en cours' },
+    {
+      cls: 'home-event run current',
+      hours: '10:00',
+      title: 'Exécution Sauvegarde du carnet Fournil',
+      pill: 'en cours',
+    },
+    { cls: 'home-event soon', hours: '10:12–10:40', title: 'Revue proche', pill: 'dans 12 min' },
+    { cls: 'home-event run soon', hours: '10:30', title: 'Exécution Relecture des fiches Potager', pill: 'à valider' },
+    { cls: 'home-event run', hours: '14:00', title: 'Exécution Sauvegarde du carnet Fournil', pill: null },
+    { cls: 'home-event', hours: '15:00–16:00', title: 'Atelier de l’après-midi', pill: null },
+    // An item that belongs to no project says none.
+    { cls: 'home-event run', hours: '21:30', title: 'Exécution Nettoyage des brouillons', pill: null },
+  ]);
+  // Tomorrow comes under its own heading, after today's list.
+  assert.match(tomorrow, /^ aria-label="Demain"><h3>Demain<\/h3>/);
+  assert.deepEqual(todayRows(tomorrow), [
+    { cls: 'home-event', hours: '09:00–09:30', title: 'Rendez-vous de demain', pill: null },
+    { cls: 'home-event run', hours: '09:15', title: 'Exécution Sauvegarde du carnet Fournil', pill: null },
+  ]);
   assert.match(html, /<time class="home-event-hours" dateTime="[^"]+">09:30–10:30<\/time>/);
-  assert.match(html, /<li class="home-event current">.*?<span class="pill status running">en cours<\/span>/);
-  assert.match(html, /<li class="home-event soon">.*?<span class="pill status waiting">dans 12 min<\/span>/);
-  assert.match(html, /<li class="home-event">(?:(?!<\/li>).)*Atelier de l’après-midi(?:(?!<\/li>).)*<\/li>/);
-  // The following day comes under its own heading, after today's list.
-  assert.match(html, /<section class="home-day" aria-label="Demain"><h3>Demain<\/h3>/);
-  assert.ok(html.indexOf('Atelier de l’après-midi') < html.indexOf('Demain'));
-  assert.doesNotMatch(html, /form-error|Chargement|Aucun/);
+  // What goes on is green, what waits or counts down is amber; a run names its kind and its project in their own spans.
+  assert.match(html, /<span class="pill status running">en cours<\/span>/);
+  assert.match(html, /<span class="pill status waiting">dans 12 min<\/span>/);
+  assert.match(html, /<span class="pill status waiting">à valider<\/span>/);
+  assert.match(
+    html,
+    /<span class="home-event-kind">Exécution<\/span> Sauvegarde du carnet <span class="home-event-project">Fournil<\/span>/,
+  );
+  assert.doesNotMatch(html, /home-event-kind">[^<]*<\/span> Nettoyage des brouillons <span/);
+  assert.doesNotMatch(html, /form-error|Chargement|Rien de prévu|Aucun agenda/);
+});
+
+test('the « Aujourd’hui » panel says what a run waits for, and when it is late', () => {
+  const phases = (...runs) =>
+    todayRows(renderToday(agenda({ items, occurrences: runs }))).map((row) => [row.hours, row.cls, row.pill]);
+  assert.deepEqual(
+    phases(
+      occurrence('a', 'i1', at(20, 9, 15)),
+      occurrence('b', 'i1', at(20, 10, 20)),
+      occurrence('c', 'i1', at(20, 11, 30)),
+      occurrence('d', 'i1', at(20, 12), 'waiting-place'),
+      occurrence('e', 'i1', at(20, 12, 30), 'launching', { startedAt: at(20, 9, 59) }),
+    ),
+    [
+      ['09:15', 'home-event run soon', 'en retard'],
+      ['09:59', 'home-event run current', 'lancement'],
+      ['10:20', 'home-event run soon', 'dans 20 min'],
+      ['11:30', 'home-event run', null],
+      ['12:00', 'home-event run soon', 'attend une place'],
+    ],
+  );
+});
+
+test('the « Aujourd’hui » panel lists a run that goes on at the hour it started, not the hour it was due', () => {
+  const [row] = todayRows(
+    renderToday(
+      agenda({ items, occurrences: [occurrence('r', 'i1', at(20, 9), 'running', { startedAt: at(20, 9, 4) })] }),
+    ),
+  );
+  assert.equal(row.hours, '09:04');
+  assert.equal(row.pill, 'en cours');
+});
+
+test('the panel reads the clock and the names of the projects itself, and shows the reading it is given', () => {
+  const view = agenda({
+    meetings: [event('Atelier', at(20, 15), at(20, 16)), event('Fini', at(20, 8), at(20, 9))],
+    items,
+    occurrences: [occurrence('a', 'i1', at(20, 14)), occurrence('b', 'i2', at(20, 16))],
+  });
+  const panel = (projectId, reading) => renderToStaticMarkup(h(TodayPanel, { projectId, reading }));
+  assert.deepEqual(
+    todayRows(panel(null, { view, failure: null })).map((row) => row.title),
+    ['Exécution Sauvegarde du carnet Fournil', 'Atelier', 'Exécution Relecture des fiches Potager'],
+  );
+  assert.deepEqual(
+    todayRows(panel('potager', { view, failure: null })).map((row) => row.title),
+    ['Atelier', 'Exécution Relecture des fiches'],
+  );
+  assert.match(panel(null, { view: null, failure: 'Délai dépassé' }), /Lecture de l’agenda impossible : Délai dépassé/);
+  assert.match(panel(null, { view: null, failure: null }), /Chargement…/);
+  // The machine that has no planner is told to the panel by the reading.
+  const none = { enabled: false, error: null, fetchedAt: null, windowFrom: null, windowTo: null };
+  assert.match(
+    panel(null, { view: agenda({ calendar: none }), failure: null, planningUnavailable: true }),
+    /CEREBRO_CALENDAR_ICS_URL\)\.</,
+  );
+  assert.match(
+    panel(null, { view: agenda({ calendar: none }), failure: null, planningUnavailable: false }),
+    /et aucune exécution n’est planifiée/,
+  );
+  assert.match(
+    panel(null, { view, failure: 'Délai dépassé' }),
+    /home-error-note">Ce qui est affiché est la dernière lecture réussie\./,
+  );
+});
+
+test('on the home of a project the panel lists its runs, and every meeting', () => {
+  const view = agenda({
+    meetings: [event('Atelier', at(20, 15), at(20, 16))],
+    items,
+    occurrences: [
+      occurrence('a', 'i1', at(20, 14)),
+      occurrence('b', 'i2', at(20, 16)),
+      occurrence('c', 'i3', at(20, 17)),
+    ],
+  });
+  assert.deepEqual(
+    todayRows(renderToday(view, null, 'fournil')).map((row) => row.title),
+    ['Exécution Sauvegarde du carnet', 'Atelier'],
+  );
+  assert.deepEqual(
+    todayRows(renderToday(view, null, 'potager')).map((row) => row.title),
+    ['Atelier', 'Exécution Relecture des fiches'],
+  );
+  assert.deepEqual(
+    todayRows(renderToday(view, null, 'cave')).map((row) => row.title),
+    ['Atelier'],
+  );
+  // « Tous » names the project of each run.
+  assert.deepEqual(
+    todayRows(renderToday(view)).map((row) => row.title),
+    [
+      'Exécution Sauvegarde du carnet Fournil',
+      'Atelier',
+      'Exécution Relecture des fiches Potager',
+      'Exécution Nettoyage des brouillons',
+    ],
+  );
+  assert.match(renderToday(view), /title="Sauvegarde du carnet · Fournil"/);
 });
 
 test('the « Aujourd’hui » panel says so when nothing is left today, loads, or has no calendar', () => {
-  const tomorrow = renderToday(readable([event('Rendez-vous de demain', at(21, 9), at(21, 9, 30))]));
-  assert.match(tomorrow, /Aucun rendez-vous aujourd’hui\./);
+  const tomorrow = renderToday(agenda({ meetings: [event('Rendez-vous de demain', at(21, 9), at(21, 9, 30))] }));
+  assert.match(tomorrow, /Rien de prévu aujourd’hui\./);
   assert.match(tomorrow, /<h3>Demain<\/h3>/);
 
-  const free = renderToday(readable([]));
-  assert.match(free, /Aucun rendez-vous aujourd’hui\./);
-  assert.doesNotMatch(free, /home-day/);
+  const free = renderToday(agenda());
+  assert.match(free, /Rien de prévu aujourd’hui\./);
+  assert.doesNotMatch(free, /home-day|home-events|Aucun agenda/);
+
+  // Everything of today is over: the same words.
+  const over = renderToday(
+    agenda({
+      meetings: [event('Point', at(20, 8), at(20, 9))],
+      items,
+      occurrences: [occurrence('r', 'i1', at(20, 9), 'succeeded', { startedAt: at(20, 9), finishedAt: at(20, 9, 30) })],
+    }),
+  );
+  assert.match(over, /Rien de prévu aujourd’hui\./);
+  assert.doesNotMatch(over, /home-events/);
 
   assert.match(renderToday(null), /<p class="empty-hint" role="status">Chargement…<\/p>/);
-  const off = renderToday({ enabled: false, events: [], fetchedAt: null, error: null });
-  assert.match(off, /Aucun agenda n’est configuré sur cette machine/);
-  assert.doesNotMatch(off, /Aucun rendez-vous|home-events/);
+
+  // No calendar and no run: both are said. A run alone is enough for the panel to have something to show.
+  const none = { enabled: false, error: null, fetchedAt: null, windowFrom: null, windowTo: null };
+  const off = renderToday(agenda({ calendar: none }));
+  assert.match(off, /Aucun agenda n’est configuré sur cette machine \(CEREBRO_CALENDAR_ICS_URL\) et aucune exécution/);
+  assert.doesNotMatch(off, /Rien de prévu|home-events/);
+  // A machine without the agenda route has no run to speak of: only the calendar is missing.
+  const old = renderToStaticMarkup(
+    h(TodayView, {
+      view: agenda({ calendar: none }),
+      failure: null,
+      planningUnavailable: true,
+      now,
+      projectId: null,
+      nameOf,
+    }),
+  );
+  assert.match(old, /Aucun agenda n’est configuré sur cette machine \(CEREBRO_CALENDAR_ICS_URL\)\.</);
+  assert.doesNotMatch(old, /exécution/);
+  const runsOnly = renderToday(agenda({ calendar: none, items, occurrences: [occurrence('r', 'i1', at(20, 14))] }));
+  assert.deepEqual(
+    todayRows(runsOnly).map((row) => row.title),
+    ['Exécution Sauvegarde du carnet Fournil'],
+  );
+  assert.doesNotMatch(runsOnly, /Aucun agenda|Rien de prévu/);
+  const tomorrowOnly = renderToday(agenda({ calendar: none, items, occurrences: [occurrence('r', 'i1', at(21, 14))] }));
+  assert.match(tomorrowOnly, /Rien de prévu aujourd’hui\./);
+  assert.doesNotMatch(tomorrowOnly, /Aucun agenda/);
 });
 
-test('a failed reading of the calendar is written in the panel, with the last good reading when there is one', () => {
-  const known = readable([event('Atelier', at(20, 15), at(20, 16))]);
+test('a failed reading of the agenda is written in the panel, with the last good reading when there is one', () => {
+  const known = agenda({ meetings: [event('Atelier', at(20, 15), at(20, 16))] });
   const kept = renderToday(known, 'Délai dépassé');
   assert.match(
     kept,
-    /role="alert">Lecture de l’agenda impossible : Délai dépassé<span class="home-error-note">Les rendez-vous affichés sont ceux de la dernière lecture réussie\.<\/span><\/p>/,
+    /role="alert">Lecture de l’agenda impossible : Délai dépassé<span class="home-error-note">Ce qui est affiché est la dernière lecture réussie\.<\/span><\/p>/,
   );
   assert.match(kept, /Atelier/);
+
+  // The runs of the last reading are as old as its meetings: the note is the same for what the panel lists.
+  const runsKept = renderToday(agenda({ items, occurrences: [occurrence('r', 'i1', at(20, 14))] }), 'Délai dépassé');
+  assert.match(runsKept, /home-error-note">Ce qui est affiché est la dernière lecture réussie\./);
+
+  // Nothing listed, nothing to say about what is shown.
+  const empty = renderToday(agenda(), 'Délai dépassé');
+  assert.match(empty, /role="alert">Lecture de l’agenda impossible : Délai dépassé<\/p>/);
+  assert.doesNotMatch(empty, /home-error-note/);
 
   // Without a previous reading there is nothing to say about what is shown.
   const first = renderToday(null, 'Connexion refusée');
   assert.match(first, /role="alert">Lecture de l’agenda impossible : Connexion refusée<\/p>/);
-  assert.doesNotMatch(first, /Chargement|home-events|Aucun rendez-vous|home-error-note/);
+  assert.doesNotMatch(first, /Chargement|home-events|Rien de prévu|home-error-note/);
 
-  // The machine reports its own failure to read the feed: the events it kept are shown with it.
-  const server = renderToday(readable([event('Atelier', at(20, 15), at(20, 16))], { error: 'Flux illisible' }));
-  assert.match(server, /Lecture de l’agenda impossible : Flux illisible/);
+  // The machine reports its own failure to read the feed: the meetings it kept are shown with it, the runs are current.
+  const server = renderToday(
+    agenda({
+      meetings: [event('Atelier', at(20, 15), at(20, 16))],
+      calendar: { error: 'Flux illisible' },
+    }),
+  );
+  assert.match(
+    server,
+    /Lecture de l’agenda impossible : Flux illisible<span class="home-error-note">Les rendez-vous affichés sont ceux de la dernière lecture réussie\.<\/span>/,
+  );
   assert.match(server, /Atelier/);
+  // With no meeting to point at, the note is left out.
+  const noMeeting = renderToday(
+    agenda({ items, occurrences: [occurrence('r', 'i1', at(20, 14))], calendar: { error: 'Flux illisible' } }),
+  );
+  assert.match(noMeeting, /Lecture de l’agenda impossible : Flux illisible<\/p>/);
+  assert.doesNotMatch(noMeeting, /home-error-note/);
+  assert.deepEqual(
+    todayRows(noMeeting).map((row) => row.title),
+    ['Exécution Sauvegarde du carnet Fournil'],
+  );
+  // The failure of the reading is the most recent news: it is the one that is written.
+  assert.match(
+    renderToday(agenda({ calendar: { error: 'Flux illisible' } }), 'Délai dépassé'),
+    /Lecture de l’agenda impossible : Délai dépassé/,
+  );
 });
 
 let watchState = { list: { watches: [] }, error: null };
@@ -620,7 +864,14 @@ const { HomeBoard } = await (
     SessionsPanel: ({ projectId, sessions: scoped }) =>
       h('i', { 'data-part': 'sessions', 'data-project': String(projectId), 'data-count': scoped.length }),
   },
-  './TodayPanel.tsx': { TodayPanel: part('today') },
+  './TodayPanel.tsx': {
+    TodayPanel: ({ projectId, reading }) =>
+      h('i', {
+        'data-part': 'today',
+        'data-project': String(projectId),
+        'data-same': String(reading === boardPlanner),
+      }),
+  },
   './home.css': {},
 });
 
@@ -871,6 +1122,8 @@ test('the home reads the runs of today for its scope and gives the strip their n
     plannerScopes.length = 0;
     const all = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
     assert.deepEqual(plannerScopes, [null]);
+    // The panel « Aujourd'hui » is given that very reading, for the same scope: the number is the count of its rows.
+    assert.match(all, /data-part="today" data-project="null" data-same="true"/);
     assert.match(
       all,
       /<li class="home-kpi remaining"><a href="#\/agenda"[^>]*><b>3<\/b><span>exécutions restantes<\/span>/,
@@ -878,6 +1131,7 @@ test('the home reads the runs of today for its scope and gives the strip their n
     plannerScopes.length = 0;
     const project = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
     assert.deepEqual(plannerScopes, ['potager']);
+    assert.match(project, /data-part="today" data-project="potager" data-same="true"/);
     assert.match(project, /<a href="#\/p\/potager\/agenda"[^>]*><b>3<\/b><span>exécutions restantes<\/span>/);
     // Before the first reading, on a machine without a planner and after a failure, the strip has nothing to draw.
     for (const reading of [

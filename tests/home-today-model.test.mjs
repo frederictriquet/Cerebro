@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+// The clocks of this zone change on 28 March 2027 at 2 h: that day is 23 hours long.
+process.env.TZ = 'Europe/Paris';
+
+import { createTree } from './fixtures/component-harness.mjs';
+
+// [SPEC-UI-4] [SPEC-AG-6] The lines of the home panel « Aujourd'hui », without the screen: which meetings and runs are
+// listed, on which day, in which order, with what to say on their right. Hours are local.
+
+const at = (month, day, hour = 0, minute = 0, year = 2026) => new Date(year, month - 1, day, hour, minute).getTime();
+// Tuesday 22 December 2026, 10:30.
+const NOW = at(12, 22, 10, 30);
+const model = await createTree({}).load('home/today-model.ts');
+const names = { fournil: 'Fournil', potager: 'Potager' };
+const nameOf = (id) => names[id] ?? null;
+
+const meeting = (title, start, end) => ({ title, start, end });
+const item = (id, label, projectId = 'fournil') => ({ id, label, projectId });
+const run = (id, itemId, dueAt, status = 'pending', patch = {}) => ({
+  id,
+  itemId,
+  dueAt,
+  status,
+  startedAt: null,
+  finishedAt: null,
+  ...patch,
+});
+const plan = (view, { projectId = null, now = NOW } = {}) =>
+  model.todayPlan({ meetings: [], items: [], occurrences: [], ...view }, now, projectId, nameOf);
+const titles = (entries) => entries.map((entry) => entry.title);
+
+test('what a run says on its right: going on, waiting for a person or a place, late, or due within the hour', () => {
+  const phase = (status, dueAt) => model.runPhase({ status, dueAt }, NOW);
+  assert.deepEqual(phase('running', at(12, 22, 9)), { label: 'en cours', tone: 'current' });
+  assert.deepEqual(phase('launching', at(12, 22, 10, 30)), { label: 'lancement', tone: 'current' });
+  assert.deepEqual(phase('waiting-confirm', at(12, 22, 9)), { label: 'à valider', tone: 'soon' });
+  assert.deepEqual(phase('waiting-confirm', at(12, 22, 18)), { label: 'à valider', tone: 'soon' });
+  assert.deepEqual(phase('waiting-place', at(12, 22, 12)), { label: 'attend une place', tone: 'soon' });
+  // A pending run whose time has come, and which the planner has not started, is late; it does not « go on ».
+  assert.deepEqual(phase('pending', NOW), { label: 'en retard', tone: 'soon' });
+  assert.deepEqual(phase('pending', NOW - 1), { label: 'en retard', tone: 'soon' });
+  assert.deepEqual(phase('pending', at(12, 22, 8)), { label: 'en retard', tone: 'soon' });
+  // Within the hour it counts down, as a meeting does; further away it says nothing.
+  assert.deepEqual(phase('pending', NOW + 12 * 60_000), { label: 'dans 12 min', tone: 'soon' });
+  assert.equal(phase('pending', NOW + 60 * 60_000)?.tone, 'soon');
+  assert.equal(phase('pending', NOW + 60 * 60_000 + 1), null);
+  // What is over says nothing: it is not listed.
+  for (const status of ['succeeded', 'failed', 'missed', 'skipped', 'cancelled']) {
+    assert.equal(phase(status, NOW + 60_000), null, status);
+  }
+});
+
+test('the meetings that are not over and the runs that have not ended are listed, the others are not', () => {
+  const found = plan({
+    meetings: [
+      meeting('Fini', at(12, 22, 9), at(12, 22, 10, 30)),
+      meeting('Presque fini', at(12, 22, 9), at(12, 22, 10, 31)),
+      meeting('À venir', at(12, 22, 16), at(12, 22, 17)),
+    ],
+    items: [item('a', 'Sauvegarde')],
+    occurrences: [
+      run('r1', 'a', at(12, 22, 11), 'pending'),
+      run('r2', 'a', at(12, 22, 11), 'waiting-confirm'),
+      run('r3', 'a', at(12, 22, 11), 'waiting-place'),
+      run('r4', 'a', at(12, 22, 10), 'launching', { startedAt: at(12, 22, 10, 29) }),
+      run('r5', 'a', at(12, 22, 10), 'running', { startedAt: at(12, 22, 10) }),
+      run('r6', 'a', at(12, 22, 6), 'succeeded', { startedAt: at(12, 22, 6), finishedAt: at(12, 22, 6, 5) }),
+      run('r7', 'a', at(12, 22, 7), 'failed'),
+      run('r8', 'a', at(12, 22, 8), 'missed'),
+      run('r9', 'a', at(12, 22, 12), 'skipped'),
+      run('r10', 'a', at(12, 22, 13), 'cancelled'),
+    ],
+  });
+  // A meeting that ends at 10:30 is over at 10:30.
+  assert.deepEqual(
+    found.today.map((entry) => entry.key),
+    [
+      'meeting|' + at(12, 22, 9) + '|Presque fini',
+      'run|r5',
+      'run|r4',
+      'run|r1',
+      'run|r2',
+      'run|r3',
+      'meeting|' + at(12, 22, 16) + '|À venir',
+    ],
+  );
+  assert.deepEqual(found.tomorrow, []);
+});
+
+test('an entry goes with the local day it starts, and what goes on belongs to today', () => {
+  const found = plan({
+    meetings: [
+      // Started yesterday evening, ends today: it is today's.
+      meeting('De nuit', at(12, 21, 22), at(12, 22, 11)),
+      // Over since yesterday: not listed.
+      meeting('Hier', at(12, 21, 22), at(12, 21, 23)),
+      meeting('Fin de journée', at(12, 22, 23, 59), at(12, 23, 0, 30)),
+      meeting('Début de demain', at(12, 23, 0, 0), at(12, 23, 0, 30)),
+      meeting('Fin de demain', at(12, 23, 23, 59), at(12, 24, 0, 30)),
+      meeting('Après-demain', at(12, 24, 0, 0), at(12, 24, 1)),
+    ],
+    items: [item('a', 'Sauvegarde')],
+    occurrences: [
+      run('r1', 'a', at(12, 22, 0, 5), 'running', { startedAt: at(12, 21, 23, 50) }),
+      run('r2', 'a', at(12, 22, 23, 59)),
+      run('r3', 'a', at(12, 23, 0, 0)),
+      run('r4', 'a', at(12, 24, 0, 0)),
+    ],
+  });
+  assert.deepEqual(titles(found.today), ['De nuit', 'Sauvegarde', 'Fin de journée', 'Sauvegarde']);
+  assert.deepEqual(
+    found.today.map((entry) => entry.hours),
+    ['22:00–11:00', '23:50', '23:59–00:30', '23:59'],
+  );
+  assert.deepEqual(titles(found.tomorrow), ['Début de demain', 'Sauvegarde', 'Fin de demain']);
+});
+
+test('the day is the local one on the day the clocks change, 23 hours long', () => {
+  const now = at(3, 28, 1, 30, 2027);
+  const found = plan(
+    {
+      meetings: [
+        meeting('Avant', at(3, 28, 1, 45, 2027), at(3, 28, 2, 15, 2027)),
+        meeting('Soir', at(3, 28, 23, 30, 2027), at(3, 29, 0, 30, 2027)),
+        meeting('Lendemain', at(3, 29, 0, 0, 2027), at(3, 29, 1, 0, 2027)),
+        meeting('Surlendemain', at(3, 30, 0, 0, 2027), at(3, 30, 1, 0, 2027)),
+      ],
+    },
+    { now },
+  );
+  assert.deepEqual(titles(found.today), ['Avant', 'Soir']);
+  assert.deepEqual(titles(found.tomorrow), ['Lendemain']);
+});
+
+test('tomorrow is the local day after today, 25 hours long when the clocks go back', () => {
+  // Saturday 30 October 2027 is a day of 24 hours, and the day after it lasts 25.
+  const now = at(10, 30, 12, 0, 2027);
+  const found = plan(
+    {
+      meetings: [
+        meeting('Samedi soir', at(10, 30, 23, 30, 2027), at(10, 31, 0, 30, 2027)),
+        meeting('Dimanche soir', at(10, 31, 23, 30, 2027), at(11, 1, 0, 30, 2027)),
+        meeting('Lundi', at(11, 1, 0, 0, 2027), at(11, 1, 1, 0, 2027)),
+      ],
+    },
+    { now },
+  );
+  assert.deepEqual(titles(found.today), ['Samedi soir']);
+  assert.deepEqual(titles(found.tomorrow), ['Dimanche soir']);
+});
+
+test('what starts at the same hour is ordered by its end, a meeting before a run, then by name of key', () => {
+  const found = plan({
+    // By the key, « Atelier long » would come first: it is the end that puts « Visite courte » before it.
+    meetings: [
+      meeting('Atelier long', at(12, 22, 14), at(12, 22, 16)),
+      meeting('Visite courte', at(12, 22, 14), at(12, 22, 15)),
+    ],
+    items: [item('a', 'Sauvegarde'), item('b', 'Relecture')],
+    occurrences: [run('r2', 'a', at(12, 22, 14)), run('r1', 'b', at(12, 22, 14))],
+  });
+  assert.deepEqual(titles(found.today), ['Visite courte', 'Atelier long', 'Relecture', 'Sauvegarde']);
+  assert.deepEqual(
+    found.today.map((entry) => entry.kind),
+    ['meeting', 'meeting', 'run', 'run'],
+  );
+});
+
+test('a run goes by the hour it started when it has, and is named by its item', () => {
+  const found = plan({
+    items: [item('a', 'Sauvegarde du carnet')],
+    occurrences: [
+      run('r1', 'a', at(12, 22, 9), 'running', { startedAt: at(12, 22, 9, 4) }),
+      run('r2', 'a', at(12, 22, 9, 30), 'launching'),
+      run('r3', 'a', at(12, 22, 13), 'pending', { startedAt: at(12, 22, 12) }),
+    ],
+  });
+  assert.deepEqual(
+    found.today.map((entry) => [entry.hours, entry.start === entry.end, entry.title]),
+    [
+      ['09:04', true, 'Sauvegarde du carnet'],
+      ['09:30', true, 'Sauvegarde du carnet'],
+      // Only a run that goes on has started: a waiting one keeps the hour it is due.
+      ['13:00', true, 'Sauvegarde du carnet'],
+    ],
+  );
+  assert.deepEqual(
+    found.today.map((entry) => entry.phase?.label ?? null),
+    ['en cours', 'lancement', null],
+  );
+});
+
+test('the project of a run is named on « Tous » only, and a project lists the runs of its items alone', () => {
+  const view = {
+    meetings: [meeting('Atelier', at(12, 22, 15), at(12, 22, 16))],
+    items: [item('a', 'Sauvegarde', 'fournil'), item('b', 'Relecture', 'potager'), item('c', 'Nettoyage', null)],
+    occurrences: [
+      run('r1', 'a', at(12, 22, 14)),
+      run('r2', 'b', at(12, 22, 17)),
+      run('r3', 'c', at(12, 22, 18)),
+      // The item is gone from the view (deleted meanwhile): the run keeps a neutral name and belongs to no project.
+      run('r4', 'gone', at(12, 22, 19)),
+    ],
+  };
+  const all = plan(view);
+  assert.deepEqual(
+    all.today.map((entry) => [entry.title, entry.project]),
+    [
+      ['Sauvegarde', 'Fournil'],
+      ['Atelier', null],
+      ['Relecture', 'Potager'],
+      ['Nettoyage', null],
+      ['Élément planifié', null],
+    ],
+  );
+  const own = plan(view, { projectId: 'fournil' });
+  assert.deepEqual(
+    own.today.map((entry) => [entry.title, entry.project]),
+    [
+      ['Sauvegarde', null],
+      ['Atelier', null],
+    ],
+  );
+  assert.deepEqual(titles(plan(view, { projectId: 'potager' }).today), ['Atelier', 'Relecture']);
+  assert.deepEqual(titles(plan(view, { projectId: 'absent' }).today), ['Atelier']);
+});
+
+test('an empty reading gives an empty plan, and the meetings a phase as in the palette', () => {
+  assert.deepEqual(plan({}), { today: [], tomorrow: [] });
+  const found = plan({
+    meetings: [
+      meeting('En cours', at(12, 22, 10), at(12, 22, 11)),
+      meeting('Proche', at(12, 22, 10, 42), at(12, 22, 11)),
+      meeting('Loin', at(12, 22, 15), at(12, 22, 16)),
+    ],
+  });
+  assert.deepEqual(
+    found.today.map((entry) => entry.phase),
+    [{ label: 'en cours', tone: 'current' }, { label: 'dans 12 min', tone: 'soon' }, null],
+  );
+});
