@@ -8,6 +8,9 @@ import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as format from '../web/src/format.ts';
 import * as ci from '../web/src/git/ci.ts';
 import * as copies from '../web/src/git/copies.ts';
+import * as copyChanges from '../web/src/git/copy-changes.ts';
+import * as sharedWorktrees from '../shared/worktrees.ts';
+import * as sharedBacklog from '../shared/backlog.ts';
 import * as pipelines from '../web/src/git/pipelines.ts';
 import * as repositories from '../web/src/git/repositories.ts';
 import * as route from '../web/src/route.ts';
@@ -72,6 +75,17 @@ const { CopyInspector } = await (
   '../format.ts': format,
   '../GitActions.tsx': { SessionReviewDialog: marker('review-dialog') },
   '../route.ts': { href: (path) => path },
+  './CopyChanges.tsx': {
+    CopyChangesPanel: (props) => h('div', { 'data-stub': 'changes', 'data-copy': props.view.id }),
+  },
+  './CopyReview.tsx': {
+    CopyReview: (props) =>
+      h('span', {
+        'data-stub': 'review',
+        'data-session': String(props.sessionId),
+        'data-key': String(props.refreshKey),
+      }),
+  },
   '../worktrees/IntegrateStep.tsx': {
     IntegrateStep: (props) => h('li', { 'data-step': 'integrate', 'data-title': props.integrateTitle }),
   },
@@ -90,6 +104,41 @@ const { CopyInspector } = await (
   },
   './copies.ts': copies,
   './CopiesTable.tsx': { INSPECTOR_ID },
+});
+let loaded = { status: 'loading' };
+let loadedDiff = { status: 'loading' };
+const requested = [];
+const { ChangedFiles, DiffView, CopyChangesPanel } = await (
+  await compile('git/CopyChanges')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../../../shared/worktrees.ts': sharedWorktrees,
+  '../api.ts': {
+    apiPath: (strings, ...params) =>
+      strings.reduce((path, part, i) => `${path}${encodeURIComponent(params[i - 1])}${part}`),
+  },
+  './copy-changes.ts': copyChanges,
+  './copies.ts': copies,
+  './use-loaded.ts': {
+    useLoaded: (path, _parse, refreshKey) => {
+      requested.push([path, refreshKey]);
+      return path === null ? { status: 'loading' } : path.includes('/diff?') ? loadedDiff : loaded;
+    },
+  },
+});
+const { CopyReview } = await (
+  await compile('git/CopyReview')
+)({
+  'react/jsx-runtime': jsx,
+  '../../../shared/backlog.ts': sharedBacklog,
+  '../api.ts': {
+    apiPath: (strings, ...params) =>
+      strings.reduce((path, part, i) => `${path}${encodeURIComponent(params[i - 1])}${part}`),
+  },
+  '../route.ts': { href: (path) => path },
+  './copy-changes.ts': copyChanges,
+  './use-loaded.ts': { useLoaded: (path) => (path === null ? { status: 'loading' } : loaded) },
 });
 const { RepositoriesTable } = await (
   await compile('git/RepositoriesTable')
@@ -774,7 +823,7 @@ test('« Copies de travail » : le cycle en quatre marques, l’état, le diff, 
   // The action of the row follows the journey: integrate for the first copy, resolve for the one being updated.
   assert.match(button(markup, 'Intégrer'), /class="btn primary"/);
   assert.match(button(markup, 'Résoudre…'), /class="btn primary"/);
-  assert.equal(count(markup, />Détails</g), 2);
+  assert.equal(count(markup, />Diff</g), 2 + 1, 'the button of each row, and the heading of the column');
 });
 
 test('« Copies de travail » : la colonne Projet n’existe que pour la portée « Tous », la ligne choisie se referme', () => {
@@ -831,10 +880,11 @@ function inspector(overrides = {}, props = {}) {
   );
 }
 
-test('l’inspecteur d’une copie prête : les actions, les vérifications, les fichiers et les quatre étapes', () => {
+test('l’inspecteur d’une copie prête : l’ordre de la maquette, puis les quatre étapes repliées', () => {
   const markup = inspector({
     session: { id: 's-a', title: 'Grille hebdomadaire', status: 'idle' },
     sessionTitle: 'Grille hebdomadaire',
+    fingerprint: 'fp-9',
   });
   assert.match(
     markup,
@@ -842,19 +892,36 @@ test('l’inspecteur d’une copie prête : les actions, les vérifications, les
   );
   assert.match(markup, /<a href="#\/s\/s-a">Grille hebdomadaire<\/a>/);
   assert.match(markup, /Prêt à intégrer/);
-  assert.match(markup, /Atelier · <code>cerebro\/grille<\/code> → <code>main<\/code> · créée le/);
-  assert.match(markup, /<p class="path">\/copies\/grille<\/p>/);
+  assert.match(markup, /<span class="git-inspector-project" title="Atelier">Atelier<\/span>/);
+  assert.match(
+    markup,
+    /<span class="git-inspector-branches"><code>cerebro\/grille<\/code> → <code>main<\/code><\/span>/,
+  );
+  assert.match(markup, /Créée le [^<]+ · <span class="path">\/copies\/grille<\/span>/);
   assert.match(button(markup, 'Intégrer dans main'), /class="btn primary"/);
   assert.doesNotMatch(button(markup, 'Intégrer dans main'), /disabled=""/);
   assert.doesNotMatch(button(markup, 'Code review'), /disabled=""/);
   assert.match(button(markup, 'Mettre à jour avec main'), /disabled=""/);
   assert.match(button(markup, 'VS Code'), /Ouvrir le dossier de la copie dans VS Code/);
-  // What the server already checks, and no test, type or lint line.
-  assert.match(markup, /<h3>Vérifications<\/h3>/);
-  assert.match(markup, /Fusion en cours<\/strong> <span>Aucune mise à jour en cours dans la copie\./);
-  assert.match(markup, /Intégration<\/strong> <span>2 commits à intégrer dans main\./);
+  // What the server already checks, as pills on one line, and no test, type or lint line.
+  assert.match(markup, /<dt>Vérifications<\/dt><dd><ul class="git-checks" aria-label="Vérifications">/);
+  assert.match(
+    markup,
+    /<span class="pill git-check ok" title="Fusion en cours : Aucune mise à jour en cours dans la copie\."><span class="git-check-mark" aria-hidden="true">✓<\/span><span class="sr-only">Vérifié : <\/span>Sans fusion<\/span>/,
+  );
+  assert.match(
+    markup,
+    /class="pill git-check info" title="Intégration : 2 commits à intégrer dans main\.">[^]*?2 à intégrer<\/span>/,
+  );
   assert.doesNotMatch(markup, /lint|Types|tests? verts?/i);
-  // The four steps, the commit step with its details, and the publication that goes through the project Push.
+  // The review of the conversation, the files and their diff come between the checks and the steps.
+  assert.match(markup, /<dt>Review<\/dt><dd><span data-stub="review" data-session="s-a" data-key="fp-9"/);
+  assert.match(markup, /data-stub="changes" data-copy="/);
+  // The four steps, folded, the commit step with its details, and the publication that goes through the project Push.
+  assert.match(markup, /<details class="git-journey"><summary>Parcours en quatre étapes<\/summary>/);
+  assert.ok(markup.indexOf('data-stub="changes"') < markup.indexOf('git-journey'), 'the steps come after the files');
+  assert.ok(markup.indexOf('git-inspector-actions') < markup.indexOf('<dt>Vérifications'), 'the actions come first');
+  assert.doesNotMatch(markup, /<details class="git-journey" open/);
   assert.match(markup, /data-step="save" data-details="true"/);
   assert.match(markup, /data-step="update"/);
   assert.match(markup, /data-step="integrate"/);
@@ -874,13 +941,9 @@ test('l’inspecteur dit ce qui bloque : fusion en cours, session au travail, co
   });
   // The merge in progress is not drawn as a verified line: the blockers of the server say it.
   assert.doesNotMatch(merging, /Fusion en cours/);
-  assert.match(
-    merging,
-    /class="git-check blocked">[^]*?Blocage<\/strong> <span>Une mise à jour est en cours dans la copie\./,
-  );
+  assert.match(merging, /class="pill git-check error" title="Blocage : Une mise à jour est en cours dans la copie\.">/);
+  assert.match(merging, /<p class="git-check-reason">Une mise à jour est en cours dans la copie\.<\/p>/);
   assert.match(button(merging, 'Intégrer dans main'), /disabled=""/);
-  assert.match(merging, /<code>x\.ts<\/code>/);
-  assert.match(merging, /<code>y\.ts<\/code>/);
   assert.match(merging, /data-blocked="true"/);
   const working = inspector({
     activeSessions: [{ id: 's9', title: 'Autre session', status: 'running' }],
@@ -888,33 +951,268 @@ test('l’inspecteur dit ce qui bloque : fusion en cours, session au travail, co
   });
   // The satisfied line is not drawn; the blocker of the server is, and the steps cannot take work.
   assert.doesNotMatch(working, /Sessions actives/);
-  assert.match(
-    working,
-    /class="git-check blocked">[^]*?Blocage<\/strong> <span>Une session travaille dans la copie : Autre session\./,
-  );
+  assert.match(working, /<p class="git-check-reason">Une session travaille dans la copie : Autre session\.<\/p>/);
   assert.match(working, /data-blocked="true"/);
   const broken = inspector({ error: 'Dossier introuvable' });
   assert.match(broken, /role="alert">Dossier introuvable</);
-  assert.match(broken, /État de la copie<\/strong> <span>Dossier introuvable/);
+  assert.match(
+    broken,
+    /class="pill git-check error" title="État de la copie : Dossier introuvable">[^]*?État illisible<\/span>/,
+  );
+  assert.doesNotMatch(broken, /git-check-reason/, 'the error is said once, in the alert');
   const orphan = inspector({ session: null, sessionTitle: null });
   assert.match(button(orphan, 'Code review'), /disabled=""/);
   assert.match(orphan, /La conversation de cette copie n’existe plus/);
 });
 
-test('l’inspecteur : « Mettre à jour avec la cible » s’ouvre quand la cible a avancé, les fichiers de départ sont nommés', () => {
+test('l’inspecteur : « Mettre à jour avec la cible » s’ouvre quand la cible a avancé, le retrait dit ce qui bloque', () => {
   const behind = inspector({ behind: 2, ahead: 1 });
   assert.doesNotMatch(button(behind, 'Mettre à jour avec main'), /disabled=""/);
-  const starting = inspector({
-    dirty: 1,
-    files: ['src/base.ts'],
-    startingContent: [
-      { path: 'src/base.ts', state: 'inherited', origin: { kind: 'target-worktree' }, separable: false },
-    ],
-    changesSinceCreation: { count: 0, files: [], inheritedCount: 1, needsReviewCount: 0 },
-  });
-  assert.match(starting, /contenu de départ/);
   const removal = inspector({ removeBlockers: ['Des fichiers ne sont pas commités.'] });
   assert.match(removal, /<li>Des fichiers ne sont pas commités\.<\/li>/);
+});
+
+const change = (path, overrides = {}) => ({
+  path,
+  status: 'modified',
+  added: 1,
+  removed: 0,
+  uncommitted: false,
+  ...overrides,
+});
+const ready = (value) => ({ status: 'ready', value });
+
+test('« Fichiers » : une ligne par fichier avec ses lignes, le choix, ce qui n’est pas commité et le contenu de départ', () => {
+  const changes = {
+    target: 'main',
+    files: [
+      change('server/scheduler/recurrence.ts', { status: 'added', added: 412, removed: 0 }),
+      change('shared/types.ts', { added: 38, removed: 6, uncommitted: true }),
+      change('docs/schema.png', { added: null, removed: null }),
+    ],
+    count: 3,
+    added: 450,
+    removed: 6,
+  };
+  const markup = html(
+    h(ChangedFiles, {
+      state: ready(changes),
+      selected: 'shared/types.ts',
+      origins: new Map([['docs/schema.png', 'départ']]),
+      onSelect() {},
+    }),
+  );
+  assert.match(markup, /<h3>Fichiers <span class="git-section-total">3 · \+450 −6<\/span><\/h3>/);
+  assert.equal(count(markup, /<button type="button" class="git-file/g), 3);
+  assert.match(
+    markup,
+    /<button type="button" class="git-file" aria-pressed="false" title="server\/scheduler\/recurrence\.ts : ajouté"><code class="git-file-path">server\/scheduler\/recurrence\.ts<\/code><span class="git-file-count"><span class="plus">\+412<\/span> <span class="minus">−0<\/span><\/span>/,
+  );
+  // The file whose diff is below is marked, and a change that is not committed says so.
+  assert.match(
+    markup,
+    /class="git-file on" aria-pressed="true" title="shared\/types\.ts : modifié, pas encore commité"/,
+  );
+  assert.match(
+    markup,
+    /<span class="git-file-flag" title="Changement non commité"><span aria-hidden="true">●<\/span><span class="sr-only">non commité<\/span>/,
+  );
+  assert.equal(count(markup, /git-file-flag/g), 1);
+  // A binary file has no count, and a file that came with the copy says where its content comes from.
+  assert.match(markup, /<span class="plus">—<\/span> <span class="minus">—<\/span>/);
+  assert.match(
+    markup,
+    /<span class="pill" title="Contenu copié du projet à la création de la copie">contenu de départ<\/span>/,
+  );
+  assert.match(
+    html(
+      h(ChangedFiles, {
+        state: ready({ ...changes, files: [changes.files[0]], count: 40 }),
+        selected: null,
+        origins: new Map(),
+        onSelect() {},
+      }),
+    ),
+    /3 · |40 \(1 listés\) · \+450 −6/,
+  );
+});
+
+test('« Fichiers » dit qu’il lit, ce qu’il n’a pas pu lire, et qu’aucun fichier ne diffère', () => {
+  const none = (state) => html(h(ChangedFiles, { state, selected: null, origins: new Map(), onSelect() {} }));
+  assert.match(none({ status: 'loading' }), /<p class="meta">Lecture des fichiers…<\/p>/);
+  assert.match(
+    none({ status: 'error', message: 'Not Found' }),
+    /role="alert">Les fichiers de la copie ne sont pas lus : Not Found</,
+  );
+  assert.doesNotMatch(none({ status: 'error', message: 'x' }), /git-file/);
+  assert.match(
+    none(ready({ target: 'main', files: [], count: 0, added: 0, removed: 0 })),
+    /Aucun fichier ne diffère de main\./,
+  );
+});
+
+test('le diff d’un fichier : lignes numérotées, ajouts et suppressions marqués, binaire, mode, coupure', () => {
+  const diff = (state) => html(h(DiffView, { path: 'src/a.ts', state }));
+  const patch = '@@ -3,3 +3,3 @@\n keep\n-old\n+new\n+more\n\\ No newline at end of file\n';
+  const markup = diff(ready({ path: 'src/a.ts', binary: false, truncated: false, patch }));
+  assert.match(markup, /<h3 title="src\/a\.ts"><code class="git-diff-path">src\/a\.ts<\/code><\/h3>/);
+  assert.match(
+    markup,
+    /<div class="dl hunk" role="row"><span role="cell"><\/span><span role="cell">@@ -3,3 \+3,3 @@<\/span>/,
+  );
+  assert.match(markup, /<div class="dl ctx" role="row"><span role="cell">3<\/span><span role="cell">keep<\/span>/);
+  assert.match(
+    markup,
+    /<div class="dl del" role="row"><span role="cell">4<\/span><span role="cell"><span class="sr-only">supprimée : <\/span>old<\/span>/,
+  );
+  assert.match(
+    markup,
+    /<div class="dl add" role="row"><span role="cell">4<\/span><span role="cell"><span class="sr-only">ajoutée : <\/span>new<\/span>/,
+  );
+  assert.match(markup, /<div class="dl add" role="row"><span role="cell">5<\/span>/);
+  assert.match(
+    markup,
+    /<div class="dl note" role="row"><span role="cell"><\/span><span role="cell">Pas de retour à la ligne final<\/span>/,
+  );
+  assert.doesNotMatch(markup, /Le diff est coupé/);
+  assert.match(
+    diff(ready({ path: 'src/a.ts', binary: true, truncated: false, patch: '' })),
+    /Fichier binaire : pas d’aperçu/,
+  );
+  assert.match(
+    diff(ready({ path: 'src/a.ts', binary: false, truncated: false, patch: '' })),
+    /seul le mode du fichier change/,
+  );
+  assert.match(
+    diff(ready({ path: 'src/a.ts', binary: false, truncated: true, patch })),
+    /Le diff est coupé : le fichier change sur plus de 512 Ko\./,
+  );
+  assert.match(diff({ status: 'loading' }), /Lecture du diff…/);
+  assert.match(
+    diff({ status: 'error', message: 'Ce fichier n’a pas de différence avec la cible.' }),
+    /role="alert">Le diff n’est pas lu : Ce fichier n’a pas de différence/,
+  );
+  // A long diff stops at the limit and says how many lines it leaves out.
+  const long = `@@ -0,0 +1,${copyChanges.DIFF_LINES_SHOWN + 5} @@\n${Array.from({ length: copyChanges.DIFF_LINES_SHOWN + 5 }, (_, i) => `+l${i}`).join('\n')}\n`;
+  const cut = diff(ready({ path: 'src/a.ts', binary: false, truncated: false, patch: long }));
+  assert.equal(count(cut, /class="dl add"/g), copyChanges.DIFF_LINES_SHOWN - 1);
+  assert.match(cut, /… et 6 lignes de plus, non affichées\./);
+});
+
+test('le panneau lit les changements de la copie et montre le diff du fichier choisi, le premier au départ', () => {
+  const files = [change('a.ts'), change('b.ts')];
+  loaded = ready({ target: 'main', files, count: 2, added: 2, removed: 0 });
+  loadedDiff = ready({ path: 'a.ts', binary: false, truncated: false, patch: '@@ -0,0 +1 @@\n+x\n' });
+  const markup = html(h(CopyChangesPanel, { view: view({ id: 'c1', fingerprint: 'fp-9' }) }));
+  assert.match(markup, /class="git-file on" aria-pressed="true" title="a\.ts : modifié"/);
+  assert.match(markup, /class="git-file" aria-pressed="false" title="b\.ts : modifié"/);
+  assert.match(markup, /aria-label="Diff de a\.ts"/);
+  assert.match(markup, /<div class="dl add" role="row"><span role="cell">1<\/span>/);
+  // Both reads are made again when the copy changes, and the diff is read once there is a file to read.
+  assert.deepEqual(requested.at(-2), ['/api/worktrees/c1/changes', 'fp-9']);
+  assert.deepEqual(requested.at(-1), ['/api/worktrees/c1/diff?path=a.ts', 'fp-9']);
+  loaded = { status: 'loading' };
+  loadedDiff = { status: 'loading' };
+  requested.length = 0;
+  assert.doesNotMatch(
+    html(h(CopyChangesPanel, { view: view({ id: 'c1', fingerprint: 'fp-9' }) })),
+    /Diff de/,
+    'no diff before the list',
+  );
+  assert.deepEqual(requested, [
+    ['/api/worktrees/c1/changes', 'fp-9'],
+    [null, 'fp-9'],
+  ]);
+  loaded = ready({ target: 'main', files: [change('dir/é.ts')], count: 1, added: 1, removed: 0 });
+  requested.length = 0;
+  html(h(CopyChangesPanel, { view: view({ id: 'c1', fingerprint: 'fp-9' }) }));
+  assert.equal(requested.at(-1)[0], '/api/worktrees/c1/diff?path=dir%2F%C3%A9.ts', 'the name is encoded once');
+  loaded = { status: 'loading' };
+  loadedDiff = { status: 'loading' };
+});
+
+test('le fichier montré : le choix fait dans cette copie tant qu’il est listé, sinon le premier', () => {
+  const files = [change('a.ts'), change('b.ts')];
+  assert.equal(copyChanges.selectedFile(files, null, 'c1'), 'a.ts');
+  assert.equal(copyChanges.selectedFile(files, { copy: 'c1', path: 'b.ts' }, 'c1'), 'b.ts');
+  assert.equal(copyChanges.selectedFile(files, { copy: 'c1', path: 'gone.ts' }, 'c1'), 'a.ts', 'no longer listed');
+  assert.equal(copyChanges.selectedFile(files, { copy: 'c2', path: 'b.ts' }, 'c1'), 'a.ts', 'chosen in another copy');
+  assert.equal(copyChanges.selectedFile([], { copy: 'c1', path: 'b.ts' }, 'c1'), null);
+});
+
+test('un résultat gardé pour un chemin ne répond pas à un autre', () => {
+  const kept = { path: '/a', result: ready(1) };
+  assert.deepEqual(copyChanges.resultFor(kept, '/a'), ready(1));
+  assert.deepEqual(copyChanges.resultFor(kept, '/b'), { status: 'loading' });
+  assert.deepEqual(copyChanges.resultFor(null, '/a'), { status: 'loading' });
+});
+
+test('« Review » : le dernier rapport de la conversation, lié à ses findings, ou ce qui manque', () => {
+  const report = (id, createdAt, findings, imported = {}) => ({
+    id,
+    sessionId: 's-a',
+    createdAt,
+    epicId: null,
+    imported,
+    title: 'Relecture',
+    findings: findings.map((findingId) => ({
+      id: findingId,
+      title: findingId,
+      severity: 'low',
+      file: 'x',
+      line: 1,
+      problem: '',
+      scenario: '',
+      expectedFix: '',
+      dependsOn: [],
+      taskDependencies: [],
+    })),
+  });
+  const review = (props) => html(h(CopyReview, { refreshKey: null, ...props }));
+  assert.match(review({ sessionId: null }), /La conversation de cette copie n’existe plus\./);
+  loaded = { status: 'loading' };
+  assert.match(review({ sessionId: 's-a' }), />Lecture…</);
+  loaded = { status: 'error', message: 'Not Found' };
+  assert.match(review({ sessionId: 's-a' }), /role="alert">Les reviews ne sont pas lues : Not Found</);
+  loaded = ready([]);
+  assert.match(review({ sessionId: 's-a' }), /Aucune review de cette conversation\./);
+  loaded = ready([
+    report('old', Date.now() - 3 * 3600_000, ['f1']),
+    report('new', Date.now() - 25 * 60_000, ['f2', 'f3', 'f4'], { f2: 't1' }),
+  ]);
+  assert.match(
+    review({ sessionId: 's-a' }),
+    /<a href="#\/s\/s-a\/findings">3 findings, 2 à traiter · il y a 25 min<\/a>/,
+  );
+  loaded = ready([report('clean', Date.now() - 60_000, [])]);
+  assert.match(review({ sessionId: 's-a' }), /aucun finding · il y a 1 min/);
+  loaded = { status: 'loading' };
+});
+
+test('les lignes d’un diff : numéros de la copie pour les ajouts, de la cible pour les suppressions', () => {
+  assert.deepEqual(copyChanges.diffLines('@@ -10,2 +20,3 @@ fn\n a\n-b\n+c\n+d\n'), [
+    { kind: 'hunk', number: null, text: '@@ -10,2 +20,3 @@ fn' },
+    { kind: 'ctx', number: 20, text: 'a' },
+    { kind: 'del', number: 11, text: 'b' },
+    { kind: 'add', number: 21, text: 'c' },
+    { kind: 'add', number: 22, text: 'd' },
+  ]);
+  // A second hunk restarts the numbers; an empty context line keeps its place.
+  assert.deepEqual(
+    copyChanges.diffLines('@@ -1 +1 @@\n-x\n+y\n@@ -9,2 +9,2 @@\n \n z\n').map((line) => [line.kind, line.number]),
+    [
+      ['hunk', null],
+      ['del', 1],
+      ['add', 1],
+      ['hunk', null],
+      ['ctx', 9],
+      ['ctx', 10],
+    ],
+  );
+  assert.deepEqual(copyChanges.diffLines(''), []);
+  assert.equal(copyChanges.signed(12, '+'), '+12');
+  assert.equal(copyChanges.signed(null, '−'), '—');
+  assert.equal(copyChanges.signed(0, '−'), '−0');
 });
 
 test('« Tout tirer » ouvre une section par dépôt, chacune avec le compte rendu de son pull', () => {

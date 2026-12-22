@@ -110,6 +110,38 @@ export interface WorktreeView extends WorktreeRecord {
   /** Session launched to resolve the conflicts of the merge in progress, while it is still that merge. */
   resolver: { sessionId: string; title: string; status: string } | null;
 }
+/** [SPEC-UI-8] A file a copy changes against its target branch: its commits and what it has not committed yet. */
+export interface CopyFileChange {
+  path: string;
+  status: 'added' | 'modified' | 'deleted';
+  /** Lines added and removed; null for a binary file or one too large to be counted. */
+  added: number | null;
+  removed: number | null;
+  /** Part of the change is not committed: the file is modified in the folder, or Git does not track it yet. */
+  uncommitted: boolean;
+}
+/** What a copy changes against the target branch (from their common ancestor), read-only, from the folder of the copy. */
+export interface CopyChanges {
+  /** Short name of the branch the copy is compared with. */
+  target: string;
+  /** Sorted by path, the first COPY_FILES_LIMIT files. */
+  files: CopyFileChange[];
+  /** Number of changed files, `files` cut or not. */
+  count: number;
+  /** Lines added and removed in the files listed. */
+  added: number;
+  removed: number;
+}
+/** The change of one file of a copy, as the hunks of a unified diff. */
+export interface CopyDiff {
+  path: string;
+  binary: boolean;
+  /** The patch was cut where it reached its size limit. */
+  truncated: boolean;
+  /** From the first `@@` line, without the header lines of Git; empty for a binary file. */
+  patch: string;
+}
+export const COPY_FILES_LIMIT = 300;
 /** A copy removed automatically: still listed so its branch and conversation can be found again. */
 export interface CleanedWorktree {
   id: string;
@@ -286,6 +318,27 @@ const worktreeView = object<WorktreeView>({
     object<NonNullable<WorktreeView['resolver']>>({ sessionId: string, title: string, status: string }),
   ),
 });
+
+export const parseCopyChanges = parser(
+  object<CopyChanges>({
+    target: string,
+    files: array(
+      object<CopyFileChange>({
+        path: string,
+        status: literal('added', 'modified', 'deleted'),
+        added: nullable(number),
+        removed: nullable(number),
+        uncommitted: boolean,
+      }),
+    ),
+    count: number,
+    added: number,
+    removed: number,
+  }),
+);
+export const parseCopyDiff = parser(
+  object<CopyDiff>({ path: string, binary: boolean, truncated: boolean, patch: string }),
+);
 
 const step = object<StartingContentStep>({
   path: string,

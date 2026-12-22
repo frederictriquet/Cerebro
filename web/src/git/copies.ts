@@ -408,6 +408,8 @@ export interface CopyCheck {
   state: 'ok' | 'blocked' | 'info';
   label: string;
   detail: string;
+  /** The few words of its pill in the inspector; `detail` is the tooltip of the pill. */
+  pill: string;
 }
 
 /**
@@ -416,7 +418,8 @@ export interface CopyCheck {
  * nothing runs those commands in a copy.
  */
 export function copyChecks(view: WorktreeView): CopyCheck[] {
-  if (view.error) return [{ id: 'state', state: 'blocked', label: 'État de la copie', detail: view.error }];
+  if (view.error)
+    return [{ id: 'state', state: 'blocked', label: 'État de la copie', detail: view.error, pill: 'État illisible' }];
   const target = branchName(view.targetBranch);
   const checks: CopyCheck[] = [];
   // When one of these two is not satisfied, the server says so among the blockers listed below.
@@ -426,6 +429,7 @@ export function copyChecks(view: WorktreeView): CopyCheck[] {
       state: 'ok',
       label: 'Fusion en cours',
       detail: 'Aucune mise à jour en cours dans la copie.',
+      pill: 'Sans fusion',
     });
   if (!view.activeSessions.some((session) => session.status !== 'idle'))
     checks.push({
@@ -433,16 +437,24 @@ export function copyChecks(view: WorktreeView): CopyCheck[] {
       state: 'ok',
       label: 'Sessions actives',
       detail: 'Aucune session au travail dans la copie.',
+      pill: 'Sans session',
     });
   checks.push(
     view.integration === 'integrated'
-      ? { id: 'integration', state: 'ok', label: 'Intégration', detail: `Le travail de la copie est dans ${target}.` }
+      ? {
+          id: 'integration',
+          state: 'ok',
+          label: 'Intégration',
+          detail: `Le travail de la copie est dans ${target}.`,
+          pill: 'Intégrée',
+        }
       : view.integration === 'unknown'
         ? {
             id: 'integration',
             state: 'blocked',
             label: 'Intégration',
             detail: 'L’intégration ne peut pas être vérifiée.',
+            pill: 'Illisible',
           }
         : {
             id: 'integration',
@@ -451,24 +463,38 @@ export function copyChecks(view: WorktreeView): CopyCheck[] {
             detail: view.ahead
               ? `${plural(view.ahead, 'commit')} à intégrer dans ${target}.`
               : `Rien à intégrer dans ${target} pour l’instant.`,
+            pill: view.ahead ? `${view.ahead} à intégrer` : 'Rien à intégrer',
           },
   );
   if (view.integration !== 'integrated') {
     if (view.mergeBlockers.length === 0)
-      checks.push({ id: 'blockers', state: 'ok', label: 'Blocages', detail: 'Le serveur ne signale aucun blocage.' });
+      checks.push({
+        id: 'blockers',
+        state: 'ok',
+        label: 'Blocages',
+        detail: 'Le serveur ne signale aucun blocage.',
+        pill: 'Sans blocage',
+      });
     view.mergeBlockers.forEach((reason, index) =>
-      checks.push({ id: `blocker-${index}`, state: 'blocked', label: 'Blocage', detail: reason }),
+      checks.push({ id: `blocker-${index}`, state: 'blocked', label: 'Blocage', detail: reason, pill: 'Bloqué' }),
     );
   }
   checks.push(
     view.integration !== 'integrated'
-      ? { id: 'publication', state: 'info', label: 'Publication', detail: 'Rien à publier avant l’intégration.' }
+      ? {
+          id: 'publication',
+          state: 'info',
+          label: 'Publication',
+          detail: 'Rien à publier avant l’intégration.',
+          pill: 'À publier',
+        }
       : view.published
         ? {
             id: 'publication',
             state: 'ok',
             label: 'Publication',
             detail: `Tout le travail de la copie est sur le dépôt distant de ${target}.`,
+            pill: 'Publiée',
           }
         : view.published === false
           ? {
@@ -476,31 +502,26 @@ export function copyChecks(view: WorktreeView): CopyCheck[] {
               state: 'info',
               label: 'Publication',
               detail: `L’intégration reste locale à cette machine : « Push » du projet, dans Git › Dépôts, publie ${target}.`,
+              pill: 'Non publiée',
             }
           : {
               id: 'publication',
               state: 'info',
               label: 'Publication',
               detail: `${target} n’a pas de branche distante : rien à publier.`,
+              pill: 'Sans distant',
             },
   );
   return checks;
 }
 
-export interface CopyFile {
-  path: string;
-  /** Content copied from the project at the creation of the copy, or mixed with the work done since. */
-  origin: 'départ' | 'mêlé' | null;
-}
-
-/** The files with uncommitted changes in the copy, the first `limit` of them, tagged by their origin. */
-export function copyFiles(view: WorktreeView, limit = 50): { files: CopyFile[]; more: number } {
-  const starting = new Map((view.startingContent ?? []).map((file) => [file.path, file.state]));
-  return {
-    files: view.files.slice(0, limit).map((path) => {
-      const state = starting.get(path);
-      return { path, origin: state === 'inherited' ? 'départ' : state === 'mixed' ? 'mêlé' : null };
-    }),
-    more: Math.max(0, view.files.length - limit),
-  };
+/** Where the content of a file with uncommitted changes comes from, for the files the copy got from the project. */
+export function startingOrigins(view: WorktreeView): Map<string, 'départ' | 'mêlé'> {
+  const origins = new Map<string, 'départ' | 'mêlé'>();
+  for (const file of view.startingContent ?? []) {
+    // « départ »: copied from the project at the creation of the copy; « mêlé »: copied, then mixed with later work.
+    if (file.state === 'inherited') origins.set(file.path, 'départ');
+    else if (file.state === 'mixed') origins.set(file.path, 'mêlé');
+  }
+  return origins;
 }

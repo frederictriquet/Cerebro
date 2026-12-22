@@ -104,7 +104,7 @@ function CopyRow({
           title={selected ? 'Fermer l’inspecteur de la copie' : 'Ouvrir l’inspecteur de la copie'}
           onClick={() => actions.toggle(view.id)}
         >
-          {selected ? 'Fermer' : 'Détails'}
+          {selected ? 'Fermer' : 'Diff'}
         </button>
       </td>
     </tr>

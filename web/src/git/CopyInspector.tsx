@@ -19,7 +19,6 @@ import { Step } from '../worktrees/Step.tsx';
 import { UpdateStep } from '../worktrees/UpdateStep.tsx';
 import {
   copyChecks,
-  copyFiles,
   copyLocks,
   copyState,
   integrateReason,
@@ -29,13 +28,17 @@ import {
   updateReason,
 } from './copies.ts';
 import { INSPECTOR_ID } from './CopiesTable.tsx';
+import { CopyChangesPanel } from './CopyChanges.tsx';
+import { CopyReview } from './CopyReview.tsx';
 
 const CHECK_MARK = { ok: '✓', blocked: '✕', info: '○' } as const;
 const CHECK_WORD = { ok: 'Vérifié', blocked: 'Bloqué', info: 'À savoir' } as const;
+const CHECK_TONE = { ok: 'ok', blocked: 'error', info: 'info' } as const;
 
 /**
- * [SPEC-UI-8] Inspector of one copy: the actions of its journey, what the server checks, its files, then the four
- * steps (commit, update, integrate, publish) with their detail, and its removal.
+ * [SPEC-UI-8] Inspector of one copy, in the order of the mockups: where it is (project, branch → target, state), the
+ * actions, what the server checks as pills, the review, the files it changes and the diff of one of them; then the four
+ * steps of its journey (commit, update, integrate, publish), folded, and its removal.
  */
 export function CopyInspector({
   view,
@@ -64,7 +67,7 @@ export function CopyInspector({
   const integrateWhy = integrateReason(view, locked);
   const updateWhy = updateReason(view, locked);
   const notice = operationNotice(view);
-  const { files, more } = copyFiles(view);
+  const checks = copyChecks(view);
   const remove = removeButton(view, locked);
   // Ignored files to keep do not block: the confirmation lists them for an explicit deletion.
   const removeBlocked = removalBlockers(view);
@@ -83,22 +86,25 @@ export function CopyInspector({
   return (
     <aside className="git-inspector" id={INSPECTOR_ID} aria-label={`Copie : ${title}`}>
       <header className="git-inspector-head">
-        <div className="git-inspector-title">
-          <strong title={title}>{view.session ? <a href={href(`#/s/${view.session.id}`)}>{title}</a> : title}</strong>
+        <div className="git-inspector-line">
+          <span className="git-inspector-project" title={view.projectName}>
+            {view.projectName}
+            {view.projectExists ? '' : ' (projet retiré)'}
+          </span>
+          <span className="git-inspector-branches">
+            <code>{branchName(view.branch ?? view.expectedBranch)}</code> → <code>{target}</code>
+          </span>
           <span className={`pill git-copy-state ${state.tone}`} title={state.title}>
             {state.text}
           </span>
+          <button type="button" className="icon-btn" aria-label="Fermer l’inspecteur" title="Fermer" onClick={onClose}>
+            ×
+          </button>
         </div>
-        <button type="button" className="icon-btn" aria-label="Fermer l’inspecteur" title="Fermer" onClick={onClose}>
-          ×
-        </button>
+        <strong className="git-inspector-title" title={title}>
+          {view.session ? <a href={href(`#/s/${view.session.id}`)}>{title}</a> : title}
+        </strong>
       </header>
-      <p className="meta">
-        {view.projectName}
-        {view.projectExists ? '' : ' (projet retiré)'} · <code>{branchName(view.branch ?? view.expectedBranch)}</code> →{' '}
-        <code>{target}</code> · créée le {createdLabel(view)}
-      </p>
-      <p className="path">{view.path}</p>
       <div className="git-inspector-actions">
         <button
           type="button"
@@ -154,54 +160,44 @@ export function CopyInspector({
           {notice.text}
         </div>
       ) : null}
-      <section className="git-inspector-section" aria-label="Vérifications">
-        <h3>Vérifications</h3>
-        <ul className="git-checks">
-          {copyChecks(view).map((check) => (
-            <li key={check.id} className={`git-check ${check.state}`}>
-              <span className="git-check-mark" aria-hidden="true">
-                {CHECK_MARK[check.state]}
-              </span>
-              <span className="sr-only">{CHECK_WORD[check.state]} : </span>
-              <strong>{check.label}</strong> <span>{check.detail}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section className="git-inspector-section" aria-label="Fichiers">
-        <h3>
-          Fichiers <span className="st-count">{view.files.length}</span>
-        </h3>
-        {files.length === 0 ? (
-          <p className="meta">
-            Aucun fichier non commité.
-            {view.ahead ? ` Le travail de la copie est dans ses ${view.ahead} commits.` : ''}
-          </p>
-        ) : (
-          <ul className="worktree-files">
-            {files.map((file) => (
-              <li key={file.path}>
-                <code>{file.path}</code>
-                {file.origin ? (
-                  <span
-                    className="pill"
-                    title={
-                      file.origin === 'départ'
-                        ? 'Contenu copié du projet à la création de la copie'
-                        : 'Contenu copié du projet, mêlé au travail fait depuis'
-                    }
-                  >
-                    {file.origin === 'départ' ? 'contenu de départ' : 'mêlé au contenu de départ'}
+      <dl className="git-kv">
+        <dt>Vérifications</dt>
+        <dd>
+          <ul className="git-checks" aria-label="Vérifications">
+            {checks.map((check) => (
+              <li key={check.id}>
+                <span
+                  className={`pill git-check ${CHECK_TONE[check.state]}`}
+                  title={`${check.label} : ${check.detail}`}
+                >
+                  <span className="git-check-mark" aria-hidden="true">
+                    {CHECK_MARK[check.state]}
                   </span>
-                ) : null}
+                  <span className="sr-only">{CHECK_WORD[check.state]} : </span>
+                  {check.pill}
+                </span>
               </li>
             ))}
-            {more > 0 ? <li className="meta">… et {more} autres</li> : null}
           </ul>
-        )}
-      </section>
-      <section className="git-inspector-section" aria-label="Parcours en quatre étapes">
-        <h3>Parcours en quatre étapes</h3>
+          {checks
+            .filter((check) => check.state === 'blocked' && check.id !== 'state')
+            .map((check) => (
+              <p key={check.id} className="git-check-reason">
+                {check.detail}
+              </p>
+            ))}
+        </dd>
+        <dt>Review</dt>
+        <dd>
+          <CopyReview sessionId={view.session?.id ?? null} refreshKey={view.fingerprint} />
+        </dd>
+      </dl>
+      <CopyChangesPanel view={view} />
+      <p className="meta git-inspector-origin">
+        Créée le {createdLabel(view)} · <span className="path">{view.path}</span>
+      </p>
+      <details className="git-journey">
+        <summary>Parcours en quatre étapes</summary>
         <ol className="worktree-steps">
           <SaveStep
             view={view}
@@ -240,7 +236,7 @@ export function CopyInspector({
             )}
           </Step>
         </ol>
-      </section>
+      </details>
       {view.operation?.output ? (
         <details>
           <summary>Résultat Git</summary>

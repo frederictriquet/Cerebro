@@ -588,40 +588,245 @@ a.git-copy-title:hover {
   text-transform: uppercase;
 }
 
-.git-checks {
+/* Where the copy is: project, branch → target, state, then its title. */
+.git-inspector-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.git-inspector-project {
+  overflow: hidden;
+  max-width: 45%;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-inspector-branches {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-inspector-line .icon-btn {
+  margin-left: auto;
+}
+
+.git-inspector-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.git-inspector-title {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.git-inspector-origin {
+  margin-top: 14px;
+  color: var(--faint);
+}
+
+.git-inspector-origin .path {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+/* « Vérifications » and « Review »: a label and its value on one line each. */
+.git-kv {
   display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 6px 8px;
+  margin: 10px 0 0;
+  align-items: baseline;
+}
+
+.git-kv dt {
+  color: var(--faint);
+}
+
+.git-kv dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.git-checks {
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.git-check {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
+.pill.git-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 
-.git-check-mark {
-  flex: none;
-  width: 14px;
-  text-align: center;
-}
-
-.git-check.ok .git-check-mark {
+.pill.git-check.ok {
+  border-color: var(--running-border);
   color: var(--running);
 }
 
-.git-check.blocked .git-check-mark {
+.pill.git-check.info {
+  color: var(--muted);
+}
+
+.pill.git-check.error {
+  border-color: var(--danger-border);
   color: var(--danger);
 }
 
-.git-check.info .git-check-mark {
-  color: var(--faint);
+.git-check-reason {
+  margin: 4px 0 0;
+  color: var(--danger);
 }
 
-.git-check strong {
+/* « Fichiers »: one line per file with its lines, then the diff of the one chosen. */
+.git-section-total {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.git-files {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.git-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-file:hover,
+.git-file.on {
+  background: var(--accent-soft);
+}
+
+.git-file-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-file-flag {
+  flex: none;
+  color: var(--waiting);
+  font-size: 9px;
+}
+
+.git-file-count {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.git-file-count .plus {
+  color: var(--running);
+}
+
+.git-file-count .minus {
+  color: var(--danger);
+}
+
+.git-diff-path {
+  overflow: hidden;
+  font-size: 11.5px;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.git-diff {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.git-diff .dl {
+  display: grid;
+  grid-template-columns: 38px max-content;
+  min-width: 100%;
+  white-space: pre;
+}
+
+.git-diff .dl > span:first-child {
+  padding-right: 8px;
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+
+.git-diff .dl.add {
+  background: rgba(115, 218, 140, 0.12);
+}
+
+.git-diff .dl.del {
+  background: var(--danger-soft);
+}
+
+.git-diff .dl.hunk {
+  background: var(--accent-soft);
+  color: var(--muted);
+}
+
+.git-diff .dl.note {
+  color: var(--faint);
+  font-style: italic;
+}
+
+/* The four steps of the journey stay in the inspector, folded under the files. */
+.git-journey {
+  margin-top: 12px;
+}
+
+.git-journey > summary {
+  color: var(--faint);
+  font-size: 10.5px;
   font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
 }
 
 /* « Tout tirer »: one report per repository. */

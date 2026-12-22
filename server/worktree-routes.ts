@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { CerebroDatabase } from './db.ts';
 import { WorktreeError, WorktreeManager } from './worktrees.ts';
+import { readCopyChanges, readCopyDiff } from './worktree-changes.ts';
 import type { Services } from './services.ts';
 import { assertNoGitOperation } from './git-plan.ts';
 import { sessionBusy } from './repository-activity.ts';
@@ -64,6 +65,15 @@ export function registerWorktreeRoutes(app: FastifyInstance, db: CerebroDatabase
         (request.body as { confirmed?: unknown } | undefined)?.confirmed ?? [],
       ),
     ),
+  );
+  // [SPEC-UI-8] What the copy changes against its target, then the change of one file: reads only.
+  app.get<{ Params: { id: string } }>('/api/worktrees/:id/changes', async (request, reply) =>
+    attempt(reply, async () => readCopyChanges(await manager.get(request.params.id))),
+  );
+  app.get<{ Params: { id: string }; Querystring: { path?: unknown } }>(
+    '/api/worktrees/:id/diff',
+    async (request, reply) =>
+      attempt(reply, async () => readCopyDiff(await manager.get(request.params.id), request.query.path)),
   );
   app.get<{ Params: { id: string } }>('/api/worktrees/:id/git/push', async (request, reply) =>
     attempt(reply, async () => {

@@ -5,9 +5,9 @@ import {
   busyReason,
   copyAction,
   copyChecks,
+  startingOrigins,
   copyConflicts,
   copyDiff,
-  copyFiles,
   copiesToIntegrate,
   copyState,
   cycleMarks,
@@ -333,35 +333,46 @@ test('Vérifications lists what the server checks, with its own sentences for th
     false,
   );
   assert.deepEqual(copyChecks(view({ error: 'Dossier introuvable' })), [
-    { id: 'state', state: 'blocked', label: 'État de la copie', detail: 'Dossier introuvable' },
+    { id: 'state', state: 'blocked', label: 'État de la copie', detail: 'Dossier introuvable', pill: 'État illisible' },
   ]);
 });
 
-test('Fichiers lists the files with uncommitted changes and tags the starting content', () => {
-  const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt'];
+test('the pills of Vérifications say it in a few words, whatever the state', () => {
+  const pills = (overrides) => copyChecks(view(overrides)).map((check) => check.pill);
+  assert.deepEqual(pills({ ahead: 2 }), ['Sans fusion', 'Sans session', '2 à intégrer', 'Sans blocage', 'À publier']);
+  assert.deepEqual(pills({ ahead: 0 }), [
+    'Sans fusion',
+    'Sans session',
+    'Rien à intégrer',
+    'Sans blocage',
+    'À publier',
+  ]);
+  const integrated = { ahead: 0, integration: 'integrated' };
+  assert.deepEqual(pills({ ...integrated, published: true }), ['Sans fusion', 'Sans session', 'Intégrée', 'Publiée']);
+  assert.equal(pills({ ...integrated, published: false }).at(-1), 'Non publiée');
+  assert.equal(pills({ ...integrated, published: null }).at(-1), 'Sans distant');
+  assert.equal(pills({ integration: 'unknown' })[2], 'Illisible');
+  assert.deepEqual(pills({ ahead: 1, mergeBlockers: ['Un pull est en cours.'] }).slice(2, 4), [
+    '1 à intégrer',
+    'Bloqué',
+  ]);
+});
+
+test('the files that hold content copied from the project say where it comes from', () => {
   const startingContent = [
     { path: 'a.txt', state: 'inherited', origin: null, separable: false },
     { path: 'b.txt', state: 'mixed', origin: null, separable: false },
     { path: 'c.txt', state: 'settled', origin: null, separable: false },
   ];
-  assert.deepEqual(copyFiles(view({ files, startingContent })), {
-    files: [
-      { path: 'a.txt', origin: 'départ' },
-      { path: 'b.txt', origin: 'mêlé' },
-      { path: 'c.txt', origin: null },
-      { path: 'd.txt', origin: null },
+  assert.deepEqual(
+    [...startingOrigins(view({ startingContent }))],
+    [
+      ['a.txt', 'départ'],
+      ['b.txt', 'mêlé'],
     ],
-    more: 0,
-  });
-  assert.deepEqual(copyFiles(view({ files, startingContent: null }), 3), {
-    files: [
-      { path: 'a.txt', origin: null },
-      { path: 'b.txt', origin: null },
-      { path: 'c.txt', origin: null },
-    ],
-    more: 1,
-  });
-  assert.deepEqual(copyFiles(view()), { files: [], more: 0 });
+  );
+  assert.deepEqual([...startingOrigins(view({ startingContent: null }))], []);
+  assert.deepEqual([...startingOrigins(view())], []);
 });
 
 test('the action of a row calls the handler of the panel that matches it', () => {

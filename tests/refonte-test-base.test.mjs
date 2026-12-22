@@ -803,10 +803,27 @@ test('[SPEC-UI-8] the working copies of the scenario name known sessions and pro
 test('[SPEC-UI-8] --add-copies lends isolated worktrees with commits, uncommitted files and one conflict', () => {
   const { home, dataDir } = rebuiltBase();
   assert.equal(run(home, '--add-sessions').status, 0);
+  const shared = readWorkspaces(dataDir);
   const result = run(home, '--add-copies');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /7 copies isolées \(dont 1 en conflit avec master\)/);
   const workspaces = readWorkspaces(dataDir);
+  // What the session kept of its first folder (its project, when it was made) stays; the other sessions are untouched.
+  const lent = new Set(COPY_SCENARIO.copies.map((spec) => `${SESSION_PREFIX}${spec.session}`));
+  for (const [id, workspace] of workspaces) {
+    if (!lent.has(id)) assert.deepEqual(workspace, shared.get(id), `${id} is untouched`);
+    else
+      for (const key of [
+        'sessionId',
+        'projectId',
+        'projectName',
+        'projectRoot',
+        'initialDirty',
+        'baseline',
+        'createdAt',
+      ])
+        assert.deepEqual(workspace[key], shared.get(id)[key], `${id}: ${key} is kept`);
+  }
   const isolated = [...workspaces.values()].filter((workspace) => workspace.mode === 'isolated');
   assert.equal(isolated.length, COPY_SCENARIO.copies.length);
   assert.equal(workspaces.size, SESSION_SCENARIO.sessions.length, 'the other sessions keep their shared folder');
@@ -891,7 +908,26 @@ test('[SPEC-UI-8] --add-copies refuses, writing nothing, when the sessions or th
   db.exec('DELETE FROM session_workspaces');
   db.close();
   assert.equal(run(home, '--add-sessions').status, 0);
-  rmSync(join(repositoryOf(dataDir, 'Fournil'), '.git'), { recursive: true, force: true });
+  const fournil = repositoryOf(dataDir, 'Fournil');
+  const sourcesCommit = git(fournil, 'log', '--format=%H', '--grep=^chore: add the sources$', '-1').trim();
+  assert.equal(git(fournil, 'rev-parse', 'HEAD').trim(), sourcesCommit, 'the sources are the last commit');
+  git(
+    fournil,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.test',
+    'commit',
+    '--amend',
+    '-q',
+    '-m',
+    'chore: other',
+  );
+  const noSources = run(home, '--add-copies');
+  assert.equal(noSources.status, 1);
+  assert.match(noSources.stderr, /refus : .*n'a pas les sources du scénario : lancez --add-sessions d'abord/);
+  assert.ok(!existsSync(join(dataDir, 'repos', 'copies')), 'no worktree was made without the sources');
+  rmSync(join(fournil, '.git'), { recursive: true, force: true });
   const noRepository = run(home, '--add-copies');
   assert.equal(noRepository.status, 1);
   assert.match(noRepository.stderr, /refus : .*n'est pas un dépôt/);
