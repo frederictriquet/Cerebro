@@ -206,11 +206,13 @@ const copies = () => {
     return 0;
   }
 };
-appendFileSync('events.log', 'start ' + copies() + '\\n');
+// The handler comes before the start line: the test stops the launcher as soon as it reads that line, and a stub
+// stopped before it handles SIGTERM would die without writing its stop line.
 process.on('SIGTERM', () => {
   appendFileSync('events.log', 'stop ' + copies() + '\\n');
   process.exit(0);
 });
+appendFileSync('events.log', 'start ' + copies() + '\\n');
 setInterval(() => {}, 1 << 30);
 `;
 const VITE_STUB = `process.on('SIGTERM', () => process.exit(0));
