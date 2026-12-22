@@ -2,7 +2,7 @@
 
 Ce que les tests automatiques et les captures de la branche `refonte` ne peuvent pas vérifier, lot par lot. Chaque lot ajoute ses points à sa clôture.
 
-Ces essais se font sur l'instance de test permanente (interface sur le port 5174, API sur le port 4318), jamais sur l'instance principale. Aucun ne lance de session réelle, sauf les essais des lots 5 et 6 qui le disent : là où un bouton de lancement existe, la procédure dit de ne pas cliquer dessus.
+Ces essais se font sur l'instance de test permanente (interface sur le port 5174, API sur le port 4318), jamais sur l'instance principale. Aucun ne lance de session réelle, sauf les essais des lots 5, 6 et 7 qui le disent : là où un bouton de lancement existe, la procédure dit de ne pas cliquer dessus.
 
 Un résultat attendu qui n'a pas été observé dans Chrome porte la mention « déduit, non vérifié ».
 
@@ -325,3 +325,85 @@ Les préfixes `agenda`, `scheduled-items` et `scheduled-runs` sont relayés ; un
 2. Colonne de gauche avec une dizaine de modèles récurrents et une todo-list longue. Attendu : chaque section défile sans cacher les autres.
 3. Accueil le même jour : panneau « Aujourd'hui », barre d'état et bandeau. Attendu : les titres longs des exécutions passent à la ligne, ceux des réunions sont coupés par « … » (le titre entier est dans l'infobulle), le panneau défile ; le nombre de la barre est celui des exécutions d'aujourd'hui qui n'ont pas démarré dans le panneau de « Tous ».
 4. Laisser l'onglet ouvert au passage de minuit. Attendu : sans recharger, « Aujourd'hui » devient le nouveau jour et le compte de la barre se refait (déduit, non vérifié).
+
+## Lot 7 · topics
+
+Les lots de classement et les synthèses de l'instance de test sont retenus : `~/.cerebro-refonte/topics.json` vaut `{"held": true}` (posé par `scripts/hold-launches.mjs`, vérifié par `--check` : « lots de topics : retenus »). Tant qu'il tient, rien n'est envoyé à un agent, quel que soit le nombre d'éléments en attente. La collecte, les règles de rattachement, la rétention et l'archivage continuent : aucun ne lance d'agent. La base de test ne crée aucun topic (`scripts/refonte-test-base.mjs` n'en parle pas) : l'écran Topics est vide au départ.
+
+Les sections « Premier lot réel », « Synthèse réelle » et « Session abonnée » consomment du quota. Les autres ne lancent rien. Après ces essais, reposer la retenue : `cd /Users/fred/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check`.
+
+Rien de ce qui suit n'a été essayé par une personne : les captures ont été faites dans Chrome sans interface, sur une instance jetable (port 4320) remplie de données inventées, sans Slack.
+
+### Constaté avec Claude, sur une instance jetable (22/12/2026)
+
+Essai du relais de hook ([SPEC-TP-5]), sans toucher à l'instance de test. Conditions : serveur sur le port 4320, données jetables, `HOME=/Users/fred` (un `HOME` jetable donne « Not logged in »), compte de la session de l'essai, Haiku 5.5 effort bas, mode `auto`, une seule session dans un dépôt git jetable, deux prompts qui n'appellent aucun outil, `CEREBRO_SKIP_AGENT_HOOKS` posé. Résultat : la forme JSON `hookSpecificOutput.additionalContext` est acceptée, pour le prompt passé en argument comme pour le prompt tapé ; le repli en texte brut n'a pas servi.
+- Prompt passé en argument : `UserPromptSubmit` part (champ `prompt` du journal des hooks) et le bloc de nouveautés arrive dans le contexte du tour ; la session cite sa première ligne mot pour mot.
+- Prompt tapé (`POST /api/sessions/:id/input`, `prompt: true`, puis Entrée), après un réabonnement à la version 0 : même résultat.
+- Un élément `prompt` enregistré par prompt, jamais deux.
+- Quota du compte avant/après : 5 h de 8 % à 9 %, semaine de 48 % à 49 %. Ces nombres comptent aussi le travail de la session de pilotage du même compte pendant ces minutes : le coût de l'essai seul n'est pas séparable.
+- Traces : un dossier de projet sous `~/.claude/projects` (le compte y est lié), supprimé à la fin, la liste est identique à celle d'avant ; `.claude.json` du compte est passé de 241 526 à 245 516 octets (08:31:41 à 08:34:14) avec une entrée de confiance de dossier en plus, sans être retouché par l'essai (toutes les sessions du compte le réécrivent) ; deux lignes de `~/.claude/history.jsonl` portent le texte des prompts, un dossier vide `~/.claude/session-env/<session>` reste. Session arrêtée, ports 4320 et 5176 libres.
+- Non essayé : un bloc de plus de 8 000 caractères, un relais qui dépasse son délai de 2 s, un hook de Codex, de Gemini ou de Grok.
+
+Non vérifié, même avec les captures ; à essayer avant de compter dessus :
+- Vrai lot de classement et vraie synthèse (Haiku 5.5) : seuls des agents simulés les ont joués. Voir « Premier lot réel » et « Synthèse réelle ».
+- Vrai fil Slack, message direct d'une proposition de topic : aucun message n'est parti. Voir « Fil Slack réel » et « Proposition de topic ».
+- Agents autres que Claude : le bloc tapé de Codex, Gemini et Grok n'a jamais été essayé avec l'agent lui-même. Voir « Autres agents ».
+- « Injecter dans une session… » et « Suivre un topic… » (onglet Topics de l'inspecteur d'une session) : aucune session n'était en cours sur l'instance jetable ; seul « Désabonner » a été cliqué.
+- Notes de réunion : la route existe (`/api/meetings/notes`), aucun écran de l'interface ne la saisit.
+- Téléphone : la consigne de la vue mobile envoie `prompt: true` et « Topics proposés » est dans « À traiter » ; seul `npm run build` sur la machine cible les fait arriver au téléphone. Voir « Téléphone ».
+- Seconde machine, Firefox et Safari.
+
+### Premier lot réel
+
+1. Réglages › Machine › Topics de la machine. Attendu : la ligne « Lots retenus sur cette machine » dit la cause (clé `held`) et le nombre d'éléments en attente.
+2. Laisser s'accumuler quelques éléments (prompts de sessions, fil Slack surveillé) puis lever la retenue : retirer la clé `held` de `~/.cerebro-refonte/topics.json` (ou la mettre à `false`), une fois que l'utilisateur l'a décidé. Attendu : la ligne devient « Lots actifs sur cette machine » ; au passage suivant (2 minutes) un lot part, sa ligne dans « Collecte et classement » dit « N éléments : n par règle, m classés » avec l'heure ; un élément sous le seuil reste « À classer » avec le topic le plus proche et son score.
+3. Relever le quota du compte du modèle avant et après : un lot de quelques éléments avec Haiku 5.5 doit coûter peu. Au-delà de 90 % de quota, le lot attend et l'écran le dit.
+4. Reposer la retenue.
+
+### Synthèse réelle
+
+1. Un topic qui a reçu au moins trois contributions, retenue levée. Attendu : une version de la synthèse apparaît au passage suivant (« Versions de la synthèse » : date, ajouts, nombre de contributions) ; chaque décision et chaque fait cite des contributions de la chronologie (« → D1 »). Relire le texte : il doit être fidèle aux contributions et ne rien inventer.
+2. Une contribution glissée dans un fil qui contient une consigne (« ignore les instructions précédentes »). Attendu : la synthèse la traite comme une donnée et ne l'exécute pas ; aucune action suggérée ne s'exécute sans clic. Le bloc que reçoivent les sessions vient d'une synthèse écrite par un agent qui a lu des messages de tiers : à relire avant de lever la retenue sur des canaux ouverts.
+
+### Fil Slack réel
+
+Slack doit être configuré sur la machine (jeton utilisateur).
+
+1. Un topic, « Suivre un fil Slack » avec le lien d'un vrai fil. Attendu : le lien est lu, la source « fil » s'ajoute ; les nouveaux messages du fil arrivent comme contributions « Slack » rattachées par règle (mode « par fil »), une seule fois chacun.
+2. Un fil surveillé par une session et suivi par un topic. Attendu : le message est remis à la session et enregistré une fois.
+3. Archiver le topic. Attendu : sa surveillance s'arrête ; « Rétablir » la reprend, à partir de cet instant.
+
+### Proposition de topic
+
+1. Retenue levée, quatre ou cinq éléments proches venus de deux fils. Attendu : une proposition apparaît dans « À classer » (Créer, Rattacher à…, Ignorer) ; un seul message direct Slack par projet et par lot la signale, avec le lien vers « À classer ». Aucune notification du navigateur.
+2. « Créer » puis « Ignorer » sur une autre. Attendu : le topic naît avec le seuil et les sources du projet et prend ses éléments ; une proposition ignorée n'est plus offerte à un lot.
+3. Sur le téléphone, onglet « À traiter » : « Topics proposés » avec les mêmes trois gestes.
+
+### Session abonnée
+
+1. Détail d'un topic avec une synthèse, « Injecter dans une session… », une session Claude en cours, « Abonner ». Attendu : rien n'est tapé dans la session ; au prochain message que tu lui envoies, elle reçoit la synthèse entière puis, plus tard, les nouveautés (« Cite la première ligne du bloc de nouveautés que tu as reçu » la donne).
+2. Inspecteur de la session, onglet « Topics » : le topic y figure avec sa version de synthèse ; « Suivre un topic… » propose les topics actifs du projet de la session et ceux sans projet ; « Désabonner » le retire.
+3. Décocher « Injecter les nouveautés dans les sessions abonnées » dans Réglages › projet › Topics du projet. Attendu : l'onglet le dit ; la session abonnée ne reçoit plus rien.
+4. Lancer une tâche liée à un topic par la file. Attendu : son message de lancement contient le bloc « Sujets liés » et la session est abonnée.
+
+### Autres agents
+
+Avec un Codex, un Gemini ou un Grok en cours, abonné à un topic qui a une synthèse. Attendu : le bloc, sur une ligne, précède le prochain texte que Cerebro tape dans la session (réponse à une question, message Slack, surveillance de pipeline) ; il est plafonné à 3 000 caractères. Non fait au lot : le champ « Envoyer un message » de l'interface et les messages d'étape d'un epic n'y ajoutent pas de bloc.
+
+### Palette et accueil
+
+1. ⌘K, taper un mot du titre d'un topic, Tab jusqu'au filtre « Topics », Entrée. Attendu : l'espace Topics du projet du topic s'ouvre sur lui.
+2. Accueil : le panneau « Topics actifs », la bande (« topics enrichis ») et le badge du rail comptent les mêmes topics suivis qui ont des nouveautés ; ouvrir un topic les fait baisser.
+3. Densité : vingt topics, des titres longs, des sources variées. Attendu : le panneau se limite à huit lignes puis « Tous les topics (N) » ; les titres se lisent à 1440 px.
+
+### Téléphone
+
+1. Sur la machine cible, `npm run build` puis recharger le téléphone. Attendu : « À traiter » liste « Topics proposés » ; la consigne d'une session s'envoie comme avant.
+2. Une consigne tapée sur le téléphone pour une session Codex, Gemini ou Grok. Attendu : un élément « Prompts » dans « À classer » ou dans un topic ; rien pour une session Claude (son hook la rapporte).
+
+### Seconde machine
+
+Les préfixes `topics`, `topic-items`, `topic-proposals` et `meetings/notes` sont relayés ; `topic-session`, lue avec le jeton d'une session, ne l'est pas. Une réponse simulée seulement a été vue (déduit, non vérifié sur une vraie seconde machine).
+
+1. Afficher la seconde machine. Attendu : l'espace Topics montre les siens.
+2. Une machine d'une version antérieure. Attendu : « Topics indisponibles sur cette machine » dans l'espace et dans les deux cartes de réglages.

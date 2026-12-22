@@ -10,7 +10,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 | `spec-dependances.md` | [SPEC-DP-1] à [SPEC-DP-5] | dépendances, autre projet, gouttière, carte |
 | `spec-pipeline.md` | [SPEC-PL-1] à [SPEC-PL-16] | analyse, sous-tâches, questions, file, plafonds, exécution, écran Pipeline |
 | `spec-agenda.md` | [SPEC-AG-1] à [SPEC-AG-9] | réunions, éléments planifiés, rappels, rattrapage, écran Agenda |
-| `spec-topics.md` | [SPEC-TP-1] à [SPEC-TP-11] | collecte, classement, synthèse, sessions abonnées |
+| `spec-topics.md` | [SPEC-TP-1] à [SPEC-TP-12] | collecte, classement, synthèse, sessions abonnées |
 | `maquettes.html` | | maquettes et Synthèse du 20/12/2026 (version c033 de l'artefact) ; hors des commits ([SPEC-DEV-8]) |
 
 ## Règles communes
@@ -81,9 +81,9 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 
 ## Lot 7 · topics
 
-- Blocs : [SPEC-TP-1] à [SPEC-TP-11].
+- Blocs : [SPEC-TP-1] à [SPEC-TP-11] ; [SPEC-TP-12] écrit à la clôture : choix, constaté, non fait.
 - Travail : collecte (Slack, pipelines, prompts, fins de tour, notes de réunion, fichiers suivis, tâches liées), rattachement par règle, lots de classement, propositions, synthèse, sessions abonnées et relais `bin/cerebro-hook.mjs`, `cerebro-topic`, écran Topics, réglages.
-- SPEC.md : nouvelle section « Topics » ; « Surveillance Slack » (surveillances de topic) ; « Relais de hook » (réponse de `UserPromptSubmit`).
+- SPEC.md : nouvelle section « Topics (lot 7) » ; « Surveillance Slack » (surveillances de topic) ; « Relais de hook » (réponse de `UserPromptSubmit`) ; rail, accueil, inspecteur de session, palette et réglages (fait à la clôture).
 - Tests de migration ; tests de classement avec un agent simulé ; répétition.
 - Vérifications : un message d'un fil surveillé arrive dans la session et dans le topic ; un lot classe les éléments en attente ; une proposition attend la décision ; une session abonnée reçoit les nouveautés au tour suivant ; essai de la réponse du hook `UserPromptSubmit` sur une session Claude réelle (forme JSON, sinon texte brut, [SPEC-TP-5]).
 
@@ -194,3 +194,17 @@ Ajoutés au lot 5 (21/12/2026), détaillés dans [SPEC-PL-18] :
 - Base de test : plafonds bas à la reconstruction et par `--add-caps` ; l'instance de l'utilisateur reste verrouillée à 0 jusqu'à la clôture du lot ([SPEC-DEV-5]).
 - Un commit automatique appelle un second agent avec le réglage « Commit » du projet, pas le modèle de la tâche : constaté dans l'essai réel.
 
+
+Ajoutés au lot 7 (22/12/2026), détaillés dans [SPEC-TP-12] :
+
+- Surveillance de topic dans le lecteur Slack existant, un seul budget ; prompts composés par Cerebro non collectés ([SPEC-TP-2]).
+- Retenue des lots et des synthèses par la clé `held` de `topics.json` ; fichier illisible = retenue ([SPEC-TP-8]).
+- Contribution non lue par colonne ; passage du minuteur : sans agent d'abord, puis un lot, puis cinq synthèses au plus ([SPEC-TP-4]).
+- S'abonner ne tape rien ; bloc de nouveautés par le hook (8 000 caractères) pour Claude, par le prochain texte tapé (3 000 caractères) pour les autres ([SPEC-TP-5]).
+- Forme JSON de la réponse du hook acceptée par Claude Code 2.1.355, pour un prompt en argument et pour un prompt tapé : pas de repli en texte brut ([SPEC-TP-5], essai du 22/12/2026).
+- Proposition de topic annoncée par un message direct par projet et par lot, jamais par le navigateur ; une proposition créée seule n'est pas annoncée ([SPEC-TP-3]).
+- « Résumer sur Slack » et « Poser sur Slack » écrivent à l'utilisateur seul ([SPEC-TP-7]).
+- Tâche créée depuis un topic sans projet : backlog global, titre du topic dans le texte ([SPEC-TP-7]).
+- Badge Topics du rail : « ! » quand la lecture échoue ; palette : topics archivés cherchés ([SPEC-TP-7]).
+- Répétition de migration : invariant du lot 7 dans `LOT_INVARIANTS` ([SPEC-TP-10]).
+- Reste après le lot : saisie d'une note de réunion, bloc de nouveautés du champ de message et des étapes d'epic pour Codex, Gemini et Grok, topics dans la base de test, classement et synthèse avec un agent réel (retenue levée par l'utilisateur).
