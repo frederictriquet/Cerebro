@@ -21,7 +21,7 @@ export function GraphFacts({ graph, taskId }: { graph: TaskGraph; taskId: string
     <>
       <section className="task-relations graph-facts" aria-label="Dans le graphe">
         <h3 className="task-relations-head">Dans le graphe</h3>
-        <dl className="graph-facts-list">
+        <dl className="insp-kv graph-facts-list">
           <dt>Niveau</dt>
           <dd>{levelLabel({ level: node.level, afterCycle: node.afterCycle || node.cyclic })}</dd>
           <dt>Débloque</dt>

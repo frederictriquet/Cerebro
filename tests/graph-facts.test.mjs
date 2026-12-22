@@ -55,7 +55,7 @@ test('the block is a section « Dans le graphe » with four rows, in the order o
   const html = renderToStaticMarkup(h(GraphFacts, { graph, taskId: 'a' }));
   assert.match(
     html,
-    /^<section class="task-relations graph-facts" aria-label="Dans le graphe"><h3 class="task-relations-head">Dans le graphe<\/h3><dl class="graph-facts-list">/,
+    /^<section class="task-relations graph-facts" aria-label="Dans le graphe"><h3 class="task-relations-head">Dans le graphe<\/h3><dl class="insp-kv graph-facts-list">/,
   );
   assert.deepEqual(Object.keys(facts('a')), ['Niveau', 'Débloque', 'Chemin critique', 'Epic']);
 });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store.tsx';
 import { analyse, taskGraph, type MapPick, type TaskGraph } from './graph.ts';
 import { layoutGraph, type MapLayout } from './graph-layout.ts';
+import { ALL_EPICS } from './list-model.ts';
 
 // [SPEC-DP-4] What the Carte keeps while it is shown: the buttons of « Afficher », the zoom, the card picked, and the graph
 // they give. The space that shows the Carte holds it, because the inspector at the side of the map reads the pick.
@@ -15,9 +16,17 @@ export interface MapOptions {
   showOthers: boolean;
   /** The scale of the map: 1 is 100 %. */
   zoom: number;
+  /** « Epic »: `ALL_EPICS`, `NO_EPIC` or the id of the one epic whose lane the map keeps (a project's map only). */
+  epic: string;
 }
 
-export const DEFAULT_MAP_OPTIONS: MapOptions = { critical: true, hideDone: true, showOthers: true, zoom: 1 };
+export const DEFAULT_MAP_OPTIONS: MapOptions = {
+  critical: true,
+  hideDone: true,
+  showOthers: true,
+  zoom: 1,
+  epic: ALL_EPICS,
+};
 
 /** The scales the buttons − and + go through. */
 export const ZOOM_LEVELS: readonly number[] = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
@@ -67,9 +76,9 @@ export function useCarteState(projectId: string | null, active: boolean): CarteS
         ? null
         : taskGraph(
             { tasks, epics, projects, analysis },
-            { projectId, hideDone: options.hideDone, showOthers: options.showOthers },
+            { projectId, hideDone: options.hideDone, showOthers: options.showOthers, epic: options.epic },
           ),
-    [analysis, tasks, epics, projects, projectId, options.hideDone, options.showOthers],
+    [analysis, tasks, epics, projects, projectId, options.hideDone, options.showOthers, options.epic],
   );
   const layout = useMemo(() => (graph === null ? null : layoutGraph(graph)), [graph]);
   return { options, setOptions, picked, setPicked, graph, layout };

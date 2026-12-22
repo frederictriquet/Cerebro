@@ -110,13 +110,21 @@ const stubs = {
   },
   'backlog/CarteView.tsx': {
     CarteView: (props) =>
-      h('div', {
-        'data-fn': 'carte',
-        'data-pick':
-          props.pick === null ? '' : `${props.pick.projectId}:${props.pick.selection.kind}:${props.pick.selection.id}`,
-        'data-all': String(props.allProjects),
-        'data-cards': props.layout.cards.size,
-      }),
+      h(
+        'div',
+        {
+          'data-fn': 'carte',
+          'data-pick':
+            props.pick === null
+              ? ''
+              : `${props.pick.projectId}:${props.pick.selection.kind}:${props.pick.selection.id}`,
+          'data-all': String(props.allProjects),
+          'data-project': props.projectId ?? '',
+          'data-cards': props.layout.cards.size,
+        },
+        // The first bar of the map holds the choice of the view.
+        props.head,
+      ),
   },
   'backlog/Delegation.tsx': {
     DelegateButton: ({ kind }) => marker(`delegate-${kind}`, 'Traiter dans un autre projet…'),
@@ -461,6 +469,23 @@ test('the head of the inspector names the code, the epic with its progress, the 
     0,
     'no button to close where nothing closes',
   );
+});
+
+test('the inspector of a task ends with the sections the space adds to it, and the one of an epic closes with its × when asked [SPEC-DP-4]', () => {
+  const open = task('a', { epicId: 'e' });
+  const e = epic('e');
+  setWorld({ tasks: [open], epics: [e] });
+  const extra = h('section', { id: 'extra' }, 'Dans le graphe');
+  const html = render(h(TaskInspector, { task: open }, extra));
+  assert.match(
+    html,
+    /<section id="extra">Dans le graphe<\/section><\/div><\/div>$/,
+    'the last thing of the scrolling body',
+  );
+  assert.ok(!inspect(open).includes('id="extra"'));
+  const close = 'aria-label="Fermer l’inspecteur"';
+  assert.ok(render(h(EpicInspector, { epic: e, onClose: () => {} })).includes(close));
+  assert.ok(!inspectEpic(e).includes(close), 'no × where nothing closes');
 });
 
 test('« … » opens the other gestures in place: the session by hand, the review, the delegation, the claim, the takeover, done, edit, delete', async () => {
@@ -1831,7 +1856,7 @@ test('the choice of the head sets the view of the machine', async () => {
   assert.deepEqual(state.calls, [['tasksView', 'map']]);
 });
 
-test('on the map the space keeps its head, and drops the entry, the filters of the list and the deletion of the finished tasks', async () => {
+test('on the map the choice of the view moves into the bar of the map, and the entry, the filters of the list and the deletion of the finished tasks are dropped', async () => {
   setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
   state.tasksView = 'map';
   const html = spaceMarkup();
@@ -1842,12 +1867,44 @@ test('on the map the space keeps its head, and drops the entry, the filters of t
   const listed = await spaceRun([WITH_DONE]);
   const labels = findAll(listed.tree, (node) => node.props?.onAction).map((node) => textOf(node.props.children));
   assert.ok(!labels.includes('Supprimer toutes les terminées'));
-  assert.match(html, /<h1>Tâches<\/h1><span class="space-count">1 tâche ouverte<\/span>/);
+  assert.ok(!html.includes('<h1>'), 'the map is one panel: it has no head of its own');
+  assert.match(
+    html,
+    /<div class="list-split"><div data-fn="carte"[^>]*data-all="false" data-project="p"[^>]*>.*aria-label="Vue"/s,
+  );
   assert.match(html, /data-all="false"/, 'the map of a project, not the scope « Tous »');
   assert.ok(!html.includes('<table'), 'no table: the list is not drawn');
   setWorld({ tasks: [], epics: [] });
   state.tasksView = 'map';
-  assert.match(spaceMarkup(), /Aucune tâche\. Sélectionnez du texte/, 'a project without task says so in either view');
+  const empty = spaceMarkup();
+  assert.match(empty, /Aucune tâche\. Sélectionnez du texte/, 'a project without task says so in either view');
+  assert.match(
+    empty,
+    /<h1>Tâches<\/h1>.*aria-label="Vue"/s,
+    'and keeps its head, the only place that offers the other views',
+  );
+});
+
+test('the × of the inspector of the map closes it, and the card picked next opens it again [SPEC-DP-4]', async () => {
+  setWorld({ tasks: [task('a'), task('b', { dependsOn: ['a'] })], epics: [] });
+  state.tasksView = 'map';
+  const open = await spaceRun([OPEN_VIEW, null]);
+  const [inspector] = findAll(open.tree, byComponent('ProjectInspector'));
+  assert.equal(inspector.props.pick.selection.id, 'a', 'the first card of the critical path is picked by default');
+  state.calls.length = 0;
+  inspector.props.onClose();
+  // The pick of the map and the pick of the list both go: the list's pick would give the map back its default.
+  assert.deepEqual(state.calls, [['mapPick', null]]);
+  assert.deepEqual(changes(open.updates), [[1, 'closed']]);
+  const closed = await spaceRun([OPEN_VIEW, 'closed']);
+  assert.equal(findAll(closed.tree, byComponent('ProjectInspector')).length, 0);
+  assert.equal(findAll(closed.tree, byComponent('CarteView'))[0].props.pick, null);
+  assert.equal(findAll(closed.tree, (node) => node.props?.className === 'list-split no-inspector').length, 1);
+  // A card picked on the map opens it again, whatever the list had closed.
+  state.mapPicked = { projectId: 'p', selection: { kind: 'task', id: 'b' } };
+  const reopened = await spaceRun([OPEN_VIEW, 'closed']);
+  assert.equal(findAll(reopened.tree, byComponent('ProjectInspector'))[0].props.pick.selection.id, 'b');
+  state.mapPicked = null;
 });
 
 test('on the map the inspector opens the card picked, by default the first of the critical path, with its own project', () => {
@@ -1877,17 +1934,17 @@ test('on the map the space gives its whole width to the map while no card is sho
   setWorld({ tasks: [task('a', { status: 'done' })], epics: [] });
   state.tasksView = 'map';
   const idle = spaceMarkup();
-  assert.match(idle, /<div class="space-split no-inspector"><div data-fn="carte" data-pick=""/);
+  assert.match(idle, /<div class="list-split no-inspector"><div data-fn="carte" data-pick=""/);
   assert.ok(!idle.includes('space-inspector'), 'no inspector, so no column left empty for it');
   setWorld({ tasks: [task('a'), task('b', { dependsOn: ['a'] })], epics: [] });
   state.tasksView = 'map';
   const linked = spaceMarkup();
-  assert.match(linked, /<div class="space-split"><div data-fn="carte" data-pick="p:task:a"/);
+  assert.match(linked, /<div class="list-split"><div data-fn="carte" data-pick="p:task:a"/);
   assert.match(linked, /<aside class="space-inspector" aria-label="Tâche">/);
   // A card that is not linked is picked too, by default, so a map with cards always has its inspector.
   setWorld({ tasks: [task('a'), task('b')], epics: [] });
   state.tasksView = 'map';
-  assert.match(spaceMarkup(), /<div class="space-split"><div data-fn="carte" data-pick="p:task:a"/);
+  assert.match(spaceMarkup(), /<div class="list-split"><div data-fn="carte" data-pick="p:task:a"/);
   // The list picks its first line: its inspector is always there.
   state.tasksView = 'list';
   assert.match(spaceMarkup(), /<div class="list-split"><section class="list-panel".*<aside class="space-inspector"/s);

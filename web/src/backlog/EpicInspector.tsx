@@ -19,7 +19,7 @@ import './backlog.css';
 // [SPEC-UI-6] What an epic offers besides the buttons of its header in the list: its description and edition, its due
 // date, its review actions, its run (scheduler, validation, resume, stop) and its deletion.
 // Mounted with the id of the epic as key.
-export function EpicInspector({ epic }: { epic: Epic }) {
+export function EpicInspector({ epic, onClose }: { epic: Epic; onClose?: () => void }) {
   const { projects, sessions, tasks, epics: allEpics, updateEpic, deleteEpic } = useStore();
   const { projectTasks, launching, reportError } = useBacklog();
   const { run, refresh: refreshRun } = useEpicRun(epic.id);
@@ -47,6 +47,17 @@ export function EpicInspector({ epic }: { epic: Epic }) {
         {state.activeSession ? <TaskSessionLink session={state.activeSession} /> : null}
         <DuePill dueDate={epic.dueDate} done={state.members.length > 0 && state.open.length === 0} />
         <EpicDelegation epic={epic} />
+        {onClose ? (
+          <button
+            type="button"
+            className="ib insp-close"
+            aria-label="Fermer l’inspecteur"
+            title="Fermer l’inspecteur"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        ) : null}
       </div>
       <div className="row-actions inspector-actions">
         <EpicReviewActions epic={epic} run={run} onError={reportError} />

@@ -2,7 +2,7 @@ import type { EpicRun } from '../../../shared/backlog.ts';
 import type { Epic, Project, Task } from '../../../shared/types.ts';
 import { byDueDate } from './due.ts';
 import type { LinkState } from './gutter.ts';
-import type { Selection } from './list-model.ts';
+import { ALL_EPICS, NO_EPIC, type Selection } from './list-model.ts';
 import { dependencyOrder, holdsDependents } from './tasks.ts';
 
 // [SPEC-DP-4] The Carte of the Tâches space: the levels, the cycles, the critical path and the bottlenecks of the
@@ -168,6 +168,12 @@ export interface GraphView {
   hideDone: boolean;
   /** « Autres projets »: the prerequisites and delegations of other projects, in a lane of their own. */
   showOthers: boolean;
+  /**
+   * The « Epic » filter: `ALL_EPICS` (or nothing) for every lane, `NO_EPIC` for the tasks without epic, or the id of the one
+   * epic whose lane the map keeps. The map then leaves out the lanes of the others, the strip and « Autres projets »: a link
+   * to a card it does not show is not drawn, and the line under the card still says what the task waits for.
+   */
+  epic?: string;
 }
 
 /** What the map is made from. */
@@ -211,6 +217,10 @@ export interface GraphLane {
   /** Finished and total tasks of the epic, whatever the map hides. */
   done: number;
   total: number;
+  /** The due date of the epic; null for a lane that is no epic. */
+  dueDate: string | null;
+  /** Finished tasks of the epic that the map leaves out (« Terminées masquées »). */
+  hidden: number;
   nodes: GraphNode[];
 }
 
@@ -352,6 +362,8 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
   const projectName = (id: string): string | null =>
     view.projectId === null ? (projects.find((project) => project.id === id)?.name ?? null) : null;
 
+  // An epic that no longer exists (the map was left on another project, or the epic deleted) filters nothing.
+  const chosen = view.epic === NO_EPIC || epicIds.has(view.epic ?? '') ? (view.epic ?? ALL_EPICS) : ALL_EPICS;
   const lanes: GraphLane[] = [];
   const unlinked: GraphNode[] = [];
   const projectIds = view.projectId === null ? projects.map((project) => project.id) : [view.projectId];
@@ -359,6 +371,7 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
     const inProject = own.filter((task) => task.projectId === projectId);
     const epicsOf = epics.filter((epic) => epic.projectId === projectId).sort(byDueDate);
     for (const epic of epicsOf) {
+      if (chosen !== ALL_EPICS && chosen !== epic.id) continue;
       const members = inProject.filter((task) => task.epicId === epic.id);
       const nodes = dependencyOrder(members.filter(shown)).map((task) => nodeOf(task, false));
       if (nodes.length === 0) continue;
@@ -371,10 +384,13 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
         epicId: epic.id,
         done: members.filter((task) => !holdsDependents(task)).length,
         total: members.length,
+        dueDate: epic.dueDate,
+        hidden: members.filter((task) => !shown(task)).length,
         nodes,
       });
     }
-    const loose = inProject.filter((task) => !known(task) && shown(task));
+    const loose =
+      chosen === ALL_EPICS || chosen === NO_EPIC ? inProject.filter((task) => !known(task) && shown(task)) : [];
     const withLink = dependencyOrder(loose.filter((task) => linked.has(task.id))).map((task) => nodeOf(task, false));
     if (withLink.length > 0) {
       lanes.push({
@@ -386,17 +402,20 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
         epicId: null,
         done: 0,
         total: 0,
+        dueDate: null,
+        hidden: 0,
         nodes: withLink,
       });
     }
     unlinked.push(...loose.filter((task) => !linked.has(task.id)).map((task) => nodeOf(task, false)));
   }
-  const outsiders = view.showOthers
-    ? others
-        .filter(shown)
-        .sort((a, b) => (projectOrder.get(a.projectId) ?? 0) - (projectOrder.get(b.projectId) ?? 0))
-        .map((task) => nodeOf(task, true))
-    : [];
+  const outsiders =
+    view.showOthers && chosen === ALL_EPICS
+      ? others
+          .filter(shown)
+          .sort((a, b) => (projectOrder.get(a.projectId) ?? 0) - (projectOrder.get(b.projectId) ?? 0))
+          .map((task) => nodeOf(task, true))
+      : [];
   if (outsiders.length > 0) {
     lanes.push({
       key: 'others',
@@ -407,6 +426,8 @@ export function taskGraph(data: GraphData, view: GraphView): TaskGraph {
       epicId: null,
       done: 0,
       total: 0,
+      dueDate: null,
+      hidden: 0,
       nodes: outsiders,
     });
   }

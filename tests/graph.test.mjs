@@ -494,3 +494,66 @@ test('a pick is shown while the map has its card or its lane, with no default ta
   assert.equal(shownPick(graph, on('epic', 'zz')), null);
   assert.deepEqual(pickOnMap(graph, on('task', 't1')), on('task', 't2'), 'pickOnMap takes the default in its place');
 });
+
+test('a lane of an epic says its due date and the finished tasks of the epic that the map hides', () => {
+  const dated = [epic('f1', 'a', 'Commandes', '2027-01-15'), epic('f2', 'a', 'Livraison')];
+  const tasks = [
+    task('p1', 'a', { epicId: 'f1', ...done }),
+    task('p2', 'a', { epicId: 'f1', ...done }),
+    task('p3', 'a', { epicId: 'f1' }),
+    task('p4', 'a', { epicId: 'f2' }),
+  ];
+  const input = { tasks, epics: dated, projects, analysis: analyse(tasks) };
+  const lanes = (view) => taskGraph(input, view).lanes.map((lane) => [lane.key, lane.dueDate, lane.hidden]);
+  assert.deepEqual(lanes({ projectId: 'a', ...OPEN }), [
+    ['f1', '2027-01-15', 2],
+    ['f2', null, 0],
+  ]);
+  assert.deepEqual(
+    lanes({ projectId: 'a', hideDone: false, showOthers: true }),
+    [
+      ['f1', '2027-01-15', 0],
+      ['f2', null, 0],
+    ],
+    'shown, they are not hidden',
+  );
+  const others = taskGraph(data(), { projectId: 'a', ...OPEN }).lanes.filter((lane) => lane.kind !== 'epic');
+  assert.deepEqual(
+    others.map((lane) => [lane.dueDate, lane.hidden]),
+    [
+      [null, 0],
+      [null, 0],
+    ],
+    'a lane that is no epic has neither',
+  );
+});
+
+test('the « Epic » filter keeps the lane of one epic, or of the tasks without epic, and drops the strip and « Autres projets »', () => {
+  const view = (epic) => ({ projectId: 'a', ...OPEN, epic });
+  const keys = (graph) => graph.lanes.map((lane) => lane.key);
+  assert.deepEqual(keys(taskGraph(data(), view('*'))), ['e1', 'e2', 'loose:a', 'others'], 'every epic: the whole map');
+  assert.deepEqual(keys(taskGraph(data(), view(undefined))), ['e1', 'e2', 'loose:a', 'others'], 'no filter: the same');
+  const one = taskGraph(data(), view('e2'));
+  assert.deepEqual(keys(one), ['e2']);
+  assert.deepEqual(ids(one.unlinked), [], 'the strip belongs to no epic');
+  assert.deepEqual(
+    one.links.map((link) => link.id),
+    ['dependency:u1>u2'],
+    'the link from t2, an epic that is not shown, is not drawn',
+  );
+  assert.deepEqual([...one.nodes.keys()], ['u1', 'u2']);
+  assert.deepEqual(
+    one.criticalPath,
+    taskGraph(data(), view('*')).criticalPath,
+    'the critical path is the project’s, whatever the filter',
+  );
+  const loose = taskGraph(data(), view('-'));
+  assert.deepEqual(keys(loose), ['loose:a']);
+  assert.deepEqual(ids(loose.unlinked), ['n1']);
+  assert.deepEqual([one.done, one.others], [2, 2], 'the counts of « Afficher » do not follow the filter');
+  assert.deepEqual(
+    keys(taskGraph(data(), view('gone'))),
+    ['e1', 'e2', 'loose:a', 'others'],
+    'an epic that is gone filters nothing',
+  );
+});

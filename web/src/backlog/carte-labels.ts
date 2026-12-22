@@ -1,7 +1,8 @@
 import { plural } from '../format.ts';
 import type { Task } from '../../../shared/types.ts';
-import type { GraphColumn, TaskGraph } from './graph.ts';
+import type { GraphColumn, GraphLane, TaskGraph } from './graph.ts';
 import { taskCode } from './tasks.ts';
+import { rowStatus, type RowStatus, type TriageCell } from './triage-cell.ts';
 
 // [SPEC-DP-4] The words of the Carte: what the headers of its columns, its cards and its legend say.
 
@@ -29,6 +30,44 @@ export function stripLabel(count: number): string {
 /** The lane of an epic: « 3/8 » finished tasks, or nothing for a lane that is no epic. */
 export function progressLabel(done: number, total: number): string {
   return total === 0 ? '' : `${done}/${total}`;
+}
+
+/** « 15 janv. », and the year when it is not this one: the room of a card is short. */
+export function shortDue(iso: string, today: string): string {
+  const [year = 0, month = 1, day = 1] = iso.split('-').map(Number);
+  const sameYear = year === Number(today.slice(0, 4));
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('fr-FR', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
+/**
+ * [SPEC-DP-4] The line under the title of a card, as the mockup has it: what the « Triage » column of the list says of the
+ * task (« autonome · 0,95 », « attend d41f, 9a77 », « en cours »), then its due date (« · 9 janv. ») while it is open.
+ * `tone` colours the mark and the left edge.
+ */
+export function cardLine(
+  task: Task,
+  pill: { label: string; className: string },
+  cell: TriageCell | null,
+  today: string,
+): { text: string; tone: RowStatus['tone'] } {
+  const status = rowStatus(task, pill, cell);
+  const text = `${status.text.charAt(0).toLowerCase()}${status.text.slice(1)}`;
+  const due = task.status === 'done' || task.dueDate === null ? '' : ` · ${shortDue(task.dueDate, today)}`;
+  return { text: `${text}${due}`, tone: status.tone };
+}
+
+/** The line under the name of a lane: « 1/5 · échéance 15 janv. · 1 terminée masquée »; empty for a lane that is no epic. */
+export function laneNote(lane: GraphLane, today: string): string {
+  const parts: string[] = [];
+  if (lane.kind === 'epic' && lane.total > 0) parts.push(progressLabel(lane.done, lane.total));
+  if (lane.dueDate !== null) parts.push(`échéance ${shortDue(lane.dueDate, today)}`);
+  if (lane.hidden > 0) parts.push(plural(lane.hidden, 'terminée masquée', 'terminées masquées'));
+  return parts.join(' · ');
 }
 
 /** « Chemin critique : c2d8 → 5e0a → 2f6d · 3 tâches », or null when no task waits for another. */

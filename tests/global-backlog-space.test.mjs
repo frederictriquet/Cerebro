@@ -1133,6 +1133,10 @@ test('the zone of the projects shows the map of the machine instead of the lists
     [pick],
   );
   const [facts] = findAll(picked.tree, byComponent('GraphFacts'));
+  // The × of the inspector forgets the pick of the project, so that the global list keeps nothing picked either.
+  const [inspector] = findAll(picked.tree, byComponent('ProjectInspector'));
+  inspector.props.onClose();
+  assert.deepEqual(names(picked.updates, SSTATES).at(-1), ['projectPick', null]);
   assert.equal(facts.props.taskId, '3', '« Dans le graphe » follows the inspector of a task');
   assert.equal(facts.props.graph.nodes.has('3'), true);
   const epicPick = { projectId: 'c', selection: { kind: 'epic', id: 'x' } };

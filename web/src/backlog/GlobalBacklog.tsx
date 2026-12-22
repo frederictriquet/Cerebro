@@ -227,9 +227,12 @@ export function GlobalBacklog() {
                 />
               ) : null}
               {selectedTask ? <GlobalTaskInspector key={selectedTask.id} task={selectedTask} /> : null}
-              {projectPick ? <ProjectInspector pick={projectPick} scopeFor={launch.scopeFor} /> : null}
-              {carte.graph !== null && projectPick?.selection.kind === 'task' ? (
-                <GraphFacts graph={carte.graph} taskId={projectPick.selection.id} />
+              {projectPick ? (
+                <ProjectInspector pick={projectPick} scopeFor={launch.scopeFor} onClose={() => setProjectPick(null)}>
+                  {carte.graph !== null && projectPick.selection.kind === 'task' ? (
+                    <GraphFacts graph={carte.graph} taskId={projectPick.selection.id} />
+                  ) : null}
+                </ProjectInspector>
               ) : null}
             </aside>
           ) : null}

@@ -1,44 +1,73 @@
 /* [SPEC-DP-4] The Carte of the Tâches space: lanes, columns, cards and links. The sizes of the cards and the columns come
    from `graph-layout.ts` (inline); this sheet holds the looks. */
 
+/* The Carte is one panel, as the Liste is: the two bars, the map, the panels and the legend, each under the other. In a
+   project the panel fills the height the space gives it and the map takes what the rest leaves; in « Tous » it is one block
+   of the page and the map has a height of its own. */
 .carte {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-1);
 }
 
-.carte-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 18px;
+.carte.fill {
+  min-height: 0;
+}
+
+.carte > .empty-hint {
+  margin: 12px;
+}
+
+.list-chip.static {
+  cursor: default;
 }
 
 .carte-zoom {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-left: auto;
+  gap: 0;
 }
 
 .carte-zoom .btn {
   min-width: 28px;
+  height: 22px;
+  border-radius: 0;
+  padding: 0 8px;
+}
+
+.carte-zoom .btn:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.carte-zoom .btn:last-child {
+  border-radius: 0 5px 5px 0;
+}
+
+.carte-zoom .btn + .btn {
+  margin-left: -1px;
 }
 
 .carte-zoom-value {
-  min-width: 56px;
+  min-width: 52px;
   font-variant-numeric: tabular-nums;
 }
 
 /* The map scrolls in its frame, both ways; the zoom is a scale of the canvas, the sizer takes the scaled room. */
 .carte-scroll {
   position: relative;
+  flex: 1 1 auto;
+  min-height: 140px;
   max-height: 66vh;
   overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-1);
+  scrollbar-width: thin;
+}
+
+.carte.fill .carte-scroll {
+  max-height: none;
 }
 
 .carte-sizer {
@@ -159,18 +188,18 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  justify-content: center;
+  gap: 2px;
   box-sizing: border-box;
-  padding: 8px 10px;
+  padding: 4px 10px;
   overflow: hidden;
   border: 0;
-  border-right: 1px solid var(--line);
-  background: var(--bg-1);
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
+  font-weight: 650;
+  line-height: 1.25;
   text-align: left;
 }
 
@@ -179,7 +208,7 @@ button.carte-lane-head {
 }
 
 button.carte-lane-head:hover {
-  background: var(--bg-2);
+  background: var(--bg-hover);
 }
 
 .carte-lane-head[aria-current='true'] {
@@ -200,23 +229,21 @@ button.carte-lane-head:hover {
   overflow-wrap: anywhere;
 }
 
-.carte-lane-progress {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: auto;
-  color: var(--faint);
-  font-size: 10.5px;
+.carte-lane-note {
+  color: var(--muted);
+  font-size: 11px;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
 }
 
 .carte-lane-bar {
-  flex: 1;
+  display: block;
+  width: 70px;
   height: 3px;
+  margin-top: 3px;
+  overflow: hidden;
   border-radius: 2px;
   background: var(--line);
-  overflow: hidden;
 }
 
 .carte-lane-bar > span {
@@ -225,17 +252,22 @@ button.carte-lane-head:hover {
   background: var(--running);
 }
 
+/* A card as the mockup draws it: the code, the title and the mark of its verdict on one line, what the « Triage » column says
+   of the task under them, the colour of its left edge by that verdict (`--tc`). */
 .carte-card {
+  --tc: var(--line-strong);
   position: absolute;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 1px 6px;
   box-sizing: border-box;
-  padding: 5px 8px 4px 8px;
+  padding: 4px 8px 4px 7px;
   overflow: hidden;
   border: 1px solid var(--line-strong);
-  border-left-width: 3px;
-  border-radius: var(--radius);
+  border-left: 3px solid var(--tc);
+  border-radius: 7px;
   background: var(--bg-2);
   color: var(--text);
   font: inherit;
@@ -246,45 +278,64 @@ button.carte-lane-head:hover {
 
 .carte-card:hover {
   border-color: var(--accent-ring);
+  border-left-color: var(--tc);
 }
 
-.carte-card.started {
-  border-left-color: var(--running);
+.carte-card.tone-autonomous {
+  --tc: var(--running);
 }
 
-.carte-card.waiting {
-  border-left-color: var(--waiting);
+.carte-card.tone-human,
+.carte-card.tone-waiting {
+  --tc: var(--waiting);
 }
 
-.carte-card.review {
-  border-left-color: var(--idle);
+.carte-card.tone-prerequisite,
+.carte-card.tone-blocked {
+  --tc: var(--idle);
 }
 
-.carte-card.blocked {
+.carte-card.tone-started,
+.carte-card.tone-command,
+.carte-card.tone-running {
+  --tc: var(--accent);
+}
+
+.carte-card.tone-review {
+  --tc: var(--review);
+}
+
+.carte-card.tone-failed {
+  --tc: var(--danger);
+}
+
+.carte-card.tone-running {
   border-left-style: dashed;
 }
 
 .carte-card.critical {
-  border-color: var(--accent);
+  border-color: #4a5f8f;
+  border-left-color: var(--tc);
 }
 
 .carte-card.cyclic {
   border-color: var(--danger);
+  border-left-color: var(--tc);
 }
 
-.carte-card.done {
+.carte-card.tone-done {
   opacity: 0.55;
 }
 
-.carte-card.done .carte-card-title,
+.carte-card.tone-done .carte-card-title,
 .carte-strip-card.done .carte-strip-title {
   text-decoration: line-through;
 }
 
 .carte-card[aria-current='true'],
 .carte-strip-card[aria-current='true'] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  background: #1a2438;
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .carte-card:focus-visible,
@@ -295,66 +346,65 @@ button.carte-lane-head:hover {
   outline-offset: 1px;
 }
 
-.carte-card-top {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  font-size: 10.5px;
-  line-height: 14px;
-  white-space: nowrap;
-}
-
 .carte-card-code {
   flex-shrink: 0;
+  align-self: center;
   color: var(--faint);
   font-family: var(--font-mono);
-}
-
-.carte-card-state {
-  flex-shrink: 0;
-  color: var(--muted);
-}
-
-.carte-card.started .carte-card-state {
-  color: var(--running);
-}
-
-.carte-card.waiting .carte-card-state {
-  color: var(--waiting);
-}
-
-.carte-card.review .carte-card-state {
-  color: var(--idle);
-}
-
-.carte-card-note {
-  min-width: 0;
-  margin-left: auto;
-  overflow: hidden;
-  color: var(--faint);
-  text-overflow: ellipsis;
-}
-
-.carte-card.cyclic .carte-card-note {
-  color: var(--danger);
+  font-size: 10.5px;
 }
 
 .carte-card-title {
-  display: -webkit-box;
+  align-self: center;
+  min-width: 0;
   overflow: hidden;
   font-size: 12px;
-  line-height: 15px;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* The strip « Hors graphe »: the tasks without epic and without link, folded until asked. */
+.carte-card-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--tc);
+}
+
+.carte-card-mark svg {
+  width: 13px;
+  height: 13px;
+}
+
+.carte-card-meta {
+  display: flex;
+  grid-column: 1 / 4;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.carte-card-project {
+  flex: none;
+  color: var(--text);
+}
+
+.carte-card.cyclic .carte-card-meta {
+  color: var(--danger);
+}
+
+.carte-card-note {
+  margin-left: auto;
+  color: var(--faint);
+}
+
+/* The strip « Hors graphe »: the tasks without epic and without link, folded until asked (the spec's choice). Open, it is a
+   band as the mockup has it, a head at the left and the cards in a grid. */
 .carte-strip {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-1);
+  flex: none;
+  border-top: 1px solid var(--line);
 }
 
 .carte-strip-head {
@@ -362,37 +412,42 @@ button.carte-lane-head:hover {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 6px 10px;
   border: 0;
   background: none;
-  color: var(--text);
+  color: var(--muted);
   font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
   text-align: left;
   cursor: pointer;
 }
 
+.carte-strip-head .meta {
+  font-weight: 500;
+}
+
 .carte-strip-cards {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 10px 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 18px;
+  padding: 0 18px 8px;
 }
 
 .carte-strip-card {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  width: 200px;
+  min-width: 0;
   padding: 4px 8px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 7px;
   background: var(--bg-2);
   color: var(--text);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
@@ -408,19 +463,26 @@ button.carte-lane-head:hover {
   white-space: nowrap;
 }
 
+/* The legend is the foot of the panel: one line when the width allows, the path of the critical chain at its right. */
 .carte-legend {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 18px;
+  gap: 4px 12px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 11.5px;
 }
 
 .carte-legend ul {
   display: flex;
+  flex: 1 1 0;
+  min-width: 0;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: 4px 12px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -429,10 +491,11 @@ button.carte-lane-head:hover {
 .carte-legend li {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .carte-summary {
+  flex: none;
   margin-left: auto;
   color: var(--text);
   font-family: var(--font-mono);
@@ -446,7 +509,7 @@ button.carte-lane-head:hover {
 }
 
 .carte-dot.started {
-  background: var(--running);
+  background: var(--accent);
 }
 
 .carte-dot.waiting {
@@ -454,26 +517,28 @@ button.carte-lane-head:hover {
 }
 
 .carte-dot.review {
-  background: var(--idle);
+  background: var(--review);
 }
 
 .carte-swatch {
   flex-shrink: 0;
 }
 
-/* The panels under the map: the bottlenecks and the alerts of the graph. A row is a button that picks its card. */
+/* The panels under the map, three columns as the mockup has them: a band for the title, a row of 27 px per item (the code,
+   the text, a pill at the right). A row is a button that picks its card. */
 .carte-panels {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 10px;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
 }
 
 .carte-panel {
   min-width: 0;
-  padding: 8px 10px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-1);
+}
+
+.carte-panel + .carte-panel {
+  border-left: 1px solid var(--line);
 }
 
 .carte-panel ul {
@@ -484,33 +549,50 @@ button.carte-lane-head:hover {
 
 .carte-panel-title {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 6px;
-  font-size: 12px;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .carte-panel-title .meta {
   margin-left: auto;
-  font-weight: 400;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .carte-panel-empty {
   margin: 0;
+  padding: 6px 10px;
   color: var(--muted);
   font-size: 12px;
 }
 
+.carte-panel > .form-error {
+  margin: 6px 10px;
+}
+
 .carte-panel-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   width: 100%;
   min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  height: 27px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
   background: none;
   color: var(--text);
   font: inherit;
@@ -520,30 +602,25 @@ button.carte-lane-head:hover {
 }
 
 .carte-panel-row:hover {
-  background: var(--bg-2);
+  background: var(--bg-hover);
 }
 
 .carte-panel-row[aria-current='true'] {
-  border-color: var(--accent);
   background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .carte-panel-row:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .carte-panel-row.plain {
-  display: block;
   cursor: default;
 }
 
-.carte-panel-row.cycle {
+.carte-panel-row.cycle .carte-panel-text {
   color: var(--danger);
-}
-
-.carte-panel-row.validation {
-  color: var(--review);
 }
 
 .carte-panel-text {
@@ -554,56 +631,31 @@ button.carte-lane-head:hover {
   white-space: nowrap;
 }
 
-.carte-panel-count {
-  flex-shrink: 0;
-  color: var(--faint);
+.carte-panel-pill {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
 }
 
-/* « Dans le graphe » in the inspector. */
-.graph-facts-list {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 3px 12px;
-  margin: 4px 0;
-  font-size: 12px;
+.carte-panel-pill.info {
+  border-color: var(--accent-ring);
+  color: var(--accent);
 }
 
-.graph-facts-list dt {
-  color: var(--faint);
-}
-
-.graph-facts-list dd {
-  margin: 0;
-}
-
-/* [SPEC-PL-1] A task that waits for nobody shows the verdict of its analysis, in the colours of the Triage column. */
-.carte-card.triage-autonomous {
-  border-left-color: var(--running);
-}
-
-.carte-card.triage-human {
-  border-left-color: var(--waiting);
-}
-
-.carte-card.triage-prerequisite {
-  border-left-style: dashed;
-  border-left-color: var(--faint);
-}
-
-.carte-card.triage-running {
-  border-left-color: var(--accent);
-}
-
-.carte-card.triage-autonomous .carte-card-state {
-  color: var(--running);
-}
-
-.carte-card.triage-human .carte-card-state {
+.carte-panel-pill.warn {
+  border-color: var(--waiting-border);
   color: var(--waiting);
 }
 
-.carte-card.triage-running .carte-card-state {
-  color: var(--accent);
+.carte-panel-when {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
 }
 
 .carte-dot.triage-autonomous {
@@ -615,15 +667,11 @@ button.carte-lane-head:hover {
 }
 
 .carte-dot.triage-prerequisite {
-  background: var(--faint);
+  background: var(--idle);
 }
 
 .carte-dot.triage-running {
-  background: var(--accent);
-}
-
-.carte-panel-row.analysis {
-  color: var(--accent);
+  border: 1px dashed var(--faint);
 }
 
 /* [SPEC-PL-7] « Message de lancement »: the text as the session receives it. */

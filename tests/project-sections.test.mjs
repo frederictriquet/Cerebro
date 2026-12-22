@@ -223,6 +223,33 @@ test('the sections, or the line that says there are none, sit under the element 
   }
 });
 
+test('the inspector of a picked line gets the × of its head, and a task the sections the space adds to it', async () => {
+  reset();
+  const { ProjectInspector: Called } = await asFunctions();
+  const onClose = () => {};
+  const extra = h('section', { id: 'extra' });
+  const task = Called({
+    pick: { projectId: 'a', selection: { kind: 'task', id: '2' } },
+    scopeFor,
+    onClose,
+    children: extra,
+  });
+  const [noEpic, taskInspector] = task.props.children;
+  assert.equal(noEpic, null);
+  assert.equal(taskInspector.props.onClose, onClose);
+  assert.equal(taskInspector.props.children, extra);
+  const epic = Called({
+    pick: { projectId: 'a', selection: { kind: 'epic', id: 'e' } },
+    scopeFor,
+    onClose,
+    children: extra,
+  });
+  const [epicInspector, noTask] = epic.props.children;
+  assert.equal(epicInspector.props.onClose, onClose);
+  assert.equal(epicInspector.props.children, undefined, 'the sections are those of a task');
+  assert.equal(noTask, null);
+});
+
 test('the inspector of a picked line is the one of the project space, under the scope of its project', async () => {
   reset();
   const html = (pick) => renderToStaticMarkup(h(ProjectInspector, { pick, scopeFor }));

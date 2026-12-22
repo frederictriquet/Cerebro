@@ -29,7 +29,7 @@ const projects = [
 ];
 
 test('the map starts on the critical path, the finished tasks hidden, the other projects shown, at 100 %', () => {
-  assert.deepEqual(DEFAULT_MAP_OPTIONS, { critical: true, hideDone: true, showOthers: true, zoom: 1 });
+  assert.deepEqual(DEFAULT_MAP_OPTIONS, { critical: true, hideDone: true, showOthers: true, zoom: 1, epic: '*' });
   assert.equal(zoomLabel(DEFAULT_MAP_OPTIONS.zoom), '100 %');
 });
 
@@ -201,7 +201,7 @@ test('the levels follow the tasks and the active flag, the graph follows what it
     [true, true],
     'the active flag and the tasks, nothing else',
   );
-  assert.equal(graph.length, 7);
-  assert.deepEqual(graph.slice(1), [world.tasks, world.epics, world.projects, 'p', true, true]);
+  assert.equal(graph.length, 8);
+  assert.deepEqual(graph.slice(1), [world.tasks, world.epics, world.projects, 'p', true, true, '*']);
   assert.deepEqual(layout, [state.graph], 'the zoom is in none of them: a click of it works nothing out again');
 });

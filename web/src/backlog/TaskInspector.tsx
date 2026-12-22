@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Task } from '../../../shared/types.ts';
 import { errorMessage, formatDateTime, sessionTitle } from '../format.ts';
 import { href } from '../route.ts';
@@ -24,7 +24,16 @@ import './inspector.css';
 // whose values change in place; the description; the sub-tasks, the files the analysis expects to touch, the command of
 // a command task and the history.
 // Mounted with the id of the task as key: the edition in progress does not follow a change of selection.
-export function TaskInspector({ task, onClose }: { task: Task; onClose?: () => void }) {
+export function TaskInspector({
+  task,
+  onClose,
+  children,
+}: {
+  task: Task;
+  onClose?: () => void;
+  /** More sections at the end of the body, such as « Dans le graphe » on the Carte. */
+  children?: ReactNode;
+}) {
   const { sessions, tasks, projects, updateTask } = useStore();
   const { epics, launching, commandActive, reportError } = useBacklog();
   const state = taskState(task, { sessions, tasks, launching, commandActive: commandActive.has(task.id) });
@@ -182,6 +191,7 @@ export function TaskInspector({ task, onClose }: { task: Task; onClose?: () => v
             </ul>
           </section>
         )}
+        {children}
       </div>
     </div>
   );

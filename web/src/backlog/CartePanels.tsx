@@ -3,7 +3,7 @@ import { useStore } from '../store.tsx';
 import { plural } from '../format.ts';
 import type { PendingQuestion } from '../../../shared/analysis.ts';
 import type { Task } from '../../../shared/types.ts';
-import { holdsLabel, unlockLabel } from './carte-labels.ts';
+import { holdsLabel, unlockNote } from './carte-labels.ts';
 import { decisionsToTake } from './decision-signal.ts';
 import { graphAlerts, type GraphAlert, type TaskGraph } from './graph.ts';
 import { taskCode, taskTitle } from './tasks.ts';
@@ -45,7 +45,7 @@ export function CartePanels({
     <div className="carte-panels">
       <section className="carte-panel" aria-label="Goulots">
         <h3 className="carte-panel-title">
-          Goulots
+          Goulots · tâches qui débloquent le plus
           {graph.bottlenecks.length > shown.length ? (
             <span className="meta">
               {shown.length} sur {graph.bottlenecks.length}
@@ -64,12 +64,12 @@ export function CartePanels({
                   aria-current={pickedTask === node.task.id ? 'true' : undefined}
                   onClick={() => onSelect(node.task)}
                 >
-                  <span className="carte-card-code">{taskCode(node.task)}</span>
+                  <span className="idc">{taskCode(node.task)}</span>
                   <span className="carte-panel-text">
                     {taskTitle(node.task.text)}
                     {node.external ? ` ↗ ${projectName.get(node.task.projectId) ?? 'autre projet'}` : ''}
                   </span>
-                  <span className="carte-panel-count">{unlockLabel(node.unlocks)}</span>
+                  <span className="carte-panel-pill info">{unlockNote(node.unlocks)}</span>
                 </button>
               </li>
             ))}
@@ -97,9 +97,9 @@ export function CartePanels({
                   aria-current={pickedTask === item.question.taskId ? 'true' : undefined}
                   onClick={() => onSelect(item.task)}
                 >
-                  <span className="carte-card-code">{taskCode(item.task)}</span>
+                  <span className="idc">{taskCode(item.task)}</span>
                   <span className="carte-panel-text">{item.question.text}</span>
-                  <span className="carte-panel-count">{holdsLabel(item.blockedSubtasks)}</span>
+                  <span className="carte-panel-pill warn">{holdsLabel(item.blockedSubtasks)}</span>
                 </button>
               </li>
             ))}
@@ -168,13 +168,24 @@ function AlertRow({
   const text =
     alert.kind === 'cycle'
       ? `Cycle de dépendances : ${alert.taskIds.map((id) => taskCode({ id })).join(', ')}`
-      : `${alert.kind === 'analysis' ? 'Analyse en cours' : 'Étape à valider'} : ${
-          task === undefined ? taskCode({ id: alert.taskId }) : taskTitle(task.text)
-        } · retient ${plural(alert.holds, 'tâche', 'tâches')}`;
+      : `${task === undefined ? taskCode({ id: alert.taskId }) : taskTitle(task.text)} · retient ${plural(alert.holds, 'tâche', 'tâches')}`;
+  const [pillText, pillClass] =
+    alert.kind === 'cycle'
+      ? ['cycle', 'warn']
+      : alert.kind === 'analysis'
+        ? ['en analyse', 'info']
+        : ['à valider', 'warn'];
+  const content = (
+    <>
+      {alert.kind === 'cycle' || task === undefined ? null : <span className="idc">{taskCode(task)}</span>}
+      <span className="carte-panel-text">{text}</span>
+      <span className={`carte-panel-pill ${pillClass}`}>{pillText}</span>
+    </>
+  );
   return (
     <li>
       {task === undefined ? (
-        <span className="carte-panel-row plain">{text}</span>
+        <span className="carte-panel-row plain">{content}</span>
       ) : (
         <button
           type="button"
@@ -182,7 +193,7 @@ function AlertRow({
           aria-current={pickedTask === task.id ? 'true' : undefined}
           onClick={() => onSelect(task)}
         >
-          {text}
+          {content}
         </button>
       )}
     </li>

@@ -51,10 +51,12 @@ test('a column per level that holds a card, at the right of the lane heads', () 
   assert.equal(layout.width, GRID.head + 3 * GRID.column);
 });
 
-test('a lane is as high as its fullest level, the lanes follow one another under the level headers', () => {
+test('a lane is as high as its fullest level and no lower than its head, the lanes follow one another under the level headers', () => {
   const { layout } = map(tasks);
-  const one = GRID.pad * 2 + CARD.height;
-  const two = GRID.pad * 2 + 2 * CARD.height + GRID.gap;
+  // The head of an epic holds a title, its facts and a bar: a lane of one row of cards is as high as the head.
+  const one = Math.max(GRID.pad * 2 + CARD.height, GRID.epicLane);
+  const two = Math.max(GRID.pad * 2 + 2 * CARD.height + GRID.gap, GRID.epicLane);
+  assert.ok(GRID.pad * 2 + CARD.height < GRID.epicLane, 'the cards of e1 do not fill their lane');
   assert.deepEqual(
     layout.lanes.map((lane) => [lane.key, lane.y, lane.height]),
     [
@@ -70,8 +72,11 @@ test('a card is centred in the column of its level, and the cards of one level o
   const { layout } = map(tasks);
   const at = (id) => layout.cards.get(id);
   const centred = (level) => GRID.head + level * GRID.column + (GRID.column - CARD.width) / 2;
-  const e1Top = GRID.levelHead + GRID.pad;
-  const e2Top = GRID.levelHead + GRID.pad * 2 + CARD.height + GRID.pad;
+  // The cards are centred in their lane, as the cells of the mockup's grid are.
+  const one = Math.max(GRID.pad * 2 + CARD.height, GRID.epicLane);
+  const two = Math.max(GRID.pad * 2 + 2 * CARD.height + GRID.gap, GRID.epicLane);
+  const e1Top = GRID.levelHead + (one - CARD.height) / 2;
+  const e2Top = GRID.levelHead + one + (two - (2 * CARD.height + GRID.gap)) / 2;
   assert.deepEqual([at('t1').x, at('t1').y], [centred(0), e1Top]);
   assert.deepEqual([at('t2').x, at('t2').y], [centred(1), e1Top]);
   assert.deepEqual([at('t3').x, at('t3').y], [centred(2), e1Top]);
@@ -233,4 +238,65 @@ test('a lane without card keeps the height of one, a card without column and a l
   );
   assert.deepEqual([...layout.cards.keys()], ['a'], 'b is on a level that has no column');
   assert.deepEqual(layout.links, []);
+});
+
+test('a frame wider than the columns need is shared between them, the cards widening with their column', () => {
+  const { graph, layout: narrow } = map(tasks);
+  assert.equal(narrow.cardWidth, CARD.width, 'no room asked: the narrowest layout');
+  const room = { width: GRID.head + 3 * 400, height: 0 };
+  const wide = layoutGraph(graph, room);
+  assert.equal(wide.width, room.width);
+  assert.deepEqual(
+    wide.columns.map((column) => [column.x, column.width]),
+    [0, 1, 2].map((level) => [GRID.head + level * 400, 400]),
+  );
+  assert.equal(wide.cardWidth, 400 - (GRID.column - CARD.width), 'the room of the links around a card stays the same');
+  const at = (id) => wide.cards.get(id);
+  assert.equal(at('t1').x, GRID.head + (400 - wide.cardWidth) / 2, 'still centred in its column');
+  // A link leaves the right edge of the wider card.
+  const [first] = wide.links;
+  assert.ok(first.d.startsWith(`M${at('t1').x + wide.cardWidth} `), first.d);
+  // A frame narrower than the columns never shrinks them: the map scrolls instead.
+  const tight = layoutGraph(graph, { width: 100, height: 0 });
+  assert.equal(tight.width, narrow.width);
+  assert.equal(tight.cardWidth, CARD.width);
+});
+
+test('a frame taller than the lanes grows them evenly and keeps the cards centred in them', () => {
+  const { graph, layout: natural } = map(tasks);
+  const each = 60;
+  const extra = each * natural.lanes.length;
+  const tall = layoutGraph(graph, { width: 0, height: natural.height + extra });
+  assert.equal(tall.height, natural.height + extra);
+  assert.deepEqual(
+    tall.lanes.map((lane) => lane.height),
+    natural.lanes.map((lane) => lane.height + each),
+  );
+  assert.deepEqual(
+    tall.lanes.map((lane) => lane.y),
+    natural.lanes.map((lane, at) => lane.y + at * each),
+  );
+  // A card moves down by the lanes above it and by half of what its own lane gained: it stays in the middle.
+  for (const [id, card] of natural.cards) {
+    const lane = natural.lanes.findIndex(
+      (candidate) => card.y >= candidate.y && card.y < candidate.y + candidate.height,
+    );
+    assert.equal(tall.cards.get(id).y, card.y + lane * each + each / 2, id);
+  }
+  const short = layoutGraph(graph, { width: 0, height: 10 });
+  assert.equal(short.height, natural.height, 'a frame lower than the lanes leaves them alone');
+});
+
+test('the lane of an epic of « Tous » has room for the name of its project', () => {
+  const lane = (projectName) => ({
+    key: 'k',
+    kind: 'epic',
+    nodes: [],
+    projectName,
+  });
+  const empty = (projectName) => ({ lanes: [lane(projectName)], columns: [], links: [], criticalPath: [] });
+  const without = layoutGraph(empty(null));
+  const named = layoutGraph(empty('Atelier'));
+  assert.equal(without.lanes[0].height, GRID.epicLane);
+  assert.equal(named.lanes[0].height, GRID.epicLane + GRID.projectLine);
 });

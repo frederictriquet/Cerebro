@@ -11,6 +11,7 @@ import { createTree, fakeReact, findAll, h, textOf } from './fixtures/component-
 const world = {
   sessions: [],
   projects: [],
+  epics: [],
   strip: false,
   flags: [],
   calls: [],
@@ -27,7 +28,7 @@ const stubs = {
       sessions: world.sessions,
       projects: world.projects,
       tasks: [],
-      epics: [],
+      epics: world.epics,
       questions: world.questions,
       questionsError: world.questionsError,
     }),
@@ -37,6 +38,9 @@ const stubs = {
       world.flags.push([key, fallback, values]);
       return [world.strip, (next) => world.calls.push(['strip', next])];
     },
+  },
+  'backlog/LaunchPill.tsx': {
+    LaunchPill: ({ projectId }) => h('span', { 'data-launch': projectId }),
   },
   'epic-runs.ts': {
     useEpicRuns: (ids) => {
@@ -49,7 +53,8 @@ const tree = createTree(stubs);
 const { analyse, taskGraph } = await tree.load('backlog/graph.ts');
 const { layoutGraph, CARD, GRID } = await tree.load('backlog/graph-layout.ts');
 const { DEFAULT_MAP_OPTIONS, ZOOM_LEVELS, zoomLabel, zoomStep } = await tree.load('backlog/carte-state.ts');
-const { levelLabel, criticalPathLabel } = await tree.load('backlog/carte-labels.ts');
+const { levelLabel, criticalPathLabel, shortDue, cardLine, laneNote } = await tree.load('backlog/carte-labels.ts');
+const { triageCell } = await tree.load('backlog/triage-cell.ts');
 const { CarteView } = await tree.load('backlog/CarteView.tsx');
 
 const task = (id, over = {}) => ({
@@ -63,9 +68,10 @@ const task = (id, over = {}) => ({
   epicId: null,
   originTaskId: null,
   dueDate: null,
+  triage: null,
   ...over,
 });
-const epic = (id, over = {}) => ({ id, projectId: 'p', title: `Epic ${id}`, ...over });
+const epic = (id, over = {}) => ({ id, projectId: 'p', title: `Epic ${id}`, dueDate: null, ...over });
 const PROJECTS = [
   { id: 'p', name: 'Atelier' },
   { id: 'q', name: 'Labo' },
@@ -95,6 +101,7 @@ function setup({ scenario = SCENARIO(), projectId = 'p', options = DEFAULT_MAP_O
   Object.assign(world, {
     sessions: SESSIONS,
     projects: PROJECTS,
+    epics: scenario.epics,
     strip,
     flags: [],
     calls: [],
@@ -186,7 +193,7 @@ const cardIds = (html) => [...html.matchAll(/data-card="([^"]+)"/g)].map(([, id]
 
 test('the map is a section « Carte des dépendances » with one card per task of its lanes, and none for the hidden ones', () => {
   const html = markup(props(setup()));
-  assert.match(html, /^<section class="carte" aria-label="Carte des dépendances">/);
+  assert.match(html, /^<section class="carte fill" aria-label="Carte des dépendances">/);
   assert.deepEqual(
     cardIds(html),
     ['a', 'b', 'c', 'g', 'w', 'x', 'y', 'z'],
@@ -295,26 +302,33 @@ test('a card is a button with its code, its state, its note and its title, and a
   const html = markup(props(setup()));
   const card = (id) => html.match(new RegExp(`<button[^>]*data-card="${id}"[^>]*>.*?</button>`))[0];
   const started = card('a');
-  assert.match(started, /^<button type="button" class="carte-card started/);
-  assert.match(started, /aria-label="Task a \(a\), En cours, débloque 2 tâches"/);
-  assert.match(started, /<span class="carte-card-code">a<\/span><span class="carte-card-state">En cours<\/span>/);
-  assert.match(started, /<span class="carte-card-note">débloque 2<\/span>/);
-  assert.match(started, /<span class="carte-card-title">Task a<\/span>/);
+  assert.match(started, /^<button type="button" class="carte-card tone-started/);
+  assert.match(started, /aria-label="Task a \(a\), en cours, débloque 2 tâches"/);
+  assert.match(started, /<span class="carte-card-code">a<\/span><span class="carte-card-title">Task a<\/span>/);
+  // The line under the title says what the « Triage » column says, and the note at its right what the task holds back.
+  assert.match(
+    started,
+    /<span class="carte-card-meta">en cours<span class="carte-card-note">débloque 2<\/span><\/span>/,
+  );
   assert.match(started, /title="Task a"/);
-  assert.match(card('b'), /class="carte-card blocked[^"]*"[^>]*aria-label="Task b \(b\), Bloquée, débloque 1 tâche"/);
-  assert.match(card('c'), /class="carte-card blocked[^"]*"[^>]*aria-label="Task c \(c\), Bloquée"/);
-  assert.match(card('w'), /class="carte-card todo[^"]*"[^>]*aria-label="Task w \(w\), À faire"/);
-  assert.match(card('w'), /<span class="carte-card-note"><\/span>/, 'nothing waits for it: no note');
+  assert.match(
+    card('b'),
+    /class="carte-card tone-blocked[^"]*"[^>]*aria-label="Task b \(b\), bloquée, débloque 1 tâche"/,
+  );
+  assert.match(card('c'), /class="carte-card tone-blocked[^"]*"[^>]*aria-label="Task c \(c\), bloquée"/);
+  assert.match(card('w'), /class="carte-card tone-todo[^"]*"[^>]*aria-label="Task w \(w\), à faire"/);
+  assert.ok(!card('w').includes('carte-card-note'), 'nothing waits for it: no note');
 });
 
 test('a task of another project says its project in its name and its note, a task of a cycle says so', () => {
   const html = markup(props(setup()));
   const card = (id) => html.match(new RegExp(`<button[^>]*data-card="${id}"[^>]*>.*?</button>`))[0];
-  assert.match(card('x'), /aria-label="Task x \(x\), À faire, débloque 2 tâches, projet Labo"/);
-  assert.match(card('x'), /<span class="carte-card-note">↗ Labo<\/span>/);
+  assert.match(card('x'), /aria-label="Task x \(x\), à faire, débloque 2 tâches, projet Labo"/);
+  assert.match(card('x'), /<span class="carte-card-meta"><span class="carte-card-project">Labo<\/span>à faire/);
   for (const id of ['y', 'z']) {
     assert.match(card(id), /class="carte-card [^"]*cyclic"/);
-    assert.match(card(id), /<span class="carte-card-note">⟲ cycle<\/span>/);
+    assert.match(card(id), /aria-label="[^"]*dans un cycle"/);
+    assert.match(card(id), /<span class="carte-card-meta">[^<]* · ⟲ cycle/);
   }
   assert.ok(!card('a').includes('cyclic'));
 });
@@ -417,7 +431,8 @@ test('the lanes are groups named by their project and title; the head of an epic
 
 test('the head of an epic lane shows its progress as a bar and « done/total », finished tasks counted even when hidden', () => {
   const html = markup(props(setup()));
-  assert.match(html, /<span class="carte-lane-bar" aria-hidden="true"><span style="width:20%"><\/span><\/span>1\/5/);
+  assert.match(html, /<span class="carte-lane-bar" aria-hidden="true"><span style="width:20%"><\/span><\/span>/);
+  assert.match(html, /<span class="carte-lane-note">1\/5/);
   const lane = html.match(/<div role="group" aria-label="Sans epic"[^]*?<\/div><\/div>/)[0];
   assert.ok(!lane.includes('carte-lane-progress'), 'a lane that is no epic has no progress');
 });
@@ -605,9 +620,9 @@ test('a session that waits or reviews gives its task the matching state, an unkn
   ];
   const html = markup(props(shown));
   const card = (id) => html.match(new RegExp(`<button[^>]*data-card="${id}"[^>]*>`))[0];
-  assert.match(card('a'), /class="carte-card waiting/);
-  assert.match(card('b'), /class="carte-card review/);
-  assert.match(card('c'), /class="carte-card review/);
+  assert.match(card('a'), /class="carte-card tone-waiting/);
+  assert.match(card('b'), /class="carte-card tone-review/);
+  assert.match(card('c'), /class="carte-card tone-review/);
 });
 
 const panel = (html, name) =>
@@ -619,13 +634,17 @@ const plainText = (html) => html.replace(/<[^>]*>/g, '');
 test('« Goulots » lists the tasks that hold back the most, each with its code, title and what it unlocks, as a button', () => {
   const html = markup(props(setup()));
   const goulots = panel(html, 'Goulots');
-  assert.match(goulots, /<h3 class="carte-panel-title">Goulots<\/h3>/, 'five of five: nothing to say about a cap');
+  assert.match(
+    goulots,
+    /<h3 class="carte-panel-title">Goulots · tâches qui débloquent le plus<\/h3>/,
+    'five of five: nothing to say about a cap',
+  );
   assert.deepEqual(rowsOf(goulots).map(plainText), [
-    'aTask adébloque 2 tâches',
-    'xTask x ↗ Labodébloque 2 tâches',
-    'bTask bdébloque 1 tâche',
-    'yTask ydébloque 1 tâche',
-    'zTask zdébloque 1 tâche',
+    'aTask adébloque 2',
+    'xTask x ↗ Labodébloque 2',
+    'bTask bdébloque 1',
+    'yTask ydébloque 1',
+    'zTask zdébloque 1',
   ]);
   assert.equal([...goulots.matchAll(/<button type="button" class="carte-panel-row"/g)].length, 5);
 });
@@ -636,14 +655,17 @@ test('« Goulots » stops at five rows and says how many there are, and says so 
   );
   const html = markup(props(setup({ scenario: { tasks: chain, epics: [epic('e')] } })));
   const goulots = panel(html, 'Goulots');
-  assert.match(goulots, /<h3 class="carte-panel-title">Goulots<span class="meta">5 sur 7<\/span><\/h3>/);
+  assert.match(
+    goulots,
+    /<h3 class="carte-panel-title">Goulots · tâches qui débloquent le plus<span class="meta">5 sur 7<\/span><\/h3>/,
+  );
   assert.deepEqual(
     rowsOf(goulots)
       .map(plainText)
       .map((row) => row.slice(0, 2)),
     ['t0', 't1', 't2', 't3', 't4'],
   );
-  assert.match(rowsOf(goulots).map(plainText)[0], /débloque 7 tâches$/);
+  assert.match(rowsOf(goulots).map(plainText)[0], /débloque 7$/);
   const idle = { tasks: [task('a', { epicId: 'e' }), task('b', { epicId: 'e' })], epics: [epic('e')] };
   const none = panel(markup(props(setup({ scenario: idle }))), 'Goulots');
   assert.match(none, /<p class="carte-panel-empty">Aucune tâche n’en retient d’autres\.<\/p>/);
@@ -669,7 +691,7 @@ test('a row of « Goulots » picks the card of its task with its project, and th
   const html = markup(given);
   assert.match(
     panel(html, 'Goulots'),
-    /<button type="button" class="carte-panel-row" aria-current="true"><span class="carte-card-code">x<\/span>/,
+    /<button type="button" class="carte-panel-row" aria-current="true"><span class="idc">x<\/span>/,
   );
   const { root, asked, scrolled } = scrollingRoot();
   const view = page({ root });
@@ -752,8 +774,8 @@ test('« Alertes du graphe » lists the cycle and the step to validate that hold
   const alertes = panel(html, 'Alertes du graphe');
   assert.match(alertes, /<h3 class="carte-panel-title">Alertes du graphe<\/h3>/);
   assert.deepEqual(rowsOf(alertes).map(plainText), [
-    'Cycle de dépendances : y, z',
-    'Étape à valider : Task a · retient 2 tâches',
+    'Cycle de dépendances : y, zcycle',
+    'aTask a · retient 2 tâchesà valider',
   ]);
   assert.ok(!alertes.includes('Aucune alerte'));
   assert.deepEqual(world.runsAsked.at(-1), ['e'], 'the runs of the epics that have a lane');
@@ -804,7 +826,7 @@ test('a step that waits for the user raises an alert only when it holds a task b
   world.runs = run('running', 'a');
   assert.deepEqual(alerts(), [], 'it does not wait for the user');
   world.runs = run('waiting-validation', 'a');
-  assert.deepEqual(alerts(), ['Étape à valider : Task a · retient 1 tâche']);
+  assert.deepEqual(alerts(), ['aTask a · retient 1 tâcheà valider']);
 });
 
 test('an empty map has no panel, and so reads no run', () => {
@@ -890,20 +912,20 @@ const pendingQuestion = (id, taskId, blockedSubtasks, over = {}) => ({
 test('a task that waits for nobody says what its analysis made of it on its card, and a task at work keeps its state', () => {
   const html = markup(props(setup({ scenario: ANALYSED() })));
   const card = (id) => html.match(new RegExp(`<button[^>]*data-card="${id}"[^>]*>.*?</button>`))[0];
-  assert.match(card('h1'), /class="carte-card triage-human[ "]/);
-  assert.match(card('h1'), /<span class="carte-card-state">Humain<\/span>/);
-  assert.match(card('au'), /class="carte-card triage-autonomous[ "][^>]*aria-label="[^"]*Autonome/);
-  assert.match(card('pr'), /<span class="carte-card-state">Prérequis<\/span>/);
-  assert.match(card('an'), /<span class="carte-card-state">En analyse<\/span>/);
-  assert.match(card('st'), /<span class="carte-card-state">En cours<\/span>/);
+  assert.match(card('h1'), /class="carte-card tone-human[ "]/);
+  assert.match(card('h1'), /<span class="carte-card-meta">humain · 2 questions/);
+  assert.match(card('au'), /class="carte-card tone-autonomous[ "][^>]*aria-label="[^"]*autonome/);
+  assert.match(card('pr'), /<span class="carte-card-meta">attend /);
+  assert.match(card('an'), /<span class="carte-card-meta">analyse en cours/);
+  assert.match(card('st'), /<span class="carte-card-meta">en cours/);
   assert.match(
     card('h2'),
-    /<span class="carte-card-state">Bloquée<\/span>/,
+    /<span class="carte-card-meta">bloquée/,
     'waiting for a task, it is blocked whatever the verdict',
   );
   assert.doesNotMatch(
     markup(props(setup({ scenario: { tasks: [task('x1')], epics: [] } }))),
-    /class="carte-card triage-/,
+    /class="carte-card tone-(autonomous|human|prerequisite)/,
   );
 });
 
@@ -955,9 +977,133 @@ test('a task whose analysis is under way raises an alert only when it holds othe
   const given = props(shown);
   const html = markup(given);
   const alertes = panel(html, 'Alertes du graphe');
-  assert.deepEqual(rowsOf(alertes).map(plainText), ['Analyse en cours : Task an · retient 2 tâches']);
+  assert.deepEqual(rowsOf(alertes).map(plainText), ['anTask an · retient 2 tâchesen analyse']);
   assert.match(html, /class="carte-panel-row analysis"/);
   const rendered = await plain(given);
   findAll(rendered, byClass('analysis'))[0].props.onClick();
   assert.deepEqual(given.picks, [{ projectId: 'p', selection: { kind: 'task', id: 'an' } }]);
+});
+
+test('the first bar holds the choice of the view, what the map lays out, the « Epic » filter and the zoom', async () => {
+  const shown = setup();
+  const head = h('span', { id: 'vues' }, 'Vue');
+  const html = markup(props(shown, { head, projectId: 'p' }));
+  assert.match(
+    html,
+    /<div class="list-toolbar"><span id="vues">Vue<\/span><span class="list-vsep" aria-hidden="true"><\/span>/,
+  );
+  // The layout is fixed, so its two labels are not buttons.
+  assert.match(html, /<span class="list-chip on static" title="Une ligne par epic">Couloirs : epics<\/span>/);
+  assert.match(
+    html,
+    /<span class="list-chip on static" title="Une colonne par niveau de dépendances">Colonnes : niveaux<\/span>/,
+  );
+  assert.ok(!/<button[^>]*>Couloirs/.test(html) && !/<button[^>]*>Colonnes/.test(html));
+  // The zoom ends the bar, after the filter; the second bar starts with « Afficher » and ends with the launch pill.
+  const bars = html.match(/<div class="list-toolbar">.*?(?=<div class="list-toolbar">|<div class="carte-scroll")/gs);
+  assert.equal(bars.length, 2);
+  assert.match(bars[0], /Colonnes : niveaux<\/span>.*Epic<\/span>.*role="group" aria-label="Zoom"/s);
+  assert.match(
+    bars[1],
+    /^<div class="list-toolbar"><span class="meta">Afficher<\/span>.*<span data-launch="p"><\/span><\/div><\/div>$/s,
+  );
+  assert.ok(!markup(props(shown, { head: undefined })).includes('list-vsep'), 'without head, no separator');
+});
+
+test('« Epic » lists the epics of the project with « Toutes » and « Sans epic », and chooses one through the options', async () => {
+  const scenario = SCENARIO();
+  scenario.epics = [
+    epic('e', { title: 'Commandes' }),
+    epic('f', { title: 'Livraison' }),
+    epic('x', { projectId: 'q' }),
+  ];
+  const shown = setup({ scenario });
+  const given = props(shown, { projectId: 'p' });
+  const html = markup(given);
+  const group = html.match(/<div class="choice-group compact" role="radiogroup" aria-label="Epic">.*?<\/div>/s)[0];
+  assert.deepEqual(
+    [...group.matchAll(/<button[^>]*aria-checked="(true|false)"[^>]*>([^<]*)<\/button>/g)].map(([, on, label]) => [
+      on,
+      label,
+    ]),
+    [
+      ['true', 'Toutes'],
+      ['false', 'Commandes'],
+      ['false', 'Livraison'],
+      ['false', 'Sans epic'],
+    ],
+    'the epics of this project only',
+  );
+  const rendered = await plain(given);
+  buttonOf(rendered, 'Livraison').props.onClick();
+  assert.deepEqual(given.changes, [{ ...DEFAULT_MAP_OPTIONS, epic: 'f' }]);
+  // The epic chosen is the one checked; one that is gone is not, « Toutes » is.
+  const chosen = markup(props(shown, { projectId: 'p', options: { ...DEFAULT_MAP_OPTIONS, epic: 'f' } }));
+  assert.match(chosen, /aria-checked="true"[^>]*>Livraison</);
+  const gone = markup(props(shown, { projectId: 'p', options: { ...DEFAULT_MAP_OPTIONS, epic: 'gone' } }));
+  assert.match(gone, /aria-checked="true"[^>]*>Toutes</);
+  // « Tous » has an epic per project: no filter there, nor a launch pill (that of a project).
+  const all = markup(props(setup({ projectId: null, scenario }), { allProjects: true }));
+  assert.ok(!all.includes('aria-label="Epic"') && !all.includes('data-launch'));
+  assert.ok(!markup(props(setup())).includes('aria-label="Epic"'), 'a project without epic has no filter');
+});
+
+test('the map is a panel that fills the height in a project and a block of the page in « Tous »', () => {
+  assert.match(markup(props(setup())), /^<section class="carte fill"/);
+  assert.match(markup(props(setup({ projectId: null }), { allProjects: true })), /^<section class="carte"/);
+});
+
+test('a date of a card is short, with the year only when it is not this one', () => {
+  assert.equal(shortDue('2027-01-09', '2027-03-01'), '9 janv.');
+  assert.equal(shortDue('2027-01-09', '2026-12-22'), '9 janv. 2027');
+  assert.equal(shortDue('2026-12-22', '2026-12-22'), '22 déc.');
+});
+
+test('the line of a card is what the « Triage » column says, lower case, then the due date while the task is open', () => {
+  const analysed = (over = {}) =>
+    task('c', {
+      triage: { verdict: 'autonomous', confidence: 0.95, analysis: null, corrected: false, openQuestions: 0, ...over },
+    });
+  const line = (given, pill, blockers = []) => cardLine(given, pill, triageCell(given, 0.9, blockers), '2027-03-01');
+  const todo = { label: 'À faire', className: 'todo' };
+  assert.deepEqual(line(analysed({}), todo), { text: 'autonome · 0,95', tone: 'autonomous' });
+  assert.equal(line({ ...analysed(), dueDate: '2027-01-09' }, todo).text, 'autonome · 0,95 · 9 janv.');
+  assert.equal(line({ ...analysed({ confidence: 0.8 }) }, todo).text, 'autonome · 0,80 · sous le seuil');
+  assert.equal(
+    line(
+      task('h', { triage: { verdict: 'human', confidence: 0.5, analysis: null, corrected: false, openQuestions: 2 } }),
+      todo,
+    ).text,
+    'humain · 2 questions',
+  );
+  const waits = task('w', {
+    triage: { verdict: 'prerequisite', confidence: 0.7, analysis: null, corrected: false, openQuestions: 0 },
+    dependsOn: ['a'],
+  });
+  assert.equal(line(waits, todo, [task('d41f')]).text, 'attend d41f');
+  assert.deepEqual(line(task('n'), todo), { text: 'à faire', tone: 'todo' }, 'not analysed yet');
+  assert.deepEqual(line(task('s', { status: 'started' }), { label: 'En cours', className: 'started' }), {
+    text: 'en cours',
+    tone: 'started',
+  });
+  assert.equal(
+    line(task('f', { status: 'done', dueDate: '2027-01-09' }), { label: 'Terminée', className: 'done' }).text,
+    'terminée',
+    'a finished task has no date to keep',
+  );
+});
+
+test('the note of a lane gives the progress, the due date and the finished tasks hidden, and a lane that is no epic gives none', () => {
+  const lane = (over) => ({ kind: 'epic', done: 1, total: 5, dueDate: '2027-01-15', hidden: 1, ...over });
+  assert.equal(laneNote(lane({}), '2027-03-01'), '1/5 · échéance 15 janv. · 1 terminée masquée');
+  assert.equal(laneNote(lane({ hidden: 3 }), '2027-03-01'), '1/5 · échéance 15 janv. · 3 terminées masquées');
+  assert.equal(laneNote(lane({ dueDate: null, hidden: 0 }), '2027-03-01'), '1/5');
+  assert.equal(laneNote(lane({ kind: 'loose', done: 0, total: 0, dueDate: null, hidden: 0 }), '2027-03-01'), '');
+  assert.equal(laneNote(lane({ kind: 'others', done: 0, total: 0, dueDate: null, hidden: 0 }), '2027-03-01'), '');
+});
+
+test('the panels have a pill at the right of each row: what it unlocks, what it holds, the kind of alert', () => {
+  const html = markup(props(setup()));
+  assert.match(panel(html, 'Goulots'), /<span class="carte-panel-pill info">débloque 2<\/span>/);
+  assert.match(panel(markup(props(setup())), 'Alertes du graphe'), /<span class="carte-panel-pill warn">cycle<\/span>/);
 });

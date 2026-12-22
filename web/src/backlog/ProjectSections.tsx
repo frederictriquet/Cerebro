@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { Epic, Project, Task } from '../../../shared/types.ts';
 import { useEpicRuns } from '../epic-runs.ts';
 import { plural } from '../format.ts';
@@ -152,15 +152,31 @@ function ProjectSection({
 }
 
 // The inspector of the line picked in a section: the one of a project's own space, with that project's scope.
-export function ProjectInspector({ pick, scopeFor }: { pick: ProjectPick; scopeFor: ScopeFor }) {
+export function ProjectInspector({
+  pick,
+  scopeFor,
+  onClose,
+  children,
+}: {
+  pick: ProjectPick;
+  scopeFor: ScopeFor;
+  /** The × of the head: the inspector closes (the pick is the space's to forget). */
+  onClose?: () => void;
+  /** Sections the space adds to the inspector of a task (« Dans le graphe » on the Carte). */
+  children?: ReactNode;
+}) {
   const { projectTasks, ownEpics } = useProjectItems(pick.projectId);
   const { selection } = pick;
   const epic = selection.kind === 'epic' ? ownEpics.find((candidate) => candidate.id === selection.id) : undefined;
   const task = selection.kind === 'task' ? projectTasks.find((candidate) => candidate.id === selection.id) : undefined;
   return (
     <BacklogContext.Provider value={scopeFor(pick.projectId, projectTasks, ownEpics)}>
-      {epic ? <EpicInspector key={epic.id} epic={epic} /> : null}
-      {task ? <TaskInspector key={task.id} task={task} /> : null}
+      {epic ? <EpicInspector key={epic.id} epic={epic} onClose={onClose} /> : null}
+      {task ? (
+        <TaskInspector key={task.id} task={task} onClose={onClose}>
+          {children}
+        </TaskInspector>
+      ) : null}
     </BacklogContext.Provider>
   );
 }

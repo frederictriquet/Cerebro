@@ -1,22 +1,38 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Session, Task } from '../../../shared/types.ts';
+import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { useStoredFlag } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import { ToggleGroup } from '../ToggleGroup.tsx';
 import {
-  cardTriage,
+  cardLine,
   criticalPathLabel,
+  laneNote,
   levelLabel,
-  progressLabel,
   stripLabel,
   unlockLabel,
   unlockNote,
 } from './carte-labels.ts';
 import { zoomLabel, zoomStep, ZOOM_LEVELS, type MapOptions } from './carte-state.ts';
 import { CartePanels, revealCard } from './CartePanels.tsx';
+import { todayIso } from './due.ts';
+import { epicChoices } from './epic-choices.ts';
 import type { GraphLane, GraphLink, GraphNode, MapPick, TaskGraph } from './graph.ts';
-import { CARD, GRID, type MapLayout, type PlacedLane, type PlacedLink } from './graph-layout.ts';
-import { taskCode, taskPill, taskTitle } from './tasks.ts';
+import {
+  CARD,
+  GRID,
+  layoutGraph,
+  type MapLayout,
+  type MapRoom,
+  type PlacedLane,
+  type PlacedLink,
+} from './graph-layout.ts';
+import { LaunchPill } from './LaunchPill.tsx';
+import { epicFilter } from './list-model.ts';
+import { openBlockers, taskCode, taskPill, taskTitle } from './tasks.ts';
+import { projectThreshold, triageCell } from './triage-cell.ts';
+import { TriageMark } from './TriageMark.tsx';
+import './backlog.css';
 import './carte.css';
 
 /** Where this browser keeps whether the strip « Hors graphe » is open: by machine, since the origin is the machine's. */
@@ -25,7 +41,9 @@ const STRIP_KEY = 'cerebro.mapStrip';
 type MapToggle = 'critical' | 'done' | 'others';
 
 // [SPEC-DP-4] The Carte of the Tâches space: a lane per epic, a column per level, a card per task, and the links between
-// them under the cards. Each card is a button; the inspector of what is picked is the space's.
+// them under the cards, in one panel as the mockup draws it: two bars (the views, the layout, the epic, the zoom; then what
+// to show and the state of the automatic launch), the map filling the height, the panels and the legend under it. Each
+// card is a button; the inspector of what is picked is the space's.
 export function CarteView({
   graph,
   layout,
@@ -34,8 +52,11 @@ export function CarteView({
   pick,
   onPick,
   allProjects,
+  projectId,
+  head,
 }: {
   graph: TaskGraph;
+  /** The layout at its narrowest; the map widens its columns when the frame has more room. */
   layout: MapLayout;
   options: MapOptions;
   onOptions: (options: MapOptions) => void;
@@ -44,8 +65,12 @@ export function CarteView({
   onPick: (pick: MapPick) => void;
   /** The scope « Tous »: the lanes carry their project, there is no « Autres projets ». */
   allProjects: boolean;
+  /** The project of the map (none for « Tous »): its epics fill the « Epic » filter, its queue the launch pill. */
+  projectId?: string;
+  /** The first thing of the first bar: the choice of the view, when the space does not hold it elsewhere. */
+  head?: ReactNode;
 }) {
-  const { sessions, projects } = useStore();
+  const { sessions, projects, epics, tasks } = useStore();
   const sessionById = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [sessions]);
   const projectName = useMemo(() => new Map(projects.map((project) => [project.id, project.name])), [projects]);
   const [stripOpen, setStripOpen] = useStoredFlag(STRIP_KEY, false, ['open', 'closed']);
@@ -93,44 +118,81 @@ export function CarteView({
     else if (value === 'done') onOptions({ ...options, hideDone: !options.hideDone });
     else onOptions({ ...options, showOthers: !options.showOthers });
   };
+  // [SPEC-DP-4] « Epic »: the lanes of one epic only. A project's map only: « Tous » has an epic per project.
+  const ownEpics = projectId === undefined ? [] : epics.filter((candidate) => candidate.projectId === projectId);
 
   const empty = layout.cards.size === 0;
   const summary = criticalPathLabel(graph);
   return (
-    <section className="carte" aria-label="Carte des dépendances" ref={root}>
-      <div className="carte-bar">
-        <div className="list-filter">
-          <span className="meta">Afficher</span>
+    <section className={`carte${allProjects ? '' : ' fill'}`} aria-label="Carte des dépendances" ref={root}>
+      <div className="list-toolbar">
+        {head === undefined ? null : (
+          <>
+            {head}
+            <span className="list-vsep" aria-hidden="true" />
+          </>
+        )}
+        <div className="list-chips">
+          <span className="list-chip on static" title="Une ligne par epic">
+            Couloirs : epics
+          </span>
+          <span className="list-chip on static" title="Une colonne par niveau de dépendances">
+            Colonnes : niveaux
+          </span>
+          {ownEpics.length > 0 ? (
+            <>
+              <span className="meta list-epic-label">Epic</span>
+              <ChoiceGroup<string>
+                label="Epic"
+                compact
+                value={epicFilter({ epic: options.epic }, ownEpics)}
+                options={epicChoices(ownEpics)}
+                onChange={(next) => onOptions({ ...options, epic: next })}
+              />
+            </>
+          ) : null}
+        </div>
+        <div className="list-end">
+          <div className="carte-zoom" role="group" aria-label="Zoom">
+            <button
+              type="button"
+              className="btn"
+              aria-label="Zoom arrière"
+              disabled={options.zoom <= (ZOOM_LEVELS[0] ?? 1)}
+              onClick={() => onOptions({ ...options, zoom: zoomStep(options.zoom, -1) })}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="btn carte-zoom-value"
+              title="Revenir à 100 %"
+              onClick={() => onOptions({ ...options, zoom: 1 })}
+            >
+              {zoomLabel(options.zoom)}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              aria-label="Zoom avant"
+              disabled={options.zoom >= (ZOOM_LEVELS[ZOOM_LEVELS.length - 1] ?? 1)}
+              onClick={() => onOptions({ ...options, zoom: zoomStep(options.zoom, 1) })}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="list-toolbar">
+        <span className="meta">Afficher</span>
+        <div className="list-chips">
           <ToggleGroup<MapToggle> label="Afficher" compact pressed={pressed} options={toggles} onToggle={toggle} />
         </div>
-        <div className="carte-zoom" role="group" aria-label="Zoom">
-          <button
-            type="button"
-            className="btn"
-            aria-label="Zoom arrière"
-            disabled={options.zoom <= (ZOOM_LEVELS[0] ?? 1)}
-            onClick={() => onOptions({ ...options, zoom: zoomStep(options.zoom, -1) })}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="btn carte-zoom-value"
-            title="Revenir à 100 %"
-            onClick={() => onOptions({ ...options, zoom: 1 })}
-          >
-            {zoomLabel(options.zoom)}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            aria-label="Zoom avant"
-            disabled={options.zoom >= (ZOOM_LEVELS[ZOOM_LEVELS.length - 1] ?? 1)}
-            onClick={() => onOptions({ ...options, zoom: zoomStep(options.zoom, 1) })}
-          >
-            +
-          </button>
-        </div>
+        {projectId === undefined ? null : (
+          <div className="list-end">
+            <LaunchPill projectId={projectId} />
+          </div>
+        )}
       </div>
       {empty ? (
         <p className="empty-hint">
@@ -138,35 +200,18 @@ export function CarteView({
           {graph.done > 0 && options.hideDone ? ' Les tâches terminées sont masquées.' : ''}
         </p>
       ) : (
-        <div className="carte-scroll">
-          <div
-            className="carte-sizer"
-            style={{ width: layout.width * options.zoom, height: layout.height * options.zoom }}
-          >
-            <Bands layout={layout} zoom={options.zoom} />
-            <div
-              className="carte-canvas"
-              style={{ width: layout.width, height: layout.height, transform: `scale(${options.zoom})` }}
-            >
-              <Columns layout={layout} />
-              <Links graph={graph} layout={layout} options={options} pickedTask={pickedTask} />
-              {graph.lanes.map((lane, at) => (
-                <Lane
-                  key={lane.key}
-                  lane={lane}
-                  placed={layout.lanes[at]}
-                  layout={layout}
-                  options={options}
-                  selectedEpic={pickedEpic}
-                  selectedTask={pickedTask}
-                  sessionById={sessionById}
-                  projectName={projectName}
-                  onPick={choose}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
+        <Canvas
+          graph={graph}
+          layout={layout}
+          options={options}
+          pickedEpic={pickedEpic}
+          pickedTask={pickedTask}
+          sessionById={sessionById}
+          projectName={projectName}
+          projects={projects}
+          tasks={tasks}
+          onPick={choose}
+        />
       )}
       {graph.unlinked.length > 0 ? (
         <section className="carte-strip" aria-label="Hors graphe">
@@ -206,6 +251,86 @@ export function CarteView({
       )}
       <Legend summary={summary} />
     </section>
+  );
+}
+
+// The frame of the map: it scrolls both ways and measures itself, so that the columns share a wide frame instead of leaving
+// the right of it empty. The zoom is a scale of the canvas: the room asked of the layout is the frame's width at 100 %.
+function Canvas({
+  graph,
+  layout: narrow,
+  options,
+  pickedEpic,
+  pickedTask,
+  sessionById,
+  projectName,
+  projects,
+  tasks,
+  onPick,
+}: {
+  graph: TaskGraph;
+  layout: MapLayout;
+  options: MapOptions;
+  pickedEpic: string | null;
+  pickedTask: string | null;
+  sessionById: ReadonlyMap<string, Session>;
+  projectName: ReadonlyMap<string, string>;
+  projects: readonly { id: string; automationSettings?: { threshold: number } }[];
+  tasks: readonly Task[];
+  onPick: (pick: MapPick) => void;
+}) {
+  const frame = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState<MapRoom | null>(null);
+  useEffect(() => {
+    const element = frame.current;
+    if (element === null) return undefined;
+    const measure = (): void => {
+      const next = { width: element.clientWidth, height: element.clientHeight };
+      setSize((last) => (last?.width === next.width && last.height === next.height ? last : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const layout = useMemo(
+    () =>
+      size === null
+        ? narrow
+        : layoutGraph(graph, { width: size.width / options.zoom, height: size.height / options.zoom }),
+    [graph, narrow, size, options.zoom],
+  );
+  const today = todayIso();
+  return (
+    <div className="carte-scroll" ref={frame}>
+      <div className="carte-sizer" style={{ width: layout.width * options.zoom, height: layout.height * options.zoom }}>
+        <Bands layout={layout} zoom={options.zoom} />
+        <div
+          className="carte-canvas"
+          style={{ width: layout.width, height: layout.height, transform: `scale(${options.zoom})` }}
+        >
+          <Columns layout={layout} />
+          <Links graph={graph} layout={layout} options={options} pickedTask={pickedTask} />
+          {graph.lanes.map((lane, at) => (
+            <Lane
+              key={lane.key}
+              lane={lane}
+              placed={layout.lanes[at]}
+              layout={layout}
+              options={options}
+              selectedEpic={pickedEpic}
+              selectedTask={pickedTask}
+              sessionById={sessionById}
+              projectName={projectName}
+              projects={projects}
+              tasks={tasks}
+              today={today}
+              onPick={onPick}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -341,6 +466,9 @@ function Lane({
   selectedTask,
   sessionById,
   projectName,
+  projects,
+  tasks,
+  today,
   onPick,
 }: {
   lane: GraphLane;
@@ -352,18 +480,20 @@ function Lane({
   selectedTask: string | null;
   sessionById: ReadonlyMap<string, Session>;
   projectName: ReadonlyMap<string, string>;
+  projects: readonly { id: string; automationSettings?: { threshold: number } }[];
+  tasks: readonly Task[];
+  today: string;
   onPick: (pick: MapPick) => void;
 }) {
+  const note = laneNote(lane, today);
   const heading = (
     <>
       {lane.projectName !== null ? <span className="carte-lane-project">{lane.projectName}</span> : null}
       <span className="carte-lane-title">{lane.title}</span>
+      {note === '' ? null : <span className="carte-lane-note">{note}</span>}
       {lane.kind === 'epic' ? (
-        <span className="carte-lane-progress">
-          <span className="carte-lane-bar" aria-hidden="true">
-            <span style={{ width: `${lane.total === 0 ? 0 : (lane.done / lane.total) * 100}%` }} />
-          </span>
-          {progressLabel(lane.done, lane.total)}
+        <span className="carte-lane-bar" aria-hidden="true">
+          <span style={{ width: `${lane.total === 0 ? 0 : (lane.done / lane.total) * 100}%` }} />
         </span>
       ) : null}
     </>
@@ -407,6 +537,10 @@ function Lane({
             selected={selectedTask === node.task.id}
             session={node.task.sessionId === null ? undefined : sessionById.get(node.task.sessionId)}
             projectName={node.external ? projectName.get(node.task.projectId) : undefined}
+            width={layout.cardWidth}
+            threshold={projectThreshold(projects, node.task.projectId)}
+            blockers={openBlockers(node.task, tasks)}
+            today={today}
             onPick={onPick}
           />
         );
@@ -415,67 +549,76 @@ function Lane({
   );
 }
 
-// What the top line of a card says at its right: how many tasks it holds back, for an open task that holds some.
-function unlockNoteOf(node: GraphNode): string {
-  return node.open && node.unlocks > 0 ? unlockNote(node.unlocks) : '';
-}
-
 function Card({
   node,
   left,
   top,
+  width,
   critical,
   selected,
   session,
   projectName,
+  threshold,
+  blockers,
+  today,
   onPick,
 }: {
   node: GraphNode;
   left: number;
   top: number;
+  width: number;
   critical: boolean;
   selected: boolean;
   session: Session | undefined;
   /** For a task of another project, in « Autres projets ». */
   projectName: string | undefined;
+  /** The confidence its project asks for before a task leaves alone. */
+  threshold: number | null;
+  /** The open tasks it waits for. */
+  blockers: readonly Task[];
+  today: string;
   onPick: (pick: MapPick) => void;
 }) {
   const { task } = node;
-  const basePill = taskPill(task, session, node.blocked);
-  // [SPEC-PL-1] A task that waits for nobody shows what the analysis made of it.
-  const triage = basePill.className === 'todo' ? cardTriage(task) : null;
-  const pill = triage === null ? basePill : { label: triage.label, className: `triage-${triage.tone}` };
+  const pill = taskPill(task, session, node.blocked);
+  // [SPEC-PL-1] The line under the title says what the « Triage » column of the list says: the verdict and its
+  // confidence, what the task waits for, or where its session stands.
+  const line = cardLine(task, pill, triageCell(task, threshold, blockers), today);
   const title = taskTitle(task.text);
   const unlocks = node.open && node.unlocks > 0 ? unlockLabel(node.unlocks) : null;
-  const classes = ['carte-card', pill.className, critical ? 'critical' : '', node.cyclic ? 'cyclic' : '']
+  const classes = ['carte-card', `tone-${line.tone}`, critical ? 'critical' : '', node.cyclic ? 'cyclic' : '']
     .filter((name) => name !== '')
     .join(' ');
   return (
     <button
       type="button"
       className={classes}
-      style={{ left, top, width: CARD.width, height: CARD.height }}
+      style={{ left, top, width, height: CARD.height }}
       data-card={task.id}
       aria-current={selected ? 'true' : undefined}
       aria-label={[
         `${title} (${taskCode(task)})`,
-        pill.label,
+        line.text,
         unlocks,
         projectName === undefined ? null : `projet ${projectName}`,
+        node.cyclic ? 'dans un cycle' : null,
       ]
         .filter((part) => part !== null)
         .join(', ')}
       title={title}
       onClick={() => onPick({ projectId: task.projectId, selection: { kind: 'task', id: task.id } })}
     >
-      <span className="carte-card-top">
-        <span className="carte-card-code">{taskCode(task)}</span>
-        <span className="carte-card-state">{pill.label}</span>
-        <span className="carte-card-note">
-          {node.cyclic ? '⟲ cycle' : projectName !== undefined ? `↗ ${projectName}` : unlockNoteOf(node)}
-        </span>
-      </span>
+      <span className="carte-card-code">{taskCode(task)}</span>
       <span className="carte-card-title">{title}</span>
+      <span className="carte-card-mark" aria-hidden="true">
+        <TriageMark tone={line.tone} />
+      </span>
+      <span className="carte-card-meta">
+        {projectName === undefined ? null : <span className="carte-card-project">{projectName}</span>}
+        {line.text}
+        {node.cyclic ? ' · ⟲ cycle' : ''}
+        {node.open && node.unlocks > 0 ? <span className="carte-card-note">{unlockNote(node.unlocks)}</span> : null}
+      </span>
     </button>
   );
 }
@@ -490,10 +633,6 @@ function Legend({ summary }: { summary: string | null }) {
     <footer className="carte-legend">
       <ul>
         <li>
-          <i className="carte-dot started" />
-          en cours
-        </li>
-        <li>
           <i className="carte-dot triage-autonomous" />
           autonome
         </li>
@@ -504,6 +643,10 @@ function Legend({ summary }: { summary: string | null }) {
         <li>
           <i className="carte-dot triage-prerequisite" />
           prérequis
+        </li>
+        <li>
+          <i className="carte-dot started" />
+          en cours
         </li>
         <li>
           <i className="carte-dot triage-running" />

@@ -68,7 +68,7 @@ export function matchesQuery(task: Task, query: string): boolean {
 }
 
 /** The « Epic » filter in force: an id that is not an epic of the project lists every task. */
-export function epicFilter(view: ListView, epics: readonly { id: string }[]): string {
+export function epicFilter(view: Pick<ListView, 'epic'>, epics: readonly { id: string }[]): string {
   return view.epic === NO_EPIC || epics.some((epic) => epic.id === view.epic) ? view.epic : ALL_EPICS;
 }
 

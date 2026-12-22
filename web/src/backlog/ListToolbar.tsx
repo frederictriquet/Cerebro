@@ -2,11 +2,10 @@ import type { ReactNode } from 'react';
 import type { Epic } from '../../../shared/types.ts';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { ToggleGroup } from '../ToggleGroup.tsx';
+import { epicChoices } from './epic-choices.ts';
 import { LaunchPill } from './LaunchPill.tsx';
 import {
-  ALL_EPICS,
   epicFilter,
-  NO_EPIC,
   TASK_STATUSES,
   toggleStatus,
   toggleTriage,
@@ -37,7 +36,6 @@ const TRIAGE_TITLE: Record<TriageKey, string> = {
   human: 'Une question, une action ou une confirmation attend ta décision',
   prerequisite: 'Elles attendent la fin d’une autre tâche',
 };
-const EPIC_TITLE_MAX = 28;
 
 // [SPEC-UI-6] [SPEC-DP-3] The two bars over the Liste, as the mockup has them. The first: the views, the statuses, the
 // grouping and the « Filtrer… » field (then what the head of the space adds, such as deleting the finished tasks). The
@@ -148,18 +146,7 @@ export function ListToolbar({
                   label="Epic"
                   compact
                   value={epicFilter(view, epics)}
-                  options={[
-                    { value: ALL_EPICS, label: 'Toutes' },
-                    ...epics.map((candidate) => ({
-                      value: candidate.id,
-                      label:
-                        candidate.title.length > EPIC_TITLE_MAX
-                          ? `${candidate.title.slice(0, EPIC_TITLE_MAX - 1)}…`
-                          : candidate.title,
-                      title: candidate.title,
-                    })),
-                    { value: NO_EPIC, label: 'Sans epic' },
-                  ]}
+                  options={epicChoices(epics)}
                   onChange={(next) => onChange({ ...view, epic: next })}
                 />
               </>

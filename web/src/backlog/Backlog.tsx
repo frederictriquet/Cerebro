@@ -58,8 +58,10 @@ export function Backlog({ projectId }: { projectId: string }) {
   const selectedTask = selection?.kind === 'task' ? projectTasks.find((t) => t.id === selection.id) : undefined;
   // On the map the pick may be a card of another project, so it carries its project; until a card is picked there, what
   // the list had picked stays picked.
+  // The × closed the inspector: the map no longer falls back on its default card (the first of the critical path) until
+  // a card is picked on it or a line in the list.
   const mapPick: MapPick | null =
-    carte.graph === null
+    carte.graph === null || (picked === CLOSED && carte.picked === null)
       ? null
       : pickOnMap(carte.graph, carte.picked ?? (pickedLine === null ? null : { projectId, selection: pickedLine }));
 
@@ -182,7 +184,44 @@ export function Backlog({ projectId }: { projectId: string }) {
         </section>
       </BacklogContext.Provider>
     );
-  // The Carte: its head is its own until it is laid out like the Liste ([SPEC-DP-4]).
+  // The Carte is one panel like the Liste ([SPEC-DP-4]): its bars hold the views, and the inspector of the card picked is
+  // a panel at its right, with « Dans le graphe » at the end of its body. A project without task keeps the head, the only
+  // place that offers the other views then.
+  const closeMapPick = (): void => {
+    carte.setPicked(null);
+    setPicked(CLOSED);
+  };
+  if (projectTasks.length > 0 && carte.graph !== null && carte.layout !== null)
+    return (
+      <BacklogContext.Provider value={scope}>
+        <section className="backlog-space list-space" aria-label="Tâches">
+          {error}
+          <div className={mapPick === null ? 'list-split no-inspector' : 'list-split'}>
+            <CarteView
+              graph={carte.graph}
+              layout={carte.layout}
+              options={carte.options}
+              onOptions={carte.setOptions}
+              pick={mapPick}
+              onPick={onMapPick}
+              allProjects={false}
+              projectId={projectId}
+              head={<TasksViewToggle view={tasksView} onChange={setTasksView} />}
+            />
+            {mapPick ? (
+              <aside className="space-inspector" aria-label={mapPick.selection.kind === 'epic' ? 'Epic' : 'Tâche'}>
+                <ProjectInspector pick={mapPick} scopeFor={launch.scopeFor} onClose={closeMapPick}>
+                  {carte.graph !== null && mapPick.selection.kind === 'task' ? (
+                    <GraphFacts graph={carte.graph} taskId={mapPick.selection.id} />
+                  ) : null}
+                </ProjectInspector>
+              </aside>
+            ) : null}
+          </div>
+          {launch.dialogs}
+        </section>
+      </BacklogContext.Provider>
+    );
   return (
     <BacklogContext.Provider value={scope}>
       <section className="backlog-space" aria-label="Tâches">
@@ -197,26 +236,6 @@ export function Backlog({ projectId }: { projectId: string }) {
             Aucune tâche. Sélectionnez du texte dans un terminal, ou demandez à l'agent de mettre ses findings dans le
             backlog.
           </p>
-        ) : carte.graph !== null && carte.layout !== null ? (
-          <div className={mapPick === null ? 'space-split no-inspector' : 'space-split'}>
-            <CarteView
-              graph={carte.graph}
-              layout={carte.layout}
-              options={carte.options}
-              onOptions={carte.setOptions}
-              pick={mapPick}
-              onPick={onMapPick}
-              allProjects={false}
-            />
-            {mapPick ? (
-              <aside className="space-inspector" aria-label={mapPick.selection.kind === 'epic' ? 'Epic' : 'Tâche'}>
-                <ProjectInspector pick={mapPick} scopeFor={launch.scopeFor} />
-                {mapPick.selection.kind === 'task' ? (
-                  <GraphFacts graph={carte.graph} taskId={mapPick.selection.id} />
-                ) : null}
-              </aside>
-            ) : null}
-          </div>
         ) : null}
         {launch.dialogs}
       </section>
