@@ -13,7 +13,8 @@ import { pickOnMap, type MapPick } from './graph.ts';
 import { Pipeline } from '../pipeline/Pipeline.tsx';
 import { useBacklogLaunch } from './launch.tsx';
 import { ListBody } from './ListBody.tsx';
-import { ListFilters } from './ListFilters.tsx';
+import { ListLegend } from './ListLegend.tsx';
+import { ListToolbar } from './ListToolbar.tsx';
 import {
   ALL_EPICS,
   backlogList,
@@ -85,6 +86,8 @@ export function Backlog({ projectId }: { projectId: string }) {
   const deletesWhatShows = view.statuses.has('done') && epicFilter(view, ownEpics) === ALL_EPICS && list.done > 0;
   const asList = tasksView === 'list';
   const asPipeline = tasksView === 'pipeline';
+  const withInspector = selectedEpic !== undefined || selectedTask !== undefined;
+  const loose = projectTasks.filter((t) => t.epicId === null || !ownEpics.some((e) => e.id === t.epicId)).length;
   // A pick on the map: the list keeps the pick of its own project, so that the two views agree when one comes back.
   const onMapPick = (pick: MapPick): void => {
     carte.setPicked(pick);
@@ -100,6 +103,80 @@ export function Backlog({ projectId }: { projectId: string }) {
         </section>
       </BacklogContext.Provider>
     );
+  // [SPEC-UI-6] The Liste is one panel as the mockup draws it: the bars, the entry of a task, the table and its legend,
+  // with the inspector of the selected line in a panel at its right. Both fill the height and scroll by themselves.
+  const error = launch.error ? (
+    <p className="form-error space-error" role="alert">
+      {launch.error}
+    </p>
+  ) : null;
+  if (asList)
+    return (
+      <BacklogContext.Provider value={scope}>
+        <section className="backlog-space list-space" aria-label="Tâches">
+          <div className={withInspector ? 'list-split' : 'list-split no-inspector'}>
+            <section className="list-panel" aria-label="Liste des tâches">
+              <ListToolbar
+                projectId={projectId}
+                tasksView={tasksView}
+                onTasksView={setTasksView}
+                view={view}
+                counts={list.byStatus}
+                triageCounts={list.byTriage}
+                epics={ownEpics}
+                onChange={setView}
+                withFilters={projectTasks.length > 0}
+              >
+                {deletesWhatShows ? (
+                  <DelayedActionButton onAction={deleteDone}>Supprimer toutes les terminées</DelayedActionButton>
+                ) : null}
+              </ListToolbar>
+              <TaskComposer key={projectId} />
+              {error}
+              <div className="list-scroll">
+                {empty && projectTasks.length === 0 ? (
+                  <p className="empty-hint">
+                    Aucune tâche. Sélectionnez du texte dans un terminal, ou demandez à l'agent de mettre ses findings
+                    dans le backlog.
+                  </p>
+                ) : empty ? (
+                  <p className="empty-hint">
+                    Aucune tâche ne correspond à ces filtres.{' '}
+                    <button type="button" className="btn" onClick={() => setView(OPEN_VIEW)}>
+                      Remettre les filtres
+                    </button>
+                  </p>
+                ) : (
+                  <div className="task-table-wrap">
+                    <TaskTable>
+                      <ListBody
+                        list={list}
+                        grouping={view.grouping}
+                        epics={ownEpics}
+                        runs={runs}
+                        selection={selection}
+                        onSelect={setPicked}
+                      />
+                    </TaskTable>
+                  </div>
+                )}
+              </div>
+              {projectTasks.length > 0 ? (
+                <ListLegend tasks={projectTasks.length} epics={ownEpics.length} loose={loose} />
+              ) : null}
+            </section>
+            {withInspector ? (
+              <aside className="space-inspector" aria-label={selectedEpic ? 'Epic' : 'Tâche'}>
+                {selectedEpic ? <EpicInspector key={selectedEpic.id} epic={selectedEpic} /> : null}
+                {selectedTask ? <TaskInspector key={selectedTask.id} task={selectedTask} /> : null}
+              </aside>
+            ) : null}
+          </div>
+          {launch.dialogs}
+        </section>
+      </BacklogContext.Provider>
+    );
+  // The Carte: its head is its own until it is laid out like the Liste ([SPEC-DP-4]).
   return (
     <BacklogContext.Provider value={scope}>
       <section className="backlog-space" aria-label="Tâches">
@@ -107,25 +184,14 @@ export function Backlog({ projectId }: { projectId: string }) {
           <h1>Tâches</h1>
           <span className="space-count">{plural(list.open, 'tâche ouverte', 'tâches ouvertes')}</span>
           <TasksViewToggle view={tasksView} onChange={setTasksView} />
-          {asList && deletesWhatShows ? (
-            <DelayedActionButton onAction={deleteDone}>Supprimer toutes les terminées</DelayedActionButton>
-          ) : null}
         </header>
-        {asList && projectTasks.length > 0 ? (
-          <ListFilters view={view} counts={list.byStatus} epics={ownEpics} onChange={setView} />
-        ) : null}
-        {asList ? <TaskComposer key={projectId} /> : null}
-        {launch.error ? (
-          <p className="form-error space-error" role="alert">
-            {launch.error}
-          </p>
-        ) : null}
-        {empty && projectTasks.length === 0 ? (
+        {error}
+        {projectTasks.length === 0 ? (
           <p className="empty-hint">
             Aucune tâche. Sélectionnez du texte dans un terminal, ou demandez à l'agent de mettre ses findings dans le
             backlog.
           </p>
-        ) : !asList && carte.graph !== null && carte.layout !== null ? (
+        ) : carte.graph !== null && carte.layout !== null ? (
           <div className={mapPick === null ? 'space-split no-inspector' : 'space-split'}>
             <CarteView
               graph={carte.graph}
@@ -145,35 +211,7 @@ export function Backlog({ projectId }: { projectId: string }) {
               </aside>
             ) : null}
           </div>
-        ) : empty ? (
-          <p className="empty-hint">
-            Aucune tâche ne correspond à ces filtres.{' '}
-            <button type="button" className="btn" onClick={() => setView(OPEN_VIEW)}>
-              Remettre les filtres
-            </button>
-          </p>
-        ) : (
-          <div className="space-split">
-            <div className="task-table-wrap">
-              <TaskTable>
-                <ListBody
-                  list={list}
-                  grouping={view.grouping}
-                  epics={ownEpics}
-                  runs={runs}
-                  selection={selection}
-                  onSelect={setPicked}
-                />
-              </TaskTable>
-            </div>
-            {selectedEpic || selectedTask ? (
-              <aside className="space-inspector" aria-label={selectedEpic ? 'Epic' : 'Tâche'}>
-                {selectedEpic ? <EpicInspector key={selectedEpic.id} epic={selectedEpic} /> : null}
-                {selectedTask ? <TaskInspector key={selectedTask.id} task={selectedTask} /> : null}
-              </aside>
-            ) : null}
-          </div>
-        )}
+        ) : null}
         {launch.dialogs}
       </section>
     </BacklogContext.Provider>

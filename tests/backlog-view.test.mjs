@@ -10,6 +10,10 @@ import {
   pickSelection,
   revealTask,
   toggleStatus,
+  toggleTriage,
+  triageKey,
+  matchesQuery,
+  TRIAGE_KEYS,
 } from '../web/src/backlog/list-model.ts';
 import { executionLabel } from '../web/src/backlog/task-state.ts';
 
@@ -186,6 +190,24 @@ test('a row stays selected in every grouping, an epic header only where it is li
   assert.equal(firstSelection(backlogList([], [], view({ grouping: 'status' }))), null);
 });
 
+test('opening a task also puts back the verdict and the text that hid it', () => {
+  const human = analysed('h9', 'human', { text: 'Grille semaine' });
+  const hidden = view({ triage: new Set(['autonomous']), query: 'quota' });
+  assert.deepEqual(ids(backlogList([human], [], hidden).loose), [], 'hidden by both');
+  const revealed = revealTask(hidden, human, []);
+  assert.deepEqual(
+    [...revealed.triage].sort(),
+    ['autonomous', 'human'],
+    'its verdict is listed again, the others stay',
+  );
+  assert.equal(revealed.query, '', 'the text it does not hold is cleared');
+  assert.deepEqual(ids(backlogList([human], [], revealed).loose), ['h9']);
+  const kept = view({ query: 'grille' });
+  assert.equal(revealTask(kept, human, []), kept, 'a text it holds, a verdict listed: nothing changes');
+  const plain = task('n9');
+  assert.deepEqual([...revealTask(view({ triage: new Set() }), plain, []).triage], [], 'no verdict, nothing to add');
+});
+
 test('opening a task makes the list show it: its status is added, the epic filter lets go of what hides it', () => {
   const finished = tasks.find((t) => t.id === 'd1');
   const shown = revealTask(OPEN_VIEW, finished, epics);
@@ -280,4 +302,67 @@ test('Exécution ignores a run that is over: finished runs only number the tasks
     assert.equal(label({ status: 'started' }, run({ status })), 'session lancée', status);
   }
   assert.equal(label({ status: 'done' }, run({ status: 'succeeded' })), 'étape 1 · terminée');
+});
+
+const analysed = (id, verdict, over = {}) =>
+  task(id, { triage: { verdict, confidence: 0.9, openQuestions: 0, corrected: false, analysis: null }, ...over });
+
+test('[SPEC-PL-1] the verdict of an open task is what the « Triage » buttons count and filter on', () => {
+  assert.deepEqual([...TRIAGE_KEYS], ['autonomous', 'human', 'prerequisite']);
+  assert.equal(triageKey(analysed('a', 'autonomous')), 'autonomous');
+  assert.equal(triageKey(analysed('a', 'human')), 'human');
+  assert.equal(triageKey(analysed('a', 'prerequisite')), 'prerequisite');
+  // A finished task, a command and a task without verdict have none to filter on.
+  assert.equal(triageKey(analysed('a', 'human', { status: 'done' })), null);
+  assert.equal(triageKey(analysed('a', 'human', { execution: { type: 'command' } })), null);
+  assert.equal(triageKey(task('a', { triage: null })), null);
+  assert.equal(triageKey(analysed('a', null)), null);
+  const list = [
+    analysed('a1', 'autonomous', { epicId: 'e1' }),
+    analysed('a2', 'autonomous'),
+    analysed('h1', 'human', { epicId: 'e1' }),
+    analysed('p1', 'prerequisite'),
+    analysed('d1', 'autonomous', { status: 'done' }),
+    task('n1'),
+  ];
+  const all = backlogList(list, [epic('e1')], view());
+  assert.deepEqual(all.byTriage, { autonomous: 2, human: 1, prerequisite: 1 }, 'open tasks only, whatever the filters');
+  const without = backlogList(list, [epic('e1')], toggleTriage(view(), 'human'));
+  assert.deepEqual(shownOf(without, 'e1'), ['a1']);
+  assert.deepEqual(ids(without.loose).sort(), ['a2', 'n1', 'p1'], 'a task without verdict stays');
+  assert.deepEqual(without.byTriage, all.byTriage, 'the counts do not follow the filters');
+  const none = backlogList(list, [epic('e1')], view({ triage: new Set() }));
+  assert.deepEqual(ids(none.loose), ['n1']);
+  assert.deepEqual(none.groups, [], 'an epic with nothing left to show goes with it');
+  // Toggling is symmetrical and never changes the view it is given.
+  const toggled = toggleTriage(view(), 'human');
+  assert.deepEqual([...toggled.triage].sort(), ['autonomous', 'prerequisite']);
+  assert.deepEqual([...toggleTriage(toggled, 'human').triage].sort(), ['autonomous', 'human', 'prerequisite']);
+  assert.deepEqual([...OPEN_VIEW.triage].sort(), ['autonomous', 'human', 'prerequisite']);
+});
+
+test('the « Filtrer… » field keeps the tasks whose title or code holds the text, in every grouping', () => {
+  const list = [
+    task('5e0a1', { text: 'Éditeur de tâche planifiée\nsuite', epicId: 'e1' }),
+    task('9a771', { text: 'Grille semaine', epicId: 'e1' }),
+    task('2f6d1', { text: 'Garde-fous : quota' }),
+  ];
+  assert.equal(matchesQuery(list[0], ''), true);
+  assert.equal(matchesQuery(list[0], '   '), true);
+  assert.equal(matchesQuery(list[0], 'ÉDITEUR'), true, 'whatever the case');
+  assert.equal(matchesQuery(list[0], 'suite'), false, 'the title is the first line');
+  assert.equal(matchesQuery(list[0], '5E0A'), true, 'the code');
+  assert.equal(matchesQuery(list[0], 'e0a'), false, 'the code from its start');
+  const found = backlogList(list, [epic('e1')], view({ query: 'grille' }));
+  assert.deepEqual(shownOf(found, 'e1'), ['9a771']);
+  assert.deepEqual(ids(found.loose), []);
+  const loose = backlogList(list, [epic('e1')], view({ query: 'quota' }));
+  assert.deepEqual(loose.groups, [], 'the epic without a match goes');
+  assert.deepEqual(ids(loose.loose), ['2f6d1']);
+  assert.deepEqual(ids(backlogList(list, [], view({ query: '2f6d', grouping: 'none' })).loose), ['2f6d1']);
+  assert.deepEqual(
+    backlogList(list, [], view({ query: 'garde', grouping: 'status' })).sections.map((s) => ids(s.tasks)),
+    [['2f6d1']],
+  );
+  assert.equal(backlogList(list, [], view({ query: 'garde' })).open, 3, 'the counts are those of the project');
 });

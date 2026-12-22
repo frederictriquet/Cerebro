@@ -64,7 +64,6 @@ export function EpicGroup({
               aria-current={selected ? 'true' : undefined}
               onClick={() => onSelect({ kind: 'epic', id: epic.id })}
             >
-              <span className="epic-badge">Epic</span>
               <span>{epic.title}</span>
             </button>
             <div className="task-line-meta">

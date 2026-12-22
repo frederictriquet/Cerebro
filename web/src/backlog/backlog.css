@@ -264,10 +264,6 @@ li.task-line.selected {
   width: 50px;
 }
 
-.task-table .col-state {
-  width: var(--col-state, 1%);
-}
-
 .task-table .col-triage {
   width: var(--col-triage, 1%);
 }
@@ -281,15 +277,15 @@ li.task-line.selected {
 }
 
 .task-table .col-actions {
-  width: 192px;
+  width: 48px;
 }
 
 /* [SPEC-DP-3] The title first. When the table is short of room (the inspector is open on a laptop screen), the
-   Exécution column goes first: what it says is in the inspector. The button of the row goes next (« Traiter dans une
-   session… » is as long as a column, and the inspector has the same button), and the « Attend : … » mention is cut
-   before the title (see `.task-cell .task-line-meta`). The widths are those at which the title of the longest tasks
-   of the test base keeps 28 characters with the columns State, Triage and Due date at their usual width. */
-@container task-table (max-width: 1125px) {
+   Exécution column goes first: what it says is in the inspector. The ▷ of the row goes next (the inspector has the same
+   button), and the « Attend : … » mention is cut before the title (see `.task-cell .task-line-meta`). The widths are
+   those at which the title of the longest tasks of the test base keeps 28 characters with the columns Triage and Due
+   date at their usual width. */
+@container task-table (max-width: 900px) {
   .task-table .col-execution,
   .task-table .col-head-execution,
   .task-table td.task-execution {
@@ -297,7 +293,7 @@ li.task-line.selected {
   }
 }
 
-@container task-table (max-width: 1020px) {
+@container task-table (max-width: 760px) {
   .task-table .col-actions,
   .task-table .col-head-actions,
   .task-table td.task-actions {
@@ -311,7 +307,6 @@ li.task-line.selected {
   contain: inline-size;
 }
 
-.task-table .task-state,
 .task-table .task-triage,
 .task-table .task-due,
 .task-table .task-execution {
@@ -618,7 +613,6 @@ li.task-line.selected {
   margin-left: 6px;
 }
 
-.task-state .pill,
 .task-triage .pill,
 .task-due .pill {
   white-space: nowrap;
@@ -638,6 +632,16 @@ li.task-line.selected {
   padding-top: 1px;
   padding-bottom: 1px;
   opacity: 0;
+}
+
+/* The start button of a row is the mockup's ▷: the label is in its tooltip and for the screen readers. */
+.task-table .task-actions .btn.start-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 22px;
+  padding: 0;
 }
 
 .task-table tr.task-line:hover .task-actions .btn,
@@ -817,43 +821,75 @@ li.task-line.selected {
   margin: 0;
 }
 
-/* [SPEC-DP-3] [SPEC-PL-1] The Triage cell: the verdict of the analysis. */
-.task-triage .pill {
+/* [SPEC-DP-3] [SPEC-PL-1] The Triage cell: the verdict of the analysis, or where the task stands, as a mark and a coloured text. */
+.triage-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   max-width: 100%;
-}
-
-.pill.task-status.triage-none {
+  overflow: hidden;
   color: var(--faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.pill.task-status.triage-autonomous {
+.triage-text svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.triage-mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 2.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.triage-mark.hollow {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+.triage-mark.dotted {
+  background: transparent;
+  box-shadow: none;
+  border: 1.5px dotted currentColor;
+}
+
+.triage-text.triage-autonomous {
   color: var(--running);
-  border-color: var(--running-border);
 }
 
-.pill.task-status.triage-human {
+.triage-text.triage-human,
+.triage-text.triage-waiting {
   color: var(--waiting);
-  border-color: var(--waiting-border);
 }
 
-.pill.task-status.triage-prerequisite {
-  color: var(--faint);
-  border-style: dashed;
-}
-
-.pill.task-status.triage-running {
-  color: var(--accent);
-  border-color: var(--accent-ring);
-}
-
-.pill.task-status.triage-failed {
-  color: var(--danger);
-  border-color: var(--danger-border);
-}
-
-.pill.task-status.triage-command {
+.triage-text.triage-prerequisite,
+.triage-text.triage-blocked {
   color: var(--idle);
-  border-color: var(--idle-border);
+}
+
+.triage-text.triage-started,
+.triage-text.triage-running {
+  color: var(--accent);
+}
+
+.triage-text.triage-review,
+.triage-text.triage-command {
+  color: var(--idle);
+}
+
+.triage-text.triage-failed {
+  color: var(--danger);
+}
+
+.task-line.done .triage-text {
+  color: var(--faint);
 }
 
 /* [SPEC-PL-10] The decision view of the inspector of a task. */
@@ -1045,4 +1081,376 @@ li.task-line.selected {
 
 .decision-confirm p {
   margin: 0;
+}
+
+/*
+ * [SPEC-UI-6] The Liste as the mockup lays it out: one panel with two bars, the entry of a task, the table and its legend,
+ * and the inspector of the selected line in a panel at its right. The space fills the height; the table and the
+ * inspector scroll by themselves.
+ */
+.pane.padded:has(.list-space) {
+  padding: 8px;
+  overflow: hidden;
+}
+
+.view-tab-panel:has(> .list-space) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.backlog-space.list-space {
+  flex: 1;
+  gap: 0;
+  min-height: 0;
+}
+
+.list-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 24vw, 420px);
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+
+.list-split.no-inspector {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1100px) {
+  .list-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+
+  .list-split.no-inspector {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+.list-split > .space-inspector {
+  position: static;
+  max-height: none;
+  height: 100%;
+  border-radius: 8px;
+}
+
+.list-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-1);
+}
+
+.list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+/* The panel is the frame: the table has none of its own, and the panel scrolls it. */
+.list-scroll .task-table-wrap {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.list-scroll > .empty-hint {
+  margin: 12px;
+}
+
+/* The head of the table stays in view while the rows scroll. */
+.list-scroll .task-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-1);
+}
+
+.list-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+
+.list-toolbar > .meta {
+  flex: none;
+  font-size: 11px;
+}
+
+.list-vsep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+}
+
+.list-chips {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* The segments that can be long (the epics) give way to the rest of the bar and scroll inside it. */
+.list-chips > .choice-group {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  scrollbar-width: none;
+}
+
+.list-chips > .meta {
+  flex: none;
+  font-size: 11px;
+}
+
+.list-chips .list-epic-label {
+  margin-left: 10px;
+}
+
+.list-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.list-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: 170px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--faint);
+}
+
+.list-search:focus-within {
+  border-color: var(--accent);
+}
+
+.list-search svg {
+  flex: none;
+}
+
+.list-search input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.list-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.list-chip svg {
+  width: 12px;
+  height: 12px;
+}
+
+.list-chip b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.list-chip.on {
+  border-color: var(--line-strong);
+  background: var(--bg-3);
+}
+
+.list-chip.triage-autonomous.on {
+  color: var(--running);
+}
+
+.list-chip.triage-human.on {
+  color: var(--waiting);
+}
+
+.list-chip.triage-prerequisite.on {
+  color: var(--idle);
+}
+
+.list-launch {
+  gap: 0;
+  height: 18px;
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.list-launch-dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.list-launch-dot.off {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+.list-legend {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  min-height: 28px;
+  padding: 0 12px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.list-legend-count {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.list-legend-key,
+.list-legend-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.list-legend-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.list-legend-key i.dotted {
+  border: 1.5px dotted currentColor;
+  background: transparent;
+}
+
+.list-legend-key.triage-autonomous {
+  color: var(--running);
+}
+
+.list-legend-key.triage-human {
+  color: var(--waiting);
+}
+
+.list-legend-key.triage-prerequisite {
+  color: var(--idle);
+}
+
+.list-legend-key.triage-started {
+  color: var(--accent);
+}
+
+.list-legend-key.triage-running {
+  color: var(--muted);
+}
+
+/* The entry of a task is the third bar of the panel: one line, the text taking what the chips leave. */
+.list-space .backlog-entry {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.list-composer-plus {
+  display: inline-flex;
+  flex: none;
+  color: var(--faint);
+  order: 0;
+}
+
+.list-space .backlog-entry > .task-composer-tabs {
+  order: 2;
+  margin: 0;
+}
+
+.list-space .backlog-entry-form:not([hidden]) {
+  display: contents;
+}
+
+.list-space .backlog-entry-form > .backlog-entry-text {
+  flex: 1 1 240px;
+  order: 1;
+  min-height: 26px;
+  padding: 3px 4px;
+  border-color: transparent;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+
+/* As in the mockup, Enter adds the task: the button shows only once there is text to add. */
+.list-space .backlog-entry-form:has(.backlog-entry-text:placeholder-shown) > button[type='submit'] {
+  display: none;
+}
+
+.list-space .backlog-entry-form > :not(.backlog-entry-text):not(.backlog-entry-note):not(.attachments) {
+  order: 3;
+}
+
+.list-space .backlog-entry-form input[type='date'] {
+  height: 24px;
+  font-size: 11.5px;
+}
+
+.list-space .backlog-entry .btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.list-space .backlog-entry .task-composer-tabs button {
+  padding: 2px 8px;
+  font-size: 11.5px;
 }

@@ -279,7 +279,7 @@ test('a line offers one button, the start of its task: Traiter, Relancer, Lancem
   assert.match(line(todo, { launching: new Set(['a']) }), /disabled=""/);
   assert.match(
     line(todo, { launching: new Set(['a']) }),
-    /<button type="button" class="btn primary busy"/,
+    /<button type="button" class="btn primary start-icon busy"/,
     'a launch under way stays shown, whatever the pointer does',
   );
   assert.ok(!line(todo).includes('busy'), 'the start itself shows when the row is pointed at');
@@ -301,7 +301,10 @@ test('a line shows its rank, title, status, session, due date and what the task 
   setWorld({ tasks: [first, waiting] });
   const html = line(waiting, {}, 2);
   assert.match(html, /<span class="task-index">2\.<\/span><span>Task second<\/span>/);
-  assert.match(html, /task-status blocked">Bloquée/);
+  assert.match(
+    html,
+    /<span class="triage-text triage-blocked" title="[^"]*"><i class="triage-mark"[^>]*><\/i>Bloquée</,
+  );
   assert.match(html, /Attend : Task first/);
   assert.match(html, /Échéance .*en retard/);
   assert.match(html, /disabled=""/, 'the start is disabled while a dependency is open');
@@ -330,6 +333,13 @@ test('a line is one row high: the title and what comes with it share one line, w
   assert.ok(
     buttons(html).includes('Traiter dans une session…'),
     'its button stays in the row, only the stylesheet shows it when pointed at',
+  );
+  assert.match(html, /class="btn primary start-icon"[^>]*title="Terminez d&#x27;abord/, 'the reason, when it has one');
+  setWorld({ tasks: [first] });
+  assert.match(
+    render(h(TaskLine, { task: first, gutter: NO_LANES, selected: false, onSelect: noop })),
+    /class="btn primary start-icon" title="Traiter dans une session…">/,
+    'the ▷ names its action in its tooltip',
   );
 });
 
@@ -495,7 +505,7 @@ test("an epic header shows its progress, the session working on it, « Traiter l
   const html = header(e);
   assert.deepEqual(buttons(html).slice(0, 5), [
     '▾',
-    'EpicEpic e',
+    'Epic e',
     "Traiter l'epic dans un worktree",
     'Traiter dans un autre projet…',
     '1.Task b',
@@ -719,14 +729,18 @@ test('the space puts the entry above the list and the inspector of the first lin
   assert.equal(markers(html)[0], 'composer');
   assert.ok(markers(html).includes('delegate-epics'), 'the epic header offers « Déléguer »');
   assert.ok(!html.includes('Supprimer toutes les terminées'), 'nothing to delete: no finished task');
-  assert.ok(html.indexOf('<h1>Tâches</h1>') < html.indexOf('data-fn="composer"'));
-  assert.ok(html.indexOf('data-fn="composer"') < html.indexOf('class="space-split"'));
-  assert.match(html, /<h1>Tâches<\/h1><span class="space-count">2 tâches ouvertes<\/span>/);
+  assert.ok(!html.includes('<h1>'), 'the list has no title of its own, as in the mockup: the panel is the screen');
+  assert.ok(html.indexOf('class="list-toolbar"') < html.indexOf('data-fn="composer"'), 'the bars come first');
+  assert.ok(html.indexOf('data-fn="composer"') < html.indexOf('class="list-scroll"'));
+  assert.ok(html.indexOf('class="list-scroll"') < html.indexOf('class="list-legend"'), 'the legend closes the panel');
+  assert.ok(html.indexOf('class="list-panel"') < html.indexOf('<aside class="space-inspector"'));
+  assert.match(html, /<span class="list-legend-count">2 tâches · 1 epic · 1 sans epic<\/span>/);
   assert.match(
     html,
     /<tr class="group-head"><td class="dep-gutter" aria-hidden="true"><\/td><th[^>]*>Sans epic<\/th><\/tr>/,
   );
   assert.match(html, /<aside class="space-inspector" aria-label="Epic">.*Supprimer l&#x27;epic/s);
+  assert.match(html, /<div class="list-split">/, 'the inspector has its column');
   setWorld({ tasks: [task('only')], epics: [] });
   assert.match(spaceMarkup(), /<aside class="space-inspector" aria-label="Tâche">.*Marquer terminée/s);
 });
@@ -1007,9 +1021,10 @@ const spaceRun = async (states, options) => {
 test('the filter bar sets the view of the space, and the deletion of the finished tasks acts on the project; a refusal is shown', async () => {
   setWorld({ tasks: [task('a'), task('b', { status: 'done' })], epics: [] });
   const { tree, updates } = await spaceRun([WITH_DONE]);
-  const [filters] = findAll(tree, byComponent('ListFilters'));
+  const [filters] = findAll(tree, byComponent('ListToolbar'));
   assert.deepEqual([...filters.props.view.statuses], ['todo', 'started', 'done']);
   assert.deepEqual(filters.props.counts, { todo: 1, started: 0, done: 1 });
+  assert.deepEqual(filters.props.triageCounts, { autonomous: 0, human: 0, prerequisite: 0 });
   filters.props.onChange(OPEN_VIEW);
   assert.deepEqual(changes(updates), [[0, OPEN_VIEW]]);
   click(tree, byComponent('DelayedActionButton'));
@@ -1229,13 +1244,12 @@ test('a task is a row: its code, title, status, due date without the word, how i
   const row = cells(html);
   assert.deepEqual(
     row.map(([name]) => name),
-    ['dep-gutter', 'task-code', 'task-cell', 'task-state', 'task-triage', 'task-due', 'task-execution', 'task-actions'],
+    ['dep-gutter', 'task-code', 'task-cell', 'task-triage', 'task-due', 'task-execution', 'task-actions'],
   );
   const text = Object.fromEntries(row.map(([name, body]) => [name, plainText(body)]));
   assert.equal(text['task-code'], 'a1b2');
   assert.match(text['task-cell'], /^Task a1b2c3d4/);
-  assert.equal(text['task-state'], 'À faire');
-  assert.equal(text['task-triage'], '—', 'never analyzed');
+  assert.equal(text['task-triage'], 'À faire', 'never analyzed: where it stands');
   assert.match(text['task-due'], /en retard/);
   assert.ok(!text['task-due'].includes('Échéance'), 'the column carries the word');
   assert.equal(text['task-execution'], 'nouvelle session');
@@ -1275,7 +1289,7 @@ test('[SPEC-PL-1] the Triage cell of a row reads the analysis of its task, the t
   setWorld({ tasks: [first, waiting] });
   assert.equal(cell(waiting), 'Attend d41f');
   const done = task('z1', { status: 'done', triage: triage() });
-  assert.equal(cell(done), '', 'a finished task has nothing to decide');
+  assert.equal(cell(done), 'Terminée', 'a finished task has nothing to decide: it says it is finished');
 });
 
 test('a row says how its task runs from the run of its epic: step and state', () => {
@@ -1299,7 +1313,7 @@ test('a row says how its task runs from the run of its epic: step and state', ()
   assert.match(header(e), /étape 2 · session de l&#x27;epic/);
 });
 
-test('the space lists a project as one table: eight columns, a tbody per epic, the loose tasks under their title', () => {
+test('the space lists a project as one table: seven columns, a tbody per epic, the loose tasks under their title', () => {
   const e = epic('e');
   setWorld({ tasks: [task('a', { epicId: 'e' }), task('loose')], epics: [e] });
   const html = spaceMarkup();
@@ -1307,17 +1321,29 @@ test('the space lists a project as one table: eight columns, a tbody per epic, t
   const heads = [...html.match(/<thead>.*?<\/thead>/)[0].matchAll(/<th scope="col"[^>]*>(.*?)<\/th>/g)].map(
     ([, text]) => plainText(text),
   );
-  assert.deepEqual(heads, ['Dép.', '#', 'Tâche', 'État', 'Triage', 'Échéance', 'Exécution', 'Actions']);
-  assert.equal(html.match(/<col /g).length, 8);
+  assert.deepEqual(heads, ['Dép.', '#', 'Tâche', 'Triage', 'Échéance', 'Exécution', 'Actions']);
+  assert.equal(html.match(/<col /g).length, 7);
   const bodies = [...html.matchAll(/<tbody class="([a-z-]+)">/g)].map(([, name]) => name);
   assert.deepEqual(bodies, ['epic-group', 'loose-group']);
   assert.match(
     html,
-    /<tr class="epic-line selected" data-id="e"><td class="dep-gutter" aria-hidden="true"><\/td><td colSpan="7">/,
-    'the gutter is the first cell of every row; the header spans the other seven',
+    /<tr class="epic-line selected" data-id="e"><td class="dep-gutter" aria-hidden="true"><\/td><td colSpan="6">/,
+    'the gutter is the first cell of every row; the header spans the other six',
   );
   assert.equal(html.match(/<tr class="task-line/g).length, 2);
   assert.ok(!html.includes('<li class="task-line'), 'no list left');
+});
+
+test('the legend counts a task whose epic is gone with the tasks without epic, and the list has no inspector for nothing', () => {
+  setWorld({
+    tasks: [task('a', { epicId: 'e' }), task('orphan', { epicId: 'gone' }), task('loose')],
+    epics: [epic('e')],
+  });
+  assert.match(spaceMarkup(), /3 tâches · 1 epic · 2 sans epic/);
+  setWorld({ tasks: [task('d', { status: 'done' })], epics: [] });
+  const hidden = spaceMarkup();
+  assert.match(hidden, /<div class="list-split no-inspector">/, 'the finished task is not listed: nothing to inspect');
+  assert.ok(!hidden.includes('space-inspector'));
 });
 
 test('without an epic, the loose tasks have no title row', () => {
@@ -1488,7 +1514,7 @@ test('the caret of an epic header in the list folds it for this browser, and unf
   );
 });
 
-test('every row of the table spans its eight columns: the gutter cell, then the cells or one that spans the rest', () => {
+test('every row of the table spans its seven columns: the gutter cell, then the cells or one that spans the rest', () => {
   const [e, f] = [epic('e'), epic('f')];
   setWorld({ tasks: [task('a', { epicId: 'e', dependsOn: ['x'] }), task('x')], epics: [e, f] });
   const rows = (html) => [...html.matchAll(/<tr [^>]*>.*?<\/tr>/g)].map(([row]) => row);
@@ -1500,7 +1526,7 @@ test('every row of the table spans its eight columns: the gutter cell, then the 
   for (const view of [OPEN_VIEW, { ...OPEN_VIEW, grouping: 'status' }, { ...OPEN_VIEW, grouping: 'none' }]) {
     const found = rows(body(view));
     assert.ok(found.length >= 2);
-    for (const row of found) assert.equal(span(row), 8, row.slice(0, 80));
+    for (const row of found) assert.equal(span(row), 7, row.slice(0, 80));
   }
   const kinds = rows(body(OPEN_VIEW)).map((row) => /^<tr class="([a-z-]+)/.exec(row)[1]);
   assert.deepEqual(new Set(kinds), new Set(['epic-line', 'epic-note', 'task-line', 'group-head']));
@@ -1583,8 +1609,10 @@ test('the filter bar toggles a status, picks an epic and a grouping, each from i
 test('the space shows the filter bar once the project has a task, and none before', () => {
   setWorld({ tasks: [], epics: [epic('e')] });
   assert.ok(!spaceMarkup().includes('aria-label="Statut"'));
+  assert.ok(!spaceMarkup().includes('aria-label="Triage"'));
   setWorld({ tasks: [task('a')], epics: [] });
-  assert.match(spaceMarkup(), /<div class="list-filters">/);
+  assert.match(spaceMarkup(), /role="group" aria-label="Statut"/);
+  assert.match(spaceMarkup(), /role="group" aria-label="Triage"/);
 });
 
 test('« Supprimer toutes les terminées » shows once the finished tasks of the whole project are in the list', async () => {
@@ -1638,7 +1666,7 @@ test('the space hands the view, the runs of its epics and the list to its body, 
   assert.equal(findAll(tree, byComponent('ListBody'))[0].props.list.sections.length, 1);
 });
 
-test('the head of the space offers the Liste and the Carte, the view of the machine being the one that is checked', () => {
+test('the bar of the space offers the Liste and the Carte, the view of the machine being the one that is checked', () => {
   setWorld({ tasks: [task('a')], epics: [] });
   const list = spaceMarkup();
   assert.match(list, /role="radiogroup" aria-label="Vue"/);
@@ -1654,9 +1682,9 @@ test('the head of the space offers the Liste and the Carte, the view of the mach
 test('the choice of the head sets the view of the machine', async () => {
   setWorld({ tasks: [task('a')], epics: [] });
   const { tree } = await spaceRun([OPEN_VIEW, null]);
-  const [toggle] = findAll(tree, byComponent('TasksViewToggle'));
-  assert.equal(toggle.props.view, 'list');
-  toggle.props.onChange('map');
+  const [bar] = findAll(tree, byComponent('ListToolbar'));
+  assert.equal(bar.props.tasksView, 'list');
+  bar.props.onTasksView('map');
   assert.deepEqual(state.calls, [['tasksView', 'map']]);
 });
 
@@ -1719,10 +1747,7 @@ test('on the map the space gives its whole width to the map while no card is sho
   assert.match(spaceMarkup(), /<div class="space-split"><div data-fn="carte" data-pick="p:task:a"/);
   // The list picks its first line: its inspector is always there.
   state.tasksView = 'list';
-  assert.match(
-    spaceMarkup(),
-    /<div class="space-split"><div class="task-table-wrap">.*<aside class="space-inspector"/s,
-  );
+  assert.match(spaceMarkup(), /<div class="list-split"><section class="list-panel".*<aside class="space-inspector"/s);
 });
 
 test('on the map the inspector of a task is followed by « Dans le graphe », which an epic and the list do not have', async () => {

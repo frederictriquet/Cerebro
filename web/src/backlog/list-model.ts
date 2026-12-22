@@ -1,7 +1,7 @@
 import type { GlobalEpic, GlobalTask } from '../../../shared/backlog.ts';
 import type { Epic, Task } from '../../../shared/types.ts';
 import { byDueDate } from './due.ts';
-import { dependencyOrder } from './tasks.ts';
+import { dependencyOrder, taskCode, taskTitle } from './tasks.ts';
 
 // [SPEC-UI-6] What the list of the Tâches space shows: the epics as groups, then the tasks without epic, and which
 // of them the inspector is on. [SPEC-DP-3] The filters on status and epic and the grouping act here, on pure data.
@@ -21,6 +21,10 @@ export type Grouping = 'epic' | 'status' | 'none';
 /** The statuses of a task, in the order the list shows them. */
 export const TASK_STATUSES: readonly TaskStatus[] = ['todo', 'started', 'done'];
 
+/** The verdicts of the analysis the « Triage » buttons filter on ([SPEC-PL-1]). */
+export type TriageKey = 'autonomous' | 'human' | 'prerequisite';
+export const TRIAGE_KEYS: readonly TriageKey[] = ['autonomous', 'human', 'prerequisite'];
+
 /** What the filters and the grouping of the list ask for. */
 export interface ListView {
   /** The statuses listed. */
@@ -28,6 +32,10 @@ export interface ListView {
   /** `ALL_EPICS`, `NO_EPIC` or the id of an epic; an id that is not an epic of the project lists every task. */
   epic: string;
   grouping: Grouping;
+  /** The verdicts listed: a task with another verdict (or none, or not open) is not left out by this filter. */
+  triage: ReadonlySet<TriageKey>;
+  /** The text a task must hold, in its title or its code, whatever the case; empty lists every task. */
+  query: string;
 }
 
 /** The list a project opens on: the work to do and under way, by epic. Finished tasks are one button away. */
@@ -35,7 +43,29 @@ export const OPEN_VIEW: ListView = {
   statuses: new Set<TaskStatus>(['todo', 'started']),
   epic: ALL_EPICS,
   grouping: 'epic',
+  triage: new Set<TriageKey>(TRIAGE_KEYS),
+  query: '',
 };
+
+/** The verdict of an open task that the « Triage » buttons count; null for a finished task, a command or a task without verdict. */
+export function triageKey(task: Task): TriageKey | null {
+  if (task.status === 'done' || task.execution?.type === 'command') return null;
+  const verdict = task.triage?.verdict;
+  return verdict === 'autonomous' || verdict === 'human' || verdict === 'prerequisite' ? verdict : null;
+}
+
+/** `view` with the verdict `key` listed or not. */
+export function toggleTriage(view: ListView, key: TriageKey): ListView {
+  const triage = new Set(view.triage);
+  if (!triage.delete(key)) triage.add(key);
+  return { ...view, triage };
+}
+
+/** Whether `task` holds `query` in its title or its code: the « Filtrer… » field. */
+export function matchesQuery(task: Task, query: string): boolean {
+  const wanted = query.trim().toLowerCase();
+  return wanted === '' || taskTitle(task.text).toLowerCase().includes(wanted) || taskCode(task).startsWith(wanted);
+}
 
 /** The « Epic » filter in force: an id that is not an epic of the project lists every task. */
 export function epicFilter(view: ListView, epics: readonly { id: string }[]): string {
@@ -86,6 +116,8 @@ export interface BacklogList {
   done: number;
   /** Tasks of the whole project per status, whatever the filters: the counts of the « Statut » buttons. */
   byStatus: Record<TaskStatus, number>;
+  /** Open tasks of the whole project per verdict, whatever the filters: the counts of the « Triage » buttons. */
+  byTriage: Record<TriageKey, number>;
 }
 
 /**
@@ -96,12 +128,24 @@ export function backlogList(tasks: readonly Task[], epics: readonly Epic[], view
   const epicIds = new Set(epics.map((epic) => epic.id));
   const known = (task: Task): boolean => task.epicId !== null && epicIds.has(task.epicId);
   const chosen = epicFilter(view, epics);
+  // The verdict and text filters act on the tasks, whatever their epic or status; a task without verdict is never
+  // left out by the verdict buttons.
+  const kept = (task: Task): boolean => {
+    const key = triageKey(task);
+    return (key === null || view.triage.has(key)) && matchesQuery(task, view.query);
+  };
   const wanted = (task: Task): boolean =>
     view.statuses.has(task.status) &&
+    kept(task) &&
     (chosen === ALL_EPICS || (chosen === NO_EPIC ? !known(task) : task.epicId === chosen));
   const byStatus: Record<TaskStatus, number> = { todo: 0, started: 0, done: 0 };
-  for (const task of tasks) byStatus[task.status] += 1;
-  const counts = { open: byStatus.todo + byStatus.started, done: byStatus.done, byStatus };
+  const byTriage: Record<TriageKey, number> = { autonomous: 0, human: 0, prerequisite: 0 };
+  for (const task of tasks) {
+    byStatus[task.status] += 1;
+    const key = triageKey(task);
+    if (key !== null) byTriage[key] += 1;
+  }
+  const counts = { open: byStatus.todo + byStatus.started, done: byStatus.done, byStatus, byTriage };
   if (view.grouping === 'status') {
     const sections = TASK_STATUSES.map((status) => ({
       status,
@@ -122,7 +166,7 @@ export function backlogList(tasks: readonly Task[], epics: readonly Epic[], view
         epic,
         members,
         open,
-        shown: ordered.filter((task) => view.statuses.has(task.status)),
+        shown: ordered.filter((task) => view.statuses.has(task.status) && kept(task)),
         done: members.length - open.length,
       };
     })
@@ -143,15 +187,19 @@ export function listedEpicIds(list: BacklogList, epics: readonly { id: string }[
 }
 
 /**
- * [SPEC-UI-11] The view in which `task` is listed: its status is added to the statuses shown, and the « Epic » filter
- * goes back to every epic when it left the task out. The other choices of the user stay.
+ * [SPEC-UI-11] The view in which `task` is listed: its status is added to the statuses shown, its verdict to the verdicts
+ * listed, the « Epic » filter goes back to every epic when it left the task out and the « Filtrer… » text is cleared when
+ * the task does not hold it. The other choices of the user stay.
  */
 export function revealTask(view: ListView, task: Task, epics: readonly Epic[]): ListView {
   const known = task.epicId !== null && epics.some((epic) => epic.id === task.epicId);
   const hidden = view.epic !== ALL_EPICS && (view.epic === NO_EPIC ? known : task.epicId !== view.epic);
   const statuses = view.statuses.has(task.status) ? view.statuses : new Set([...view.statuses, task.status]);
-  if (statuses === view.statuses && !hidden) return view;
-  return { ...view, statuses, epic: hidden ? ALL_EPICS : view.epic };
+  const key = triageKey(task);
+  const triage = key === null || view.triage.has(key) ? view.triage : new Set([...view.triage, key]);
+  const query = matchesQuery(task, view.query) ? view.query : '';
+  if (statuses === view.statuses && triage === view.triage && query === view.query && !hidden) return view;
+  return { ...view, statuses, triage, query, epic: hidden ? ALL_EPICS : view.epic };
 }
 
 /** The first row of the list: the first epic, else the first task. */

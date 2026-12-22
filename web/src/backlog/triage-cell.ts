@@ -3,7 +3,9 @@ import { plural } from '../format.ts';
 import { taskCode } from './tasks.ts';
 
 // [SPEC-DP-3] [SPEC-PL-1] The « Triage » column of the list: the verdict of the analysis and its confidence
-// (« Autonome · 0,95 », « Humain · 1 question », « Attend d41f, 9a77 »), what the analysis is doing, or why it failed.
+// (« Autonome · 0,95 », « Humain · 1 question », « Attend d41f, 9a77 »), what the analysis is doing, or why it failed;
+// and, for a task that is under way or finished, where it stands (« En cours », « À valider », « Terminée »), as the
+// mockup merges the old « État » column into it.
 // « heure posée » of a scheduled command comes with the agenda of lot 6 ([SPEC-AG-2]).
 
 export type TriageTone = 'none' | 'autonomous' | 'human' | 'prerequisite' | 'running' | 'failed' | 'command';
@@ -13,6 +15,41 @@ export interface TriageCell {
   tone: TriageTone;
   /** The whole sentence, for the tooltip. */
   title: string;
+}
+
+/** What the merged column says of a row, and how it is drawn (the colour follows the tone). */
+export interface RowStatus {
+  text: string;
+  tone: TriageTone | 'todo' | 'blocked' | 'started' | 'waiting' | 'review' | 'done';
+  title: string;
+}
+
+/**
+ * The merged « Triage » cell of a task. A finished task says « Terminée »; one under way says what its session does (the
+ * verdict no longer decides anything); a task to do says its verdict, or « À faire » before it has one, and « Bloquée »
+ * when it waits for a task its verdict does not already name.
+ */
+export function rowStatus(task: Task, pill: { label: string; className: string }, cell: TriageCell | null): RowStatus {
+  if (task.status === 'done') return { text: pill.label, tone: 'done', title: 'Cette tâche est terminée' };
+  if (task.status === 'started') {
+    const tone = pill.className === 'waiting' || pill.className === 'review' ? pill.className : 'started';
+    return { text: pill.label, tone, title: `Cette tâche est ${pill.label.toLowerCase()}` };
+  }
+  if (cell === null || cell.tone === 'none') {
+    const blocked = pill.className === 'blocked';
+    return {
+      text: pill.label,
+      tone: blocked ? 'blocked' : 'todo',
+      title: blocked ? 'Elle attend la fin d’une autre tâche' : (cell?.title ?? pill.label),
+    };
+  }
+  if (pill.className === 'blocked' && cell.tone !== 'prerequisite')
+    return {
+      text: `${pill.label} · ${cell.text}`,
+      tone: cell.tone,
+      title: `${cell.title}. Elle attend la fin d’une autre tâche`,
+    };
+  return cell;
 }
 
 /** The confidence a project asks for before one of its tasks leaves alone; null for a project the list does not know. */

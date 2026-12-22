@@ -8,14 +8,15 @@ import { GutterCell } from './DepGutter.tsx';
 import { DuePill } from './DueControl.tsx';
 import type { Gutter } from './gutter.ts';
 import { executionLabel, taskState } from './task-state.ts';
-import { projectThreshold, triageCell } from './triage-cell.ts';
+import { projectThreshold, rowStatus, triageCell } from './triage-cell.ts';
 import { taskCode, taskTitle } from './tasks.ts';
 import { Blockers } from './TaskRelations.tsx';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
+import { TriageMark } from './TriageMark.tsx';
 import './backlog.css';
 
 // [SPEC-UI-6] [SPEC-DP-3] One task in the list, a row of its table: its part of the dependency gutter, its code, its
-// title with what holds it back, its status, its due date, how it runs and the button that starts it. Everything else
+// title with what holds it back, its status and verdict, its due date, how it runs and the button that starts it. Everything else
 // (text, dependencies, due date, epic, claim, delegation, closing, deleting) is in the inspector of the selected line.
 // [SPEC-UI-15] The row is one line high: the title and what comes with it (epic, session, delegation, what it waits for)
 // share the line of the cell, cut to the width that is left, the whole text in the tooltips. The button shows when the
@@ -50,7 +51,11 @@ export function TaskLine({
     commandActive: commandActive.has(task.id),
   });
   const blocked = state.blockers.length > 0 && task.status !== 'done';
-  const triage = triageCell(task, projectThreshold(projects, task.projectId), state.blockers);
+  const status = rowStatus(
+    task,
+    state.pill,
+    triageCell(task, projectThreshold(projects, task.projectId), state.blockers),
+  );
   return (
     <tr className={`task-line ${task.status}${selected ? ' selected' : ''}`} data-id={task.id}>
       <GutterCell gutter={gutter} row={task.id} />
@@ -79,15 +84,11 @@ export function TaskLine({
           </div>
         </div>
       </td>
-      <td className="task-state">
-        <span className={`pill task-status ${state.pill.className}`}>{state.pill.label}</span>
-      </td>
       <td className="task-triage">
-        {triage ? (
-          <span className={`pill task-status triage-${triage.tone}`} title={triage.title}>
-            {triage.text}
-          </span>
-        ) : null}
+        <span className={`triage-text triage-${status.tone}`} title={status.title}>
+          <TriageMark tone={status.tone} />
+          {status.text}
+        </span>
       </td>
       <td className="task-due">
         <DuePill dueDate={task.dueDate} done={task.status === 'done'} compact />
@@ -97,12 +98,15 @@ export function TaskLine({
         {state.start ? (
           <button
             type="button"
-            className={`btn primary${launching.has(task.id) ? ' busy' : ''}`}
+            className={`btn primary start-icon${launching.has(task.id) ? ' busy' : ''}`}
             onClick={() => startTask(task)}
             disabled={state.start.disabled}
-            title={state.start.title}
+            title={state.start.title ?? state.start.label}
           >
-            {state.start.label}
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M7 4.5v15l12-7.5z" />
+            </svg>
+            <span className="sr-only">{state.start.label}</span>
           </button>
         ) : null}
         {task.execution?.type === 'command' ? (
