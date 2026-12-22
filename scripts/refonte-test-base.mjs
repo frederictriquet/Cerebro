@@ -5,6 +5,7 @@
 //   node scripts/refonte-test-base.mjs --add-analyses [--data-dir <directory>]
 //   node scripts/refonte-test-base.mjs --add-planning [--data-dir <directory>]
 //   node scripts/refonte-test-base.mjs --add-topics [--data-dir <directory>]
+//   node scripts/refonte-test-base.mjs --add-copies [--data-dir <directory>]
 //   node scripts/refonte-test-base.mjs --add-caps [--data-dir <directory>]
 // It deletes ~/.cerebro-refonte (after a confirmation, or with --yes), creates a fresh database with the code of this
 // worktree, then fills it with test projects that point at throwaway Git repositories under <data>/repos/, and with
@@ -31,6 +32,10 @@
 // every source, syntheses, items « À classer » with a proposal, batches, meeting notes and subscriptions of the sample
 // sessions. It refuses to write unless the batches are held (`held` in topics.json, written by scripts/hold-launches.mjs):
 // a contribution that waits is sent to an agent otherwise. Run --add-sessions first.
+// --add-copies lends an isolated working copy to seven of the sample sessions ([SPEC-UI-8], see COPY_SCENARIO): real
+// git worktrees under <data>/repos/copies/ with commits and uncommitted files, one of them conflicting with master, so
+// that the Git space has copies to show. Run --add-sessions first, and again before this option after a restart: the
+// next --add-sessions puts the shared workspaces back.
 // The low caps (one simultaneous session) are written by the rebuild and by --add-caps, which sets them on an existing
 // base: maxSessions 1 in scheduler.json (the other keys of the file are kept, an unreadable file is refused) and
 // `parallel` 1 in the planning settings of every project (the other settings are kept). scripts/hold-launches.mjs takes
@@ -70,6 +75,7 @@ const USAGE =
   '        node scripts/refonte-test-base.mjs --add-analyses [--data-dir <dossier>]\n' +
   '        node scripts/refonte-test-base.mjs --add-planning [--data-dir <dossier>]\n' +
   '        node scripts/refonte-test-base.mjs --add-topics [--data-dir <dossier>]\n' +
+  '        node scripts/refonte-test-base.mjs --add-copies [--data-dir <dossier>]\n' +
   '        node scripts/refonte-test-base.mjs --add-caps [--data-dir <dossier>]';
 
 // Invented names only: no real project, person or channel. `after` lists the tasks to finish first (same project);
@@ -551,6 +557,7 @@ export function parseArguments(argv, home = homedir()) {
     addPlanning: false,
     addTopics: false,
     addCaps: false,
+    addCopies: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -576,6 +583,10 @@ export function parseArguments(argv, home = homedir()) {
     }
     if (flag === '--add-caps') {
       options.addCaps = true;
+      continue;
+    }
+    if (flag === '--add-copies') {
+      options.addCopies = true;
       continue;
     }
     if (flag !== '--data-dir' && flag !== '--port') throw new Refusal(`argument inconnu : ${flag}\n${USAGE}`);
@@ -1937,6 +1948,214 @@ export async function addSessions({ dataDir }, home = homedir(), now = Date.now(
 }
 
 /**
+ * [SPEC-UI-8] Invented isolated working copies for the Git space, added by --add-copies: real `git worktree`s of the
+ * sample repositories, each lent to one invented session of SESSION_SCENARIO (whose workspace row becomes `isolated`).
+ * `from` is `sources` (the commit that adds the sources, before `master` moves on) or `master`. `commits` are made in
+ * order, `dirty` is written afterwards and left uncommitted. The first copy branches before `master` changes the same
+ * file, so its merge conflicts. Run --add-sessions first: it is what gives each session its workspace row.
+ */
+const steps = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}`);
+const sample = (name, count) =>
+  `export function ${name}(valeur) {\n${steps('  // étape', count).join('\n')}\n  return valeur;\n}\n`;
+const sheet = (title, item, count) => `# ${title}\n\n${steps(`- ${item}`, count).join('\n')}\n`;
+// What createRepository writes in src/index.js: --add-sessions never touches this file, so master can change it.
+const INDEX = 'console.log("Fournil");\n';
+
+export const COPY_SCENARIO = {
+  /** The commit `master` of Fournil gets after the sources, on the file the first copy also changes (not a source). */
+  master: {
+    project: 'Fournil',
+    message: 'feat: add the order total',
+    files: { 'src/index.js': `${INDEX}\n${sample('total', 14)}` },
+  },
+  copies: [
+    {
+      session: 'hydratation',
+      project: 'Fournil',
+      branch: 'hydratation-pate',
+      from: 'sources',
+      commits: [
+        {
+          message: 'feat: compute the dough hydration from flour and water',
+          files: {
+            'src/index.js': `${INDEX}\n${sample('hydratation', 18)}`,
+            'src/pate.js': sample('taux', 30),
+            'docs/hydratation.md': sheet('Hydratation', 'règle', 12),
+          },
+        },
+      ],
+    },
+    {
+      session: 'revue-panier',
+      project: 'Fournil',
+      branch: 'retrait-creneaux',
+      from: 'master',
+      commits: [
+        {
+          message: 'feat: choose a pickup slot before paying',
+          files: {
+            'src/creneaux.js': sample('creneauxLibres', 46),
+            'tests/creneaux.test.js': sample('testCreneaux', 20),
+          },
+        },
+        { message: 'test: cover the slot limits', files: { 'tests/limites.test.js': sample('testLimites', 24) } },
+        { message: 'docs: describe the pickup slots', files: { 'docs/retrait.md': sheet('Retrait', 'créneau', 10) } },
+      ],
+    },
+    {
+      session: 'cmd-paiement',
+      project: 'Fournil',
+      branch: 'page-paiement',
+      from: 'master',
+      commits: [{ message: 'feat: draft the payment page', files: { 'src/paiement.js': sample('payer', 30) } }],
+      dirty: { 'src/paiement.js': sample('payer', 44), 'src/recu.js': sample('recu', 12) },
+    },
+    {
+      session: 'farines',
+      project: 'Fournil',
+      branch: 'farines-locales',
+      from: 'master',
+      dirty: { 'docs/farines.md': sheet('Farines locales', 'meunier', 22), 'src/farines.js': sample('comparer', 26) },
+    },
+    {
+      session: 'levain',
+      project: 'Fournil',
+      branch: 'fiche-levain',
+      from: 'master',
+      commits: [
+        { message: 'docs: write the sourdough sheet', files: { 'docs/levain.md': sheet('Levain', 'étape', 18) } },
+      ],
+    },
+    {
+      session: 'semis',
+      project: 'Potager',
+      branch: 'calendrier-semis',
+      from: 'master',
+      dirty: { 'semis.md': sheet('Semis', 'planche', 16) },
+    },
+    {
+      session: 'planches',
+      project: 'Potager',
+      branch: 'carte-planches',
+      from: 'master',
+      commits: [{ message: 'docs: map the garden beds', files: { 'planches.md': sheet('Planches', 'planche', 14) } }],
+    },
+  ],
+};
+
+function writeFiles(root, files) {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+}
+
+/**
+ * Creates the worktrees of COPY_SCENARIO under <data>/repos/copies/ (a copy of an earlier call is removed first) and
+ * returns the workspace rows to write. `master` gets its extra commit once: a second call finds it and adds nothing.
+ */
+function createCopies(dataDir, workspaces) {
+  const repository = (name) => join(dataDir, 'repos', SCENARIO.projects.find((project) => project.name === name).slug);
+  const master = repository(COPY_SCENARIO.master.project);
+  const sources = git(master, 'log', '--format=%H', '--grep=^chore: add the sources$', '-1').trim();
+  if (sources === '') throw new Refusal(`${master} n'a pas les sources du scénario : lancez --add-sessions d'abord`);
+  const moved = git(master, 'log', '--format=%H', `--grep=^${COPY_SCENARIO.master.message}$`, '-1').trim() !== '';
+  const rows = [];
+  for (const spec of COPY_SCENARIO.copies) {
+    const source = repository(spec.project);
+    const path = join(dataDir, 'repos', 'copies', spec.branch);
+    git(source, 'worktree', 'prune');
+    if (existsSync(path)) rmSync(path, { recursive: true, force: true });
+    git(source, 'worktree', 'prune');
+    if (git(source, 'branch', '--list', spec.branch).trim() !== '') git(source, 'branch', '-D', spec.branch);
+    const start = spec.from === 'sources' ? sources : 'master';
+    // The copy that conflicts starts before `master` moves; master moves right after it, once.
+    git(source, 'worktree', 'add', '-q', '-b', spec.branch, path, start);
+    const base = git(path, 'rev-parse', 'HEAD').trim();
+    for (const commit of spec.commits ?? []) {
+      writeFiles(path, commit.files);
+      git(path, 'add', '-A');
+      git(path, 'commit', '-q', '-m', commit.message);
+    }
+    writeFiles(path, spec.dirty ?? {});
+    const previous = workspaces.get(`${SESSION_PREFIX}${spec.session}`);
+    rows.push({
+      sessionId: `${SESSION_PREFIX}${spec.session}`,
+      data: {
+        ...previous,
+        mode: 'isolated',
+        path,
+        root: path,
+        source,
+        base,
+        branch: spec.branch,
+        targetBranch: 'refs/heads/master',
+        reason: 'Copie isolée inventée de la base de test.',
+      },
+    });
+    if (spec.from === 'sources' && !moved) {
+      writeFiles(master, COPY_SCENARIO.master.files);
+      git(master, 'add', '--', ...Object.keys(COPY_SCENARIO.master.files));
+      git(master, 'commit', '-q', '-m', COPY_SCENARIO.master.message);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Lends an isolated copy to each session of COPY_SCENARIO. Nothing is written when a session or a repository is
+ * missing (a Refusal says so); the instance may be running, the rows are written in one transaction.
+ */
+export async function addCopies({ dataDir }, home = homedir()) {
+  const target = assertRefonteDataDirectory(dataDir, home);
+  if (!existsSync(join(target, MARKER)) || !existsSync(join(target, 'cerebro.db'))) {
+    throw new Refusal(`${target} n'est pas une base de test (pas de ${MARKER}) : reconstruisez-la d'abord`);
+  }
+  for (const name of new Set(COPY_SCENARIO.copies.map((spec) => spec.project))) {
+    const slug = SCENARIO.projects.find((project) => project.name === name).slug;
+    if (!existsSync(join(target, 'repos', slug, '.git'))) {
+      throw new Refusal(`${join(target, 'repos', slug)} n'est pas un dépôt : reconstruisez la base d'abord`);
+    }
+  }
+  const db = await openDatabase(target);
+  try {
+    const workspaces = new Map(
+      db.connection
+        .prepare('SELECT session_id, data FROM session_workspaces WHERE session_id LIKE ?')
+        .all(`${SESSION_PREFIX}%`)
+        .map((row) => [row.session_id, JSON.parse(row.data)]),
+    );
+    for (const spec of COPY_SCENARIO.copies) {
+      if (!workspaces.has(`${SESSION_PREFIX}${spec.session}`)) {
+        throw new Refusal(`la session « ${spec.session} » n'a pas d'espace de travail : lancez --add-sessions d'abord`);
+      }
+    }
+    const rows = createCopies(target, workspaces);
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        db.transaction(() => {
+          for (const row of rows) {
+            db.connection
+              .prepare('UPDATE session_workspaces SET data = ? WHERE session_id = ?')
+              .run(JSON.stringify(row.data), row.sessionId);
+          }
+        }, 'IMMEDIATE');
+        return {
+          dataDir: target,
+          copies: rows.length,
+          conflicting: COPY_SCENARIO.copies.filter((spec) => spec.from === 'sources').length,
+        };
+      } catch (error) {
+        if (!isLocked(error) || attempt === 5) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Invented analyses for the screens of the task analysis, added by --add-analyses. Every row is written finished
  * (`done` or `failed`) through the same store as the analyzer: none is ever `queued` or `running`, so the instance
  * calls no agent for them. `task` is a key of SCENARIO; the questions and sub-tasks name each other by key.
@@ -2329,6 +2548,14 @@ async function main() {
       say(`plafonds bas posés dans ${set.dataDir}`);
       say(
         `  ${LOW_CAPS.maxSessions} session à la fois pour la machine (scheduler.json), ${LOW_CAPS.parallel} par projet (${set.projects} projets)`,
+      );
+      return;
+    }
+    if (options.addCopies) {
+      const added = await addCopies(options);
+      say(`copies de travail inventées ajoutées dans ${added.dataDir}`);
+      say(
+        `  ${added.copies} copies isolées (dont ${added.conflicting} en conflit avec master), des worktrees sous repos/copies/`,
       );
       return;
     }

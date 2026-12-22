@@ -18,6 +18,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import {
   ANALYSIS_SCENARIO,
+  COPY_SCENARIO,
   FOLDER_SCENARIO,
   MARKER,
   PIPELINE_SCENARIO,
@@ -310,6 +311,7 @@ test('deletable states and flags', () => {
     addPlanning: false,
     addTopics: false,
     addCaps: false,
+    addCopies: false,
   });
   assert.deepEqual(parseArguments([], home), {
     dataDir,
@@ -320,10 +322,12 @@ test('deletable states and flags', () => {
     addPlanning: false,
     addTopics: false,
     addCaps: false,
+    addCopies: false,
   });
   assert.equal(parseArguments(['--add-planning'], home).addPlanning, true);
   assert.equal(parseArguments(['--add-topics'], home).addTopics, true);
   assert.equal(parseArguments(['--add-caps'], home).addCaps, true);
+  assert.equal(parseArguments(['--add-copies'], home).addCopies, true);
   assert.equal(parseArguments(['--add-sessions'], home).addSessions, true);
   assert.equal(parseArguments(['--add-analyses'], home).addAnalyses, true);
   assert.throws(() => parseArguments(['--force'], home), /argument inconnu/);
@@ -750,6 +754,164 @@ test('--add-sessions refuses a missing base, a foreign directory and the main da
   mkdirSync(foreign);
   writeFileSync(join(foreign, 'thesis.txt'), 'not a test base');
   const other = run(home, '--add-sessions', '--data-dir', foreign);
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /refus : .*pas une base de test/);
+  assert.deepEqual(readdirSync(foreign), ['thesis.txt']);
+  assert.deepEqual(mainState(home), before);
+});
+
+// [SPEC-UI-8] --add-copies: isolated working copies for the Git space, real worktrees lent to the invented sessions.
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const repositoryOf = (dataDir, name) =>
+  join(dataDir, 'repos', SCENARIO.projects.find((project) => project.name === name).slug);
+
+function readWorkspaces(dataDir) {
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  try {
+    return new Map(
+      db
+        .prepare('SELECT session_id, data FROM session_workspaces ORDER BY session_id')
+        .all()
+        .map((row) => [row.session_id, JSON.parse(row.data)]),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+test('[SPEC-UI-8] the working copies of the scenario name known sessions and projects, and the conflicting one is first', () => {
+  const sessionKeys = new Set(SESSION_SCENARIO.sessions.map((session) => session.key));
+  const projects = new Set(SCENARIO.projects.map((project) => project.name));
+  const branches = COPY_SCENARIO.copies.map((spec) => spec.branch);
+  assert.equal(new Set(branches).size, branches.length, 'unique branches');
+  assert.equal(new Set(COPY_SCENARIO.copies.map((spec) => spec.session)).size, branches.length, 'one copy per session');
+  for (const spec of COPY_SCENARIO.copies) {
+    assert.ok(sessionKeys.has(spec.session), `${spec.branch}: the session exists`);
+    assert.ok(projects.has(spec.project), `${spec.branch}: the project exists`);
+    assert.ok(['sources', 'master'].includes(spec.from), `${spec.branch}: starts from the sources or master`);
+    assert.ok((spec.commits?.length ?? 0) + Object.keys(spec.dirty ?? {}).length > 0, `${spec.branch}: has a change`);
+  }
+  assert.equal(COPY_SCENARIO.copies[0].from, 'sources', 'master moves after the first copy only');
+  assert.equal(COPY_SCENARIO.copies.filter((spec) => spec.from === 'sources').length, 1);
+  const conflicting = Object.keys(COPY_SCENARIO.copies[0].commits[0].files);
+  assert.ok(
+    conflicting.some((file) => file in COPY_SCENARIO.master.files),
+    'the copy and master change one file',
+  );
+});
+
+test('[SPEC-UI-8] --add-copies lends isolated worktrees with commits, uncommitted files and one conflict', () => {
+  const { home, dataDir } = rebuiltBase();
+  assert.equal(run(home, '--add-sessions').status, 0);
+  const result = run(home, '--add-copies');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /7 copies isolées \(dont 1 en conflit avec master\)/);
+  const workspaces = readWorkspaces(dataDir);
+  const isolated = [...workspaces.values()].filter((workspace) => workspace.mode === 'isolated');
+  assert.equal(isolated.length, COPY_SCENARIO.copies.length);
+  assert.equal(workspaces.size, SESSION_SCENARIO.sessions.length, 'the other sessions keep their shared folder');
+  for (const spec of COPY_SCENARIO.copies) {
+    const workspace = workspaces.get(`${SESSION_PREFIX}${spec.session}`);
+    assert.equal(workspace.branch, spec.branch);
+    assert.equal(workspace.targetBranch, 'refs/heads/master');
+    assert.equal(workspace.path, join(dataDir, 'repos', 'copies', spec.branch));
+    assert.equal(workspace.source, repositoryOf(dataDir, spec.project));
+    const base = git(workspace.path, 'merge-base', 'master', 'HEAD').trim();
+    assert.equal(
+      git(workspace.path, 'rev-list', '--count', `${base}..HEAD`).trim(),
+      String(spec.commits?.length ?? 0),
+      `${spec.branch}: its commits`,
+    );
+    const dirty = git(workspace.path, 'status', '--porcelain')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.slice(3))
+      .sort();
+    assert.deepEqual(dirty, Object.keys(spec.dirty ?? {}).sort(), `${spec.branch}: its uncommitted files`);
+  }
+  // Only the first copy cannot merge into master: master changed the file it changed.
+  const merges = (name) => {
+    try {
+      git(repositoryOf(dataDir, 'Fournil'), 'merge-tree', '--write-tree', 'master', name);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.equal(merges('hydratation-pate'), false);
+  for (const name of ['retrait-creneaux', 'page-paiement', 'farines-locales', 'fiche-levain']) {
+    assert.equal(merges(name), true, name);
+  }
+  // The sample folder of the project keeps what --add-sessions wrote: only the file of master was committed.
+  assert.match(
+    git(repositoryOf(dataDir, 'Fournil'), 'show', 'master:src/index.js'),
+    /^console\.log\("Fournil"\);\n\nexport function total/,
+  );
+  assert.deepEqual(git(repositoryOf(dataDir, 'Fournil'), 'status', '--porcelain').split('\n').filter(Boolean).sort(), [
+    ' M README.md',
+    ' M src/panier.js',
+    '?? src/livraison.js',
+  ]);
+});
+
+test('[SPEC-UI-8] --add-copies replaces its own copies, and master gets its extra commit once', () => {
+  const { home, dataDir } = rebuiltBase();
+  assert.equal(run(home, '--add-sessions').status, 0);
+  assert.equal(run(home, '--add-copies').status, 0);
+  const fournil = repositoryOf(dataDir, 'Fournil');
+  const heads = git(fournil, 'rev-list', '--count', 'master').trim();
+  assert.equal(heads, '3', 'the initial commit, the sources and the order total');
+  const first = readWorkspaces(dataDir);
+  const again = run(home, '--add-copies');
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(git(fournil, 'rev-list', '--count', 'master').trim(), heads);
+  assert.deepEqual(readWorkspaces(dataDir), first, 'the same rows, the same bases');
+  const listed = git(fournil, 'worktree', 'list', '--porcelain');
+  for (const spec of COPY_SCENARIO.copies.filter((candidate) => candidate.project === 'Fournil')) {
+    assert.equal(listed.split(`branch refs/heads/${spec.branch}\n`).length, 2, `${spec.branch}: listed once`);
+  }
+  // --add-sessions puts the shared folders back, and --add-copies lends the copies again.
+  assert.equal(run(home, '--add-sessions').status, 0);
+  assert.equal([...readWorkspaces(dataDir).values()].filter((workspace) => workspace.mode === 'isolated').length, 0);
+  assert.equal(run(home, '--add-copies').status, 0);
+  const untimed = (rows) => [...rows].map(([id, workspace]) => [id, { ...workspace, createdAt: null }]);
+  assert.deepEqual(untimed(readWorkspaces(dataDir)), untimed(first));
+});
+
+test('[SPEC-UI-8] --add-copies refuses, writing nothing, when the sessions or the sources are not there', () => {
+  const { home, dataDir } = rebuiltBase();
+  const before = readWorkspaces(dataDir);
+  const noSessions = run(home, '--add-copies');
+  assert.equal(noSessions.status, 1);
+  assert.match(noSessions.stderr, /refus : .*n'a pas d'espace de travail : lancez --add-sessions/);
+  assert.ok(!existsSync(join(dataDir, 'repos', 'copies')), 'no worktree was made');
+  assert.deepEqual(readWorkspaces(dataDir), before);
+  // Sessions without the sources of their folders: the repository has no « add the sources » commit.
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+  db.exec('DELETE FROM session_workspaces');
+  db.close();
+  assert.equal(run(home, '--add-sessions').status, 0);
+  rmSync(join(repositoryOf(dataDir, 'Fournil'), '.git'), { recursive: true, force: true });
+  const noRepository = run(home, '--add-copies');
+  assert.equal(noRepository.status, 1);
+  assert.match(noRepository.stderr, /refus : .*n'est pas un dépôt/);
+  assert.ok(!existsSync(join(dataDir, 'repos', 'copies')));
+});
+
+test('--add-copies refuses a missing base, a foreign directory and the main data directory', () => {
+  const home = scratchHome();
+  const before = mainState(home);
+  const missing = run(home, '--add-copies');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /refus : .*pas une base de test/);
+  assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
+  const main = run(home, '--add-copies', '--data-dir', join(home, '.cerebro'));
+  assert.equal(main.status, 1);
+  assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
+  const foreign = join(home, 'documents');
+  mkdirSync(foreign);
+  writeFileSync(join(foreign, 'thesis.txt'), 'not a test base');
+  const other = run(home, '--add-copies', '--data-dir', foreign);
   assert.equal(other.status, 1);
   assert.match(other.stderr, /refus : .*pas une base de test/);
   assert.deepEqual(readdirSync(foreign), ['thesis.txt']);
