@@ -59,6 +59,19 @@ const task = (id, text, overrides = {}) => ({
   updatedAt: now - 60_000,
   ...overrides,
 });
+const topic = (id, title, overrides = {}) => ({
+  id,
+  title,
+  description: '',
+  keywords: [],
+  status: 'active',
+  projectId: 'fournil',
+  followed: true,
+  unseen: 0,
+  lastContributionAt: now - 3_600_000,
+  updatedAt: now - 7_200_000,
+  ...overrides,
+});
 const data = (overrides = {}) => ({
   sessions: [],
   tasks: [],
@@ -66,6 +79,7 @@ const data = (overrides = {}) => ({
   projects,
   globalTasks: [],
   globalEpics: [],
+  topics: [],
   events: [],
   now,
   ...overrides,
@@ -141,9 +155,13 @@ function environment(overrides = {}) {
 }
 const entryOf = (input, id, query = '', scope = noScope) => {
   const entries = paletteEntries(input);
-  const found = [...entries.sessions, ...entries.tasks, ...entries.agenda, ...actionEntries(query, scope)].find(
-    (candidate) => candidate.id === id,
-  );
+  const found = [
+    ...entries.sessions,
+    ...entries.tasks,
+    ...entries.topics,
+    ...entries.agenda,
+    ...actionEntries(query, scope),
+  ].find((candidate) => candidate.id === id);
   assert.ok(found, `entrée ${id} absente`);
   return found;
 };
@@ -187,6 +205,25 @@ test('ouvrir un rendez-vous va à l’Agenda de la portée courante et demande d
   const inProject = environment({ scopeProjectId: 'fournil' });
   await runEntry(meeting, inProject.env);
   assert.deepEqual(inProject.calls.at(-1), ['go', '#/p/fournil/agenda']);
+});
+
+test('ouvrir un topic demande à l’espace Topics de le choisir : celui de son projet, ou la portée de la palette s’il n’en a pas', async () => {
+  const input = data({
+    topics: [topic('t1', 'Levain', { projectId: 'potager' }), topic('t2', 'Achats groupés', { projectId: null })],
+  });
+  const own = environment({ scopeProjectId: 'fournil' });
+  const outcome = await runEntry(entryOf(input, 'topic:t1'), own.env);
+  assert.deepEqual(outcome, { kind: 'opened' });
+  assert.deepEqual(own.calls, [['focus', 'topics', 't1'], ['close'], ['go', '#/p/potager/topics']]);
+  const everywhere = environment();
+  await runEntry(entryOf(input, 'topic:t1'), everywhere.env);
+  assert.deepEqual(everywhere.calls.at(-1), ['go', '#/p/potager/topics'], 'depuis « Tous » aussi');
+  const free = environment({ scopeProjectId: 'fournil' });
+  await runEntry(entryOf(input, 'topic:t2'), free.env);
+  assert.deepEqual(free.calls, [['focus', 'topics', 't2'], ['close'], ['go', '#/p/fournil/topics']]);
+  const all = environment();
+  await runEntry(entryOf(input, 'topic:t2'), all.env);
+  assert.deepEqual(all.calls.at(-1), ['go', '#/topics']);
 });
 
 test('« Nouvelle session avec ce texte… » ouvre la fenêtre avec le texte et ne lance ni n’écrit rien', async () => {
@@ -401,13 +438,43 @@ test('les filtres sont un groupe de boutons à cinq choix, sans Topics, et « To
     ['false', 'Tout 5'],
     ['false', 'Sessions'],
     ['true', 'Tâches'],
+    ['false', 'Topics'],
     ['false', 'Agenda'],
     ['false', 'Actions'],
   ]);
-  assert.doesNotMatch(html, /Topics/);
   const empty =
     /role="radiogroup" aria-label="Filtrer les résultats">(.*?)<\/div>/s.exec(view({ data: inputData() }))?.[1] ?? '';
   assert.doesNotMatch(empty, /palette-count/, 'sans texte, « Tout » n’a pas de nombre');
+});
+
+test('un topic se lit comme les autres résultats : son titre, son projet et sa dernière contribution, ses nouveautés en fin de ligne', () => {
+  const input = data({
+    topics: [
+      topic('a', 'Levain et hydratation', { unseen: 2 }),
+      topic('b', 'Levain ancien', { status: 'archived', projectId: null, lastContributionAt: null }),
+    ],
+  });
+  const html = view({ query: 'levain', data: input });
+  assert.match(html, /<div class="palette-section"[^>]*>Topics<span class="palette-count">2<\/span>/);
+  assert.match(html, /<mark>Levain<\/mark> et hydratation/);
+  assert.match(html, /<span class="palette-meta">Fournil · il y a 1 h<\/span>/);
+  assert.match(html, /<span class="palette-tail">\+2<\/span>/);
+  assert.match(html, /<span class="palette-meta">sans projet · aucune contribution<\/span>/);
+  assert.match(html, /<span class="palette-tail">Archivé<\/span>/);
+  assert.match(
+    html,
+    /<path d="M9\.5 4 8 20M16 4l-1\.5 16M4\.5 9h16M3\.5 15h16"><\/path>/,
+    'l’icône de l’espace Topics',
+  );
+  assert.deepEqual(
+    flattenSections(paletteSections(paletteEntries(input), actionEntries('levain', noScope), 'levain', 'all')).map(
+      (entry) => entry.group,
+    ),
+    ['topics', 'topics', 'actions', 'actions'],
+  );
+  const filtered = view({ query: 'levain', data: input, filter: 'topics' });
+  assert.match(filtered, /aria-checked="true"[^>]*>Topics/);
+  assert.doesNotMatch(filtered, /palette-section"[^>]*>Actions/);
 });
 
 test('les lignes se numérotent dans l’ordre des sections : c’est l’ordre des flèches et de aria-activedescendant', () => {

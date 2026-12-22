@@ -162,6 +162,11 @@ Choix de cette spec (22/12/2026, lot 7 étape 2), pour ce que le code observe :
   - « Suivre un topic… » (recherche puis « Abonner », jamais d'abonnement au simple clic) propose les topics actifs du projet de la session et ceux sans projet, qu'elle ne lit pas déjà. Il est absent pour une session terminée, qui ne lit plus de tour suivant ; ses abonnements restent visibles.
   - Quand le réglage « injection des nouveautés » du projet est décoché, l'onglet le dit : la session est abonnée mais ne reçoit rien à ses tours.
   - L'onglet lit la liste sans les éléments « À classer » (`useTopicList(false)`), pour ne pas demander ce dont il n'a pas besoin.
+- Choix de cette spec (22/12/2026, lot 7 étape 8d, quatrième partie), la palette ⌘K ([SPEC-UI-11]) :
+  - Le filtre « Topics » vient entre « Tâches » et « Agenda » (Tout, Sessions, Tâches, Topics, Agenda, Actions) ; la section « Topics » vient entre les tâches et l'agenda, avec l'icône de l'espace Topics.
+  - La palette lit les topics de tous les projets, archivés compris, à son ouverture et à chaque changement des topics (sans les éléments « À classer »). Une machine sans topics n'a pas de section. Une lecture qui échoue s'écrit sous les résultats de « Tout » et de « Topics » (« Lecture des topics impossible : … », après celles de l'agenda et du backlog global) ; la dernière lecture réussie reste cherchée.
+  - Un topic se cherche par son titre, sa description, ses mots-clés et le nom de son projet. Sa ligne : titre, projet (ou « sans projet ») et dernière contribution (« aucune contribution »), puis en fin de ligne « +N » pour un topic actif, suivi, avec des nouveautés, « Archivé », ou « aller à ». À score égal : actifs avant archivés, puis dernière contribution la plus récente, puis ordre alphabétique.
+  - Entrée sur un topic demande à l'espace Topics de le choisir (`requestFocus('topics', id)`), ferme la palette et va à l'espace Topics du projet du topic, ou de la portée de la palette quand il n'en a pas (« Tous » sinon). Rien n'est écrit.
 
 ## [SPEC-TP-8] Réglages
 

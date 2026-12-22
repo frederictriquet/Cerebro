@@ -20,6 +20,7 @@ const ICONS: Record<PaletteGroup, ReactNode> = {
     </>
   ),
   tasks: <path d="M4 7.2l1.6 1.6 3-3.2M4 13.2l1.6 1.6 3-3.2M4 19.2l1.6 1.6 3-3.2M12 7h8M12 13h8M12 19h8" />,
+  topics: <path d="M9.5 4 8 20M16 4l-1.5 16M4.5 9h16M3.5 15h16" />,
   agenda: (
     <>
       <rect x="3.5" y="5" width="17" height="15" rx="2" />

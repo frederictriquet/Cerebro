@@ -52,11 +52,14 @@ const state = ({ query = '', filter = 'all', active = 0, busy = false, feedback 
   feedback,
 ];
 
+const topicListCalls = [];
+
 async function mount({
   states = state(),
   scope = 'fournil',
   calendar = { status: null, failure: null },
   globalBacklog = { backlog: null, failure: null },
+  topicList = { topics: [], error: null },
   store = {},
   api = {},
 } = {}) {
@@ -79,6 +82,12 @@ async function mount({
         }),
       },
       'agenda/useCalendar.ts': { useCalendarReading: () => calendar },
+      'topics/useTopicList.ts': {
+        useTopicList: (...args) => {
+          topicListCalls.push(args);
+          return topicList;
+        },
+      },
       'backlog/useGlobalBacklog.ts': {
         useGlobalBacklogReading: () => ({
           ...globalBacklog,
@@ -431,6 +440,75 @@ test('l’agenda et le backlog global illisibles se disent tous deux, l’agenda
     'Lecture de l’agenda impossible : hors ligne',
     'Lecture du backlog global impossible : 500',
   ]);
+});
+
+const levain = (overrides = {}) => ({
+  id: 'tp1',
+  title: 'Levain et hydratation',
+  description: '',
+  keywords: [],
+  status: 'active',
+  projectId: 'potager',
+  followed: true,
+  unseen: 1,
+  lastContributionAt: now - 3_600_000,
+  updatedAt: now - 7_200_000,
+  ...overrides,
+});
+
+test('les topics lus se cherchent avec le reste, et Entrée ouvre l’espace Topics de leur projet sur le topic', async () => {
+  const topicList = {
+    topics: [levain(), levain({ id: 'tp2', title: 'Achats groupés', projectId: null })],
+    error: null,
+  };
+  const { view, calls } = await mount({ topicList, states: state({ query: 'levain' }) });
+  const [section] = view.sections;
+  assert.deepEqual([section.group, section.label], ['topics', 'Topics']);
+  assert.deepEqual(
+    section.entries.map((entry) => [entry.title, entry.meta, entry.tail]),
+    [['Levain et hydratation', 'Potager · il y a 1 h', '+1']],
+  );
+  view.onKeyDown(press('Enter'));
+  await settle();
+  assert.deepEqual(calls.focus, [['topics', 'tp1']]);
+  assert.deepEqual(calls.go, ['#/p/potager/topics']);
+  assert.equal(calls.closed, 1);
+  assert.deepEqual([calls.created, calls.createdGlobal], [[], []], 'ouvrir n’écrit rien');
+  const free = await mount({ topicList, states: state({ query: 'achats', filter: 'topics' }) });
+  free.view.onKeyDown(press('Enter'));
+  await settle();
+  assert.deepEqual(free.calls.go, ['#/p/fournil/topics'], 'un topic sans projet s’ouvre dans la portée de la palette');
+  assert.deepEqual(topicListCalls.at(-1), [false], 'la palette lit les topics sans les éléments à classer');
+  const none = await mount({ states: state({ query: 'levain' }) });
+  assert.ok(!none.view.sections.some((section) => section.group === 'topics'), 'sans topic lu, pas de section');
+});
+
+test('une lecture des topics qui échoue s’écrit sous les résultats de Tout et de Topics, pas ailleurs', async () => {
+  const broken = { topics: [], error: 'base illisible' };
+  const line = 'Lecture des topics impossible : base illisible';
+  assert.deepEqual((await mount({ topicList: broken })).view.notes, [line]);
+  assert.deepEqual((await mount({ topicList: broken, states: state({ filter: 'topics' }) })).view.notes, [line]);
+  for (const filter of ['sessions', 'tasks', 'agenda', 'actions'])
+    assert.deepEqual((await mount({ topicList: broken, states: state({ filter }) })).view.notes, []);
+  const stale = { topics: [levain()], error: 'hors ligne' };
+  const kept = await mount({ topicList: stale, states: state({ query: 'levain' }) });
+  assert.deepEqual(kept.view.notes, ['Lecture des topics impossible : hors ligne']);
+  assert.deepEqual(
+    titles(kept.view).slice(0, 1),
+    ['Levain et hydratation'],
+    'la dernière lecture qui a réussi reste cherchée',
+  );
+  const all = await mount({
+    calendar: { status: null, failure: 'hors ligne' },
+    globalBacklog: { backlog: null, failure: '500' },
+    topicList: broken,
+  });
+  assert.deepEqual(all.view.notes, [
+    'Lecture de l’agenda impossible : hors ligne',
+    'Lecture du backlog global impossible : 500',
+    line,
+  ]);
+  assert.deepEqual((await mount()).view.notes, []);
 });
 
 test('les tâches du backlog global se cherchent avec les autres, et Entrée ouvre les Tâches de « Tous » sur la tâche', async () => {

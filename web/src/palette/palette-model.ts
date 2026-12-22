@@ -1,9 +1,11 @@
 import type { GlobalEpic, GlobalTask } from '../../../shared/backlog.ts';
 import type { CalendarEvent } from '../../../shared/machine.ts';
+import type { TopicListEntry } from '../../../shared/topic-api.ts';
 import type { Epic, Project, Session, Task } from '../../../shared/types.ts';
 import { dayName, meetingDays } from '../agenda/model.ts';
 import { taskTitle } from '../backlog/tasks.ts';
 import { alertKey, clock } from '../calendar.ts';
+import { lastContribution } from '../topics/topic-list-model.ts';
 import {
   AGENT_LABEL,
   displayStatus,
@@ -14,13 +16,12 @@ import {
   truncate,
 } from '../format.ts';
 
-// [SPEC-UI-11] What the palette searches and offers: sessions, tasks (the global backlog included) and meetings of
-// every project, then the actions that take the typed text. Pure functions: the window (Palette.tsx) only shows what
-// they return.
-// The Topics filter and the topics themselves join with the lot 7 ([SPEC-TP-1]); « Planifier une tâche récurrente… »
-// joins with the lot 6, which creates the editor that it opens.
+// [SPEC-UI-11] [SPEC-TP-7] What the palette searches and offers: sessions, tasks (the global backlog included), topics
+// and meetings of every project, then the actions that take the typed text. Pure functions: the window (Palette.tsx)
+// only shows what they return.
+// « Planifier une tâche récurrente… » joins with the lot 6, which creates the editor that it opens.
 
-export type PaletteGroup = 'sessions' | 'tasks' | 'agenda' | 'actions';
+export type PaletteGroup = 'sessions' | 'tasks' | 'topics' | 'agenda' | 'actions';
 export type PaletteFilter = 'all' | PaletteGroup;
 
 /** The filters in the order that Tab goes through them. */
@@ -28,6 +29,7 @@ export const FILTERS: readonly { id: PaletteFilter; label: string }[] = [
   { id: 'all', label: 'Tout' },
   { id: 'sessions', label: 'Sessions' },
   { id: 'tasks', label: 'Tâches' },
+  { id: 'topics', label: 'Topics' },
   { id: 'agenda', label: 'Agenda' },
   { id: 'actions', label: 'Actions' },
 ];
@@ -38,6 +40,7 @@ export const GLOBAL_BACKLOG_LABEL = 'Backlog global';
 const GROUP_LABEL: Record<PaletteGroup, string> = {
   sessions: 'Sessions',
   tasks: 'Tâches',
+  topics: 'Topics',
   agenda: 'Agenda',
   actions: 'Actions',
 };
@@ -52,6 +55,8 @@ export type PaletteTarget =
   | { kind: 'task'; projectId: string; taskId: string }
   /** A task of the global backlog: opens the Tâches space of « Tous » on it. */
   | { kind: 'global-task'; taskId: string }
+  /** A topic: opens the Topics space of its project (the scope of the palette when it has none) on it. */
+  | { kind: 'topic'; projectId: string | null; topicId: string }
   | { kind: 'meeting'; key: string }
   /** Opens the window « Nouvelle session » with `prompt` in the field. Never launches. */
   | { kind: 'new-session'; prompt: string }
@@ -116,6 +121,20 @@ export interface PaletteData {
   /** The global backlog, as last read: its tasks are searched with the tasks of the projects. */
   globalTasks: readonly GlobalTask[];
   globalEpics: readonly GlobalEpic[];
+  /** The topics of every project, archived ones included, as last read; none on a machine without topics. */
+  topics: readonly Pick<
+    TopicListEntry,
+    | 'id'
+    | 'title'
+    | 'description'
+    | 'keywords'
+    | 'status'
+    | 'projectId'
+    | 'followed'
+    | 'unseen'
+    | 'lastContributionAt'
+    | 'updatedAt'
+  >[];
   /** The meetings read from the calendar of the machine; none when it is not configured. */
   events: readonly CalendarEvent[];
   now: number;
@@ -177,6 +196,24 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
     }),
   );
 
+  // A topic with news for the user says how many; an archived one says so and comes after the active ones.
+  const topics = data.topics.map((topic) => {
+    const news = topic.status === 'active' && topic.followed ? topic.unseen : 0;
+    return entry({
+      id: `topic:${topic.id}`,
+      group: 'topics',
+      title: topic.title,
+      meta: [topic.projectId === null ? 'sans projet' : projectName(topic.projectId), lastContribution(topic, data.now)]
+        .filter((part) => part !== '')
+        .join(' · '),
+      tail: news > 0 ? `+${news}` : topic.status === 'archived' ? 'Archivé' : 'aller à',
+      priority: topic.status === 'active' ? 1 : 0,
+      rank: topic.lastContributionAt ?? topic.updatedAt,
+      target: { kind: 'topic', projectId: topic.projectId, topicId: topic.id },
+      extra: truncate(`${topic.description} ${topic.keywords.join(' ')}`, 400),
+    });
+  });
+
   const agenda = meetingDays(data.events, data.now).flatMap((day) =>
     day.events.map((event) =>
       entry({
@@ -192,7 +229,7 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
     ),
   );
 
-  return { sessions, tasks: [...tasks, ...globalTasks], agenda };
+  return { sessions, tasks: [...tasks, ...globalTasks], topics, agenda };
 }
 
 /** The scope of the top bar when the palette opens: a project, or every project. */
@@ -282,7 +319,7 @@ function matches(items: readonly PaletteEntry[], tokens: readonly string[]): Pal
 }
 
 /**
- * The sections shown for a query under a filter: sessions, tasks, meetings, then actions, each with its matches best
+ * The sections shown for a query under a filter: sessions, tasks, topics, meetings, then actions, each with its matches best
  * first; « Tout » shows the first ALL_LIMIT of each group, a filter shows its own group alone, up to FILTER_LIMIT.
  * A group without match is left out.
  */
@@ -297,6 +334,7 @@ export function paletteSections(
   const groups: [PaletteGroup, readonly PaletteEntry[]][] = [
     ['sessions', entries.sessions],
     ['tasks', entries.tasks],
+    ['topics', entries.topics],
     ['agenda', entries.agenda],
     // Actions echo the text: they are not matched against it, and there are never more than a few.
     ['actions', actions],

@@ -57,6 +57,7 @@ const data = (overrides = {}) => ({
   projects,
   globalTasks: [],
   globalEpics: [],
+  topics: [],
   events: [],
   now,
   ...overrides,
@@ -376,16 +377,152 @@ test('les actions suivent les sessions, les tâches et l’agenda, et restent pr
   );
 });
 
-test('Tab fait défiler les filtres, Maj+Tab à l’envers, et Topics n’y est pas avant le lot 7', () => {
+test('Tab fait défiler les filtres dans l’ordre de la spec, Maj+Tab à l’envers', () => {
   assert.deepEqual(
     FILTERS.map((filter) => filter.label),
-    ['Tout', 'Sessions', 'Tâches', 'Agenda', 'Actions'],
+    ['Tout', 'Sessions', 'Tâches', 'Topics', 'Agenda', 'Actions'],
   );
   assert.equal(nextFilter('all', false), 'sessions');
+  assert.equal(nextFilter('tasks', false), 'topics');
+  assert.equal(nextFilter('topics', false), 'agenda');
   assert.equal(nextFilter('agenda', false), 'actions');
   assert.equal(nextFilter('actions', false), 'all');
   assert.equal(nextFilter('all', true), 'actions');
-  assert.equal(nextFilter('tasks', true), 'sessions');
+  assert.equal(nextFilter('agenda', true), 'topics');
+  assert.equal(nextFilter('topics', true), 'tasks');
+});
+
+const topic = (id, title, overrides = {}) => ({
+  id,
+  title,
+  description: '',
+  keywords: [],
+  status: 'active',
+  projectId: 'fournil',
+  followed: true,
+  unseen: 0,
+  lastContributionAt: now - 3_600_000,
+  updatedAt: now - 7_200_000,
+  ...overrides,
+});
+
+test('un topic se présente par son titre, son projet et sa dernière contribution, avec ses nouveautés ou son état en fin de ligne', () => {
+  const topics = [
+    topic('a', 'Levain et hydratation', { unseen: 3 }),
+    topic('b', 'Achats groupés', { projectId: null, lastContributionAt: null }),
+    topic('c', 'Ancien chantier', { status: 'archived', unseen: 5, projectId: 'potager' }),
+    topic('d', 'Veille météo', { followed: false, unseen: 2 }),
+  ];
+  const { topics: entries } = paletteEntries(data({ topics }));
+  assert.deepEqual(
+    entries.map(({ id, group, title, meta, tail, attention }) => ({ id, group, title, meta, tail, attention })),
+    [
+      {
+        id: 'topic:a',
+        group: 'topics',
+        title: 'Levain et hydratation',
+        meta: 'Fournil · il y a 1 h',
+        tail: '+3',
+        attention: false,
+      },
+      {
+        id: 'topic:b',
+        group: 'topics',
+        title: 'Achats groupés',
+        meta: 'sans projet · aucune contribution',
+        tail: 'aller à',
+        attention: false,
+      },
+      {
+        id: 'topic:c',
+        group: 'topics',
+        title: 'Ancien chantier',
+        meta: 'Potager · il y a 1 h',
+        tail: 'Archivé',
+        attention: false,
+      },
+      {
+        id: 'topic:d',
+        group: 'topics',
+        title: 'Veille météo',
+        meta: 'Fournil · il y a 1 h',
+        tail: 'aller à',
+        attention: false,
+      },
+    ],
+  );
+  assert.deepEqual(
+    entries.map((entry) => entry.target),
+    [
+      { kind: 'topic', projectId: 'fournil', topicId: 'a' },
+      { kind: 'topic', projectId: null, topicId: 'b' },
+      { kind: 'topic', projectId: 'potager', topicId: 'c' },
+      { kind: 'topic', projectId: 'fournil', topicId: 'd' },
+    ],
+  );
+  assert.deepEqual(paletteEntries(data()).topics, []);
+});
+
+test('un topic se cherche par son titre, sa description, ses mots-clés et son projet, accents et casse ignorés', () => {
+  const topics = [
+    topic('a', 'Levain', {
+      description: 'Hydratation à 75 % pour la tourte',
+      keywords: ['fermentation', 'Température'],
+    }),
+    topic('b', 'Livraisons', { projectId: 'potager' }),
+  ];
+  const input = data({ topics });
+  const ids = (query) =>
+    sectionsFor(input, query, 'topics').flatMap((section) => section.entries.map((entry) => entry.id));
+  assert.deepEqual(ids('levain'), ['topic:a']);
+  assert.deepEqual(ids('tourte hydratation'), ['topic:a']);
+  assert.deepEqual(ids('temperature'), ['topic:a']);
+  assert.deepEqual(ids('potager'), ['topic:b']);
+  assert.deepEqual(ids('absent'), []);
+  assert.deepEqual(ids(''), ['topic:a', 'topic:b']);
+});
+
+test('à score égal, un topic actif passe avant un topic archivé, puis le plus récemment alimenté, puis l’ordre alphabétique', () => {
+  const topics = [
+    topic('archived', 'Cuisson ancienne', { status: 'archived', lastContributionAt: now }),
+    topic('old', 'Cuisson lente', { lastContributionAt: now - 5 * 3_600_000 }),
+    topic('new', 'Cuisson rapide', { lastContributionAt: now - 3_600_000 }),
+    topic('never', 'Cuisson jamais', { lastContributionAt: null, updatedAt: now - 10 * 3_600_000 }),
+    topic('tie-b', 'Cuisson b', { lastContributionAt: now - 20 * 3_600_000 }),
+    topic('tie-a', 'Cuisson a', { lastContributionAt: now - 20 * 3_600_000 }),
+  ];
+  const [section] = sectionsFor(data({ topics }), 'cuisson', 'topics');
+  assert.deepEqual(
+    section.entries.map((entry) => entry.id),
+    ['topic:new', 'topic:old', 'topic:never', 'topic:tie-a', 'topic:tie-b', 'topic:archived'],
+  );
+});
+
+test('les topics viennent entre les tâches et l’agenda, « Tout » les coupe à ALL_LIMIT en gardant le total, et leur filtre est seul', () => {
+  const topics = Array.from({ length: 7 }, (_, i) => topic(`t${i}`, `Cuisson ${i}`, { lastContributionAt: now - i }));
+  const input = data({
+    sessions: [session('a', { title: 'Cuisson du pain' })],
+    tasks: [task('t1', 'Cuisson du lundi')],
+    topics,
+    events: [{ title: 'Cuisson de groupe', start: at(20, 15), end: at(20, 16) }],
+  });
+  const everything = sectionsFor(input, 'cuisson');
+  assert.deepEqual(
+    everything.map((section) => [section.group, section.label, section.entries.length, section.total]),
+    [
+      ['sessions', 'Sessions', 1, 1],
+      ['tasks', 'Tâches', 1, 1],
+      ['topics', 'Topics', ALL_LIMIT, 7],
+      ['agenda', 'Agenda', 1, 1],
+      ['actions', 'Actions', 2, 2],
+    ],
+  );
+  const alone = sectionsFor(input, 'cuisson', 'topics');
+  assert.deepEqual(
+    alone.map((section) => [section.group, section.entries.length]),
+    [['topics', 7]],
+  );
+  assert.deepEqual(sectionsFor(data({ topics }), 'zzz', 'topics'), []);
 });
 
 test('scoreEntry refuse une entrée à laquelle il manque un mot', () => {

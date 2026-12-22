@@ -7,6 +7,7 @@ import { requestFocus } from '../focus-request.ts';
 import { errorMessage, truncate } from '../format.ts';
 import { go } from '../route.ts';
 import { useStore } from '../store.tsx';
+import { useTopicList } from '../topics/useTopicList.ts';
 import { paletteKey } from './palette-keys.ts';
 import {
   actionEntries,
@@ -29,8 +30,8 @@ export interface NewSessionRequest {
 }
 
 /**
- * [SPEC-UI-11] The palette: ⌘K from any screen, a search over the sessions, tasks (those of the global backlog too) and
- * meetings of every project, and the actions that take the typed text. `scopeProjectId` is the scope of the top bar when it opens: it is where
+ * [SPEC-UI-11] The palette: ⌘K from any screen, a search over the sessions, tasks (those of the global backlog too),
+ * topics and meetings of every project, and the actions that take the typed text. `scopeProjectId` is the scope of the top bar when it opens: it is where
  * « Ajouter au backlog » writes (the global backlog for « Tous ») and the project of the new session.
  */
 export function Palette({
@@ -45,6 +46,8 @@ export function Palette({
   const { sessions, tasks, epics, projects, createTask } = useStore();
   const { status, failure } = useCalendarReading();
   const { backlog, failure: backlogFailure, refresh: refreshBacklog } = useGlobalBacklogReading();
+  // [SPEC-TP-7] The topics, without the items « À classer »; a machine without topics answers none.
+  const topicList = useTopicList(false);
   // The clock of the window is the one of its opening: the days and the statuses do not move under the cursor.
   const [now] = useState(() => Date.now());
   const [query, setQuery] = useState('');
@@ -58,9 +61,10 @@ export function Palette({
   const events = useMemo(() => (status?.enabled ? status.events : []), [status]);
   const globalTasks = useMemo(() => backlog?.tasks ?? [], [backlog]);
   const globalEpics = useMemo(() => backlog?.epics ?? [], [backlog]);
+  const topics = topicList.topics;
   const entries = useMemo(
-    () => paletteEntries({ sessions, tasks, epics, projects, globalTasks, globalEpics, events, now }),
-    [sessions, tasks, epics, projects, globalTasks, globalEpics, events, now],
+    () => paletteEntries({ sessions, tasks, epics, projects, globalTasks, globalEpics, topics, events, now }),
+    [sessions, tasks, epics, projects, globalTasks, globalEpics, topics, events, now],
   );
   const scopeProject = projects.find((project) => project.id === scopeProjectId);
   const actions = useMemo(
@@ -165,6 +169,8 @@ export function Palette({
     notes.push(`Lecture de l’agenda impossible : ${agendaError}`);
   if (backlogFailure !== null && (filter === 'all' || filter === 'tasks'))
     notes.push(`Lecture du backlog global impossible : ${backlogFailure}`);
+  if (topicList.error !== null && (filter === 'all' || filter === 'topics'))
+    notes.push(`Lecture des topics impossible : ${topicList.error}`);
 
   return (
     <Modal title="Palette de commandes" className="palette" hideTitle onClose={close}>
