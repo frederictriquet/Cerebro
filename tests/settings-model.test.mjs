@@ -31,6 +31,7 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Copies de travail',
     'Automatisation',
     'Planification',
+    'Topics du projet',
     'Council',
     'Slack du projet',
     'Extensions',
@@ -43,13 +44,9 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Notifications et son',
     'Agenda Outlook',
     'Advisor et Trust',
+    'Topics de la machine',
     'Machines',
   ]);
-  const all = titles([...PROJECT_CARDS, ...MACHINE_CARDS]).join('|');
-  // Topics du projet and Topics de la machine: lot 7.
-  for (const absent of ['Topics']) {
-    assert.ok(!all.includes(absent), `${absent} ne doit pas exister avant son lot`);
-  }
   const ids = [...PROJECT_CARDS, ...MACHINE_CARDS].map(cardDomId);
   assert.equal(new Set(ids).size, ids.length, 'chaque carte a son identifiant dans la page');
 });
@@ -70,13 +67,16 @@ test('le menu « Rassemble ici » ne renvoie qu’à des cartes qui existent', (
 test('la recherche garde les cartes dont le titre ou un réglage contient chaque mot', () => {
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, '')), titles(PROJECT_CARDS));
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, '   ')), titles(PROJECT_CARDS));
-  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'slack')), ['Slack du projet']);
+  // The Slack box of « Topics du projet » is one of its controls: the card is found by it too.
+  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'slack')), ['Topics du projet', 'Slack du projet']);
   assert.deepEqual(titles(matchingCards(MACHINE_CARDS, 'slack')), ['Slack', 'Agenda Outlook']);
   // A control found by its own name: the colour is in « Général », the split in « Commit et push » and in the
   // Automatisation card, whose « Découpage » is the one of the tasks.
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'couleur')), ['Général']);
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'découpage')), ['Commit et push', 'Automatisation']);
-  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'seuil')), ['Automatisation']);
+  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'seuil')), ['Automatisation', 'Topics du projet']);
+  assert.deepEqual(titles(matchingCards(MACHINE_CARDS, 'retenus')), ['Topics de la machine']);
+  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'à classer')), ['Topics du projet']);
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'MODÈLE effort')), [
     'Sessions par défaut',
     'Commit et push',

@@ -2,6 +2,7 @@
 // time (an entry that does not follow the contract is dropped), and null when the whole answer is not the expected one.
 import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parseItems, type Parser } from './parse.ts';
 import type { TopicProposalEntry } from './topic-api.ts';
+import { parseTopicMachineSettings, type TopicMachineSettings } from './topic-settings.ts';
 import { ATTACH_MODES, ITEM_SOURCES, type ProposalStatus, type TopicItem, type TopicStatus } from './topics.ts';
 
 const PROPOSAL_STATUSES: readonly ProposalStatus[] = ['open', 'created', 'attached', 'ignored'];
@@ -80,3 +81,115 @@ function parseTopicChoice(v: unknown): TopicChoice | null {
 /** `GET /api/topics`: the topics, reduced to what a choice needs. */
 export const parseTopicChoices: Parser<TopicChoice[]> = (v) =>
   isRecord(v) && Array.isArray(v.topics) ? parseItems(v.topics, parseTopicChoice) : null;
+
+/** `GET /api/topic-settings`: the settings of the machine, why the file could not be read, whether the batches are held. */
+export interface TopicSettingsView {
+  settings: TopicMachineSettings;
+  error: string | null;
+  held: boolean;
+  /** Items waiting for a batch. */
+  pending: number;
+}
+
+export const parseTopicSettingsView: Parser<TopicSettingsView> = (v) => {
+  if (!isRecord(v) || !isRecord(v.settings) || typeof v.held !== 'boolean') return null;
+  const pending = asNumber(v.pending);
+  if (pending === null) return null;
+  return {
+    settings: parseTopicMachineSettings(v.settings),
+    error: asNullableString(v.error) ?? null,
+    held: v.held,
+    pending,
+  };
+};
+
+/** One line of « Collecte et classement »: a batch. */
+export interface TopicLotEntry {
+  id: number;
+  startedAt: number;
+  finishedAt: number | null;
+  items: number;
+  byRule: number;
+  classified: number;
+  unclassified: number;
+  proposals: number;
+  error: string | null;
+}
+
+/** What the batches are doing now. */
+export interface TopicClassifierStatus {
+  running: boolean;
+  waitingQuota: boolean;
+  nextPassAt: number | null;
+  failures: number;
+}
+
+export interface TopicCollectError {
+  source: string;
+  message: string;
+  at: number;
+}
+
+/** `GET /api/topic-lots`. */
+export interface TopicLotsView {
+  lots: TopicLotEntry[];
+  status: TopicClassifierStatus;
+  errors: TopicCollectError[];
+}
+
+function parseTopicLot(v: unknown): TopicLotEntry | null {
+  if (!isRecord(v)) return null;
+  const id = asNumber(v.id);
+  const startedAt = asNumber(v.startedAt);
+  const items = asNumber(v.items);
+  const byRule = asNumber(v.byRule);
+  const classified = asNumber(v.classified);
+  const unclassified = asNumber(v.unclassified);
+  const proposals = asNumber(v.proposals);
+  if (
+    id === null ||
+    startedAt === null ||
+    items === null ||
+    byRule === null ||
+    classified === null ||
+    unclassified === null ||
+    proposals === null
+  )
+    return null;
+  return {
+    id,
+    startedAt,
+    finishedAt: asNullableNumber(v.finishedAt) ?? null,
+    items,
+    byRule,
+    classified,
+    unclassified,
+    proposals,
+    error: asNullableString(v.error) ?? null,
+  };
+}
+
+function parseCollectError(v: unknown): TopicCollectError | null {
+  if (!isRecord(v)) return null;
+  const source = asString(v.source);
+  const message = asString(v.message);
+  const at = asNumber(v.at);
+  return source === null || message === null || at === null ? null : { source, message, at };
+}
+
+export const parseTopicLots: Parser<TopicLotsView> = (v) => {
+  if (!isRecord(v) || !isRecord(v.status)) return null;
+  const { status } = v;
+  const failures = asNumber(status.failures);
+  if (typeof status.running !== 'boolean' || typeof status.waitingQuota !== 'boolean' || failures === null) return null;
+  return {
+    lots: parseItems(v.lots, parseTopicLot),
+    status: {
+      running: status.running,
+      waitingQuota: status.waitingQuota,
+      nextPassAt: asNullableNumber(status.nextPassAt) ?? null,
+      failures,
+    },
+    errors: parseItems(v.errors, parseCollectError),
+  };
+};

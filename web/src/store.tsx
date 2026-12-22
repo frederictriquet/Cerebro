@@ -188,6 +188,8 @@ export interface ProjectPatch {
   } | null;
   // [SPEC-PL-11] A part of the planning settings, merged by the server; null : the defaults again.
   planningSettings?: Partial<import('../../shared/scheduler.ts').PlanningSettings> | null;
+  // [SPEC-TP-8] A part of the topic settings of the project, merged by the server; null : the defaults again.
+  topicSettings?: Partial<import('../../shared/topics.ts').TopicProjectSettings> | null;
   resolutionSettings?: Partial<import('../../shared/types.ts').ResolutionSettings>;
   workspaceMode?: import('../../shared/types.ts').WorkspaceMode;
   autoPush?: boolean;

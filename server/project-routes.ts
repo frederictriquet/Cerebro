@@ -23,6 +23,7 @@ import { parseExtensionIds } from './extension-routes.ts';
 import { orError, parseSessionDefaults, type RouteContext } from './route-context.ts';
 import { normalizeRegenerablePath } from '../shared/worktrees.ts';
 import { patchPlanningSettings, type PlanningSettings } from '../shared/scheduler.ts';
+import { patchTopicProjectSettings, type TopicProjectSettings } from '../shared/topics.ts';
 import { WorktreeError } from './worktrees.ts';
 
 function expandProjectPath(value: string): string {
@@ -335,6 +336,13 @@ export function registerProjectRoutes(ctx: RouteContext): void {
       if (patched !== null && 'error' in patched) return error(reply, 400, patched.error);
       planning = patched;
     }
+    // [SPEC-TP-8] Projet › Topics du projet; null: the defaults again.
+    let topics: TopicProjectSettings | null | undefined;
+    if ('topicSettings' in body) {
+      const patched = patchTopicProjectSettings(project.topicSettings, body.topicSettings);
+      if (patched !== null && 'error' in patched) return error(reply, 400, patched.error);
+      topics = patched;
+    }
     if ('resolutionSettings' in body) {
       const settings = patchLlmSettings(
         catalog,
@@ -351,6 +359,7 @@ export function registerProjectRoutes(ctx: RouteContext): void {
     if (updated === null) return error(reply, 404, 'Projet introuvable');
     if (automation !== undefined) updated = db.setProjectAutomationSettings(project.id, automation) ?? updated;
     if (planning !== undefined) updated = db.setProjectPlanningSettings(project.id, planning) ?? updated;
+    if (topics !== undefined) updated = db.setProjectTopicSettings(project.id, topics) ?? updated;
     if (updated.path !== project.path) sessions.forgetInputContexts();
     // Copies kept only because of a newly declared path can now go.
     if (JSON.stringify(updated.regenerablePaths) !== JSON.stringify(project.regenerablePaths))

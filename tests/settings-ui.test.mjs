@@ -1332,6 +1332,10 @@ const space = await (
   },
   './PlanningCard.tsx': { PlanningCard: cardMarker('planning') },
   './SchedulerCard.tsx': { SchedulerCard: cardMarker('scheduler') },
+  './TopicsCards.tsx': {
+    TopicsProjectCard: cardMarker('topics-project'),
+    TopicsMachineCard: cardMarker('topics-machine'),
+  },
   './ProjectExtensions.tsx': { ProjectExtensions: cardMarker('extensions') },
   './ProjectSlackCard.tsx': { ProjectSlackCard: cardMarker('slack-project') },
   './AgendaCard.tsx': { AgendaCard: cardMarker('agenda') },
@@ -1352,6 +1356,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'project:Copies de travail',
     'project:Automatisation',
     'project:Planification',
+    'project:Topics du projet',
     'project:Council',
     'project:Slack du projet',
     'project:Extensions',
@@ -1362,8 +1367,11 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'machine:Notifications et son',
     'machine:Agenda Outlook',
     'machine:Advisor et Trust',
+    'machine:Topics de la machine',
     'machine:Machines',
   ]);
+  assert.match(markup, /data-card="topics-project"/);
+  assert.match(markup, /data-card="topics-machine"/);
   assert.match(markup, /data-card="agenda"/, 'the card of the agenda is the one of its body');
   assert.match(markup, /<h1 class="sr-only">Réglages<\/h1>/);
   assert.match(markup, /placeholder="Chercher un réglage…"/);
@@ -1373,9 +1381,6 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /data-card="delete" data-protected="false"/);
   const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
   assert.match(guarded, /data-card="delete" data-protected="true"/);
-  for (const hidden of ['Topics']) {
-    assert.doesNotMatch(markup, new RegExp(`<h3[^>]*>${hidden}`), hidden);
-  }
   // The two boxes of the menu.
   assert.match(markup, /aria-label="Portée"/);
   assert.match(markup, /<dt>Lancement<\/dt><dd>compte et options Claude, jamais mémorisés<\/dd>/);
@@ -1394,6 +1399,7 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
     'machine:Notifications et son',
     'machine:Agenda Outlook',
     'machine:Advisor et Trust',
+    'machine:Topics de la machine',
     'machine:Machines',
   ]);
   assert.match(all, /Choisissez un projet dans la barre du haut pour régler ses sessions par défaut/);
@@ -1412,9 +1418,14 @@ test('la recherche garde les cartes concernées dans le menu et les colonnes, et
   spaceState.projects = [{ id: 'p1' }];
   spaceState.query = 'slack';
   const found = html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }));
-  assert.deepEqual(cardsOf(found), ['project:Slack du projet', 'machine:Slack', 'machine:Agenda Outlook']);
+  assert.deepEqual(cardsOf(found), [
+    'project:Topics du projet',
+    'project:Slack du projet',
+    'machine:Slack',
+    'machine:Agenda Outlook',
+  ]);
   // The menu follows the search: one entry per card that stays.
-  assert.equal([...found.matchAll(/class="settings-menu-item"/g)].length, 3);
+  assert.equal([...found.matchAll(/class="settings-menu-item"/g)].length, 4);
   assert.doesNotMatch(found, /Aucun réglage ne correspond/);
 
   spaceState.query = 'introuvable';

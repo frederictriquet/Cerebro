@@ -2,7 +2,7 @@ import { filterPickerItems } from '../picker.ts';
 
 /**
  * [SPEC-UI-9] The cards of the Settings space, in the order of their column. A card whose data arrives with a later
- * lot (Topics) is not here until that lot adds it ([SPEC-UI-1]).
+ * lot is not here until that lot adds it ([SPEC-UI-1]).
  */
 export interface SettingsCard {
   id: string;
@@ -58,6 +58,13 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
       'fenêtre horaire heures parallèle sessions en même temps échec notifier quota nouvelle session planificateur',
   },
   {
+    id: 'topics',
+    column: 'project',
+    title: 'Topics du projet',
+    keywords:
+      'sources nouveau topic seuil score conservation à classer jours nouveautés injecter sessions abonnées slack pipelines prompts fins de tour notes de réunion',
+  },
+  {
     id: 'council',
     column: 'project',
     title: 'Council',
@@ -106,6 +113,13 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     keywords: 'rappel réunion minutes avant bip notification message direct slack calendrier rendez-vous',
   },
   { id: 'advisor', column: 'machine', title: 'Advisor et Trust', keywords: 'advisor trust dossier approbation modèle' },
+  {
+    id: 'topics',
+    column: 'machine',
+    title: 'Topics de la machine',
+    keywords:
+      'lots retenus classement collecte règles rattachement fil branche minutes agent modèle haiku création proposer créer seule score éléments sources archivage jours topics.json',
+  },
   { id: 'machines', column: 'machine', title: 'Machines', keywords: 'version cerebro compatibilité pairs' },
 ];
 

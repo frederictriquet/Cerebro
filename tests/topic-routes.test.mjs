@@ -1025,3 +1025,49 @@ test('a topic that was merged already is not merged again', async () => {
   assert.match(again.body.error, /déjà fusionné/);
   assert.equal(store.getTopic(first.id).mergedInto, second.id);
 });
+
+test('the topic settings of a project are saved part by part through the project, and null gives the defaults again', async () => {
+  const url = `/api/projects/${project.id}`;
+  const defaults = {
+    sources: ['slack', 'ci', 'prompt', 'turn', 'meeting'],
+    threshold: 0.75,
+    keepUnclassifiedDays: 30,
+    injectNews: true,
+  };
+  assert.deepEqual((await call('GET', url)).body?.topicSettings ?? defaults, defaults);
+  const set = await call('PATCH', url, { topicSettings: { sources: ['turn', 'slack'], threshold: 0.6 } });
+  assert.equal(set.status, 200);
+  assert.deepEqual(set.body.topicSettings, { ...defaults, sources: ['slack', 'turn'], threshold: 0.6 });
+  assert.deepEqual(db.getProject(project.id).topicSettings, set.body.topicSettings, 'kept in the database');
+  const more = await call('PATCH', url, { topicSettings: { keepUnclassifiedDays: 7, injectNews: false } });
+  assert.deepEqual(more.body.topicSettings, {
+    sources: ['slack', 'turn'],
+    threshold: 0.6,
+    keepUnclassifiedDays: 7,
+    injectNews: false,
+  });
+  const other = await call('PATCH', url, { name: 'Demo' });
+  assert.equal(other.status, 200);
+  assert.deepEqual(other.body.topicSettings, more.body.topicSettings, 'a patch without the key leaves them');
+  for (const bad of [
+    { sources: ['mail'] },
+    { sources: 'slack' },
+    { threshold: 0 },
+    { threshold: 1.2 },
+    { keepUnclassifiedDays: 0 },
+    { keepUnclassifiedDays: 366 },
+    { keepUnclassifiedDays: 1.5 },
+    { injectNews: 'oui' },
+    { unknown: 1 },
+    [],
+    'slack',
+  ]) {
+    const refused = await call('PATCH', url, { topicSettings: bad });
+    assert.equal(refused.status, 400, JSON.stringify(bad));
+    assert.ok(refused.body.error.length > 0);
+  }
+  assert.deepEqual(db.getProject(project.id).topicSettings, more.body.topicSettings, 'a refusal changes nothing');
+  const back = await call('PATCH', url, { topicSettings: null });
+  assert.equal(back.status, 200);
+  assert.deepEqual(back.body.topicSettings, defaults);
+});
