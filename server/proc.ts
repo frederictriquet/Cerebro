@@ -1,14 +1,76 @@
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 
-// Process discovery through /proc (Linux). Elsewhere every helper degrades to "nothing found".
+// Process discovery through /proc on Linux and through `ps` elsewhere (macOS): one `ps` call per reading, without a
+// shell. `ps` does not give the environment of a process, so `findProcessesByArgumentAndEnvironment` finds nothing
+// outside Linux. If `ps` itself fails, the helpers find nothing and the failure is logged once.
 
 export interface ProcessInfo {
   pid: number;
   ppid: number;
+  /** The session id on Linux; elsewhere the process group id (`ps` gives no usable session id there). */
   sid: number;
   // Guards against PID reuse between the snapshot and the signal.
   startTime: string;
 }
+
+const LINUX = process.platform === 'linux';
+
+interface PsEntry {
+  info: ProcessInfo;
+  args: string;
+}
+
+/** `pid ppid pgid lstart args`: lstart is five words (« Tue Dec 22 13:28:08 2026 », the day padded with a space). */
+const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\d{1,2}:\d{2}:\d{2}\s+\d{4})\s*(.*?)\s*$/;
+const PS_FIELDS = 'pid=,ppid=,pgid=,lstart=,args=';
+
+/** The output of `ps -ww -o pid=,ppid=,pgid=,lstart=,args=`; a line that is not a process (a wrapped argument) is skipped. */
+export function parsePsOutput(output: string): PsEntry[] {
+  const entries: PsEntry[] = [];
+  for (const line of output.split('\n')) {
+    const match = PS_LINE.exec(line);
+    if (match === null) continue;
+    const [, pid, ppid, pgid, started, args] = match;
+    entries.push({
+      info: {
+        pid: Number(pid),
+        ppid: Number(ppid),
+        sid: Number(pgid),
+        startTime: started!.replace(/\s+/g, ' '),
+      },
+      args: args ?? '',
+    });
+  }
+  return entries;
+}
+
+const reportedFailures = new Set<string>();
+
+/** One `ps` call; `selection` is `-axo` for every process or `-p <list>` for some. A selection that matches nothing exits 1. */
+function ps(selection: string[]): PsEntry[] {
+  const result = spawnSync('ps', ['-ww', ...selection, '-o', PS_FIELDS], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const failure =
+    result.error !== undefined
+      ? result.error.message
+      : result.status !== 0 && result.status !== 1
+        ? `exit ${String(result.status)} ${result.stderr.trim()}`
+        : null;
+  if (failure !== null) {
+    if (!reportedFailures.has(failure)) {
+      reportedFailures.add(failure);
+      console.error(`[proc] \`ps\` failed, no process is found: ${failure}`);
+    }
+    return [];
+  }
+  return parsePsOutput(result.stdout);
+}
+
+const psAll = (): PsEntry[] => ps(['-ax']);
+const psSome = (pids: number[]): PsEntry[] => ps(['-p', pids.join(',')]);
 
 function readStat(pid: number): ProcessInfo | null {
   try {
@@ -32,6 +94,7 @@ function listPids(): number[] {
 }
 
 function listProcesses(): ProcessInfo[] {
+  if (!LINUX) return psAll().map((entry) => entry.info);
   return listPids()
     .map(readStat)
     .filter((info): info is ProcessInfo => info !== null);
@@ -59,12 +122,18 @@ export function processTree(rootPid: number): ProcessInfo[] {
 }
 
 export function isAlive(info: ProcessInfo): boolean {
+  if (!LINUX) return psSome([info.pid]).some((entry) => entry.info.startTime === info.startTime);
   return readStat(info.pid)?.startTime === info.startTime;
 }
 
 export function signalProcesses(processes: Iterable<ProcessInfo>, signal: NodeJS.Signals): void {
-  for (const info of processes) {
-    if (!isAlive(info)) continue;
+  const all = [...processes];
+  // Outside Linux one `ps` call tells which of them are still the processes that were read, not a reused pid.
+  const living = LINUX
+    ? null
+    : new Set(psSome(all.map((info) => info.pid)).map((entry) => `${entry.info.pid} ${entry.info.startTime}`));
+  for (const info of all) {
+    if (living === null ? !isAlive(info) : !living.has(`${info.pid} ${info.startTime}`)) continue;
     try {
       process.kill(info.pid, signal);
     } catch {
@@ -81,6 +150,10 @@ export function killWithEscalation(kill: (signal: NodeJS.Signals) => void, delay
 
 // Holders are found by their command line, so one survives even if its socket file is gone.
 export function findProcessesByArgument(argument: string): ProcessInfo[] {
+  if (!LINUX)
+    return psAll()
+      .filter((entry) => entry.info.pid !== process.pid && hasArgument(entry.args, argument))
+      .map((entry) => entry.info);
   const found: ProcessInfo[] = [];
   for (const pid of listPids()) {
     if (pid === process.pid) continue;
@@ -95,9 +168,21 @@ export function findProcessesByArgument(argument: string): ProcessInfo[] {
   return found;
 }
 
+/** `ps` joins the arguments with spaces: the argument is one of them when spaces or the ends of the line surround it. */
+function hasArgument(args: string, argument: string): boolean {
+  return (
+    args === argument ||
+    args.startsWith(`${argument} `) ||
+    args.endsWith(` ${argument}`) ||
+    args.includes(` ${argument} `)
+  );
+}
+
 // Like findProcessesByArgument, but also requires `entry` (`NAME=value`) in the initial environment, which
 // a program merely naming the same file (an editor, `tail -f`) does not carry.
 export function findProcessesByArgumentAndEnvironment(argument: string, entry: string): ProcessInfo[] {
+  // `ps` cannot read the environment: nothing can be told apart from an editor that names the same file.
+  if (!LINUX) return [];
   return findProcessesByArgument(argument).filter((info) => {
     try {
       return readFileSync(`/proc/${info.pid}/environ`, 'utf8').split('\0').includes(entry);
