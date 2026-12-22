@@ -87,6 +87,7 @@ const RELAYED_API_ROUTES = new Set([
   'tasks',
   'todos',
   'topic-items',
+  'topic-lots',
   'topic-proposals',
   'topic-settings',
   'topics',

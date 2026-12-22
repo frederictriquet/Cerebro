@@ -665,3 +665,286 @@ test('merging a topic into another passes what it holds and archives it with a l
     db.close();
   }
 });
+
+// [SPEC-TP-3] [SPEC-TP-6] What the batches and the housekeeping read and write.
+test('a batch stamps the items it looked at and the closest topic of an item, but never changes an item that has a topic', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const other = store.createTopic({ title: 'Autre' }, 2);
+    const lot = store.startLot(5);
+    const waiting = store.addItem(message({ sourceRef: 'w' }), 10).item;
+    const owned = store.addItem(message({ sourceRef: 'o' }), 11).item;
+    store.attachItem(owned.id, topic.id, 'manual', null, 12);
+    store.markTried([waiting.id, owned.id, 'unknown'], lot);
+    store.setNearest(waiting.id, other.id, 0.4);
+    store.setNearest(owned.id, other.id, 0.4);
+    const read = (item) => store.getItem(item.id);
+    assert.deepEqual(
+      [read(waiting).lotId, read(waiting).nearestTopicId, read(waiting).nearestScore],
+      [lot, other.id, 0.4],
+    );
+    assert.deepEqual(
+      [read(owned).lotId, read(owned).nearestTopicId, read(owned).nearestScore],
+      [null, null, null],
+      'an item attached meanwhile is left as it is',
+    );
+    assert.equal(store.pendingCount(), 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('the items a batch may still gather are the tried ones that no proposal holds or refused, the latest first', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const lot = store.startLot(5);
+    const add = (ref, at) => store.addItem(message({ sourceRef: ref }), at).item;
+    const [old, held, refused, settled, _untried, owned, newest] = [
+      add('old', 10),
+      add('held', 11),
+      add('refused', 12),
+      add('settled', 13),
+      add('untried', 14),
+      add('owned', 15),
+      add('newest', 16),
+    ];
+    store.markTried([old.id, held.id, refused.id, settled.id, owned.id, newest.id], lot);
+    store.attachItem(owned.id, topic.id, 'manual', null, 20);
+    const open = store.createProposal(
+      { projectId: null, title: 'a', description: '', itemIds: [held.id], score: 0.5 },
+      30,
+    );
+    const ignored = store.createProposal(
+      { projectId: null, title: 'b', description: '', itemIds: [refused.id], score: 0.5 },
+      31,
+    );
+    const done = store.createProposal(
+      { projectId: null, title: 'c', description: '', itemIds: [settled.id], score: 0.5 },
+      32,
+    );
+    store.settleProposal(ignored.id, 'ignored');
+    store.settleProposal(done.id, 'attached');
+    assert.equal(open.status, 'open');
+    assert.deepEqual(
+      store.leftoverItems(10).map((item) => item.sourceRef),
+      ['newest', 'settled', 'old'],
+    );
+    assert.deepEqual(
+      store.leftoverItems(2).map((item) => item.sourceRef),
+      ['newest', 'settled'],
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('the retention reads the tried items of one project older than the cut-off, the cut-off itself being kept', () => {
+  const { db, store, project } = setup();
+  const other = db.createProject('Autre', root);
+  try {
+    const lot = store.startLot(5);
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const make = (ref, at, projectId = null, tried = true) => {
+      const item = store.addItem(message({ sourceRef: ref, projectId }), at).item;
+      if (tried) store.markTried([item.id], lot);
+      return item;
+    };
+    make('old', 99);
+    make('edge', 100);
+    make('untried', 50, null, false);
+    make('project', 50, project.id);
+    const owned = make('owned', 50);
+    store.attachItem(owned.id, topic.id, 'manual', null, 60);
+    assert.deepEqual(
+      store.unclassifiedBefore(null, 100).map((item) => item.sourceRef),
+      ['old'],
+    );
+    assert.deepEqual(
+      store.unclassifiedBefore(project.id, 100).map((item) => item.sourceRef),
+      ['project'],
+    );
+    assert.deepEqual(store.unclassifiedBefore(other.id, 100), []);
+  } finally {
+    db.close();
+  }
+});
+
+test('an active topic is idle when its last contribution, or its creation, is before the cut-off', () => {
+  const { db, store } = setup();
+  try {
+    const edge = store.createTopic({ title: 'Au bord' }, 100);
+    const never = store.createTopic({ title: 'Jamais' }, 50);
+    const contributed = store.createTopic({ title: 'Contribué' }, 10);
+    const archived = store.createTopic({ title: 'Rangé' }, 10);
+    const item = store.addItem(message({ sourceRef: 'a' }), 90).item;
+    store.attachItem(item.id, contributed.id, 'manual', null, 150);
+    store.updateTopic(archived.id, { status: 'archived' }, 20);
+    assert.deepEqual(
+      store.idleTopics(100).map((topic) => topic.title),
+      ['Jamais'],
+    );
+    assert.deepEqual(
+      store
+        .idleTopics(151)
+        .map((topic) => topic.title)
+        .sort(),
+      ['Au bord', 'Contribué', 'Jamais'],
+    );
+    assert.equal(edge.lastContributionAt, null);
+    assert.equal(never.lastContributionAt, null);
+  } finally {
+    db.close();
+  }
+});
+
+test('the items the proposals hold are told for the statuses asked', () => {
+  const { db, store } = setup();
+  try {
+    const open = store.createProposal(
+      { projectId: null, title: 'a', description: '', itemIds: ['i1', 'i2'], score: 0.5 },
+      1,
+    );
+    const ignored = store.createProposal(
+      { projectId: null, title: 'b', description: '', itemIds: ['i3'], score: 0.5 },
+      2,
+    );
+    store.settleProposal(ignored.id, 'ignored');
+    assert.deepEqual([...store.proposedItemIds('open')].sort(), ['i1', 'i2']);
+    assert.deepEqual([...store.proposedItemIds('ignored')], ['i3']);
+    assert.deepEqual([...store.proposedItemIds('open', 'ignored')].sort(), ['i1', 'i2', 'i3']);
+    assert.deepEqual([...store.proposedItemIds()], []);
+    assert.equal(open.itemIds.length, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test('the items a rule attached are counted from a moment, whatever the rule, and not the ones a batch or the owner attached', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const modes = ['thread', 'branch', 'session', 'file', 'task', 'meeting'];
+    modes.forEach((mode, index) =>
+      store.addItem(message({ sourceRef: mode, topicId: topic.id, attachMode: mode }), 200 + index),
+    );
+    store.addItem(message({ sourceRef: 'edge', topicId: topic.id, attachMode: 'thread' }), 100);
+    for (const mode of ['classified', 'manual'])
+      store.addItem(message({ sourceRef: mode, topicId: topic.id, attachMode: mode }), 300);
+    store.addItem(message({ sourceRef: 'free' }), 300);
+    assert.equal(store.byRuleSince(0), 7);
+    assert.equal(store.byRuleSince(100), 6, 'what was attached at the moment itself belongs to the lot before');
+    assert.equal(store.byRuleSince(202), 3);
+    assert.equal(store.byRuleSince(205), 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('a lot is started, finished with its figures or failed with its cause, and a lot a stop left running is told interrupted', () => {
+  const { db, store } = setup();
+  try {
+    const first = store.startLot(10);
+    const second = store.startLot(20);
+    const third = store.startLot(30);
+    store.finishLot(first, { items: 4, byRule: 1, classified: 3, unclassified: 1, proposals: 2 }, 15);
+    store.failLot(second, 'quota atteint', 25);
+    assert.deepEqual(
+      store
+        .lots(10)
+        .map((lot) => [
+          lot.id,
+          lot.startedAt,
+          lot.finishedAt,
+          lot.items,
+          lot.byRule,
+          lot.classified,
+          lot.unclassified,
+          lot.proposals,
+          lot.error,
+        ]),
+      [
+        [third, 30, null, 0, 0, 0, 0, 0, null],
+        [second, 20, 25, 0, 0, 0, 0, 0, 'quota atteint'],
+        [first, 10, 15, 4, 1, 3, 1, 2, null],
+      ],
+    );
+    assert.deepEqual(
+      store.lots(2).map((lot) => lot.id),
+      [third, second],
+    );
+    assert.equal(store.interruptOpenLots('interrompu', 40), 1);
+    assert.equal(store.interruptOpenLots('interrompu', 41), 0);
+    const lots = store.lots(10);
+    assert.deepEqual([lots[0].finishedAt, lots[0].error], [40, 'interrompu']);
+    assert.deepEqual([lots[1].finishedAt, lots[1].error], [25, 'quota atteint'], 'a lot that ended keeps its own end');
+    assert.deepEqual([lots[2].finishedAt, lots[2].error], [15, null]);
+  } finally {
+    db.close();
+  }
+});
+
+test('the end of the lot before is the end of the latest lot that went through, 0 when there is none', () => {
+  const { db, store } = setup();
+  try {
+    const first = store.startLot(10);
+    assert.equal(store.previousLotEnd(first), 0);
+    store.finishLot(first, { items: 0, byRule: 0, classified: 0, unclassified: 0, proposals: 0 }, 15);
+    const failed = store.startLot(20);
+    store.failLot(failed, 'en panne', 25);
+    const running = store.startLot(30);
+    const current = store.startLot(40);
+    assert.equal(store.previousLotEnd(failed), 15);
+    assert.equal(store.previousLotEnd(current), 15, 'a lot that failed or is still running did not classify anything');
+    assert.equal(store.previousLotEnd(first), 0, 'only the lots before count');
+    store.finishLot(running, { items: 0, byRule: 0, classified: 0, unclassified: 0, proposals: 0 }, 35);
+    assert.equal(store.previousLotEnd(current), 35);
+  } finally {
+    db.close();
+  }
+});
+
+test('the proposals are listed newest first, of one status or of all, and settled once', () => {
+  const { db, store, project } = setup();
+  try {
+    const first = store.createProposal(
+      { projectId: null, title: 'Première', description: 'd', itemIds: ['a', 'b'], score: 0.7 },
+      10,
+    );
+    const second = store.createProposal(
+      { projectId: project.id, title: 'Seconde', description: '', itemIds: [], score: 0.9, status: 'created' },
+      20,
+    );
+    const third = store.createProposal(
+      { projectId: null, title: 'Tierce', description: '', itemIds: ['c'], score: 0.5 },
+      30,
+    );
+    assert.deepEqual(
+      [first.title, first.description, first.itemIds, first.score, first.status, first.projectId, first.createdAt],
+      ['Première', 'd', ['a', 'b'], 0.7, 'open', null, 10],
+    );
+    assert.deepEqual(
+      store.listProposals().map((proposal) => proposal.id),
+      [third.id, second.id, first.id],
+    );
+    assert.deepEqual(
+      store.listProposals('open').map((proposal) => proposal.id),
+      [third.id, first.id],
+    );
+    assert.deepEqual(
+      store.listProposals('created').map((proposal) => proposal.id),
+      [second.id],
+    );
+    assert.equal(store.getProposal(second.id).projectId, project.id);
+    assert.equal(store.getProposal('nobody'), null);
+    assert.equal(store.settleProposal(first.id, 'ignored'), true);
+    assert.equal(store.settleProposal(first.id, 'attached'), false, 'settled once');
+    assert.equal(store.getProposal(first.id).status, 'ignored');
+    assert.equal(store.settleProposal(second.id, 'ignored'), false);
+    assert.equal(store.getProposal(second.id).status, 'created');
+    assert.equal(store.settleProposal('nobody', 'ignored'), false);
+  } finally {
+    db.close();
+  }
+});

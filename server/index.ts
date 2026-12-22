@@ -64,7 +64,8 @@ import { registerHookRoutes } from './hook-routes.ts';
 import { PipelineWatcher } from './pipeline-watches.ts';
 import { TopicCollector } from './topic-collector.ts';
 import { registerTopicRoutes } from './topic-routes.ts';
-import { restoreTopicWatches } from './topic-watches.ts';
+import { TopicClassifier, type ClassifierOptions } from './topic-classifier.ts';
+import { restoreTopicWatches, syncSlackWatches } from './topic-watches.ts';
 import { TopicSettingsStore } from './topic-settings.ts';
 import { TopicStore } from './topic-store.ts';
 import { registerSystemRoutes } from './system-routes.ts';
@@ -112,6 +113,8 @@ function requestQueryToken(query: unknown): string | undefined {
  * `refreshCatalog`: discover the installed CLIs' models now and hourly, until the server closes.
  * `analyzer`: analyze the tasks as they are created or changed ([SPEC-PL-2]), with these dependencies (`{}`: the real
  * ones). Absent, nothing listens to the tasks and no analysis starts: the tests build the server that way.
+ * `classifier`: classify the items of the topics in batches ([SPEC-TP-3]), with these dependencies (`{}`: the real
+ * ones). Absent, no batch starts and nothing is archived by itself: the tests build the server that way.
  * `scheduler`: start the tasks that are ready, every second ([SPEC-PL-6]). Absent, only « Lancer » starts a task.
  * `calendar`: the feed of meetings; absent, the one of CEREBRO_CALENDAR_ICS_URL.
  * `reminders`: send the meeting reminders in Slack, every ten seconds ([SPEC-AG-4]), with these dependencies (`{}`: the
@@ -124,6 +127,7 @@ export async function buildServer(
     refreshCatalog?: boolean;
     autoFetch?: boolean;
     analyzer?: AnalyzerOptions;
+    classifier?: ClassifierOptions;
     scheduler?: Partial<SchedulerOptions>;
     calendar?: CalendarFeed;
     reminders?: Partial<AgendaRemindersOptions>;
@@ -162,6 +166,18 @@ export async function buildServer(
     log: (cause, message) => app.log.error(cause, message),
   });
   notifier.setTopicCollector(topicCollector);
+  // [SPEC-TP-3] Classifies what waits, proposes topics, keeps the machine tidy. Absent, nothing runs: the tests build the
+  // server that way.
+  const topicClassifier =
+    options.classifier === undefined
+      ? null
+      : new TopicClassifier(db, topicStore, topicSettings, {
+          onChange: () => broadcast({ type: 'topics' }),
+          onArchived: (topic) => syncSlackWatches(notifier, topic),
+          collectFiles: () => topicCollector.collectFiles(),
+          log: (cause, message) => app.log.error(cause, message),
+          ...options.classifier,
+        });
   if (SLACK_WATCH_ENABLED) restoreTopicWatches(notifier, topicStore, (cause) => topicCollector.fail('slack', cause));
   db.onTaskChange((change) => topicCollector.taskChanged(change));
   sessions.setLaunchPromptListener((session, prompt, user) => topicCollector.launchPrompt(session, prompt, user));
@@ -247,6 +263,7 @@ export async function buildServer(
   app.addHook('onClose', async () => {
     detachDevRestart();
     await analyzer?.stop();
+    await topicClassifier?.stop();
     await scheduler.stop();
     clearInterval(purgeTimer);
     eventHeartbeat.stop();
@@ -414,6 +431,7 @@ export async function buildServer(
           ...options.analyzer,
         });
   analyzer?.start();
+  topicClassifier?.start();
   const calendar =
     options.calendar ?? new CalendarFeed(CALENDAR_ICS_URL, { onError: (message) => app.log.warn(message) });
   const reminders = new AgendaReminders(db, new ReminderSettingsStore(), calendar, {
@@ -529,6 +547,7 @@ export async function buildServer(
     topics: topicCollector,
     topicStore,
     topicSettings,
+    topicClassifier,
     broadcast,
   });
   registerTopicRoutes(context);
@@ -588,7 +607,7 @@ export async function buildServer(
 
 export async function startServer(): Promise<FastifyInstance> {
   await assertLoopbackPortFree(HOST, PORT, 'Serveur Cerebro');
-  const app = await buildServer({ refreshCatalog: true, analyzer: {}, scheduler: {}, reminders: {} });
+  const app = await buildServer({ refreshCatalog: true, analyzer: {}, classifier: {}, scheduler: {}, reminders: {} });
   await app.listen({ host: HOST, port: PORT });
   return app;
 }

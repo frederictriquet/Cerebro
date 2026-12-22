@@ -2,10 +2,12 @@ import {
   parseItemsQuery,
   parseNewTopic,
   parseNoteInput,
+  parseProposalCreate,
   parseTopicPatch,
   type TopicItemsPage,
   type TopicList,
   type TopicListEntry,
+  type TopicProposalEntry,
 } from '../shared/topic-api.ts';
 import type { Topic, TopicSource, TopicStatus } from '../shared/topics.ts';
 import type { RouteContext } from './route-context.ts';
@@ -32,12 +34,22 @@ const { orError } = routeErrors((cause) =>
 const sameSource = (left: TopicSource, right: TopicSource): boolean =>
   left.kind === right.kind && left.ref === right.ref;
 
+export const LOT_ERRORS_SHOWN = 30;
+
+/** What could not be collected and what could not be classified, the latest first, in one list for « Collecte et classement ». */
+export function mergeErrors(
+  collection: readonly { source: string; message: string; at: number }[],
+  classification: readonly { source: string; message: string; at: number }[],
+): { source: string; message: string; at: number }[] {
+  return [...collection, ...classification].sort((a, b) => b.at - a.at).slice(0, LOT_ERRORS_SHOWN);
+}
+
 /**
  * [SPEC-TP-9] `/api/topics*`, `/api/topic-items*` and `/api/meetings/notes`: what the owner reads and decides about the
  * topics. Nothing here calls an agent; each change tells the clients with `{ type: 'topics' }`.
  */
 export function registerTopicRoutes(context: RouteContext, now: () => number = Date.now): void {
-  const { app, db, notifier, topics, topicStore: store, topicSettings, broadcast } = context;
+  const { app, db, notifier, topics, topicStore: store, topicSettings, topicClassifier, broadcast } = context;
   const changed = (): void => broadcast({ type: 'topics' });
 
   const entries = (list: Topic[]): TopicListEntry[] => {
@@ -99,6 +111,22 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
   };
 
   app.get('/api/topic-settings', async (_request, reply) => reply.send(settingsView()));
+
+  /** « Collecte et classement »: the latest lots, what the batches are doing, and what could not be stored or done. */
+  app.get('/api/topic-lots', async (_request, reply) =>
+    reply.send({
+      lots: store.lots(50),
+      status: topicClassifier?.status() ?? { running: false, waitingQuota: false, nextPassAt: null, failures: 0 },
+      errors: mergeErrors(
+        topics.errors.map((entry) => ({ source: entry.source as string, message: entry.message, at: entry.at })),
+        (topicClassifier?.errors ?? []).map((entry) => ({
+          source: entry.step as string,
+          message: entry.message,
+          at: entry.at,
+        })),
+      ),
+    }),
+  );
 
   app.patch('/api/topic-settings', async (request, reply) => {
     const updated = topicSettings.update(request.body);
@@ -270,6 +298,91 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
     if (!result.ok) return result.reply;
     changed();
     return reply.send(result.value);
+  });
+
+  const proposalOf = (id: string) => {
+    const proposal = store.getProposal(id);
+    if (proposal === null) throw new TopicError(404, 'Proposition introuvable');
+    if (proposal.status !== 'open') throw new TopicError(409, 'Cette proposition est déjà réglée');
+    return proposal;
+  };
+  /** The items of a proposal that still wait: the retention or a hand may have taken some away. */
+  const waitingItems = (itemIds: string[]) =>
+    itemIds.flatMap((id) => {
+      const item = store.getItem(id);
+      return item !== null && item.topicId === null ? [item] : [];
+    });
+
+  app.get<{ Querystring: { status?: string } }>('/api/topic-proposals', async (request, reply) => {
+    const status = request.query.status ?? 'open';
+    if (status !== 'open' && status !== 'created' && status !== 'attached' && status !== 'ignored')
+      return error(reply, 400, 'status est open, created, attached ou ignored');
+    const entries: TopicProposalEntry[] = store.listProposals(status).map((proposal) => ({
+      ...proposal,
+      items: proposal.itemIds.flatMap((id) => store.getItem(id) ?? []),
+    }));
+    return reply.send(entries);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/topic-proposals/:id/create', async (request, reply) => {
+    const parsed = parseProposalCreate(request.body);
+    if ('error' in parsed) return error(reply, 400, parsed.error);
+    const result = await orError(reply, () => {
+      const proposal = proposalOf(request.params.id);
+      const items = waitingItems(proposal.itemIds);
+      if (items.length === 0) throw new TopicError(409, 'Les éléments de cette proposition ne sont plus à classer');
+      const projectId = parsed.value.projectId === undefined ? proposal.projectId : parsed.value.projectId;
+      if (projectId !== null && db.getProject(projectId) === null) throw new TopicError(404, 'Projet introuvable');
+      const settings = projectSettings(projectId);
+      const created = store.createTopic(
+        {
+          title: parsed.value.title ?? proposal.title,
+          description: parsed.value.description ?? proposal.description,
+          keywords: parsed.value.keywords,
+          projectId,
+          threshold: settings?.threshold,
+          accepts: settings?.sources,
+        },
+        now(),
+      );
+      db.transaction(() => {
+        for (const item of items) store.attachItem(item.id, created.id, 'manual', null, now());
+        store.settleProposal(proposal.id, 'created');
+      });
+      return entryOf(store.getTopic(created.id) as Topic);
+    });
+    if (!result.ok) return result.reply;
+    changed();
+    return reply.code(201).send(result.value);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/topic-proposals/:id/attach', async (request, reply) => {
+    const topicId = asRecord(request.body)?.topicId;
+    if (typeof topicId !== 'string' || topicId === '')
+      return error(reply, 400, 'topicId : le topic qui reçoit les éléments');
+    const result = await orError(reply, () => {
+      const proposal = proposalOf(request.params.id);
+      const topic = topicOf(topicId);
+      if (topic.status !== 'active') throw new TopicError(409, 'Ce topic est archivé');
+      db.transaction(() => {
+        for (const item of waitingItems(proposal.itemIds)) store.attachItem(item.id, topic.id, 'manual', null, now());
+        store.settleProposal(proposal.id, 'attached');
+      });
+      return entryOf(store.getTopic(topic.id) as Topic);
+    });
+    if (!result.ok) return result.reply;
+    changed();
+    return reply.send(result.value);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/topic-proposals/:id/ignore', async (request, reply) => {
+    const result = await orError(reply, () => {
+      const proposal = proposalOf(request.params.id);
+      store.settleProposal(proposal.id, 'ignored');
+    });
+    if (!result.ok) return result.reply;
+    changed();
+    return reply.code(204).send();
   });
 
   app.get<{ Querystring: { eventKey?: string } }>('/api/meetings/notes', async (request, reply) => {

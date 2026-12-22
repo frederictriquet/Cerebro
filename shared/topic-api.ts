@@ -11,6 +11,7 @@ import {
   type ItemSource,
   type Topic,
   type TopicItem,
+  type TopicProposal,
   type TopicSource,
   type TopicStatus,
 } from './topics.ts';
@@ -205,6 +206,23 @@ export function parseTopicPatch(raw: unknown): Parsed<TopicPatch> {
     patch.status = raw.status;
   }
   return Object.keys(patch).length === 0 ? { error: 'Rien à modifier' } : { value: patch };
+}
+
+/** A proposal as the list shows it, with the items it gathers (those that still exist). */
+export interface TopicProposalEntry extends TopicProposal {
+  items: TopicItem[];
+}
+
+/** `POST /api/topic-proposals/:id/create`: what the owner changes of the topic the proposal describes. */
+export function parseProposalCreate(
+  raw: unknown,
+): Parsed<Partial<Pick<TopicFields, 'title' | 'description' | 'keywords' | 'projectId'>>> {
+  if (raw === undefined || raw === null) return { value: {} };
+  if (!isRecord(raw)) return { error: 'Corps invalide' };
+  const allowed = ['title', 'description', 'keywords', 'projectId'];
+  const unknown = unknownKey(raw, allowed);
+  if (unknown !== null) return { error: `Champ inconnu : ${unknown}` };
+  return readFields(raw, allowed);
 }
 
 export interface NoteInput {

@@ -8,8 +8,11 @@ import {
   type ClassifiedSource,
   type ItemSource,
   type MeetingNote,
+  type ProposalStatus,
   type Topic,
   type TopicItem,
+  type TopicLot,
+  type TopicProposal,
   type TopicSource,
   type TopicSourceKind,
   type TopicStatus,
@@ -118,6 +121,58 @@ function itemFromRow(row: ItemRow): TopicItem {
     nearestTopicId: row.nearest_topic_id,
     nearestScore: row.nearest_score,
     lotId: row.lot_id,
+  };
+}
+
+interface LotRow {
+  id: number;
+  started_at: number;
+  finished_at: number | null;
+  items: number;
+  by_rule: number;
+  classified: number;
+  unclassified: number;
+  proposals: number;
+  error: string | null;
+}
+
+function lotFromRow(row: LotRow): TopicLot {
+  return {
+    id: row.id,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    items: row.items,
+    byRule: row.by_rule,
+    classified: row.classified,
+    unclassified: row.unclassified,
+    proposals: row.proposals,
+    error: row.error,
+  };
+}
+
+interface ProposalRow {
+  id: string;
+  project_id: string | null;
+  title: string;
+  description: string;
+  item_ids: string;
+  score: number;
+  status: ProposalStatus;
+  created_at: number;
+  notified_at: number | null;
+}
+
+function proposalFromRow(row: ProposalRow): TopicProposal {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    title: row.title,
+    description: row.description,
+    itemIds: readList(row.item_ids).filter((id): id is string => typeof id === 'string'),
+    score: row.score,
+    status: row.status,
+    createdAt: row.created_at,
+    notifiedAt: row.notified_at,
   };
 }
 
@@ -544,6 +599,173 @@ export class TopicStore {
       this.sql.prepare('UPDATE topics SET updated_at = ? WHERE id = ?').run(now, intoId);
       return this.getTopic(intoId) as Topic;
     });
+  }
+
+  /** Records that a batch looked at the items: they leave the waiting line, and stay « À classer » unless attached. */
+  markTried(itemIds: string[], lotId: number): void {
+    const mark = this.sql.prepare('UPDATE topic_items SET lot_id = ? WHERE id = ? AND topic_id IS NULL');
+    for (const id of itemIds) mark.run(lotId, id);
+  }
+
+  /** The topic a tried item came closest to, and how close ([SPEC-TP-3]: under the threshold it stays « À classer »). */
+  setNearest(itemId: string, topicId: string, score: number): void {
+    this.sql
+      .prepare('UPDATE topic_items SET nearest_topic_id = ?, nearest_score = ? WHERE id = ? AND topic_id IS NULL')
+      .run(topicId, score, itemId);
+  }
+
+  /** Items tried by a batch that no proposal holds or refused, the latest first: what a batch may still gather. */
+  leftoverItems(limit: number): TopicItem[] {
+    return (
+      this.sql
+        .prepare(
+          `SELECT * FROM topic_items WHERE topic_id IS NULL AND lot_id IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM topic_proposals, json_each(topic_proposals.item_ids)
+               WHERE topic_proposals.status IN ('open', 'ignored') AND json_each.value = topic_items.id)
+           ORDER BY collected_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(limit) as unknown as ItemRow[]
+    ).map(itemFromRow);
+  }
+
+  /** The tried items older than `cutoff` that belong to `projectId` (null: to no project), for the retention. */
+  unclassifiedBefore(projectId: string | null, cutoff: number): TopicItem[] {
+    return (
+      this.sql
+        .prepare(
+          'SELECT * FROM topic_items WHERE topic_id IS NULL AND lot_id IS NOT NULL AND project_id IS ? AND collected_at < ?',
+        )
+        .all(projectId, cutoff) as unknown as ItemRow[]
+    ).map(itemFromRow);
+  }
+
+  /** Active topics whose last contribution (or creation) is before `cutoff`. */
+  idleTopics(cutoff: number): Topic[] {
+    return this.listTopics({ status: 'active' }).filter(
+      (topic) => (topic.lastContributionAt ?? topic.createdAt) < cutoff,
+    );
+  }
+
+  /** The items the proposals of these statuses hold. */
+  proposedItemIds(...statuses: ProposalStatus[]): Set<string> {
+    const ids = new Set<string>();
+    for (const proposal of this.listProposals())
+      if (statuses.includes(proposal.status)) for (const id of proposal.itemIds) ids.add(id);
+    return ids;
+  }
+
+  /** Items attached by a rule (no batch) since `since`, for the lot that follows. */
+  byRuleSince(since: number): number {
+    return (
+      this.sql
+        .prepare(
+          `SELECT COUNT(*) AS n FROM topic_items
+           WHERE attach_mode IN ('thread', 'branch', 'session', 'file', 'task', 'meeting') AND attached_at > ?`,
+        )
+        .get(since) as { n: number }
+    ).n;
+  }
+
+  /** A lot begins. */
+  startLot(now: number): number {
+    return Number(this.sql.prepare('INSERT INTO topic_lots (started_at) VALUES (?)').run(now).lastInsertRowid);
+  }
+
+  finishLot(
+    id: number,
+    stats: { items: number; byRule: number; classified: number; unclassified: number; proposals: number },
+    now: number,
+  ): void {
+    this.sql
+      .prepare(
+        'UPDATE topic_lots SET finished_at = ?, items = ?, by_rule = ?, classified = ?, unclassified = ?, proposals = ? WHERE id = ?',
+      )
+      .run(now, stats.items, stats.byRule, stats.classified, stats.unclassified, stats.proposals, id);
+  }
+
+  /** A lot that failed: its items stay waiting, the cause shows in « Collecte et classement ». */
+  failLot(id: number, error: string, now: number): void {
+    this.sql.prepare('UPDATE topic_lots SET finished_at = ?, error = ? WHERE id = ?').run(now, error, id);
+  }
+
+  /** The lots a stop left running are told interrupted; returns how many. */
+  interruptOpenLots(message: string, now: number): number {
+    return Number(
+      this.sql.prepare('UPDATE topic_lots SET finished_at = ?, error = ? WHERE finished_at IS NULL').run(now, message)
+        .changes,
+    );
+  }
+
+  /** When the lot before `lotId` that went through ended; 0 when there is none. */
+  previousLotEnd(lotId: number): number {
+    const row = this.sql
+      .prepare(
+        'SELECT MAX(finished_at) AS at FROM topic_lots WHERE id < ? AND error IS NULL AND finished_at IS NOT NULL',
+      )
+      .get(lotId) as { at: number | null };
+    return row.at ?? 0;
+  }
+
+  /** The latest lots, the newest first. */
+  lots(limit: number): TopicLot[] {
+    return (
+      this.sql.prepare('SELECT * FROM topic_lots ORDER BY id DESC LIMIT ?').all(limit) as unknown as LotRow[]
+    ).map(lotFromRow);
+  }
+
+  createProposal(
+    input: {
+      projectId: string | null;
+      title: string;
+      description: string;
+      itemIds: string[];
+      score: number;
+      status?: ProposalStatus;
+    },
+    now = Date.now(),
+  ): TopicProposal {
+    const id = randomUUID();
+    this.sql
+      .prepare(
+        'INSERT INTO topic_proposals (id, project_id, title, description, item_ids, score, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        id,
+        input.projectId,
+        input.title,
+        input.description,
+        JSON.stringify(input.itemIds),
+        input.score,
+        input.status ?? 'open',
+        now,
+      );
+    return this.getProposal(id) as TopicProposal;
+  }
+
+  getProposal(id: string): TopicProposal | null {
+    const row = this.sql.prepare('SELECT * FROM topic_proposals WHERE id = ?').get(id) as unknown as
+      ProposalRow | undefined;
+    return row === undefined ? null : proposalFromRow(row);
+  }
+
+  /** The proposals, the newest first, of one status or of all. */
+  listProposals(status: ProposalStatus | null = null): TopicProposal[] {
+    return (
+      this.sql
+        .prepare('SELECT * FROM topic_proposals WHERE (? IS NULL OR status = ?) ORDER BY created_at DESC, rowid DESC')
+        .all(status, status) as unknown as ProposalRow[]
+    ).map(proposalFromRow);
+  }
+
+  /** Settles an open proposal; false when it is gone or was settled already. */
+  settleProposal(id: string, status: Exclude<ProposalStatus, 'open'>): boolean {
+    return (
+      Number(
+        this.sql.prepare("UPDATE topic_proposals SET status = ? WHERE id = ? AND status = 'open'").run(status, id)
+          .changes,
+      ) > 0
+    );
   }
 
   /** The item a source stored under `ref`, if any. */

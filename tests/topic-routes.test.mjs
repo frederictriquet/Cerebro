@@ -24,6 +24,7 @@ const { SlackNotifier, WatchError } = await import('../server/slack.ts');
 const { buildServer } = await import('../server/index.ts');
 const { relayableApiPath } = await import('../server/remotes.ts');
 const { TopicStore } = await import('../server/topic-store.ts');
+const { LOT_ERRORS_SHOWN, mergeErrors } = await import('../server/topic-routes.ts');
 mock.method(UpdateManager.prototype, 'start', () => {});
 mock.method(PeerSync.prototype, 'sync', async function () {
   this.markReady();
@@ -610,6 +611,34 @@ test('the clients are told of each change that was made, and of none that was re
       'merge',
     );
     assert.deepEqual(await told(() => call('DELETE', `/api/topics/${topic.id}`)), [204, 1], 'delete');
+    const proposed = (title) =>
+      store.createProposal(
+        { projectId: null, title, description: '', itemIds: [item({ sourceRef: `${title}-a` }).id], score: 0.8 },
+        5,
+      );
+    const toCreate = proposed('Créée');
+    const toAttach = proposed('Rattachée');
+    const toIgnore = proposed('Ignorée');
+    assert.deepEqual(
+      await told(() => call('POST', `/api/topic-proposals/${toCreate.id}/create`)),
+      [201, 1],
+      'create from a proposal',
+    );
+    assert.deepEqual(
+      await told(() => call('POST', `/api/topic-proposals/${toAttach.id}/attach`, { topicId: other.id })),
+      [200, 1],
+      'attach a proposal',
+    );
+    assert.deepEqual(
+      await told(() => call('POST', `/api/topic-proposals/${toIgnore.id}/ignore`)),
+      [204, 1],
+      'ignore a proposal',
+    );
+    assert.deepEqual(
+      await told(() => call('POST', `/api/topic-proposals/${toIgnore.id}/ignore`)),
+      [409, 0],
+      'settled already',
+    );
     assert.deepEqual(await told(() => call('PATCH', '/api/topics/inconnu', { description: 'x' })), [404, 0], 'refused');
     assert.deepEqual(await told(() => call('POST', '/api/topics', { title: '' })), [400, 0], 'refused');
   } finally {
@@ -649,12 +678,186 @@ test('the machine settings are read with the hold and what waits, saved by a pat
   }
 });
 
+test('the proposals are listed by status, with their items that still exist', async () => {
+  const kept = item({ sourceRef: 'k' });
+  const gone = item({ sourceRef: 'g' });
+  const open = store.createProposal(
+    { projectId: null, title: 'Ouverte', description: 'd', itemIds: [kept.id, gone.id], score: 0.8 },
+    5,
+  );
+  const settled = store.createProposal(
+    { projectId: null, title: 'Réglée', description: '', itemIds: [], score: 0.7 },
+    6,
+  );
+  store.settleProposal(settled.id, 'ignored');
+  store.deleteItem(gone.id);
+  const listed = (await call('GET', '/api/topic-proposals')).body;
+  assert.deepEqual(
+    listed.map((entry) => [entry.id, entry.title, entry.items.map((i) => i.id)]),
+    [[open.id, 'Ouverte', [kept.id]]],
+  );
+  assert.deepEqual(
+    (await call('GET', '/api/topic-proposals?status=ignored')).body
+      .map((entry) => entry.title)
+      .filter((title) => title === 'Réglée' || title === 'Ouverte'),
+    ['Réglée'],
+  );
+  assert.equal((await call('GET', '/api/topic-proposals?status=all')).status, 400);
+});
+
+test('a proposal is turned into a topic with the settings of its project, or attached to one, or ignored', async () => {
+  db.setProjectTopicSettings(project.id, {
+    sources: ['slack'],
+    threshold: 0.6,
+    keepUnclassifiedDays: 30,
+    injectNews: true,
+  });
+  const make = (title, projectId = project.id) => {
+    const a = item({ sourceRef: `${title}-a`, projectId });
+    const b = item({ sourceRef: `${title}-b`, projectId });
+    return {
+      a,
+      b,
+      proposal: store.createProposal(
+        { projectId, title, description: 'Le sujet', itemIds: [a.id, b.id], score: 0.8 },
+        5,
+      ),
+    };
+  };
+  const first = make('Première');
+  const created = await call('POST', `/api/topic-proposals/${first.proposal.id}/create`);
+  assert.equal(created.status, 201);
+  assert.deepEqual(
+    [
+      created.body.title,
+      created.body.description,
+      created.body.projectId,
+      created.body.threshold,
+      created.body.accepts,
+      created.body.items,
+    ],
+    ['Première', 'Le sujet', project.id, 0.6, ['slack'], 2],
+  );
+  assert.deepEqual(
+    [store.getItem(first.a.id).topicId, store.getItem(first.a.id).attachMode],
+    [created.body.id, 'manual'],
+  );
+  assert.equal(store.getProposal(first.proposal.id).status, 'created');
+  assert.equal((await call('POST', `/api/topic-proposals/${first.proposal.id}/create`)).status, 409, 'settled once');
+
+  const second = make('Seconde');
+  const renamed = await call('POST', `/api/topic-proposals/${second.proposal.id}/create`, {
+    title: 'Autre titre',
+    description: 'Autre',
+    keywords: ['k'],
+    projectId: null,
+  });
+  assert.deepEqual(
+    [renamed.body.title, renamed.body.description, renamed.body.keywords, renamed.body.projectId],
+    ['Autre titre', 'Autre', ['k'], null],
+  );
+  assert.equal(
+    (await call('POST', `/api/topic-proposals/${make('Tierce').proposal.id}/create`, { status: 'x' })).status,
+    400,
+  );
+  assert.equal(
+    (await call('POST', `/api/topic-proposals/${make('Quarte').proposal.id}/create`, { projectId: 'inconnu' })).status,
+    404,
+  );
+
+  const third = make('Rattachée');
+  const target = await create({ title: 'Cible' });
+  assert.equal((await call('POST', `/api/topic-proposals/${third.proposal.id}/attach`, {})).status, 400);
+  assert.equal(
+    (await call('POST', `/api/topic-proposals/${third.proposal.id}/attach`, { topicId: 'inconnu' })).status,
+    404,
+  );
+  await call('PATCH', `/api/topics/${(await create({ title: 'Rangé' })).id}`, { status: 'archived' });
+  const archived = store.listTopics({ status: 'archived' })[0];
+  assert.equal(
+    (await call('POST', `/api/topic-proposals/${third.proposal.id}/attach`, { topicId: archived.id })).status,
+    409,
+  );
+  const attached = await call('POST', `/api/topic-proposals/${third.proposal.id}/attach`, { topicId: target.id });
+  assert.deepEqual([attached.status, attached.body.items], [200, 2]);
+  assert.deepEqual(
+    [store.getItem(third.a.id).topicId, store.getProposal(third.proposal.id).status],
+    [target.id, 'attached'],
+  );
+  assert.equal(store.getItem(third.a.id).attachMode, 'manual');
+
+  const fourth = make('Ignorée');
+  assert.equal((await call('POST', `/api/topic-proposals/${fourth.proposal.id}/ignore`)).status, 204);
+  assert.equal(store.getProposal(fourth.proposal.id).status, 'ignored');
+  assert.equal(store.getItem(fourth.a.id).topicId, null, 'the items stay « À classer »');
+  assert.equal((await call('POST', `/api/topic-proposals/${fourth.proposal.id}/ignore`)).status, 409);
+  assert.equal((await call('POST', '/api/topic-proposals/inconnue/ignore')).status, 404);
+  assert.equal((await call('POST', '/api/topic-proposals/inconnue/create')).status, 404);
+  db.setProjectTopicSettings(project.id, null);
+});
+
+test('a proposal whose items were forgotten cannot become a topic, one whose items were taken elsewhere attaches what is left', async () => {
+  const a = item({ sourceRef: 'fa' });
+  const b = item({ sourceRef: 'fb' });
+  const proposal = store.createProposal(
+    { projectId: null, title: 'Vide', description: '', itemIds: [a.id, b.id], score: 0.8 },
+    5,
+  );
+  const target = await create({ title: 'Cible' });
+  store.attachItem(a.id, target.id, 'manual', null, Date.now());
+  store.deleteItem(b.id);
+  const refused = await call('POST', `/api/topic-proposals/${proposal.id}/create`);
+  assert.equal(refused.status, 409);
+  assert.equal(store.listTopics().length, 1, 'no empty topic');
+  assert.equal(store.getProposal(proposal.id).status, 'open');
+  const attached = await call('POST', `/api/topic-proposals/${proposal.id}/attach`, { topicId: target.id });
+  assert.equal(attached.status, 200);
+  assert.equal(store.getProposal(proposal.id).status, 'attached');
+});
+
+test('the errors of the collection and of the batches make one list, the latest first, thirty at most', () => {
+  const entry = (source, at) => ({ source, message: `${source} ${at}`, at });
+  assert.deepEqual(mergeErrors([], []), []);
+  assert.deepEqual(
+    mergeErrors([entry('slack', 10), entry('ci', 30)], [entry('batch', 20), entry('files', 40)]).map((e) => e.at),
+    [40, 30, 20, 10],
+  );
+  const many = mergeErrors(
+    Array.from({ length: 20 }, (_, i) => entry('slack', i)),
+    Array.from({ length: 20 }, (_, i) => entry('batch', 100 + i)),
+  );
+  assert.equal(many.length, LOT_ERRORS_SHOWN);
+  assert.equal(LOT_ERRORS_SHOWN, 30);
+  assert.deepEqual([many[0].at, many[19].at, many[20].at, many[29].at], [119, 100, 19, 10]);
+});
+
+test('the lots and what the batches and the collection could not do are served for « Collecte et classement »', async () => {
+  const empty = (await call('GET', '/api/topic-lots')).body;
+  assert.deepEqual(empty.lots, []);
+  assert.deepEqual(empty.status, { running: false, waitingQuota: false, nextPassAt: null, failures: 0 });
+  assert.deepEqual(empty.errors, []);
+  const lot = store.startLot(10);
+  store.finishLot(lot, { items: 4, byRule: 1, classified: 3, unclassified: 1, proposals: 0 }, 20);
+  const failed = store.startLot(30);
+  store.failLot(failed, 'quota atteint', 40);
+  const lots = (await call('GET', '/api/topic-lots')).body.lots;
+  assert.deepEqual(
+    lots.map((entry) => [entry.id, entry.items, entry.classified, entry.error]),
+    [
+      [failed, 0, 0, 'quota atteint'],
+      [lot, 4, 3, null],
+    ],
+  );
+  db.connection.prepare('DELETE FROM topic_lots').run();
+});
+
 test('the routes of the topics are relayed to a remote machine, the ones of an agent are not', () => {
   for (const path of [
     'topics',
     'topics/abc/items',
     'topic-items',
     'topic-proposals/p/create',
+    'topic-lots',
     'topic-settings',
     'meetings/notes',
   ])
