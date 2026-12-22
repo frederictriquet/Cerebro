@@ -7,13 +7,14 @@ import { useStore } from '../store.tsx';
 import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
 import { UsageDetail, UsageSummary } from '../UsageGauges.tsx';
 import { useMachineSettings } from './MachineSettings.tsx';
+import { PlannerItem } from './PlannerItem.tsx';
 import { Popover } from './Popover.tsx';
 import { SlackPanel } from './SlackPanel.tsx';
 
 /**
- * [SPEC-UI-1] Status bar: connection, Slack, sound, notifications, Advisor, Trust, extensions, quota gauges and
- * version. A panel opens above its item; the Settings space shows the same panels, over the same state
- * (`MachineSettingsProvider`) ([SPEC-UI-2], [SPEC-UI-9]).
+ * [SPEC-UI-1] Status bar: connection, Slack, sound, notifications, Advisor, Trust, extensions, the runs of the planner
+ * that remain today ([SPEC-AG-6]), quota gauges and version. A panel opens above its item; the Settings space shows the
+ * same panels, over the same state (`MachineSettingsProvider`) ([SPEC-UI-2], [SPEC-UI-9]).
  */
 export function StatusBar() {
   const { extensions, connected, muted, setMuted, desktopNotif, setDesktopNotif } = useStore();
@@ -147,6 +148,7 @@ export function StatusBar() {
         Extensions <b>{extensions.length === 0 ? 'aucune' : plural(extensions.length, 'configurée')}</b>
       </button>
       {showExtensions ? <ExtensionsDialog onClose={() => setShowExtensions(false)} /> : null}
+      <PlannerItem />
       <div className="status-right">
         <Popover
           label="Consommation"

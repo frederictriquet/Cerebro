@@ -9,9 +9,9 @@ import './home.css';
  * [SPEC-UI-4] The strip of indicators. Each number counts the lines of the list it leads to: « en cours » and
  * « inactives » open the Sessions space of the scope, « à traiter » moves to the panel of the same screen, and its
  * « dont N questions » filters that panel on what waits for a permission or an answer. « copies à intégrer » and
- * « pipelines en échec » lead to the Git space and « à trancher » to the Tâches space; all three are drawn only when
- * something is counted; an indicator whose data
- * comes with a later lot is not drawn.
+ * « pipelines en échec » lead to the Git space, « à trancher » to the Tâches space and « exécutions restantes » (the runs
+ * of today that still have to start, [SPEC-AG-6]) to the Agenda; all four are drawn only when something is counted; an
+ * indicator whose data comes with a later lot is not drawn.
  */
 export function HomeIndicators({
   projectId,
@@ -20,6 +20,7 @@ export function HomeIndicators({
   failing = 0,
   toDecide = 0,
   queued = 0,
+  remaining = 0,
   onShowAttention,
 }: {
   projectId: string | null;
@@ -32,11 +33,14 @@ export function HomeIndicators({
   toDecide?: number;
   /** Tasks of the scope in the queue of the Pipeline, which start by themselves ([SPEC-PL-10]); drawn when not zero. */
   queued?: number;
+  /** Runs of the Agenda for this scope that still have to start today ([SPEC-AG-6]); drawn when not zero. */
+  remaining?: number;
   onShowAttention: (filter: AttentionFilter) => void;
 }) {
   const sessions = href(scopeHash(projectId, 'sessions'));
   const git = href(scopeHash(projectId, 'git'));
   const tasks = href(scopeHash(projectId, 'tasks'));
+  const agenda = href(scopeHash(projectId, 'agenda'));
   return (
     <ul className="home-kpis" aria-label="Indicateurs">
       <li className="home-kpi running">
@@ -84,6 +88,14 @@ export function HomeIndicators({
           <a href={tasks} title="Questions, actions et confirmations des analyses : ouvrir l’espace Tâches">
             <b>{toDecide}</b>
             <span>à trancher</span>
+          </a>
+        </li>
+      ) : null}
+      {remaining > 0 ? (
+        <li className="home-kpi remaining">
+          <a href={agenda} title="Exécutions de l’Agenda qui n’ont pas encore démarré aujourd’hui : ouvrir l’Agenda">
+            <b>{remaining}</b>
+            <span>{pluralize(remaining, 'exécution restante', 'exécutions restantes')}</span>
           </a>
         </li>
       ) : null}

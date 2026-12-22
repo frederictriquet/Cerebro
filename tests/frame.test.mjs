@@ -12,6 +12,7 @@ import * as scope from '../web/src/frame/scope.ts';
 import * as quotaCeiling from '../web/src/frame/quota-ceiling.ts';
 import * as rowOverflow from '../web/src/frame/row-overflow.ts';
 import * as picker from '../web/src/picker.ts';
+import * as routeModule from '../web/src/route.ts';
 import * as inventoryCache from '../web/src/worktrees/inventory-cache.ts';
 import { view as copyView } from './fixtures/worktree-view.mjs';
 
@@ -531,6 +532,7 @@ async function statusBar(state, advisor = { model: null, setModel() {} }, trust 
         usage: { usage: [], failed: false, updates: [], replaceUpdate() {} },
       }),
     },
+    './PlannerItem.tsx': { PlannerItem: part('planner-item') },
     './Popover.tsx': { Popover },
     './SlackPanel.tsx': { SlackPanel: part('slack-panel') },
   });
@@ -551,8 +553,9 @@ test('la barre d’état montre la connexion, Slack, le son, les notifications, 
   assert.match(html, /Extensions <b>2 configurées<\/b>/);
   assert.match(html, /<p class="app-version">Cerebro v1\.0\.0<\/p>/);
   assert.match(html, /data-part="usage-summary"/);
-  // The planner and its remaining runs arrive with the scheduler.
-  assert.doesNotMatch(html, /Planificateur/);
+  // The runs of the planner that remain today stand between the extensions and the gauges ([SPEC-AG-6]).
+  assert.ok(html.indexOf('Extensions <b>') < html.indexOf('data-part="planner-item"'));
+  assert.ok(html.indexOf('data-part="planner-item"') < html.indexOf('<div class="status-right">'));
   // A closed panel is not rendered.
   assert.doesNotMatch(html, /advisor-panel|trust-panel|slack-panel|usage-detail/);
 });
@@ -569,6 +572,68 @@ test('la barre d’état dit une connexion perdue, le son coupé et les réglage
   assert.match(html, /Advisor <b>…<\/b>/);
   assert.match(html, /Trust <b>…<\/b>/);
   assert.match(html, /Extensions <b>aucune<\/b>/);
+});
+
+const plannerScopes = [];
+let plannerReading = { remaining: null, planningUnavailable: false, failure: null };
+const { PlannerItem, PlannerView } = await (
+  await compile('frame/PlannerItem')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../agenda/useTodayAgenda.ts': {
+    useTodayAgenda: (projectId) => {
+      plannerScopes.push(projectId);
+      return plannerReading;
+    },
+  },
+  '../format.ts': format,
+  '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
+});
+const reading = (patch) => ({ remaining: null, planningUnavailable: false, failure: null, ...patch });
+
+test('le Planificateur de la barre d’état compte les exécutions qui restent aujourd’hui et mène à l’Agenda', () => {
+  const html = (patch) => renderToStaticMarkup(h(PlannerView, { reading: reading(patch) }));
+  assert.equal(
+    html({ remaining: 3 }),
+    '<a class="status-item status-button planner" href="#/agenda" title="Exécutions de l’Agenda qui n’ont pas encore démarré aujourd’hui, tous projets : ouvrir l’Agenda">Planificateur : <b>3 exécutions restantes</b> aujourd’hui</a>',
+  );
+  assert.match(html({ remaining: 1 }), /<b>1 exécution restante<\/b> aujourd’hui/);
+  // Zero is written, not left out: the planner is there and has nothing left to start.
+  assert.match(html({ remaining: 0 }), /Planificateur : <b>0 exécution restante<\/b> aujourd’hui/);
+});
+
+test('le Planificateur n’est pas dessiné avant la première lecture ni sur une machine sans planificateur', () => {
+  const html = (patch) => renderToStaticMarkup(h(PlannerView, { reading: reading(patch) }));
+  assert.equal(html({ remaining: null }), '');
+  assert.equal(html({ remaining: null, planningUnavailable: true }), '');
+  // A number kept from before cannot be shown for a machine that has no planner.
+  assert.equal(html({ remaining: 4, planningUnavailable: true }), '');
+});
+
+test('le Planificateur écrit l’échec de la lecture à la place d’un nombre peut-être périmé, et mène à l’Agenda', () => {
+  const html = renderToStaticMarkup(h(PlannerView, { reading: reading({ remaining: 3, failure: 'Délai dépassé' }) }));
+  assert.match(html, /^<a class="status-item status-button planner failing" href="#\/agenda"/);
+  assert.match(html, /title="Lecture de l’agenda impossible : Délai dépassé\. Ouvrir l’Agenda\."/);
+  assert.match(html, />Planificateur : <b>lecture impossible<\/b><\/a>$/);
+  assert.doesNotMatch(html, /restante/);
+  // Without a number to replace, the failure is told all the same.
+  assert.match(
+    renderToStaticMarkup(h(PlannerView, { reading: reading({ failure: 'Délai dépassé' }) })),
+    /lecture impossible/,
+  );
+});
+
+test('l’élément de la barre d’état lit les exécutions de tous les projets', () => {
+  plannerReading = reading({ remaining: 2 });
+  plannerScopes.length = 0;
+  try {
+    const html = renderToStaticMarkup(h(PlannerItem));
+    assert.deepEqual(plannerScopes, [null]);
+    assert.match(html, /<b>2 exécutions restantes<\/b>/);
+  } finally {
+    plannerReading = reading({});
+  }
 });
 
 const windowOf = (label, percent, extra = {}) => ({ label, percent, resetsAt: null, minutes: null, ...extra });

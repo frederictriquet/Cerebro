@@ -549,6 +549,8 @@ const pipelineScopes = [];
 let boardPipeline = { view: null, error: null, missing: false, retry() {} };
 let boardQuestions = [];
 let boardQuestionsError = null;
+const plannerScopes = [];
+let boardPlanner = { remaining: null, planningUnavailable: false, failure: null };
 const { HomeBoard } = await (
   await compile('home/HomeBoard')
 )({
@@ -561,6 +563,12 @@ const { HomeBoard } = await (
     },
   },
   '../ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('div', { 'data-zone': zone }, children) },
+  '../agenda/useTodayAgenda.ts': {
+    useTodayAgenda: (projectId) => {
+      plannerScopes.push(projectId);
+      return boardPlanner;
+    },
+  },
   '../frame/TodoPanel.tsx': { TodoPanel: part('todo-list') },
   '../PipelineWatches.tsx': { usePipelineWatchList: () => boardWatchList },
   '../polling.tsx': { useNow: () => now },
@@ -823,6 +831,67 @@ test('the strip counts the queue of the Pipeline, draws it only when it is not e
   assert.equal(anchors.length, 1);
   anchors[0].props.onClick();
   assert.deepEqual(tasksViews, ['pipeline']);
+});
+
+test('the strip counts the runs of the Agenda that still have to start today, draws them only when there are some, and opens the Agenda', () => {
+  const render = (props) =>
+    renderToStaticMarkup(
+      h(HomeIndicators, {
+        projectId: null,
+        indicators: { running: 0, attention: 0, questions: 0, inactive: 0 },
+        onShowAttention() {},
+        ...props,
+      }),
+    );
+  assert.doesNotMatch(render({}), /restante/);
+  assert.doesNotMatch(render({ remaining: 0 }), /restante/);
+  assert.match(
+    render({ remaining: 3 }),
+    /<li class="home-kpi remaining"><a href="#\/agenda"[^>]*><b>3<\/b><span>exécutions restantes<\/span><\/a><\/li>/,
+  );
+  assert.match(
+    render({ remaining: 1, projectId: 'fournil' }),
+    /<a href="#\/p\/fournil\/agenda"[^>]*><b>1<\/b><span>exécution restante<\/span>/,
+  );
+  // Between « à trancher » and « copies à intégrer », as the spec lists them.
+  const all = render({ queued: 1, toDecide: 1, remaining: 2, copies: 1, failing: 1 });
+  const order = ['en file', 'à trancher', 'exécutions restantes', 'copie à intégrer', 'pipeline en échec'].map((text) =>
+    all.indexOf(`<span>${text}</span>`),
+  );
+  assert.ok(
+    order.every((at) => at > 0) && order.every((at, index) => index === 0 || order[index - 1] < at),
+    String(order),
+  );
+});
+
+test('the home reads the runs of today for its scope and gives the strip their number, nothing while it has none to give', () => {
+  panelSessions = sessions;
+  try {
+    boardPlanner = { remaining: 3, planningUnavailable: false, failure: null };
+    plannerScopes.length = 0;
+    const all = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
+    assert.deepEqual(plannerScopes, [null]);
+    assert.match(
+      all,
+      /<li class="home-kpi remaining"><a href="#\/agenda"[^>]*><b>3<\/b><span>exécutions restantes<\/span>/,
+    );
+    plannerScopes.length = 0;
+    const project = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
+    assert.deepEqual(plannerScopes, ['potager']);
+    assert.match(project, /<a href="#\/p\/potager\/agenda"[^>]*><b>3<\/b><span>exécutions restantes<\/span>/);
+    // Before the first reading, on a machine without a planner and after a failure, the strip has nothing to draw.
+    for (const reading of [
+      { remaining: null, planningUnavailable: false, failure: null },
+      { remaining: null, planningUnavailable: true, failure: null },
+      { remaining: null, planningUnavailable: false, failure: 'Délai dépassé' },
+      { remaining: 0, planningUnavailable: false, failure: null },
+    ]) {
+      boardPlanner = reading;
+      assert.doesNotMatch(renderToStaticMarkup(h(HomeBoard, { projectId: null })), /restante/, JSON.stringify(reading));
+    }
+  } finally {
+    boardPlanner = { remaining: null, planningUnavailable: false, failure: null };
+  }
 });
 
 test('the home reads the Pipeline once for the scope, gives it to the strip and to its panel', () => {

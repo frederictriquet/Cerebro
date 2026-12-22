@@ -5,6 +5,7 @@ import { decisionsToTake } from '../backlog/decision-signal.ts';
 import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
+import { useTodayAgenda } from '../agenda/useTodayAgenda.ts';
 import { usePipeline } from '../pipeline/usePipeline.ts';
 import { usePipelineWatchList } from '../PipelineWatches.tsx';
 import { useNow } from '../polling.tsx';
@@ -49,6 +50,8 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
   const copies = useCopiesToIntegrate(projectId);
   // Read once for the strip (« en file ») and the panel « Pipeline ».
   const pipeline = usePipeline(projectId);
+  // The runs of the Agenda of this scope that still have to start today ([SPEC-AG-6]).
+  const planner = useTodayAgenda(projectId);
   const failing = useMemo(
     () => failingPipelines(watchList.list, scoped, projectId, now),
     [watchList.list, scoped, projectId, now],
@@ -66,6 +69,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         failing={failing.length}
         toDecide={toDecide.length}
         queued={pipeline.view?.columns.queue.length ?? 0}
+        remaining={planner.remaining ?? 0}
         onShowAttention={(next) => {
           setFilter(next);
           attention.current?.focus();

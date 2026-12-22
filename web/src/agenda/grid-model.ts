@@ -100,7 +100,7 @@ const TONES: Record<ScheduledRunStatus, GridTone> = {
 };
 
 /** A run that has not started waits for its time: it is drawn as long as the item lets it run. */
-const WAITING: readonly ScheduledRunStatus[] = ['pending', 'waiting-confirm', 'waiting-place'];
+export const WAITING_RUN_STATUSES: readonly ScheduledRunStatus[] = ['pending', 'waiting-confirm', 'waiting-place'];
 const OPEN: readonly ScheduledRunStatus[] = ['launching', 'running'];
 const SETTLED: readonly ScheduledRunStatus[] = ['succeeded', 'failed', 'missed', 'skipped', 'cancelled'];
 
@@ -143,7 +143,9 @@ export function runItem(
   const planned = (item?.maxMinutes ?? DEFAULT_MAX_MINUTES) * 60_000;
   const end =
     occurrence.finishedAt ??
-    (OPEN.includes(occurrence.status) ? now : start + (WAITING.includes(occurrence.status) ? planned : MIN_ENTRY_MS));
+    (OPEN.includes(occurrence.status)
+      ? now
+      : start + (WAITING_RUN_STATUSES.includes(occurrence.status) ? planned : MIN_ENTRY_MS));
   const state = runState(occurrence);
   const title = item?.label ?? 'Élément planifié';
   return {

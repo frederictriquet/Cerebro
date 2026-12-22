@@ -822,6 +822,17 @@
   font-weight: 600;
 }
 
+/* [SPEC-AG-6] « Planificateur » leads to the Agenda: a link drawn like the buttons around it; red when its reading failed. */
+a.status-button,
+a.status-button:hover {
+  text-decoration: none;
+}
+
+.status-button.failing,
+.status-button.failing b {
+  color: var(--danger);
+}
+
 .status-button.off {
   color: var(--faint);
   text-decoration: line-through;
