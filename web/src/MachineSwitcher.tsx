@@ -198,7 +198,8 @@ export function MachineSwitcher() {
   const { connected, sessions } = useStore();
   const { info, hidden } = useContext(MachineWatchContext);
 
-  if (!info || info.remotes.length === 0) return null;
+  // The local machine is always there, even alone: the tab says which machine the screen shows ([SPEC-UI-1]).
+  if (!info) return null;
 
   const pills: { id: string | null; name: string; status: RemoteVersionStatus | null; version: string }[] = [
     {
@@ -259,7 +260,7 @@ export function MachineSwitcher() {
                 {mark}
               </span>
             ) : null}
-            {attention > 0 ? (
+            {attention > 0 && !active ? (
               <span className={`machine-badge ${tone}`} aria-label={detail ?? undefined}>
                 {tone === 'waiting' ? '? ' : null}
                 {attention}

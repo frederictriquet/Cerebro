@@ -742,6 +742,10 @@ test('le résumé des quotas montre une barre par fenêtre et le nom du compte',
     h(UsageSummary, { state: { usage, failed: false, ceiling: noCeiling, updates: [], replaceUpdate() {} } }),
   );
   assert.match(html, /<span class="usage-account">one<\/span>/);
+  // The agent is named in its color, with the account in the tooltip; the mockup has no logo there.
+  assert.match(html, /<span class="usage-agent usage-agent-claude" title="claude · one@example.test">claude<\/span>/);
+  assert.match(html, /<span class="usage-agent usage-agent-codex" title="codex">codex<\/span>/);
+  assert.doesNotMatch(html, /agent-logo/);
   assert.match(html, /<span class="gauge-bar ok"[^>]*role="meter"[^>]*aria-valuenow="32"/);
   assert.match(html, /<span class="gauge-bar high"[^>]*aria-valuenow="91"/);
   assert.match(html, /<span class="gauge-bar-value">91 %<\/span>/);

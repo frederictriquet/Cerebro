@@ -1,4 +1,4 @@
-import { AgentLabel, AgentLogo } from './AgentLabel.tsx';
+import { AgentLabel } from './AgentLabel.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, getUpdates, getUsage, setAutoUpdate, startUpdate } from './api.ts';
 import { AGENT_LABEL, errorMessage, formatDateTime, formatDuration, relativeTime } from './format.ts';
@@ -364,8 +364,8 @@ export function UsageSummary({ state }: { state: UsageState }) {
             aria-label={usageTitle(u)}
             data-weight={Math.max(1, u.windows.length)}
           >
-            <span className="agent-label" title={usageTitle(u)}>
-              <AgentLogo agent={u.agent} />
+            <span className={`usage-agent usage-agent-${u.agent}`} title={usageTitle(u)}>
+              {AGENT_LABEL[u.agent]}
             </span>
             {u.account === undefined ? null : <span className="usage-account">{accountName(u.account)}</span>}
             {ceiling !== null && heldOut(u.windows, ceiling) ? <HeldOut ceiling={ceiling} /> : null}

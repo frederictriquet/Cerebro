@@ -46,6 +46,7 @@ export function BellButton({ activeSessionId }: { activeSessionId: string | null
             <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
           </svg>
           {attention.length > 0 ? <span className="topbar-count">{attention.length}</span> : null}
+          <span className="topbar-label">à traiter</span>
         </button>
       )}
     >
