@@ -113,7 +113,12 @@ test('the top bar styles keep the machines in one group and drop the labels unde
   assert.match(css, /\.topbar \.machine-pill \+ \.machine-pill \{[^}]*border-left: 1px solid var\(--line\)/s);
   assert.match(css, /\.topbar \.machine-name \{\s*max-width: 18ch;/);
   assert.match(css, /@media \(max-width: 1680px\) \{\s*\.topbar-search-text \{\s*display: none;/);
-  assert.match(css, /@media \(max-width: 1680px\) \{\s*\.statusbar \.planner:not\(\.failing\) \{\s*display: none;/);
+  assert.match(
+    css,
+    /@media \(max-width: 1680px\) \{\s*\.statusbar \.planner:not\(\.failing\),\s*\.statusbar \.app-version \{\s*display: none;/,
+  );
+  assert.match(css, /\.gauge-bar\.high \.gauge-bar-value \{\s*color: var\(--danger\);/);
+  assert.match(css, /\.gauge-bar\.warn \.gauge-bar-value \{\s*color: var\(--waiting\);/);
   assert.match(css, /@media \(max-width: 1680px\) \{\s*\.meeting-chip \.meeting-name \{\s*display: none;/);
   assert.match(css, /@media \(max-width: 1700px\) \{\s*\.topbar-label \{\s*display: none;/);
   assert.match(

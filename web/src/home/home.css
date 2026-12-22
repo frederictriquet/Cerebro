@@ -454,7 +454,7 @@
 
 /* The reason a run did not start can be long: the pill cuts it, the title says it whole. */
 .home-event-end .pill.result {
-  max-width: 24ch;
+  max-width: 16ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

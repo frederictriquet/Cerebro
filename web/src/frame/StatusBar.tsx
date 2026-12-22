@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { AdvisorPanel } from '../AdvisorSettings.tsx';
 import { ExtensionsDialog } from '../ExtensionsDialog.tsx';
-import { plural } from '../format.ts';
 import { AppVersion } from '../MachineSwitcher.tsx';
 import { useStore } from '../store.tsx';
 import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
@@ -27,7 +26,7 @@ export function StatusBar() {
     <footer className="statusbar" aria-label="État de cette machine">
       <span className={`status-item connection ${connected ? 'on' : 'off'}`} role="status">
         <span className="status-dot" aria-hidden="true" />
-        {connected ? 'connecté' : 'reconnexion…'}
+        {connected ? 'Connecté' : 'Reconnexion…'}
       </span>
       {procFailure ? (
         <span
@@ -137,7 +136,7 @@ export function StatusBar() {
             title="Approbation automatique du dossier de travail des sessions (Claude, Codex, Grok, Gemini)"
             onClick={toggle}
           >
-            Trust <b>{trustFolders.enabled === undefined ? '…' : trustFolders.enabled ? 'automatique' : 'manuel'}</b>
+            Trust {trustFolders.enabled === undefined ? '…' : trustFolders.enabled ? 'auto' : 'manuel'}
           </button>
         )}
       >
@@ -155,7 +154,7 @@ export function StatusBar() {
         title="Catalogue des fonctionnalités supplémentaires (serveurs MCP, skills) activables par projet ou au lancement"
         onClick={() => setShowExtensions(true)}
       >
-        Extensions <b>{extensions.length === 0 ? 'aucune' : plural(extensions.length, 'configurée')}</b>
+        Extensions {extensions.length}
       </button>
       {showExtensions ? <ExtensionsDialog onClose={() => setShowExtensions(false)} /> : null}
       <PlannerItem />

@@ -991,9 +991,10 @@ a.status-button:hover {
   }
 }
 
-/* Under 1680 px the runs of the planner leave the bar to the gauges, as in the mockup; a failing reading stays. */
+/* Under 1680 px the runs of the planner and the version leave the bar to the gauges, as in the mockup; a failing reading stays. */
 @media (max-width: 1680px) {
-  .statusbar .planner:not(.failing) {
+  .statusbar .planner:not(.failing),
+  .statusbar .app-version {
     display: none;
   }
 }
@@ -1092,8 +1093,12 @@ a.status-button:hover {
 }
 
 .statusbar .usage-held {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
   color: var(--danger);
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 15px;
   white-space: nowrap;
 }
 
@@ -1101,6 +1106,15 @@ a.status-button:hover {
   min-width: 3.2ch;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+
+/* The figure takes the color of the level, as in the mockup. */
+.gauge-bar.warn .gauge-bar-value {
+  color: var(--waiting);
+}
+
+.gauge-bar.high .gauge-bar-value {
+  color: var(--danger);
 }
 
 .usage-summary-empty.failed {

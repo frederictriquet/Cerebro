@@ -11,6 +11,7 @@ import * as gitCopies from '../web/src/git/copies.ts';
 import * as scope from '../web/src/frame/scope.ts';
 import * as quotaCeiling from '../web/src/frame/quota-ceiling.ts';
 import * as rowOverflow from '../web/src/frame/row-overflow.ts';
+import * as usageSummaryModule from '../web/src/frame/usage-summary.ts';
 import * as picker from '../web/src/picker.ts';
 import * as routeModule from '../web/src/route.ts';
 import * as inventoryCache from '../web/src/worktrees/inventory-cache.ts';
@@ -593,18 +594,18 @@ test('la barre d’état montre la connexion, Slack, le son, les notifications, 
   const html = await statusBar(store({ extensions: [{ id: 'one' }, { id: 'two' }] }));
   assert.match(
     html,
-    /<span class="status-item connection on" role="status"><span class="status-dot" aria-hidden="true"><\/span>connecté<\/span>/,
+    /<span class="status-item connection on" role="status"><span class="status-dot" aria-hidden="true"><\/span>Connecté<\/span>/,
   );
   assert.match(html, /class="status-item status-button off"[^>]*>.*Slack<\/button>/);
   assert.match(html, /aria-pressed="true"[^>]*>Son<\/button>/);
   assert.match(html, /aria-pressed="true"[^>]*>Notif<\/button>/);
   assert.match(html, /Advisor <b>désactivé<\/b>/);
-  assert.match(html, /Trust <b>automatique<\/b>/);
-  assert.match(html, /Extensions <b>2 configurées<\/b>/);
+  assert.match(html, /Trust auto<\/button>/);
+  assert.match(html, /Extensions 2<\/button>/);
   assert.match(html, /<p class="app-version">Cerebro v1\.0\.0<\/p>/);
   assert.match(html, /data-part="usage-summary"/);
   // The runs of the planner that remain today stand between the extensions and the gauges ([SPEC-AG-6]).
-  assert.ok(html.indexOf('Extensions <b>') < html.indexOf('data-part="planner-item"'));
+  assert.ok(html.indexOf('Extensions 2') < html.indexOf('data-part="planner-item"'));
   assert.ok(html.indexOf('data-part="planner-item"') < html.indexOf('<div class="status-right">'));
   // A closed panel is not rendered.
   assert.doesNotMatch(html, /advisor-panel|trust-panel|slack-panel|usage-detail/);
@@ -616,12 +617,12 @@ test('la barre d’état dit une connexion perdue, le son coupé et les réglage
     { model: undefined, setModel() {} },
     { enabled: undefined, setEnabled() {} },
   );
-  assert.match(html, /<span class="status-item connection off" role="status">.*reconnexion…<\/span>/);
+  assert.match(html, /<span class="status-item connection off" role="status">.*Reconnexion…<\/span>/);
   assert.match(html, /aria-pressed="false"[^>]*>Son<\/button>/);
   assert.match(html, /status-button off"[^>]*aria-pressed="false"[^>]*>Notif<\/button>/);
   assert.match(html, /Advisor <b>…<\/b>/);
-  assert.match(html, /Trust <b>…<\/b>/);
-  assert.match(html, /Extensions <b>aucune<\/b>/);
+  assert.match(html, /Trust …<\/button>/);
+  assert.match(html, /Extensions 0<\/button>/);
 });
 
 test('la barre d’état écrit pourquoi le serveur ne lit plus les processus, tant que la lecture échoue', async () => {
@@ -721,6 +722,7 @@ const { UsageSummary, UsageDetail } = await (
   './format.ts': format,
   './frame/quota-ceiling.ts': quotaCeiling,
   './frame/row-overflow.ts': rowOverflow,
+  './frame/usage-summary.ts': usageSummaryModule,
   './polling.tsx': { useNow: () => Date.parse('2026-12-20T12:00:00Z'), usePolling() {} },
   './settings/scheduler-api.ts': { loadScheduler: async () => ({ quotaPercent: 90 }) },
   './store.tsx': { useStore: () => ({ pipelineVersion: 0, connected: true }) },
@@ -741,7 +743,7 @@ test('le résumé des quotas montre une barre par fenêtre et le nom du compte',
   const html = renderToStaticMarkup(
     h(UsageSummary, { state: { usage, failed: false, ceiling: noCeiling, updates: [], replaceUpdate() {} } }),
   );
-  assert.match(html, /<span class="usage-account">one<\/span>/);
+  assert.doesNotMatch(html, /usage-account/);
   // The agent is named in its color, with the account in the tooltip; the mockup has no logo there.
   assert.match(html, /<span class="usage-agent usage-agent-claude" title="claude · one@example.test">claude<\/span>/);
   assert.match(html, /<span class="usage-agent usage-agent-codex" title="codex">codex<\/span>/);
@@ -751,7 +753,7 @@ test('le résumé des quotas montre une barre par fenêtre et le nom du compte',
   assert.match(html, /<span class="gauge-bar-value">91 %<\/span>/);
   // The bar says « sem. », the tooltip and the accessible name keep the full name.
   assert.match(html, /<span class="gauge-bar-label">sem\.<\/span>/);
-  assert.match(html, /<span class="gauge-bar-label">sem\. Fable<\/span>/);
+  assert.match(html, /<span class="gauge-bar-label">Fable<\/span>/);
   assert.match(html, /aria-label="Semaine Fable"/);
   // Each account tells how many gauges it holds, for the counter of those left out.
   assert.match(html, /<span class="usage-summary-agent"[^>]*data-weight="3"/);
@@ -768,6 +770,24 @@ test('le résumé des quotas montre une barre par fenêtre et le nom du compte',
     h(UsageSummary, { state: { usage: null, failed: true, ceiling: noCeiling, updates: [], replaceUpdate() {} } }),
   );
   assert.match(failed, /<span class="usage-summary-empty failed">Consommation indisponible<\/span>/);
+});
+
+test('une jauge à 0 % de la barre d’état n’a pas de piste, une autre en a une', () => {
+  const usage = [
+    {
+      agent: 'codex',
+      windows: [windowOf('Semaine', 0), windowOf('5 h', 12)],
+      error: null,
+      auth: null,
+      updatedAt: null,
+    },
+  ];
+  const state = { usage, failed: false, ceiling: { percent: 0, error: null }, updates: [], replaceUpdate() {} };
+  const html = renderToStaticMarkup(h(UsageSummary, { state }));
+  assert.match(html, /<span class="gauge-bar-label">sem\.<\/span><span class="gauge-bar-value">0 %<\/span>/);
+  assert.equal([...html.matchAll(/gauge-bar-track/g)].length, 1, 'only the 12 % gauge has a track');
+  // The figure keeps its level: a gauge at 0 % stays a meter for a screen reader.
+  assert.match(html, /aria-label="Semaine"[^>]*aria-valuenow="0"/);
 });
 
 test('la barre d’état n’affiche que des jauges entières et compte celles qu’elle laisse de côté', () => {
@@ -961,9 +981,14 @@ test('the status bar marks the ceiling of the scheduler on each gauge and holds 
   const state = (ceiling) => ({ usage, failed: false, ceiling, updates: [], replaceUpdate() {} });
   const html = renderToStaticMarkup(h(UsageSummary, { state: state({ percent: 90, error: null }) }));
   // One mark per gauge, at the ceiling, and one account held out: the one whose highest window reached it.
-  assert.equal([...html.matchAll(/<span class="gauge-bar-ceiling" style="left:90%"><\/span>/g)].length, 4);
+  // The second account shows its week only: its 5 h gauge, under the ceiling, stays in the panel.
+  assert.equal([...html.matchAll(/<span class="gauge-bar-ceiling" style="left:90%"><\/span>/g)].length, 3);
   assert.equal([...html.matchAll(/hors lancements/g)].length, 1);
-  assert.match(html, /<span class="usage-account">one<\/span><span class="usage-held"[^>]*>hors lancements<\/span>/);
+  // The tag follows the gauges of the account, as in the mockup.
+  assert.match(
+    html,
+    /<span class="gauge-bar-value">91 %<\/span><\/span><span class="usage-held"[^>]*>hors lancements<\/span>/,
+  );
   assert.match(html, /title="[^"]*Plafond de lancement atteint \(90 %\)/);
   assert.match(html, /plafond de lancement 90 %/);
   // Exactly at the ceiling counts as reached; below it, no.

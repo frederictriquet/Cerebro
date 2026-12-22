@@ -4,6 +4,7 @@ import { ApiError, getUpdates, getUsage, setAutoUpdate, startUpdate } from './ap
 import { AGENT_LABEL, errorMessage, formatDateTime, formatDuration, relativeTime } from './format.ts';
 import { ceilingMark, heldOut, heldOutTitle, NO_CEILING, type Ceiling } from './frame/quota-ceiling.ts';
 import { hiddenWeight, rowItems } from './frame/row-overflow.ts';
+import { summaryEntries } from './frame/usage-summary.ts';
 import { useNow, usePolling } from './polling.tsx';
 import { loadScheduler } from './settings/scheduler-api.ts';
 import { useStore } from './store.tsx';
@@ -24,11 +25,6 @@ const DAY_MS = 86_400_000;
 
 function resetDate(resetsAt: string): string {
   return new Date(resetsAt).toLocaleString('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-}
-
-/** A window name short enough for the status bar; the full name stays in the tooltip and the accessible name. */
-export function windowShortLabel(label: string): string {
-  return label.replace(/\bSemaine\b/g, 'sem.');
 }
 
 function level(percent: number): 'ok' | 'warn' | 'high' {
@@ -64,12 +60,15 @@ function Gauge({
   now,
   ceiling = null,
   compact = false,
+  shortLabel,
 }: {
   window: UsageWindow;
   now: number;
   /** The ceiling of the scheduler, marked on the gauge ([SPEC-PL-5]). */
   ceiling?: number | null;
   compact?: boolean;
+  /** The name of the window in the status bar; the full name stays in the tooltip and the accessible name. */
+  shortLabel?: string;
 }) {
   const percent = Math.round(window.percent);
   const elapsed = elapsedPercent(window, now);
@@ -94,12 +93,15 @@ function Gauge({
         aria-valuenow={percent}
         data-weight={1}
       >
-        <span className="gauge-bar-label">{windowShortLabel(window.label)}</span>
-        <span className="gauge-bar-track">
-          <span className="gauge-bar-fill" style={{ width: `${Math.min(100, Math.max(0, window.percent))}%` }} />
-          {elapsed === null ? null : <span className="gauge-bar-pace" style={{ left: `${elapsed}%` }} />}
-          {mark === null ? null : <span className="gauge-bar-ceiling" style={{ left: `${mark}%` }} />}
-        </span>
+        <span className="gauge-bar-label">{shortLabel ?? window.label}</span>
+        {/* A gauge at 0 % draws no track, as in the mockup: the figure says it all, and the bar keeps its room. */}
+        {percent === 0 ? null : (
+          <span className="gauge-bar-track">
+            <span className="gauge-bar-fill" style={{ width: `${Math.min(100, Math.max(0, window.percent))}%` }} />
+            {elapsed === null ? null : <span className="gauge-bar-pace" style={{ left: `${elapsed}%` }} />}
+            {mark === null ? null : <span className="gauge-bar-ceiling" style={{ left: `${mark}%` }} />}
+          </span>
+        )}
         <span className="gauge-bar-value">{percent} %</span>
       </span>
     );
@@ -327,8 +329,10 @@ export function useUsage() {
 export type UsageState = ReturnType<typeof useUsage>;
 
 /**
- * [SPEC-UI-1] One compact gauge per window and per account: the status bar. The row is one line high: the accounts that
- * do not fit wrap out of sight, and `+N` counts the gauges left out (all of them are in the panel the button opens).
+ * [SPEC-UI-1] The status bar: the agent named in its color (« Claude », « Claude 2 »; the account is in the tooltip),
+ * then its gauges (`summaryEntries`: the main Claude account shows all of them, the others their week). The row is one
+ * line high: the accounts that do not fit wrap out of sight, and `+N` counts the gauges left out (all of them are in
+ * the panel the button opens).
  * The first account, when it does not fit whole, keeps its name and the gauges that fit whole: no gauge is cut.
  */
 export function UsageSummary({ state }: { state: UsageState }) {
@@ -356,22 +360,21 @@ export function UsageSummary({ state }: { state: UsageState }) {
   return (
     <>
       <span ref={row} className="usage-summary" role="group" aria-label="Résumé des consommations">
-        {usage.map((u) => (
+        {summaryEntries(usage, ceiling).map(({ usage: u, name, windows }) => (
           <span
             key={usageKey(u)}
             className="usage-summary-agent"
             role="group"
             aria-label={usageTitle(u)}
-            data-weight={Math.max(1, u.windows.length)}
+            data-weight={Math.max(1, windows.length)}
           >
             <span className={`usage-agent usage-agent-${u.agent}`} title={usageTitle(u)}>
-              {AGENT_LABEL[u.agent]}
+              {name}
             </span>
-            {u.account === undefined ? null : <span className="usage-account">{accountName(u.account)}</span>}
-            {ceiling !== null && heldOut(u.windows, ceiling) ? <HeldOut ceiling={ceiling} /> : null}
-            {u.windows.map((w) => (
-              <Gauge key={w.label} window={w} now={now} ceiling={ceiling} compact />
+            {windows.map(({ window: w, label }) => (
+              <Gauge key={w.label} window={w} now={now} ceiling={ceiling} compact shortLabel={label} />
             ))}
+            {ceiling !== null && heldOut(u.windows, ceiling) ? <HeldOut ceiling={ceiling} /> : null}
             {u.windows.length === 0 ? (
               <span
                 className="usage-summary-empty"
