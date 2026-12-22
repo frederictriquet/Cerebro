@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { DEFAULT_TOPIC_MACHINE_SETTINGS } from '../shared/topic-settings.ts';
+import { TOPICS_FILE, TopicSettingsStore } from '../server/topic-settings.ts';
+
+// [SPEC-TP-8] The machine settings of the topics: a file read again when it changes, merged by a patch, never
+// silently replaced by the defaults when it cannot be read.
+const root = mkdtempSync(join(tmpdir(), 'cerebro-topic-settings-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+let counter = 0;
+const directory = () => join(root, `d${counter++}`);
+
+test('without a file the defaults apply and nothing is an error', () => {
+  const store = new TopicSettingsStore(directory());
+  assert.deepEqual(store.read(), { settings: DEFAULT_TOPIC_MACHINE_SETTINGS, error: null });
+  assert.equal(TOPICS_FILE, 'topics.json');
+  assert.ok(store.path.endsWith('/topics.json'));
+});
+
+test('a patch is written whole, merged into what the file says, and read back', () => {
+  const dir = directory();
+  const store = new TopicSettingsStore(dir);
+  const first = store.update({ batchMinutes: 5, createAlone: true });
+  assert.equal(first.error, null);
+  assert.deepEqual(first.settings, { ...DEFAULT_TOPIC_MACHINE_SETTINGS, batchMinutes: 5, createAlone: true });
+  const second = store.update({ model: null });
+  assert.deepEqual(second.settings, { ...first.settings, model: null }, 'the first patch is kept');
+  const written = JSON.parse(readFileSync(join(dir, 'topics.json'), 'utf8'));
+  assert.deepEqual(written, second.settings);
+  assert.equal(statSync(join(dir, 'topics.json')).mode & 0o777, 0o600);
+  assert.deepEqual(new TopicSettingsStore(dir).read().settings, second.settings, 'another process reads the same');
+});
+
+test('a refused patch changes nothing and says why', () => {
+  const dir = directory();
+  const store = new TopicSettingsStore(dir);
+  store.update({ batchMinutes: 7 });
+  const refused = store.update({ batchMinutes: 0 });
+  assert.ok('error' in refused && !('settings' in refused));
+  assert.match(refused.error, /minutes/);
+  assert.equal(store.read().settings.batchMinutes, 7);
+});
+
+test('a change made on disk by hand is read at the next call', () => {
+  const dir = directory();
+  const store = new TopicSettingsStore(dir);
+  store.update({ archiveDays: 10 });
+  assert.equal(store.read().settings.archiveDays, 10);
+  const file = join(dir, 'topics.json');
+  writeFileSync(file, JSON.stringify({ archiveDays: 45, unknown: 1 }));
+  const later = new Date(Date.now() + 5000);
+  utimesSync(file, later, later);
+  const read = store.read();
+  assert.equal(read.error, null);
+  assert.equal(read.settings.archiveDays, 45);
+  assert.equal(read.settings.batchMinutes, 2, 'a field the file lacks takes its default');
+  assert.equal('unknown' in read.settings, false, 'a key this version does not know is left out');
+});
+
+test('a file that cannot be read gives the defaults with the reason, and no patch overwrites it', () => {
+  const dir = directory();
+  const store = new TopicSettingsStore(dir);
+  store.update({ batchMinutes: 9 });
+  const file = join(dir, 'topics.json');
+  for (const content of ['{pas du json', '[1, 2]', '"texte"']) {
+    writeFileSync(file, content);
+    const later = new Date(Date.now() + 10_000 * (1 + counter++));
+    utimesSync(file, later, later);
+    const state = store.read();
+    assert.deepEqual(state.settings, DEFAULT_TOPIC_MACHINE_SETTINGS, content);
+    assert.match(state.error, /^topics\.json : /, content);
+    const refused = store.update({ batchMinutes: 3 });
+    assert.match(refused.error, /topics\.json est illisible/);
+    assert.equal(readFileSync(file, 'utf8'), content, 'the file is left as it is');
+  }
+});
+
+test('a folder that cannot be searched is reported, not taken for a missing file', () => {
+  const blocker = join(directory(), 'not-a-folder');
+  mkdirSync(dirname(blocker), { recursive: true });
+  writeFileSync(blocker, 'x');
+  const state = new TopicSettingsStore(blocker).read();
+  assert.deepEqual(state.settings, DEFAULT_TOPIC_MACHINE_SETTINGS);
+  assert.match(state.error ?? '', /^topics\.json : /);
+});
+
+test('a file that cannot be opened is reported, not taken for a missing one', () => {
+  const dir = directory();
+  const store = new TopicSettingsStore(dir);
+  store.update({ batchMinutes: 4 });
+  const file = join(dir, 'topics.json');
+  chmodSync(file, 0o000);
+  try {
+    const state = new TopicSettingsStore(dir).read();
+    assert.deepEqual(state.settings, DEFAULT_TOPIC_MACHINE_SETTINGS);
+    assert.match(state.error ?? '', /topics\.json : /);
+  } finally {
+    chmodSync(file, 0o600);
+  }
+});

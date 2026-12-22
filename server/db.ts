@@ -51,6 +51,7 @@ import { loadTriage } from './task-triage.ts';
 import type { GlobalBacklog, GlobalEpic, GlobalTask } from '../shared/backlog.ts';
 import { DEFAULT_PLANNED_MINUTES, type TodoItem } from '../shared/todos.ts';
 import { parsePlanningSettings, type PlanningSettings } from '../shared/scheduler.ts';
+import { parseTopicProjectSettings, type TopicProjectSettings } from '../shared/topics.ts';
 import { inspectSkillDirectory, toPublicDiscoveredSkills, type StoredSkillExtension } from './skills.ts';
 import { isRecord } from './util.ts';
 
@@ -114,6 +115,7 @@ interface ProjectRow {
   paused: number;
   automation_settings: string | null;
   planning_settings: string | null;
+  topic_settings: string | null;
   created_at: number;
 }
 
@@ -442,6 +444,7 @@ function projectFromRow(row: ProjectRow): Project {
       row.automation_settings === null ? null : JSON.parse(row.automation_settings),
     ),
     planningSettings: parsePlanningSettings(row.planning_settings === null ? null : JSON.parse(row.planning_settings)),
+    topicSettings: parseTopicProjectSettings(row.topic_settings === null ? null : JSON.parse(row.topic_settings)),
   };
 }
 
@@ -745,6 +748,7 @@ export class CerebroDatabase {
     this.migrateTaskAnalysis();
     this.migratePipeline();
     this.migrateAgenda();
+    this.migrateTopics();
     this.connection.exec('CREATE TABLE IF NOT EXISTS automatic_commits (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     this.connection.exec(
       'CREATE TABLE IF NOT EXISTS automatic_commit_requests (id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, scope TEXT NOT NULL, push INTEGER NOT NULL)',
@@ -947,6 +951,115 @@ export class CerebroDatabase {
     this.addColumnIfMissing('todos', 'planned_minutes', 'INTEGER');
     // A reminder only has to outlive the meeting it announced.
     this.connection.prepare('DELETE FROM calendar_reminders WHERE sent_at < ?').run(Date.now() - REMINDER_KEPT_MS);
+  }
+
+  /**
+   * [SPEC-TP-10] The topics: what a topic follows, the items collected for them (stored before any classification),
+   * the proposals, the syntheses and their versions, the sessions subscribed, the batches and the notes of meetings.
+   * Every statement is idempotent. An item with a `source_ref` is stored once (an item read twice, by a session watch
+   * and by a topic watch, or again after a restart, adds nothing); an item « waiting for a batch » has neither topic
+   * nor batch.
+   */
+  private migrateTopics(): void {
+    this.connection.exec(`
+      CREATE TABLE IF NOT EXISTS topics (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        keywords TEXT NOT NULL DEFAULT '[]',
+        threshold REAL NOT NULL DEFAULT 0.75 CHECK (threshold > 0 AND threshold <= 1),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+        followed INTEGER NOT NULL DEFAULT 1 CHECK (followed IN (0, 1)),
+        seen_at INTEGER,
+        merged_into TEXT REFERENCES topics(id) ON DELETE SET NULL,
+        synthesis TEXT,
+        synthesis_version INTEGER NOT NULL DEFAULT 0,
+        accepts TEXT NOT NULL DEFAULT '["slack","ci","prompt","turn","meeting"]',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_contribution_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS topic_sources (
+        topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('slack', 'branch', 'file', 'task', 'meeting')),
+        ref TEXT NOT NULL,
+        PRIMARY KEY (topic_id, kind, ref)
+      );
+      CREATE INDEX IF NOT EXISTS topic_sources_ref ON topic_sources(kind, ref);
+      CREATE TABLE IF NOT EXISTS topic_lots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        items INTEGER NOT NULL DEFAULT 0,
+        by_rule INTEGER NOT NULL DEFAULT 0,
+        classified INTEGER NOT NULL DEFAULT 0,
+        unclassified INTEGER NOT NULL DEFAULT 0,
+        proposals INTEGER NOT NULL DEFAULT 0,
+        error TEXT
+      );
+      CREATE TABLE IF NOT EXISTS topic_items (
+        id TEXT PRIMARY KEY,
+        source TEXT NOT NULL CHECK (source IN ('slack', 'ci', 'prompt', 'turn', 'meeting', 'file', 'task')),
+        source_ref TEXT,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        author TEXT,
+        text TEXT NOT NULL,
+        url TEXT,
+        occurred_at INTEGER NOT NULL,
+        collected_at INTEGER NOT NULL,
+        topic_id TEXT REFERENCES topics(id) ON DELETE CASCADE,
+        attach_mode TEXT CHECK (attach_mode IN ('thread', 'branch', 'session', 'file', 'task', 'meeting', 'classified', 'manual')),
+        attached_at INTEGER,
+        score REAL,
+        nearest_topic_id TEXT REFERENCES topics(id) ON DELETE SET NULL,
+        nearest_score REAL,
+        lot_id INTEGER REFERENCES topic_lots(id) ON DELETE SET NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS topic_items_ref ON topic_items(source, source_ref) WHERE source_ref IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS topic_items_topic ON topic_items(topic_id, occurred_at);
+      CREATE INDEX IF NOT EXISTS topic_items_pending ON topic_items(collected_at) WHERE topic_id IS NULL AND lot_id IS NULL;
+      CREATE TABLE IF NOT EXISTS topic_proposals (
+        id TEXT PRIMARY KEY,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        item_ids TEXT NOT NULL DEFAULT '[]',
+        score REAL NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'created', 'attached', 'ignored')),
+        created_at INTEGER NOT NULL,
+        notified_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS topic_syntheses (
+        topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        added TEXT NOT NULL DEFAULT '[]',
+        contributions INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (topic_id, version)
+      );
+      CREATE TABLE IF NOT EXISTS topic_subscriptions (
+        topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        last_version INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (topic_id, session_id)
+      );
+      CREATE INDEX IF NOT EXISTS topic_subscriptions_session ON topic_subscriptions(session_id);
+      CREATE TABLE IF NOT EXISTS meeting_notes (
+        id TEXT PRIMARY KEY,
+        event_key TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        start INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+    this.addColumnIfMissing('projects', 'topic_settings', 'TEXT');
   }
 
   private hasColumn(table: string, column: string): boolean {
@@ -1197,6 +1310,7 @@ export class CerebroDatabase {
       paused: false,
       automationSettings: parseAutomationSettings(null),
       planningSettings: parsePlanningSettings(null),
+      topicSettings: parseTopicProjectSettings(null),
       createdAt: Date.now(),
     };
     this.connection
@@ -1621,6 +1735,14 @@ export class CerebroDatabase {
   setProjectPlanningSettings(id: string, settings: PlanningSettings | null): Project | null {
     this.connection
       .prepare('UPDATE projects SET planning_settings = ? WHERE id = ?')
+      .run(settings === null ? null : JSON.stringify(settings), id);
+    return this.getProject(id);
+  }
+
+  /** [SPEC-TP-8] `null`: the project follows the defaults again. */
+  setProjectTopicSettings(id: string, settings: TopicProjectSettings | null): Project | null {
+    this.connection
+      .prepare('UPDATE projects SET topic_settings = ? WHERE id = ?')
       .run(settings === null ? null : JSON.stringify(settings), id);
     return this.getProject(id);
   }

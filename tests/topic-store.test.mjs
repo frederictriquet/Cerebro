@@ -1,0 +1,424 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
+import { join } from 'node:path';
+import { after, mock, test } from 'node:test';
+import { makeSession } from './fixtures/topic-fixtures.mjs';
+
+// [SPEC-TP-2] [SPEC-TP-3] [SPEC-TP-10] The store of the topics: topics and what they follow, the items stored before
+// any classification, what attaches by rule and what waits.
+const root = mkdtempSync(join(os.tmpdir(), 'cerebro-topic-store-'));
+process.env.CEREBRO_DATA_DIR = join(root, 'data');
+delete process.env.CEREBRO_BIND_TOKEN;
+delete process.env.CEREBRO_SLACK_TOKEN;
+delete process.env.CEREBRO_SLACK_USER;
+mock.method(os, 'homedir', () => root);
+syncBuiltinESMExports();
+
+const { CerebroDatabase } = await import('../server/db.ts');
+const { TopicStore } = await import('../server/topic-store.ts');
+
+after(() => {
+  mock.restoreAll();
+  syncBuiltinESMExports();
+  rmSync(root, { recursive: true, force: true });
+});
+
+let counter = 0;
+function setup() {
+  const db = new CerebroDatabase(join(root, `store-${counter++}.db`));
+  const project = db.createProject('Topics', root);
+  return { db, project, store: new TopicStore(db) };
+}
+const message = (over = {}) => ({ source: 'slack', text: 'un message', occurredAt: 1000, ...over });
+
+test('a topic takes a slug from its title, and the next one with the same title a numbered slug', () => {
+  const { db, store } = setup();
+  try {
+    const first = store.createTopic({ title: 'Agenda Outlook' }, 10);
+    const second = store.createTopic({ title: 'Agenda  Outlook!' }, 11);
+    const third = store.createTopic({ title: 'agenda outlook' }, 12);
+    assert.deepEqual([first.slug, second.slug, third.slug], ['agenda-outlook', 'agenda-outlook-2', 'agenda-outlook-3']);
+    assert.equal(store.getTopicBySlug('agenda-outlook-2').id, second.id);
+    assert.equal(store.getTopicBySlug('nobody'), null);
+    assert.equal(store.getTopic('nobody'), null);
+    assert.deepEqual(
+      [first.status, first.followed, first.threshold, first.description, first.keywords, first.synthesis],
+      ['active', true, 0.75, '', [], null],
+    );
+    assert.deepEqual(first.accepts, ['slack', 'ci', 'prompt', 'turn', 'meeting']);
+    assert.deepEqual([first.createdAt, first.updatedAt, first.seenAt, first.lastContributionAt], [10, 10, 10, null]);
+    assert.deepEqual(first.sources, []);
+  } finally {
+    db.close();
+  }
+});
+
+test('a topic created with its own settings keeps them, and one created from a proposal has everything to read', () => {
+  const { db, project, store } = setup();
+  try {
+    const topic = store.createTopic(
+      {
+        title: 'Pipeline',
+        projectId: project.id,
+        description: 'Ce qui touche la file',
+        keywords: ['file', 'plafond'],
+        threshold: 0.6,
+        followed: false,
+        accepts: ['ci', 'slack'],
+        seenAt: null,
+        sources: [
+          { kind: 'slack', ref: 'C1:1.1' },
+          { kind: 'branch', ref: 'main' },
+        ],
+      },
+      50,
+    );
+    assert.equal(topic.projectId, project.id);
+    assert.equal(topic.description, 'Ce qui touche la file');
+    assert.deepEqual(topic.keywords, ['file', 'plafond']);
+    assert.equal(topic.threshold, 0.6);
+    assert.equal(topic.followed, false);
+    assert.deepEqual(topic.accepts, ['slack', 'ci'], 'in the order of the vocabulary');
+    assert.equal(topic.seenAt, null, 'every contribution is news until it is opened');
+    assert.deepEqual(topic.sources, [
+      { kind: 'slack', ref: 'C1:1.1' },
+      { kind: 'branch', ref: 'main' },
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+test('the list orders the topics by their latest contribution, and filters by status', () => {
+  const { db, store } = setup();
+  try {
+    const old = store.createTopic({ title: 'Ancien' }, 10);
+    const recent = store.createTopic({ title: 'Récent' }, 20);
+    const quiet = store.createTopic({ title: 'Calme' }, 30);
+    assert.deepEqual(
+      store.listTopics().map((topic) => topic.title),
+      ['Calme', 'Récent', 'Ancien'],
+      'by creation when nothing arrived',
+    );
+    store.addItem(message({ topicId: old.id, attachMode: 'manual' }), 100);
+    store.addItem(message({ topicId: recent.id, attachMode: 'manual', occurredAt: 5 }), 50);
+    assert.deepEqual(
+      store.listTopics().map((topic) => topic.title),
+      ['Ancien', 'Récent', 'Calme'],
+    );
+    store.updateTopic(quiet.id, { status: 'archived' });
+    assert.deepEqual(
+      store.listTopics({ status: 'active' }).map((topic) => topic.title),
+      ['Ancien', 'Récent'],
+    );
+    assert.deepEqual(
+      store.listTopics({ status: 'archived' }).map((topic) => topic.title),
+      ['Calme'],
+    );
+    store.addSource(recent.id, { kind: 'file', ref: 'SPEC.md' });
+    assert.deepEqual(store.listTopics().find((topic) => topic.id === recent.id).sources, [
+      { kind: 'file', ref: 'SPEC.md' },
+    ]);
+    assert.deepEqual(store.listTopics().find((topic) => topic.id === old.id).sources, []);
+  } finally {
+    db.close();
+  }
+});
+
+test('an edit changes the fields it names, stamps the time and says nothing was found for a missing topic', () => {
+  const { db, project, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Avant' }, 10);
+    const edited = store.updateTopic(
+      topic.id,
+      {
+        title: 'Après',
+        description: 'd',
+        keywords: ['a'],
+        threshold: 0.8,
+        followed: false,
+        accepts: ['turn'],
+        projectId: project.id,
+      },
+      99,
+    );
+    assert.deepEqual(
+      [
+        edited.title,
+        edited.description,
+        edited.keywords,
+        edited.threshold,
+        edited.followed,
+        edited.accepts,
+        edited.projectId,
+        edited.updatedAt,
+      ],
+      ['Après', 'd', ['a'], 0.8, false, ['turn'], project.id, 99],
+    );
+    assert.equal(edited.slug, topic.slug, 'a slug names the topic for good');
+    const untouched = store.updateTopic(topic.id, {}, 120);
+    assert.equal(untouched.title, 'Après');
+    assert.equal(untouched.updatedAt, 120);
+    assert.equal(store.updateTopic('nobody', { title: 'x' }), null);
+    assert.equal(store.markSeen('nobody'), null);
+    assert.equal(store.markSeen(topic.id, 777).seenAt, 777);
+    assert.equal(store.deleteTopic('nobody'), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('a topic follows a source once, and only the active topics that follow it are returned for a rule', () => {
+  const { db, store } = setup();
+  try {
+    const one = store.createTopic({ title: 'Un' });
+    const two = store.createTopic({ title: 'Deux' });
+    const gone = store.createTopic({ title: 'Archivé' });
+    const thread = { kind: 'slack', ref: 'C1:1.1' };
+    assert.equal(store.addSource(one.id, thread), true);
+    assert.equal(store.addSource(one.id, thread), false, 'already followed');
+    store.addSource(two.id, thread);
+    store.addSource(gone.id, thread);
+    store.addSource(two.id, { kind: 'branch', ref: 'main' });
+    store.updateTopic(gone.id, { status: 'archived' });
+    assert.deepEqual(
+      store.following('slack', 'C1:1.1').map((topic) => topic.title),
+      ['Un', 'Deux'],
+      'an archived topic follows nothing',
+    );
+    assert.deepEqual(store.following('slack', 'C1').length, 0, 'a thread is not its channel');
+    assert.deepEqual(
+      store.following('branch', 'main').map((topic) => topic.title),
+      ['Deux'],
+    );
+    assert.equal(store.removeSource(one.id, thread), true);
+    assert.equal(store.removeSource(one.id, thread), false);
+    assert.deepEqual(
+      store.following('slack', 'C1:1.1').map((topic) => topic.title),
+      ['Deux'],
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('an item is stored with its text cut at 4 000 characters, and stays « À classer » without a topic', () => {
+  const { db, project, store } = setup();
+  try {
+    const session = makeSession(db, project);
+    const { item, created } = store.addItem(
+      message({
+        sourceRef: 'C1:1.1',
+        projectId: project.id,
+        sessionId: session.id,
+        author: 'Ada',
+        url: 'https://example.invalid/m',
+        text: 'x'.repeat(5000),
+        occurredAt: 42,
+      }),
+      100,
+    );
+    assert.equal(created, true);
+    assert.equal(item.text.length, 4000);
+    assert.deepEqual(
+      [
+        item.source,
+        item.sourceRef,
+        item.projectId,
+        item.sessionId,
+        item.author,
+        item.url,
+        item.occurredAt,
+        item.collectedAt,
+      ],
+      ['slack', 'C1:1.1', project.id, session.id, 'Ada', 'https://example.invalid/m', 42, 100],
+    );
+    assert.deepEqual(
+      [item.topicId, item.attachMode, item.score, item.nearestTopicId, item.nearestScore, item.lotId],
+      [null, null, null, null, null, null],
+    );
+    assert.deepEqual(
+      store.unclassifiedItems().map((entry) => entry.id),
+      [item.id],
+    );
+    assert.deepEqual(
+      store.pendingItems(10).map((entry) => entry.id),
+      [item.id],
+    );
+    assert.equal(store.getItem(item.id).id, item.id);
+    assert.equal(store.getItem('nobody'), null);
+  } finally {
+    db.close();
+  }
+});
+
+test('an item with a reference is stored once, the second copy returns the first and changes nothing', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Fil' }, 10);
+    const first = store.addItem(message({ sourceRef: 'C1:1.1', author: 'Ada' }), 100);
+    const again = store.addItem(
+      message({ sourceRef: 'C1:1.1', author: 'Bob', topicId: topic.id, attachMode: 'thread' }),
+      200,
+    );
+    assert.equal(again.created, false);
+    assert.equal(again.item.id, first.item.id);
+    assert.equal(again.item.author, 'Ada');
+    assert.equal(again.item.topicId, null, 'the second read does not attach what the first stored');
+    assert.equal(store.getTopic(topic.id).lastContributionAt, null, 'and the topic received nothing');
+    const other = store.addItem(message({ source: 'ci', sourceRef: 'C1:1.1' }), 300);
+    assert.equal(other.created, true, 'the reference belongs to its source');
+    const loose = [store.addItem(message(), 400), store.addItem(message(), 400)];
+    assert.deepEqual(
+      loose.map(({ created }) => created),
+      [true, true],
+      'no reference, never the same item',
+    );
+    assert.equal(store.unclassifiedItems().length, 4);
+  } finally {
+    db.close();
+  }
+});
+
+test('an item attached by rule when it is stored joins its topic at once and tells the topic', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Fil' }, 10);
+    const { item } = store.addItem(message({ topicId: topic.id, attachMode: 'thread', sourceRef: 'C1:2.2' }), 500);
+    assert.deepEqual([item.topicId, item.attachMode, item.score, item.lotId], [topic.id, 'thread', null, null]);
+    assert.equal(store.getTopic(topic.id).lastContributionAt, 500);
+    assert.deepEqual(store.unclassifiedItems(), [], 'it is not « À classer »');
+    assert.deepEqual(store.pendingItems(10), [], 'nor waiting for a batch');
+    assert.deepEqual(
+      store.topicItems(topic.id).map((entry) => entry.id),
+      [item.id],
+    );
+    assert.equal(
+      db.connection.prepare('SELECT attached_at AS a FROM topic_items WHERE id = ?').get(item.id).a,
+      500,
+      'the arrival is what makes it news',
+    );
+    const manual = store.addItem(message({ topicId: topic.id }), 600);
+    assert.equal(manual.item.attachMode, 'manual', 'an attachment without a mode is by hand');
+  } finally {
+    db.close();
+  }
+});
+
+test('the waiting items come oldest first, limited, and an attached or tried one no longer waits', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    const ids = [30, 10, 20, 40].map((at) => store.addItem(message({ text: `m${at}` }), at).item.id);
+    assert.deepEqual(
+      store.pendingItems(3).map((item) => item.text),
+      ['m10', 'm20', 'm30'],
+    );
+    assert.equal(store.attachItem(ids[1], topic.id, 'classified', 0.8, 900), true);
+    db.connection.prepare('INSERT INTO topic_lots (started_at) VALUES (1)').run();
+    db.connection.prepare('UPDATE topic_items SET lot_id = 1 WHERE id = ?').run(ids[2]);
+    assert.deepEqual(
+      store.pendingItems(10).map((item) => item.text),
+      ['m30', 'm40'],
+    );
+    assert.deepEqual(
+      store.unclassifiedItems().map((item) => item.text),
+      ['m40', 'm30', 'm20'],
+      'tried and waiting items are both « À classer », the latest collected first',
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('attaching an item records the mode and the score, forgets the nearest topic, and refuses an item that already has a topic', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Cible' }, 1);
+    const near = store.createTopic({ title: 'Voisin' }, 1);
+    const { item } = store.addItem(message(), 5);
+    db.connection
+      .prepare('UPDATE topic_items SET nearest_topic_id = ?, nearest_score = 0.4 WHERE id = ?')
+      .run(near.id, item.id);
+    assert.equal(store.attachItem(item.id, topic.id, 'classified', 0.82, 700), true);
+    const attached = store.getItem(item.id);
+    assert.deepEqual(
+      [attached.topicId, attached.attachMode, attached.score, attached.nearestTopicId, attached.nearestScore],
+      [topic.id, 'classified', 0.82, null, null],
+    );
+    assert.equal(store.getTopic(topic.id).lastContributionAt, 700);
+    assert.equal(store.attachItem(item.id, near.id, 'manual', null, 800), false, 'already attached');
+    assert.equal(store.getItem(item.id).topicId, topic.id);
+    assert.equal(store.getTopic(near.id).lastContributionAt, null);
+    assert.equal(store.attachItem('nobody', topic.id, 'manual'), false);
+  } finally {
+    db.close();
+  }
+});
+
+test('the contributions of a topic come the latest occurrence first, and go with the topic', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Sujet' }, 1);
+    for (const at of [3, 9, 6])
+      store.addItem(message({ text: `m${at}`, occurredAt: at, topicId: topic.id, attachMode: 'thread' }), 100);
+    store.addItem(message({ text: 'ailleurs' }), 100);
+    assert.deepEqual(
+      store.topicItems(topic.id).map((item) => item.text),
+      ['m9', 'm6', 'm3'],
+    );
+    assert.equal(store.deleteTopic(topic.id), true);
+    assert.deepEqual(store.topicItems(topic.id), []);
+    assert.deepEqual(
+      store.unclassifiedItems().map((item) => item.text),
+      ['ailleurs'],
+      'what was not attached stays',
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('the topic settings of a project are stored, read back and given up for the defaults', () => {
+  const { db, project } = setup();
+  try {
+    const own = { sources: ['slack', 'ci'], threshold: 0.6, keepUnclassifiedDays: 10, injectNews: false };
+    assert.deepEqual(db.setProjectTopicSettings(project.id, own).topicSettings, own);
+    assert.deepEqual(db.getProject(project.id).topicSettings, own, 'read from the stored row');
+    assert.deepEqual(db.listProjects()[0].topicSettings, own);
+    assert.equal(db.setProjectTopicSettings(project.id, null).topicSettings.threshold, 0.75);
+    assert.equal(db.setProjectTopicSettings('nobody', own), null);
+  } finally {
+    db.close();
+  }
+});
+
+test('an item is ignored by deleting it, once', () => {
+  const { db, store } = setup();
+  try {
+    const { item } = store.addItem(message({ sourceRef: 'C1:5.5' }), 5);
+    assert.equal(store.deleteItem(item.id), true);
+    assert.equal(store.deleteItem(item.id), false);
+    assert.equal(store.getItem(item.id), null);
+    assert.equal(store.addItem(message({ sourceRef: 'C1:5.5' }), 6).created, true, 'the reference is free again');
+  } finally {
+    db.close();
+  }
+});
+
+test('a list stored by an older or broken write reads as empty instead of throwing', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Cassé', keywords: ['x'] });
+    db.connection.prepare("UPDATE topics SET keywords = 'pas du json', accepts = '{}' WHERE id = ?").run(topic.id);
+    const read = store.getTopic(topic.id);
+    assert.deepEqual(read.keywords, []);
+    assert.deepEqual(read.accepts, []);
+    db.connection.prepare('UPDATE topics SET keywords = \'[1, "a", null]\' WHERE id = ?').run(topic.id);
+    assert.deepEqual(store.getTopic(topic.id).keywords, ['a'], 'only the words are kept');
+  } finally {
+    db.close();
+  }
+});

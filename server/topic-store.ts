@@ -1,0 +1,414 @@
+import { randomUUID } from 'node:crypto';
+import type { SQLInputValue } from 'node:sqlite';
+import {
+  CLASSIFIED_SOURCES,
+  clipItemText,
+  topicSlug,
+  type AttachMode,
+  type ClassifiedSource,
+  type ItemSource,
+  type Topic,
+  type TopicItem,
+  type TopicSource,
+  type TopicSourceKind,
+  type TopicStatus,
+} from '../shared/topics.ts';
+import type { CerebroDatabase } from './db.ts';
+
+interface TopicRow {
+  id: string;
+  slug: string;
+  project_id: string | null;
+  title: string;
+  description: string;
+  keywords: string;
+  threshold: number;
+  status: TopicStatus;
+  followed: number;
+  seen_at: number | null;
+  merged_into: string | null;
+  synthesis: string | null;
+  synthesis_version: number;
+  accepts: string;
+  created_at: number;
+  updated_at: number;
+  last_contribution_at: number | null;
+}
+
+interface SourceRow {
+  topic_id: string;
+  kind: TopicSourceKind;
+  ref: string;
+}
+
+interface ItemRow {
+  id: string;
+  source: ItemSource;
+  source_ref: string | null;
+  project_id: string | null;
+  session_id: string | null;
+  author: string | null;
+  text: string;
+  url: string | null;
+  occurred_at: number;
+  collected_at: number;
+  topic_id: string | null;
+  attach_mode: AttachMode | null;
+  attached_at: number | null;
+  score: number | null;
+  nearest_topic_id: string | null;
+  nearest_score: number | null;
+  lot_id: number | null;
+}
+
+/** A stored list that no longer reads is an empty one: the row is listed all the same. */
+function readList(text: string): unknown[] {
+  try {
+    const value: unknown = JSON.parse(text);
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function acceptsFrom(text: string): ClassifiedSource[] {
+  return CLASSIFIED_SOURCES.filter((source) => readList(text).includes(source));
+}
+
+function topicFromRow(row: TopicRow, sources: TopicSource[]): Topic {
+  return {
+    id: row.id,
+    slug: row.slug,
+    projectId: row.project_id,
+    title: row.title,
+    description: row.description,
+    keywords: readList(row.keywords).filter((word): word is string => typeof word === 'string'),
+    threshold: row.threshold,
+    status: row.status,
+    followed: row.followed === 1,
+    seenAt: row.seen_at,
+    mergedInto: row.merged_into,
+    synthesis: row.synthesis,
+    synthesisVersion: row.synthesis_version,
+    accepts: acceptsFrom(row.accepts),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastContributionAt: row.last_contribution_at,
+    sources,
+  };
+}
+
+function itemFromRow(row: ItemRow): TopicItem {
+  return {
+    id: row.id,
+    source: row.source,
+    sourceRef: row.source_ref,
+    projectId: row.project_id,
+    sessionId: row.session_id,
+    author: row.author,
+    text: row.text,
+    url: row.url,
+    occurredAt: row.occurred_at,
+    collectedAt: row.collected_at,
+    topicId: row.topic_id,
+    attachMode: row.attach_mode,
+    score: row.score,
+    nearestTopicId: row.nearest_topic_id,
+    nearestScore: row.nearest_score,
+    lotId: row.lot_id,
+  };
+}
+
+export interface NewTopic {
+  title: string;
+  projectId?: string | null;
+  description?: string;
+  keywords?: string[];
+  threshold?: number;
+  followed?: boolean;
+  accepts?: ClassifiedSource[];
+  /** Null: every contribution is news until the owner opens the topic. */
+  seenAt?: number | null;
+  sources?: TopicSource[];
+}
+
+export type TopicPatch = Partial<
+  Pick<Topic, 'title' | 'description' | 'keywords' | 'threshold' | 'followed' | 'accepts' | 'projectId' | 'status'>
+>;
+
+export interface NewItem {
+  source: ItemSource;
+  sourceRef?: string | null;
+  projectId?: string | null;
+  sessionId?: string | null;
+  author?: string | null;
+  text: string;
+  url?: string | null;
+  occurredAt: number;
+  /** Attached at once, by a rule ([SPEC-TP-3]). */
+  topicId?: string | null;
+  attachMode?: AttachMode | null;
+}
+
+const TOPIC_COLUMN: Record<keyof TopicPatch, string> = {
+  title: 'title',
+  description: 'description',
+  keywords: 'keywords',
+  threshold: 'threshold',
+  followed: 'followed',
+  accepts: 'accepts',
+  projectId: 'project_id',
+  status: 'status',
+};
+
+/** [SPEC-TP-10] The topics, what they follow and the items collected for them, on the tables `migrateTopics` creates. */
+export class TopicStore {
+  private readonly db: CerebroDatabase;
+
+  constructor(db: CerebroDatabase) {
+    this.db = db;
+  }
+
+  private get sql(): CerebroDatabase['connection'] {
+    return this.db.connection;
+  }
+
+  // Topics
+
+  createTopic(input: NewTopic, now = Date.now()): Topic {
+    const id = randomUUID();
+    const base = topicSlug(input.title);
+    let slug = base;
+    for (let n = 2; this.sql.prepare('SELECT 1 FROM topics WHERE slug = ?').get(slug) !== undefined; n++)
+      slug = `${base}-${n}`;
+    return this.db.transaction(() => {
+      this.sql
+        .prepare(
+          `INSERT INTO topics (id, slug, project_id, title, description, keywords, threshold, followed, seen_at, accepts, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, 0.75), ?, ?, COALESCE(?, '["slack","ci","prompt","turn","meeting"]'), ?, ?)`,
+        )
+        .run(
+          id,
+          slug,
+          input.projectId ?? null,
+          input.title,
+          input.description ?? '',
+          JSON.stringify(input.keywords ?? []),
+          input.threshold ?? null,
+          input.followed === false ? 0 : 1,
+          input.seenAt === undefined ? now : input.seenAt,
+          input.accepts === undefined ? null : JSON.stringify(input.accepts),
+          now,
+          now,
+        );
+      for (const source of input.sources ?? []) this.addSource(id, source);
+      return this.getTopic(id) as Topic;
+    });
+  }
+
+  getTopic(id: string): Topic | null {
+    const row = this.sql.prepare('SELECT * FROM topics WHERE id = ?').get(id) as unknown as TopicRow | undefined;
+    return row === undefined ? null : topicFromRow(row, this.sourcesOf(id));
+  }
+
+  getTopicBySlug(slug: string): Topic | null {
+    const row = this.sql.prepare('SELECT id FROM topics WHERE slug = ?').get(slug) as { id: string } | undefined;
+    return row === undefined ? null : this.getTopic(row.id);
+  }
+
+  /** The topics, the latest contribution first. */
+  listTopics(filter: { status?: TopicStatus } = {}): Topic[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT * FROM topics WHERE (? IS NULL OR status = ?)
+         ORDER BY COALESCE(last_contribution_at, created_at) DESC, rowid DESC`,
+      )
+      .all(filter.status ?? null, filter.status ?? null) as unknown as TopicRow[];
+    const sources = new Map<string, TopicSource[]>();
+    for (const row of this.sql
+      .prepare('SELECT topic_id, kind, ref FROM topic_sources ORDER BY rowid')
+      .all() as unknown as SourceRow[])
+      sources.set(row.topic_id, [...(sources.get(row.topic_id) ?? []), { kind: row.kind, ref: row.ref }]);
+    return rows.map((row) => topicFromRow(row, sources.get(row.id) ?? []));
+  }
+
+  updateTopic(id: string, patch: TopicPatch, now = Date.now()): Topic | null {
+    const sets: string[] = ['updated_at = ?'];
+    const values: SQLInputValue[] = [now];
+    for (const key of Object.keys(patch) as (keyof TopicPatch)[]) {
+      const value = patch[key];
+      if (value === undefined) continue;
+      sets.push(`${TOPIC_COLUMN[key]} = ?`);
+      values.push(
+        key === 'keywords' || key === 'accepts'
+          ? JSON.stringify(value)
+          : key === 'followed'
+            ? value === true
+              ? 1
+              : 0
+            : (value as SQLInputValue),
+      );
+    }
+    const changes = this.sql.prepare(`UPDATE topics SET ${sets.join(', ')} WHERE id = ?`).run(...values, id).changes;
+    return Number(changes) === 0 ? null : this.getTopic(id);
+  }
+
+  /** Deleting a topic deletes its contributions, its sources, its versions and its subscriptions ([SPEC-TP-6]). */
+  deleteTopic(id: string): boolean {
+    return Number(this.sql.prepare('DELETE FROM topics WHERE id = ?').run(id).changes) > 0;
+  }
+
+  markSeen(id: string, now = Date.now()): Topic | null {
+    const changes = this.sql.prepare('UPDATE topics SET seen_at = ? WHERE id = ?').run(now, id).changes;
+    return Number(changes) === 0 ? null : this.getTopic(id);
+  }
+
+  // What a topic follows
+
+  private sourcesOf(topicId: string): TopicSource[] {
+    return (
+      this.sql
+        .prepare('SELECT topic_id, kind, ref FROM topic_sources WHERE topic_id = ? ORDER BY rowid')
+        .all(topicId) as unknown as SourceRow[]
+    ).map((row) => ({ kind: row.kind, ref: row.ref }));
+  }
+
+  /** False when the topic already follows it. */
+  addSource(topicId: string, source: TopicSource): boolean {
+    return (
+      Number(
+        this.sql
+          .prepare('INSERT OR IGNORE INTO topic_sources (topic_id, kind, ref) VALUES (?, ?, ?)')
+          .run(topicId, source.kind, source.ref).changes,
+      ) > 0
+    );
+  }
+
+  removeSource(topicId: string, source: TopicSource): boolean {
+    return (
+      Number(
+        this.sql
+          .prepare('DELETE FROM topic_sources WHERE topic_id = ? AND kind = ? AND ref = ?')
+          .run(topicId, source.kind, source.ref).changes,
+      ) > 0
+    );
+  }
+
+  /** The active topics that follow `ref` as a source of this `kind` ([SPEC-TP-3]: the rules). */
+  following(kind: TopicSourceKind, ref: string): Topic[] {
+    const ids = this.sql
+      .prepare(
+        `SELECT topics.id FROM topic_sources JOIN topics ON topics.id = topic_sources.topic_id
+         WHERE topic_sources.kind = ? AND topic_sources.ref = ? AND topics.status = 'active' ORDER BY topics.rowid`,
+      )
+      .all(kind, ref) as { id: string }[];
+    return ids.map(({ id }) => this.getTopic(id) as Topic);
+  }
+
+  // Items
+
+  /**
+   * Stores an item before any classification. An item that has a reference already stored is not stored again: its
+   * first copy is returned and `created` is false. The text is cut to the length an item keeps ([SPEC-TP-2]).
+   */
+  addItem(input: NewItem, now = Date.now()): { item: TopicItem; created: boolean } {
+    const ref = input.sourceRef ?? null;
+    const topicId = input.topicId ?? null;
+    return this.db.transaction(() => {
+      const id = randomUUID();
+      const inserted = this.sql
+        .prepare(
+          `INSERT INTO topic_items
+             (id, source, source_ref, project_id, session_id, author, text, url, occurred_at, collected_at, topic_id, attach_mode, attached_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT DO NOTHING`,
+        )
+        .run(
+          id,
+          input.source,
+          ref,
+          input.projectId ?? null,
+          input.sessionId ?? null,
+          input.author ?? null,
+          clipItemText(input.text),
+          input.url ?? null,
+          input.occurredAt,
+          now,
+          topicId,
+          topicId === null ? null : (input.attachMode ?? 'manual'),
+          topicId === null ? null : now,
+        );
+      if (Number(inserted.changes) === 0) {
+        const existing = this.sql
+          .prepare('SELECT * FROM topic_items WHERE source = ? AND source_ref = ?')
+          .get(input.source, ref) as unknown as ItemRow;
+        return { item: itemFromRow(existing), created: false };
+      }
+      if (topicId !== null) this.touch(topicId, now);
+      return { item: this.getItem(id) as TopicItem, created: true };
+    });
+  }
+
+  getItem(id: string): TopicItem | null {
+    const row = this.sql.prepare('SELECT * FROM topic_items WHERE id = ?').get(id) as unknown as ItemRow | undefined;
+    return row === undefined ? null : itemFromRow(row);
+  }
+
+  /** Every contribution of a topic, the most recent occurrence first. */
+  topicItems(topicId: string): TopicItem[] {
+    return (
+      this.sql
+        .prepare('SELECT * FROM topic_items WHERE topic_id = ? ORDER BY occurred_at DESC, rowid DESC')
+        .all(topicId) as unknown as ItemRow[]
+    ).map(itemFromRow);
+  }
+
+  /** The items waiting for a batch, the oldest first ([SPEC-TP-3]). */
+  pendingItems(limit: number): TopicItem[] {
+    return (
+      this.sql
+        .prepare(
+          'SELECT * FROM topic_items WHERE topic_id IS NULL AND lot_id IS NULL ORDER BY collected_at ASC, rowid ASC LIMIT ?',
+        )
+        .all(limit) as unknown as ItemRow[]
+    ).map(itemFromRow);
+  }
+
+  /** « À classer »: the items attached to no topic, waiting for a batch or tried by one, the latest first. */
+  unclassifiedItems(): TopicItem[] {
+    return (
+      this.sql
+        .prepare('SELECT * FROM topic_items WHERE topic_id IS NULL ORDER BY collected_at DESC, rowid DESC')
+        .all() as unknown as ItemRow[]
+    ).map(itemFromRow);
+  }
+
+  /** The item joins the topic and leaves « À classer »; false when the item is gone or already attached. */
+  attachItem(
+    itemId: string,
+    topicId: string,
+    mode: AttachMode,
+    score: number | null = null,
+    now = Date.now(),
+  ): boolean {
+    return this.db.transaction(() => {
+      const changes = this.sql
+        .prepare(
+          `UPDATE topic_items SET topic_id = ?, attach_mode = ?, score = ?, attached_at = ?, nearest_topic_id = NULL, nearest_score = NULL
+           WHERE id = ? AND topic_id IS NULL`,
+        )
+        .run(topicId, mode, score, now, itemId).changes;
+      if (Number(changes) === 0) return false;
+      this.touch(topicId, now);
+      return true;
+    });
+  }
+
+  deleteItem(id: string): boolean {
+    return Number(this.sql.prepare('DELETE FROM topic_items WHERE id = ?').run(id).changes) > 0;
+  }
+
+  private touch(topicId: string, now: number): void {
+    this.sql.prepare('UPDATE topics SET last_contribution_at = ? WHERE id = ?').run(now, topicId);
+  }
+}

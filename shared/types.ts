@@ -4,6 +4,7 @@ import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parse
 import type { CommandRun, EpicRun } from './backlog.ts';
 import { parseTaskTriage, type TaskTriage } from './analysis.ts';
 import { parsePlanningSettings, type PlanningSettings } from './scheduler.ts';
+import { parseTopicProjectSettings, type TopicProjectSettings } from './topics.ts';
 
 export type Agent = 'claude' | 'codex' | 'grok' | 'gemini';
 // « default » (agent configuration) remains a stored mode: sessions launched before its removal keep it.
@@ -414,6 +415,8 @@ export interface Project {
   automationSettings: AutomationSettings;
   /** [SPEC-PL-11] Window, parallelism and failure handling of the tasks the scheduler starts. */
   planningSettings: PlanningSettings;
+  /** [SPEC-TP-8] Sources, threshold, retention and injection of the topics of the project. */
+  topicSettings: TopicProjectSettings;
   createdAt: number;
 }
 
@@ -1020,6 +1023,8 @@ export function parseProject(v: unknown): Project | null {
     automationSettings: parseAutomationSettings(v.automationSettings),
     // Absent des serveurs antérieurs au planificateur : les défauts.
     planningSettings: parsePlanningSettings(v.planningSettings),
+    // Absent des serveurs antérieurs aux topics : les défauts.
+    topicSettings: parseTopicProjectSettings(v.topicSettings),
     createdAt,
   };
 }
