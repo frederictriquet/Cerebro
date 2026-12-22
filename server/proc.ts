@@ -2,8 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 
 // Process discovery through /proc on Linux and through `ps` elsewhere (macOS): one `ps` call per reading, without a
-// shell. `ps` does not give the environment of a process, so `findProcessesByArgumentAndEnvironment` finds nothing
-// outside Linux. If `ps` itself fails, the helpers find nothing and the failure is logged once.
+// shell. The environment of a process is read from /proc on Linux; on macOS `ps -E` appends it to the arguments of a
+// process of the user, but not of a system binary (`/bin/sleep`): `findProcessesByArgumentAndEnvironment` finds those
+// by nothing. If `ps` itself fails, the helpers find nothing and the failure is logged once.
 
 export interface ProcessInfo {
   pid: number;
@@ -47,12 +48,9 @@ export function parsePsOutput(output: string): PsEntry[] {
 
 const reportedFailures = new Set<string>();
 
-/** One `ps` call; `selection` is `-axo` for every process or `-p <list>` for some. A selection that matches nothing exits 1. */
-function ps(selection: string[]): PsEntry[] {
-  const result = spawnSync('ps', ['-ww', ...selection, '-o', PS_FIELDS], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
+/** The output of one `ps` call, or null when `ps` failed (logged once). A selection that matches nothing exits 1: an empty answer. */
+function psRun(args: string[]): string | null {
+  const result = spawnSync('ps', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const failure =
     result.error !== undefined
       ? result.error.message
@@ -64,9 +62,14 @@ function ps(selection: string[]): PsEntry[] {
       reportedFailures.add(failure);
       console.error(`[proc] \`ps\` failed, no process is found: ${failure}`);
     }
-    return [];
+    return null;
   }
-  return parsePsOutput(result.stdout);
+  return result.stdout;
+}
+
+/** One `ps` call; `selection` is `-ax` for every process or `-p <list>` for some. */
+function ps(selection: string[]): PsEntry[] {
+  return parsePsOutput(psRun(['-ww', ...selection, '-o', PS_FIELDS]) ?? '');
 }
 
 const psAll = (): PsEntry[] => ps(['-ax']);
@@ -178,16 +181,46 @@ function hasArgument(args: string, argument: string): boolean {
   );
 }
 
+const ENTRY_START = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/**
+ * The `NAME=value` entries of the text that `ps -E` writes after the arguments: the entries are separated by spaces and a
+ * value may hold some, so a word that does not start like `NAME=` goes on with the value before it.
+ */
+export function parseEnvironment(text: string): string[] {
+  const entries: string[] = [];
+  for (const word of text.split(' ')) {
+    if (ENTRY_START.test(word) || entries.length === 0) entries.push(word);
+    else entries[entries.length - 1] += ` ${word}`;
+  }
+  return entries.filter((entry) => entry !== '');
+}
+
+/**
+ * The environment a process was started with, as `NAME=value` entries; null when it cannot be read (the process is gone,
+ * belongs to someone else). On macOS a system binary (SIP) has none to show: an empty list. The values are never logged.
+ */
+export function environmentOf(pid: number): string[] | null {
+  if (LINUX) {
+    try {
+      return readFileSync(`/proc/${pid}/environ`, 'utf8')
+        .split('\0')
+        .filter((entry) => entry !== '');
+    } catch {
+      return null;
+    }
+  }
+  const plain = psRun(['-ww', '-p', String(pid), '-o', 'args=']);
+  const withEnvironment = psRun(['-wwE', '-p', String(pid), '-o', 'command=']);
+  if (plain === null || withEnvironment === null) return null;
+  const args = plain.trim();
+  const full = withEnvironment.trim();
+  if (args === '' || !full.startsWith(args)) return null;
+  return parseEnvironment(full.slice(args.length).trimStart());
+}
+
 // Like findProcessesByArgument, but also requires `entry` (`NAME=value`) in the initial environment, which
 // a program merely naming the same file (an editor, `tail -f`) does not carry.
 export function findProcessesByArgumentAndEnvironment(argument: string, entry: string): ProcessInfo[] {
-  // `ps` cannot read the environment: nothing can be told apart from an editor that names the same file.
-  if (!LINUX) return [];
-  return findProcessesByArgument(argument).filter((info) => {
-    try {
-      return readFileSync(`/proc/${info.pid}/environ`, 'utf8').split('\0').includes(entry);
-    } catch {
-      return false;
-    }
-  });
+  return findProcessesByArgument(argument).filter((info) => environmentOf(info.pid)?.includes(entry) === true);
 }

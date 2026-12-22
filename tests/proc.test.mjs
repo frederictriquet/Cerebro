@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,9 +8,11 @@ import { after, test } from 'node:test';
 // [SPEC-DEV-6] Process discovery: /proc on Linux, one `ps` call per reading elsewhere (macOS). The parser of the `ps`
 // output runs everywhere; the readings of real processes run on both platforms.
 const {
+  environmentOf,
   findProcessesByArgument,
   findProcessesByArgumentAndEnvironment,
   isAlive,
+  parseEnvironment,
   parsePsOutput,
   processTree,
   signalProcesses,
@@ -23,9 +25,9 @@ after(() => {
 
 const SLEEPER = 'setInterval(() => {}, 1000)';
 /** A node process with a marker among its arguments, and a grandchild with another one. */
-function launch(marker, { detached = false } = {}) {
+function launch(marker, { detached = false, env = process.env } = {}) {
   const parent = `const { spawn } = require('node:child_process'); spawn(process.execPath, ['-e', ${JSON.stringify(SLEEPER)}, '${marker}-grandchild']); ${SLEEPER}`;
-  const child = spawn(process.execPath, ['-e', parent, `${marker}-child`], { stdio: 'ignore', detached });
+  const child = spawn(process.execPath, ['-e', parent, `${marker}-child`], { stdio: 'ignore', detached, env });
   children.push(child);
   return child;
 }
@@ -112,14 +114,67 @@ test('a process that leads its own group takes the processes of that group into 
   assert.equal(processTree(child.pid).length, 2);
 });
 
+test('parseEnvironment cuts the text of `ps -E` into entries, a value that holds spaces included', () => {
+  assert.deepEqual(parseEnvironment('A=1 B=deux mots C= D=x=y'), ['A=1', 'B=deux mots', 'C=', 'D=x=y']);
+  assert.deepEqual(parseEnvironment('PATH=/a:/b HOME=/Users/x/Application Support/Cerebro LANG=fr'), [
+    'PATH=/a:/b',
+    'HOME=/Users/x/Application Support/Cerebro',
+    'LANG=fr',
+  ]);
+  assert.deepEqual(parseEnvironment('A=a  double'), ['A=a  double'], 'the spaces of a value are kept as they are');
+  assert.deepEqual(parseEnvironment('A=ver 2=3 B=1'), ['A=ver 2=3', 'B=1'], 'a name does not start with a digit');
+  assert.deepEqual(parseEnvironment('LESS=-R --opt=y B=1'), ['LESS=-R --opt=y', 'B=1'], 'nor with a dash');
+  assert.deepEqual(parseEnvironment(''), []);
+  assert.deepEqual(parseEnvironment('seul'), ['seul'], 'a word before any entry is kept, not lost');
+});
+
+test('the environment of a process is read, and only an entry that is there makes a process match', async () => {
+  const marker = `proc-test-${process.pid}-d`;
+  const entry = `CEREBRO_PROC_PROBE=${marker}`;
+  const child = launch(marker, {
+    env: { ...process.env, CEREBRO_PROC_PROBE: marker, PROC_PROBE_SPACES: 'a b c', PROC_PROBE_NEXT: '1' },
+  });
+  await until(() => findProcessesByArgument(`${marker}-child`).length === 1, 'child never found');
+  const environment = environmentOf(child.pid);
+  assert.ok(environment.includes(entry));
+  assert.ok(environment.includes('PROC_PROBE_SPACES=a b c'), 'a value with spaces is one entry');
+  assert.ok(environment.includes('PROC_PROBE_NEXT=1'));
+  assert.deepEqual(
+    findProcessesByArgumentAndEnvironment(`${marker}-child`, entry).map((info) => info.pid),
+    [child.pid],
+  );
+  assert.deepEqual(findProcessesByArgumentAndEnvironment(`${marker}-child`, `${entry}x`), [], 'the whole entry');
+  assert.deepEqual(findProcessesByArgumentAndEnvironment(`${marker}-child`, 'CEREBRO_PROC_PROBE'), []);
+  assert.deepEqual(findProcessesByArgumentAndEnvironment(`${marker}-child`, 'HOME=/nonexistent'), []);
+  assert.deepEqual(findProcessesByArgumentAndEnvironment(`${marker}-nobody`, entry), []);
+  // The grandchild got the same environment from its parent.
+  await until(() => findProcessesByArgument(`${marker}-grandchild`).length === 1, 'grandchild never found');
+  assert.equal(findProcessesByArgumentAndEnvironment(`${marker}-grandchild`, entry).length, 1);
+});
+
+test('the environment of a process that is gone cannot be read', async () => {
+  const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+  await exited(child);
+  assert.equal(environmentOf(child.pid), null);
+});
+
 test(
-  'the environment of a process is read on Linux only: ps does not give it',
-  { skip: process.platform === 'linux' && 'Linux : /proc donne l’environnement, couvert par vscode.test.mjs' },
+  'a system binary shows no environment on macOS (SIP): it is never matched',
+  { skip: process.platform === 'linux' && 'Linux : /proc donne l’environnement de tout processus de l’utilisateur' },
   async () => {
-    const marker = `proc-test-${process.pid}-d`;
-    launch(marker);
-    await until(() => findProcessesByArgument(`${marker}-child`).length === 1, 'child never found');
-    assert.deepEqual(findProcessesByArgumentAndEnvironment(`${marker}-child`, 'HOME=/nonexistent'), []);
+    const sleeper = spawn('/bin/sleep', ['60'], { stdio: 'ignore', env: { ...process.env, PROC_PROBE_SYSTEM: '1' } });
+    children.push(sleeper);
+    await until(
+      () => findProcessesByArgument('/bin/sleep').some((info) => info.pid === sleeper.pid),
+      'sleep never found',
+    );
+    assert.deepEqual(environmentOf(sleeper.pid), []);
+    assert.deepEqual(
+      findProcessesByArgumentAndEnvironment('/bin/sleep', 'PROC_PROBE_SYSTEM=1').filter(
+        (info) => info.pid === sleeper.pid,
+      ),
+      [],
+    );
   },
 );
 
@@ -174,6 +229,37 @@ test(
       assert.deepEqual(findProcessesByArgument('anything else'), []);
       assert.equal(errors.mock.calls.length, 1, 'the same failure is logged once');
       assert.match(String(errors.mock.calls[0].arguments[0]), /\[proc\].*ps.*panne simulée/);
+    } finally {
+      process.env.PATH = previous;
+      rmSync(bin, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'the environment of a process is unreadable, not empty, when the `ps` that gives it fails',
+  { skip: process.platform === 'linux' && 'Linux : pas de ps, /proc est lu' },
+  async (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
+    const sleeper = spawn(process.execPath, ['-e', SLEEPER], {
+      stdio: 'ignore',
+      env: { ...process.env, PROC_PROBE_FAIL: '1' },
+    });
+    children.push(sleeper);
+    await until(() => environmentOf(sleeper.pid)?.includes('PROC_PROBE_FAIL=1'), 'environment never read');
+    // A `ps` that fails only when it is asked for the environment, and gives the arguments as usual.
+    const bin = mkdtempSync(join(tmpdir(), 'cerebro-proc-ps-env-'));
+    const real = execFileSync('which', ['ps'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      join(bin, 'ps'),
+      `#!/bin/sh\ncase "$1" in -wwE) echo "ps: panne de l'environnement" >&2; exit 2;; esac\nexec ${real} "$@"\n`,
+      { mode: 0o755 },
+    );
+    const previous = process.env.PATH;
+    process.env.PATH = `${bin}:${previous}`;
+    try {
+      assert.equal(environmentOf(sleeper.pid), null);
+      assert.match(String(errors.mock.calls.at(-1).arguments[0]), /\[proc\].*panne de l'environnement/);
     } finally {
       process.env.PATH = previous;
       rmSync(bin, { recursive: true, force: true });

@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { writtenBy } from './fixtures/fake-agent-output.mjs';
 
-// Un faux « claude » relève l'environnement réellement reçu par le PTY de la session, ainsi que, sous Linux, celui
-// de son parent direct (le holder), que l'agent peut lire dans /proc/$PPID/environ.
+// Un faux « claude » relève l'environnement réellement reçu par le PTY de la session, ainsi que celui de son parent
+// direct (le holder), que l'agent peut lire dans /proc/$PPID/environ sous Linux et par `ps -wwE` sous macOS.
 const root = mkdtempSync(join(tmpdir(), 'cerebro-session-env-'));
 const bin = join(root, 'bin');
 const project = join(root, 'project');
@@ -18,7 +18,12 @@ writeFileSync(
   join(bin, 'claude'),
   `#!/usr/bin/env node
 const fs = require('node:fs');
-const holder = process.platform === 'linux' ? fs.readFileSync('/proc/' + process.ppid + '/environ', 'utf8') : null;
+const { execFileSync } = require('node:child_process');
+const ps = (flags, field) =>
+  execFileSync('ps', [flags, '-o', field + '=', '-p', String(process.ppid)], { encoding: 'utf8' }).trim();
+const holder = process.platform === 'linux'
+  ? { entries: fs.readFileSync('/proc/' + process.ppid + '/environ', 'utf8').split('\\0').filter(Boolean) }
+  : { args: ps('-ww', 'args'), command: ps('-wwE', 'command') };
 fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ env: process.env, holder }));
 `,
   { mode: 0o755 },
@@ -48,6 +53,7 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { SessionManager } = await import('../server/sessions.ts');
 const { createServices } = await import('../server/services.ts');
 const { INTERNAL_URL, ROOT } = await import('../server/config.ts');
+const { parseEnvironment } = await import('../server/proc.ts');
 
 after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -92,16 +98,13 @@ test('le PTY d’une session ne reçoit que les variables Cerebro de la liste bl
       assert.equal(process.env[key], value, 'L’environnement du serveur reste intact.');
   }));
 
-test(
-  'le holder, parent direct de l’agent, ne porte aucune variable Cerebro',
-  { skip: process.platform !== 'linux' && 'Linux : l’environnement d’un processus se lit dans /proc/<pid>/environ' },
-  () =>
-    withSession(({ holder }) => {
-      assert.ok(holder.includes(`HOME=${root}`), 'L’environnement relevé est bien celui du holder.');
-      assert.deepEqual(
-        holder.split('\0').filter((entry) => entry.startsWith('CEREBRO_')),
-        [],
-        'Le holder ne porte aucune variable Cerebro.',
-      );
-    }),
-);
+test('le holder, parent direct de l’agent, ne porte aucune variable Cerebro', () =>
+  withSession(({ holder }) => {
+    const entries = holder.entries ?? parseEnvironment(holder.command.slice(holder.args.length).trimStart());
+    assert.ok(entries.includes(`HOME=${root}`), 'L’environnement relevé est bien celui du holder.');
+    assert.deepEqual(
+      entries.filter((entry) => entry.startsWith('CEREBRO_')),
+      [],
+      'Le holder ne porte aucune variable Cerebro.',
+    );
+  }));

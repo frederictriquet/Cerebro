@@ -48,43 +48,31 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test(
-  'VS Code : port choisi par le serveur, seuls nos processus sont arrêtés, SIGKILL en repli',
-  {
-    skip:
-      process.platform !== 'linux' &&
-      'Linux : l’environnement d’un processus se lit dans /proc/<pid>/environ, ps ne le donne pas (server/proc.ts)',
-  },
-  async () => {
-    // Programme de l'utilisateur qui nomme le dossier sans avoir été lancé par Cerebro.
-    const decoy = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', serverDataDir], { stdio: 'ignore' });
-    children.push(decoy);
-    // Reste d'une exécution précédente de Cerebro.
-    const leftover = spawn(
-      process.execPath,
-      ['-e', 'setInterval(() => {}, 1000)', '--server-data-dir', serverDataDir],
-      {
-        stdio: 'ignore',
-        env: { ...process.env, CEREBRO_VSCODE_DATA_DIR: serverDataDir },
-      },
-    );
-    children.push(leftover);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+test('VS Code : port choisi par le serveur, seuls nos processus sont arrêtés, SIGKILL en repli', async () => {
+  // Programme de l'utilisateur qui nomme le dossier sans avoir été lancé par Cerebro.
+  const decoy = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', serverDataDir], { stdio: 'ignore' });
+  children.push(decoy);
+  // Reste d'une exécution précédente de Cerebro.
+  const leftover = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--server-data-dir', serverDataDir], {
+    stdio: 'ignore',
+    env: { ...process.env, CEREBRO_VSCODE_DATA_DIR: serverDataDir },
+  });
+  children.push(leftover);
+  await new Promise((resolve) => setTimeout(resolve, 200));
 
-    const vscode = new VscodeServer();
-    const running = await vscode.ensure();
-    assert.ok(running.port > 0);
-    assert.equal(await (await fetch(`http://127.0.0.1:${running.port}/`)).text(), 'vscode');
-    assert.equal(alive(leftover.pid), false);
-    assert.equal(alive(decoy.pid), true);
+  const vscode = new VscodeServer();
+  const running = await vscode.ensure();
+  assert.ok(running.port > 0);
+  assert.equal(await (await fetch(`http://127.0.0.1:${running.port}/`)).text(), 'vscode');
+  assert.equal(alive(leftover.pid), false);
+  assert.equal(alive(decoy.pid), true);
 
-    await vscode.stop();
-    await assert.rejects(fetch(`http://127.0.0.1:${running.port}/`));
-    assert.equal(alive(decoy.pid), true);
+  await vscode.stop();
+  await assert.rejects(fetch(`http://127.0.0.1:${running.port}/`));
+  assert.equal(alive(decoy.pid), true);
 
-    // Le terminal et les extensions de VS Code n'héritent d'aucun secret de Cerebro, seulement du marqueur.
-    const env = JSON.parse(readFileSync(envFile, 'utf8'));
-    assert.equal(env.CEREBRO_BIND_TOKEN, undefined);
-    assert.equal(env.CEREBRO_VSCODE_DATA_DIR, serverDataDir);
-  },
-);
+  // Le terminal et les extensions de VS Code n'héritent d'aucun secret de Cerebro, seulement du marqueur.
+  const env = JSON.parse(readFileSync(envFile, 'utf8'));
+  assert.equal(env.CEREBRO_BIND_TOKEN, undefined);
+  assert.equal(env.CEREBRO_VSCODE_DATA_DIR, serverDataDir);
+});
