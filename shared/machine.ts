@@ -229,11 +229,27 @@ export interface CalendarEvent {
   location?: string;
 }
 
+/**
+ * [SPEC-AG-1] An event of 24 hours or more is not a meeting but a span (a leave, an absence, a trip): the Agenda draws
+ * it as a band above the grid, and it is counted neither with the meetings, nor in the silence during meetings, nor in
+ * the reminders, nor in the chip of the top bar.
+ */
+export const SPAN_MIN_MS = 24 * 3_600_000;
+
+export const isSpan = (event: Pick<CalendarEvent, 'start' | 'end'>): boolean => event.end - event.start >= SPAN_MIN_MS;
+
+/** The meetings and the spans of a list of events, each in the order of the list. */
+export function splitEvents(events: readonly CalendarEvent[]): { meetings: CalendarEvent[]; spans: CalendarEvent[] } {
+  return { meetings: events.filter((event) => !isSpan(event)), spans: events.filter(isSpan) };
+}
+
 export interface CalendarStatus {
   /** CEREBRO_CALENDAR_ICS_URL is set on this machine. */
   enabled: boolean;
-  /** Not yet ended, sorted by start. */
+  /** The meetings (less than 24 hours long) not yet ended, sorted by start. */
   events: CalendarEvent[];
+  /** [SPEC-AG-1] The spans not yet ended, sorted by start. Absent from an older machine, which has them among `events`. */
+  spans?: CalendarEvent[];
   /** Last successful read (epoch ms). */
   fetchedAt: number | null;
   /**
@@ -480,16 +496,29 @@ export const calendarEventSchema = object<CalendarEvent>({
   location: optional(string),
 });
 
-export const parseCalendarStatus = parser(
+const parseCalendarStatusOnTheWire = parser(
   object<CalendarStatus>({
     enabled: boolean,
     events: array(calendarEventSchema),
+    spans: optional(array(calendarEventSchema)),
     fetchedAt: nullable(number),
     windowEnd: optional(nullable(number)),
     reminderMinutes: optional(number),
     error: nullableString,
   }),
 );
+
+/**
+ * The status of a calendar as the interface uses it: the meetings in `events`, the spans in `spans`, whatever the
+ * machine sent. An older machine puts its spans among its events: they are taken out again here.
+ */
+export const parseCalendarStatus: Parser<CalendarStatus> = (value) => {
+  const status = parseCalendarStatusOnTheWire(value);
+  if (status === null) return null;
+  const { meetings, spans } = splitEvents(status.events);
+  return { ...status, events: meetings, spans: [...(status.spans ?? []), ...spans].sort(byStart) };
+};
+const byStart = (a: CalendarEvent, b: CalendarEvent): number => a.start - b.start || a.end - b.end;
 
 export const parseSessionTokenUsages = parser(
   array(

@@ -1,6 +1,6 @@
 import ICAL from 'ical.js';
 import { calendarWindow } from '../shared/calendar-window.ts';
-import type { CalendarEvent, CalendarStatus } from '../shared/machine.ts';
+import { splitEvents, type CalendarEvent, type CalendarStatus } from '../shared/machine.ts';
 
 // [SPEC: Calendrier Outlook > Lecture] Published Outlook calendar (ICS link), read every 5 minutes.
 
@@ -27,9 +27,17 @@ function calendarEvent(title: string, start: number, end: number, location: stri
   return location === undefined ? { title, start, end } : { title, start, end, location };
 }
 
+/**
+ * [SPEC-AG-1] Outlook keeps a cancelled meeting in the feed, and says so either in `STATUS` or only in the title,
+ * which it prefixes (« Canceled: », « Cancelled: », « Annulé : »). Both count as cancelled.
+ */
+const CANCELLED_TITLE = /^\s*(?:canceled|cancelled|annulé)\s*:/i;
+
 function cancelled(component: ICAL.Component): boolean {
   const status = component.getFirstPropertyValue('status');
-  return typeof status === 'string' && status.toUpperCase() === 'CANCELLED';
+  if (typeof status === 'string' && status.toUpperCase() === 'CANCELLED') return true;
+  const summary = component.getFirstPropertyValue('summary');
+  return typeof summary === 'string' && CANCELLED_TITLE.test(summary);
 }
 
 /**
@@ -103,7 +111,10 @@ export interface CalendarFeedOptions {
 /** What `CalendarFeed.between` answers. */
 export interface CalendarPeriod {
   enabled: boolean;
+  /** The meetings: events of less than 24 hours. */
   events: CalendarEvent[];
+  /** [SPEC-AG-1] The spans: events of 24 hours or more. */
+  spans: CalendarEvent[];
   fetchedAt: number | null;
   windowFrom: number | null;
   windowTo: number | null;
@@ -155,9 +166,11 @@ export class CalendarFeed {
 
   status(): CalendarStatus {
     const now = (this.options.now ?? Date.now)();
+    const { meetings, spans } = splitEvents(this.events.filter((event) => event.end > now));
     return {
       enabled: this.enabled,
-      events: this.events.filter((event) => event.end > now),
+      events: meetings,
+      spans,
       fetchedAt: this.fetchedAt,
       windowEnd: this.windowEnd,
       error: this.error,
@@ -169,9 +182,11 @@ export class CalendarFeed {
    * outside `windowFrom`…`windowTo` has no meeting because the feed was not read that far, not because there is none.
    */
   between(from: number, to: number): CalendarPeriod {
+    const { meetings, spans } = splitEvents(this.events.filter((event) => overlaps(event.start, event.end, from, to)));
     return {
       enabled: this.enabled,
-      events: this.events.filter((event) => overlaps(event.start, event.end, from, to)),
+      events: meetings,
+      spans,
       fetchedAt: this.fetchedAt,
       windowFrom: this.windowStart,
       windowTo: this.windowEnd,

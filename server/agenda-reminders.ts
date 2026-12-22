@@ -7,7 +7,7 @@ import {
   type ReminderSettings,
   type ReminderView,
 } from '../shared/agenda-reminders.ts';
-import type { CalendarEvent, CalendarStatus } from '../shared/machine.ts';
+import { isSpan, type CalendarEvent, type CalendarStatus } from '../shared/machine.ts';
 import { DATA_DIR } from './config.ts';
 import type { CerebroDatabase } from './db.ts';
 import { escapeMrkdwn } from './slack-format.ts';
@@ -190,7 +190,8 @@ export class AgendaReminders {
       const now = this.now();
       const lead = settings.reminderMinutes * 60_000;
       for (const event of this.calendar.status().events) {
-        if (event.start <= now || event.start - lead > now) continue;
+        // [SPEC-AG-1] A span (24 hours or more: a leave, a trip) is not a meeting: nothing to announce.
+        if (isSpan(event) || event.start <= now || event.start - lead > now) continue;
         const key = reminderKey(event);
         if (this.told(key) || (this.retryAt.get(key) ?? 0) > now) continue;
         try {

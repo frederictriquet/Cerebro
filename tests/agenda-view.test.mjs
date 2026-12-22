@@ -52,7 +52,15 @@ const run = (over = {}) => ({
   summary: null,
   ...over,
 });
-const NO_CALENDAR = { enabled: false, events: [], fetchedAt: null, windowFrom: null, windowTo: null, error: null };
+const NO_CALENDAR = {
+  enabled: false,
+  events: [],
+  spans: [],
+  fetchedAt: null,
+  windowFrom: null,
+  windowTo: null,
+  error: null,
+};
 const todo = (over = {}) => ({
   id: 't1',
   text: 'Appeler',
@@ -373,6 +381,7 @@ test('an interface reads an item, a run, an agenda and the event as the server w
     calendar: {
       enabled: true,
       events: [{ title: 'Point', start: 1, end: 2, location: 'Salle' }],
+      spans: [],
       fetchedAt: 1,
       windowFrom: 0,
       windowTo: 5,
@@ -381,10 +390,13 @@ test('an interface reads an item, a run, an agenda and the event as the server w
   });
   const wire = JSON.parse(JSON.stringify(agenda));
   assert.deepEqual(parseAgenda(wire), wire);
-  for (const key of Object.keys(wire)) {
+  // `spans` is the one key a machine from before [SPEC-AG-1] does not send: it is optional (see calendar-spans.test.mjs).
+  for (const key of Object.keys(wire).filter((name) => name !== 'spans')) {
     const { [key]: _removed, ...without } = wire;
     assert.equal(parseAgenda(without), null, `without ${key}`);
   }
+  const { spans: _spans, ...older } = wire;
+  assert.deepEqual(parseAgenda(older), wire, 'without spans: none');
   assert.equal(parseAgenda({ ...wire, occurrences: [{ ...wire.occurrences[0], stored: 'oui' }] }), null);
   assert.equal(parseAgenda({ ...wire, occurrences: [{ ...wire.occurrences[0], status: 'done' }] }), null);
   assert.equal(parseAgenda({ ...wire, items: [{ ...wire.items[0], label: undefined }] }), null);

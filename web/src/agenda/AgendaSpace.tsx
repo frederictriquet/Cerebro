@@ -18,7 +18,7 @@ import './agenda.css';
 import { AgendaBar } from './AgendaBar.tsx';
 import { AgendaEditor, type EditorActions } from './AgendaEditor.tsx';
 import { AgendaGrid } from './AgendaGrid.tsx';
-import { AgendaInspector, type InspectorActions } from './AgendaInspector.tsx';
+import { AgendaInspector, FoldedList, type InspectorActions } from './AgendaInspector.tsx';
 import { AgendaList } from './AgendaList.tsx';
 import { AgendaMonth } from './AgendaMonth.tsx';
 import { AgendaSide } from './AgendaSide.tsx';
@@ -38,8 +38,10 @@ import {
   listDays,
   meetingKeyOf,
   meetingStart,
+  spanBars,
   viewItems,
   type AgendaFilter,
+  type FoldedGroup,
 } from './grid-model.ts';
 import {
   draftOfItem,
@@ -176,6 +178,13 @@ export function AgendaScreen({
     [view, projects, now, sessions, filters],
   );
   const columns = useMemo(() => gridDays(period, items, now), [period, items, now]);
+  const spans = useMemo(() => spanBars(columns, view?.spans ?? []), [columns, view]);
+  // The entries a « +N » of the grid folds, listed in the inspector until another entry is picked.
+  const [folded, setFolded] = useState<FoldedGroup | null>(null);
+  const select = (key: string | null): void => {
+    setFolded(null);
+    onSelect(key);
+  };
   const days = useMemo(() => (period.mode === 'list' ? listDays(period, items, now) : []), [period, items, now]);
   const around = useMemo(
     () => (context.view === null ? [] : viewItems(context.view, nameOf, now)),
@@ -259,9 +268,17 @@ export function AgendaScreen({
           {period.mode === 'month' ? (
             <AgendaMonth columns={columns} anchor={period.anchor} onPickDay={onOpenDay} />
           ) : period.mode === 'list' ? (
-            <AgendaList days={days} selected={picked?.key ?? null} onSelect={onSelect} />
+            <AgendaList days={days} selected={picked?.key ?? null} onSelect={select} />
           ) : (
-            <AgendaGrid columns={columns} selected={picked?.key ?? null} now={now} drag={drag} onSelect={onSelect} />
+            <AgendaGrid
+              columns={columns}
+              spans={spans}
+              selected={picked?.key ?? null}
+              now={now}
+              drag={drag}
+              onSelect={select}
+              onMore={setFolded}
+            />
           )}
           {report === null ? null : report.error ? (
             <p className="form-error agenda-report" role="alert">
@@ -274,7 +291,11 @@ export function AgendaScreen({
           )}
         </div>
         {editing === null ? (
-          <AgendaInspector item={picked} now={now} leadMs={lead} actions={actions} />
+          folded === null ? (
+            <AgendaInspector item={picked} now={now} leadMs={lead} actions={actions} />
+          ) : (
+            <FoldedList group={folded} onPick={select} />
+          )
         ) : (
           <AgendaEditor
             key={editing.key}

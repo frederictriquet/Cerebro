@@ -1,5 +1,5 @@
 import type { AgendaOccurrence, AgendaView } from '../../../shared/agenda.ts';
-import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
+import { isSpan, type CalendarEvent, type CalendarStatus } from '../../../shared/machine.ts';
 import {
   DEFAULT_MAX_MINUTES,
   RUN_STATUS_LABELS,
@@ -221,7 +221,8 @@ export function viewItems(
   const items = new Map(view.items.map((item) => [item.id, item]));
   const started = new Set(view.occurrences.map((run) => run.sessionId));
   return [
-    ...view.meetings.map((event) => meetingItem(event, now)),
+    // [SPEC-AG-1] An event of 24 hours or more is a band above the grid, not a block of a column.
+    ...view.meetings.filter((event) => !isSpan(event)).map((event) => meetingItem(event, now)),
     ...view.occurrences.map((run) => {
       const item = items.get(run.itemId) ?? null;
       return runItem(run, item, item === null ? null : projectName(projectOfItem(item)), now);
@@ -293,6 +294,9 @@ export function calendarOnlyView(status: CalendarStatus, period: Pick<Period, 'f
       windowTo: status.windowEnd ?? null,
     },
     meetings: status.enabled ? status.events.filter((event) => event.start < period.to && event.end > period.from) : [],
+    spans: status.enabled
+      ? (status.spans ?? []).filter((event) => event.start < period.to && event.end > period.from)
+      : [],
     items: [],
     occurrences: [],
     truncated: [],
@@ -440,8 +444,145 @@ export function gridDays(period: Pick<Period, 'days'>, items: readonly GridItem[
   });
 }
 
+/** One span (an event of 24 hours or more) drawn as a band above the grid, over the days it covers. */
+export interface SpanBar {
+  key: string;
+  title: string;
+  /** What a screen reader and the tooltip say: the title and the whole span. */
+  label: string;
+  /** The first and last column it covers, from 0. */
+  first: number;
+  last: number;
+  /** The line of the band it is on: bands that cover a day in common are on different lines. */
+  row: number;
+  /** It started before the first day shown, or ends after the last: the band is open on that side. */
+  before: boolean;
+  after: boolean;
+}
+
+/** « lun. 21 déc., 06:30 ». */
+const spanTime = (at: number): string =>
+  `${new Date(at).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}, ${clock(at)}`;
+
+/**
+ * [SPEC-AG-1] [SPEC-AG-6] The bands of the spans above the columns: each over the days it covers, those that share a
+ * day on separate lines. A span that covers none of the columns is left out.
+ */
+export function spanBars(columns: readonly Pick<DayColumn, 'day'>[], spans: readonly CalendarEvent[]): SpanBar[] {
+  const lines: number[] = [];
+  const bars: SpanBar[] = [];
+  for (const span of [...spans].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    const covered = columns
+      .map((column, index) => ({ index, from: column.day, to: addDays(column.day, 1) }))
+      .filter(({ from, to }) => span.start < to && span.end > from);
+    if (covered.length === 0) continue;
+    const first = covered[0]!;
+    const last = covered[covered.length - 1]!;
+    let row = lines.findIndex((end) => end < first.index);
+    if (row === -1) row = lines.length;
+    lines[row] = last.index;
+    bars.push({
+      key: `span:${alertKey(span)}`,
+      title: span.title,
+      label: `${span.title}, du ${spanTime(span.start)} au ${spanTime(span.end)}`,
+      first: first.index,
+      last: last.index,
+      row,
+      before: span.start < first.from,
+      after: span.end > last.to,
+    });
+  }
+  return bars;
+}
+
 /** The share of the width of a column that the strip of the sessions takes, in percent. */
 export const SIDE_PERCENT = 20;
+
+/**
+ * [SPEC-AG-6] The narrowest an entry is drawn, in pixels: a block of the column, or a mark of the strip of the sessions
+ * (which has no text). Past what the room holds, the entries that overlap fold into one « +N » that opens their list.
+ */
+export const MIN_ENTRY_PX = 60;
+export const MIN_STRIP_ENTRY_PX = 14;
+
+/** What a « +N » opens in the inspector: the entries it folds, and where they are. */
+export interface FoldedGroup {
+  title: string;
+  items: GridItem[];
+}
+
+/** The « +N » of the entries that no longer fit side by side: they are listed in the inspector. */
+export interface MoreBlock {
+  key: string;
+  /** Percent of the hours of the grid from their top: the time the folded entries span together. */
+  top: number;
+  height: number;
+  lane: number;
+  lanes: number;
+  side: boolean;
+  items: GridItem[];
+}
+
+/**
+ * Folds the entries of a column that overlap more than its width holds. `columnPx` is the width of the column: its
+ * entries keep `MIN_ENTRY_PX` each (`MIN_STRIP_ENTRY_PX` in the strip of the sessions). Where a group of entries that
+ * overlap needs more lanes than that, the last lane that fits becomes a « +N » over the time the others span, and the
+ * lanes after it are not drawn. The entries that are not folded keep their order and their place.
+ */
+export function foldBlocks(
+  blocks: readonly Block[],
+  sided: boolean,
+  columnPx: number,
+): { blocks: Block[]; more: MoreBlock[] } {
+  const shown = new Set<Block>();
+  const more: MoreBlock[] = [];
+  const widened = new Map<Block, number>();
+  for (const side of [false, true]) {
+    const area = (columnPx * (side ? SIDE_PERCENT : sided ? 100 - SIDE_PERCENT : 100)) / 100;
+    const slots = Math.max(1, Math.floor(area / (side ? MIN_STRIP_ENTRY_PX : MIN_ENTRY_PX)));
+    const group = blocks.filter((block) => block.side === side);
+    let cluster: Block[] = [];
+    let clusterEnd = -Infinity;
+    const close = (): void => {
+      if (cluster.length === 0) return;
+      const lanes = cluster[0]!.lanes;
+      if (lanes <= slots) {
+        for (const block of cluster) shown.add(block);
+      } else {
+        const kept = cluster.filter((block) => block.lane < slots - 1);
+        const folded = cluster.filter((block) => block.lane >= slots - 1);
+        for (const block of kept) {
+          shown.add(block);
+          widened.set(block, slots);
+        }
+        const top = Math.min(...folded.map((block) => block.top));
+        more.push({
+          key: `more:${side ? 'side' : 'main'}:${folded[0]!.item.key}`,
+          top,
+          height: Math.max(...folded.map((block) => block.top + block.height)) - top,
+          lane: slots - 1,
+          lanes: slots,
+          side,
+          items: folded.map((block) => block.item),
+        });
+      }
+      cluster = [];
+      clusterEnd = -Infinity;
+    };
+    for (const block of [...group].sort((a, b) => a.top - b.top)) {
+      if (block.top >= clusterEnd) close();
+      cluster.push(block);
+      clusterEnd = Math.max(clusterEnd, block.top + block.height);
+    }
+    close();
+  }
+  return {
+    blocks: blocks
+      .filter((block) => shown.has(block))
+      .map((block) => (widened.has(block) ? { ...block, lanes: widened.get(block)! } : block)),
+    more,
+  };
+}
 
 /** Where a block sits in its column, in percent of the width: its lane among those that share its area. */
 export function blockBox(
@@ -453,11 +594,15 @@ export function blockBox(
   return { left: origin + (block.lane / block.lanes) * area, width: area / block.lanes };
 }
 
+/** The width of each column a day: the week-end ones narrower. */
+export function dayTracks(columns: readonly Pick<DayColumn, 'weekend'>[]): string {
+  const narrow = columns.some((column) => !column.weekend);
+  return columns.map((column) => (column.weekend && narrow ? 'minmax(0, 0.55fr)' : 'minmax(0, 1fr)')).join(' ');
+}
+
 /** `grid-template-columns` of the grid: the gutter of the hours, then a column a day, the week-end ones narrower. */
 export function gridColumns(columns: readonly Pick<DayColumn, 'weekend'>[]): string {
-  const narrow = columns.some((column) => !column.weekend);
-  const widths = columns.map((column) => (column.weekend && narrow ? 'minmax(0, 0.55fr)' : 'minmax(0, 1fr)'));
-  return ['3.4rem', ...widths].join(' ');
+  return `3.4rem ${dayTracks(columns)}`;
 }
 
 /** The counts under the name of a day, those that are not zero: « 2 réu. », « 7 exéc. », « 1 à faire ». */

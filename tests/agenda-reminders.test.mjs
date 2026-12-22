@@ -224,6 +224,19 @@ test('the message says when, the hours, the title and the place, and cannot ment
   assert.equal(reminderKey(meeting(start, 'A')), `${start}|A`);
 });
 
+// [SPEC-AG-1] A leave or a trip of ten days is not a meeting: no reminder, even if the status holds it among the events.
+test('an event of 24 hours or more is not announced, one a millisecond shorter is', async () => {
+  const start = at(14, 30);
+  const DAY = 24 * 60 * MINUTE;
+  const span = { title: 'Congés', start, end: start + DAY };
+  const day = { title: 'Journée longue', start, end: start + DAY - 1 };
+  const f = fixture({ events: [span, day], now: start - 5 * MINUTE });
+  await f.reminders.tick();
+  assert.equal(f.sent.length, 1, 'only the one that is not a span');
+  assert.match(f.sent[0], /Journée longue/);
+  assert.doesNotMatch(f.sent[0], /Congés/);
+});
+
 test('a meeting is told once, when its lead has come, and not after it started', async () => {
   const start = at(14, 30);
   const f = fixture({ events: [meeting(start)], now: start - 5 * MINUTE - 1000 });

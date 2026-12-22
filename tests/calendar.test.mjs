@@ -235,7 +235,14 @@ test('sans lien : désactivé, aucune lecture', async () => {
     },
   });
   await calendar.refresh();
-  assert.deepEqual(calendar.status(), { enabled: false, events: [], fetchedAt: null, windowEnd: null, error: null });
+  assert.deepEqual(calendar.status(), {
+    enabled: false,
+    events: [],
+    spans: [],
+    fetchedAt: null,
+    windowEnd: null,
+    error: null,
+  });
 });
 
 test('widget : en cours, prochains simultanés et alerte 5 minutes avant le début', () => {
@@ -417,6 +424,7 @@ test('[SPEC-AG-7] a period of the feed holds the meetings that overlap it, the e
   assert.deepEqual(calendar.between(from, to), {
     enabled: true,
     events: [],
+    spans: [],
     fetchedAt: null,
     windowFrom: null,
     windowTo: null,
@@ -453,6 +461,7 @@ test('[SPEC-AG-7] a period of the feed holds the meetings that overlap it, the e
   assert.deepEqual(off.between(from, to), {
     enabled: false,
     events: [],
+    spans: [],
     fetchedAt: null,
     windowFrom: null,
     windowTo: null,
@@ -511,7 +520,8 @@ test('[SPEC-AG-1] the place of an event is its LOCATION, trimmed, and absent whe
 test('[SPEC-AG-1] the status of a machine from before the window is read as it is: no place, no window end', () => {
   const older = { enabled: true, events: [{ title: 'A', start: 1, end: 2 }], fetchedAt: 5, error: null };
   const parsed = parseCalendarStatus(older);
-  assert.deepEqual(parsed, older);
+  // The interface always has a list of spans, empty when the machine sent none.
+  assert.deepEqual(parsed, { ...older, spans: [] });
   assert.equal(parsed.windowEnd, undefined);
   assert.equal('location' in parsed.events[0], false);
 
@@ -522,7 +532,7 @@ test('[SPEC-AG-1] the status of a machine from before the window is read as it i
     windowEnd: 10,
     error: null,
   };
-  assert.deepEqual(parseCalendarStatus(current), current);
+  assert.deepEqual(parseCalendarStatus(current), { ...current, spans: [] });
   assert.equal(parseCalendarStatus({ ...current, windowEnd: null }).windowEnd, null, 'no read yet');
   assert.equal(parseCalendarStatus({ ...current, windowEnd: '10' }), null);
   assert.equal(parseCalendarStatus({ ...current, events: [{ title: 'A', start: 1, end: 2, location: 3 }] }), null);

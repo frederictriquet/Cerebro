@@ -178,6 +178,76 @@
   text-transform: uppercase;
 }
 
+/* The blocks of a column, in a layer of their own: their percentages are those of the column, and its width is read from it. */
+.ag-blocks {
+  position: absolute;
+  inset: 0;
+}
+
+/* [SPEC-AG-6] « +N »: the entries of a crowded column that no longer fit side by side, listed in the inspector. */
+.ag-more {
+  position: absolute;
+  min-height: 1.3rem;
+  padding: 1px 4px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ag-more:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-2));
+}
+
+.ag-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* [SPEC-AG-1] Events of 24 hours or more: one band each over the days it covers, above the hours of the grid. */
+.ag-spans {
+  display: grid;
+  grid-column: 2 / -1;
+  grid-auto-rows: minmax(1.5rem, auto);
+  gap: 2px;
+  min-width: 0;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.ag-span {
+  min-width: 0;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--waiting) 38%, var(--line));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--waiting) 15%, var(--bg-2));
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A band that goes on beyond the days shown is open on that side. */
+.ag-span.before {
+  border-left-style: dashed;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.ag-span.after {
+  border-right-style: dashed;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 /* Night and evening: narrow bands that list what falls outside the hours of the grid, in chips. */
 .ag-band {
   display: flex;
@@ -970,4 +1040,37 @@ button.as-row:focus-visible {
 
 .ag-drop.refused .ag-drop-hour {
   background: var(--danger);
+}
+
+/* The entries a « +N » folds, listed in the inspector. */
+.ag-folded {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ag-folded button {
+  display: flex;
+  width: 100%;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ag-folded button:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-2));
+}
+
+.ag-folded-hour {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }

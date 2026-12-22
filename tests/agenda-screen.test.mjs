@@ -579,7 +579,7 @@ test('a block says its hours, shares the column with what overlaps and shows the
   assert.equal([...html.matchAll(/class="ag-now"/g)].length, 1);
   assert.match(
     html,
-    /<div class="ag-col" role="group" aria-label="Mar\. 22"><button type="button" class="ag-ev meeting xs"/,
+    /<div class="ag-col" role="group" aria-label="Mar\. 22"><div class="ag-blocks"><button type="button" class="ag-ev meeting xs"/,
   );
 });
 
@@ -3079,4 +3079,426 @@ test('the editor names the machine of the screen: this one, a machine that is li
   assert.equal(await nameOn('m9'), 'm9', 'a machine the list does not know is named by its id');
   assert.equal(await nameOn(null, null), 'Cette machine', 'before the machines are read');
   assert.equal(await nameOn('m2', null), 'm2');
+});
+
+// ---- [SPEC-AG-1] Events of 24 hours or more: a band above the grid
+
+const ABSENCE = meeting('Congés', at(12, 21, 6, 30), at(12, 31, 20, 30));
+const model = async () => createTree({}).load('agenda/grid-model.ts');
+
+test('a span is one band over the days it covers, open on the side where it goes on', async () => {
+  const { gridDays, spanBars } = await model();
+  const period = await periodOf('week', at(12, 21));
+  const columns = gridDays(period, [], now);
+  const [bar] = spanBars(columns, [ABSENCE]);
+  assert.deepEqual(
+    { first: bar.first, last: bar.last, row: bar.row, before: bar.before, after: bar.after, title: bar.title },
+    { first: 0, last: 6, row: 0, before: false, after: true, title: 'Congés' },
+  );
+  assert.match(bar.label, /^Congés, du lun\. 21 déc\.,? 06:30 au jeu\. 31 déc\.,? 20:30$/);
+
+  const before = spanBars(columns, [meeting('Voyage', at(12, 18, 8), at(12, 22, 12))])[0];
+  assert.deepEqual([before.first, before.last, before.before, before.after], [0, 1, true, false]);
+  const middle = spanBars(columns, [meeting('Séminaire', at(12, 23, 9), at(12, 25, 18))])[0];
+  assert.deepEqual([middle.first, middle.last, middle.before, middle.after], [2, 4, false, false]);
+  // A span that ends at midnight does not take the next day; one that starts at midnight takes it.
+  const exact = spanBars(columns, [meeting('Deux jours', at(12, 22), at(12, 24))])[0];
+  assert.deepEqual([exact.first, exact.last], [1, 2]);
+  assert.deepEqual(spanBars(columns, [meeting('Avant', at(12, 10), at(12, 21))]), []);
+  assert.deepEqual(spanBars(columns, [meeting('Après', at(12, 28), at(12, 30))]), []);
+  assert.deepEqual(spanBars(columns, []), []);
+});
+
+test('spans that share a day are on separate lines, those that do not share one line', async () => {
+  const { gridDays, spanBars } = await model();
+  const columns = gridDays(await periodOf('week', at(12, 21)), [], now);
+  const bars = spanBars(columns, [
+    meeting('Trois jours', at(12, 22), at(12, 25)),
+    meeting('Congés', at(12, 21, 6), at(12, 31, 20)),
+    meeting('Ensuite', at(12, 26), at(12, 28)),
+  ]);
+  assert.deepEqual(
+    bars.map((bar) => [bar.title, bar.row]),
+    [
+      ['Congés', 0],
+      ['Trois jours', 1],
+      ['Ensuite', 1],
+    ],
+  );
+});
+
+test('the grid draws the spans in a band between the heads and the night, and none without a span', async () => {
+  const { gridDays, spanBars } = await model();
+  const props = await gridProps(await itemsOf());
+  const bars = spanBars(props.columns, [ABSENCE, meeting('Séminaire', at(12, 23, 9), at(12, 25, 18))]);
+  const html = await markup('agenda/AgendaGrid.tsx', 'AgendaGrid', { ...props, spans: bars });
+  const band =
+    /<div class="ag-spans" role="group" aria-label="Événements de plusieurs jours" style="([^"]*)">(.*?)<\/div><div class="ag-label">Nuit<\/div>/.exec(
+      html,
+    );
+  assert.ok(band, 'the band comes after the heads and before the night');
+  assert.match(band[1], /grid-template-columns:minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+  assert.match(band[2], /class="ag-span after" style="grid-column:1 \/ 8;grid-row:1"[^>]*>Congés</);
+  assert.match(band[2], /class="ag-span" style="grid-column:3 \/ 6;grid-row:2"[^>]*>Séminaire</);
+  assert.ok(html.indexOf('ag-spans') > html.lastIndexOf('class="ag-head'), 'after the heads');
+  const none = await markup('agenda/AgendaGrid.tsx', 'AgendaGrid', props);
+  assert.equal(none.includes('ag-spans'), false);
+  assert.equal(none.includes('Plusieurs jours'), false);
+  void gridDays;
+});
+
+test('a span is no block of a column, and no meeting of the day counts', async () => {
+  const { viewItems } = await model();
+  const items = viewItems(
+    viewOf({ meetings: [ABSENCE, meeting('Point équipe', at(12, 22, 14), at(12, 22, 14, 30))] }),
+    () => null,
+    now,
+  );
+  assert.deepEqual(
+    items.map((item) => item.title),
+    ['Point équipe'],
+  );
+  const props = await gridProps(await itemsOf(viewOf({ meetings: [ABSENCE], spans: [ABSENCE] })));
+  assert.deepEqual(
+    props.columns.map((column) => column.meetings),
+    [0, 0, 0, 0, 0, 0, 0],
+  );
+  assert.deepEqual(
+    props.columns.map((column) => column.blocks.length),
+    [0, 0, 0, 0, 0, 0, 0],
+  );
+});
+
+test('the agenda of a machine without an agenda route has its spans too', async () => {
+  const { calendarOnlyView } = await model();
+  const period = await periodOf('week', at(12, 21));
+  const status = {
+    enabled: true,
+    events: [],
+    spans: [ABSENCE, meeting('Avant', at(12, 1), at(12, 10))],
+    fetchedAt: now,
+    error: null,
+  };
+  assert.deepEqual(calendarOnlyView(status, period).spans, [ABSENCE]);
+  assert.deepEqual(calendarOnlyView({ ...status, enabled: false }, period).spans, []);
+  assert.deepEqual(calendarOnlyView({ ...status, spans: undefined }, period).spans, []);
+});
+
+// ---- [SPEC-AG-6] Entries that overlap more than the column holds: « +N »
+
+const entry = (key, start, end, kind = 'meeting') => ({
+  key,
+  title: key,
+  label: key,
+  at: '10:00',
+  start,
+  end,
+  tone: kind === 'session' ? 'session' : 'meeting',
+  meta: '',
+  past: false,
+  source:
+    kind === 'session'
+      ? { kind: 'session', session: { id: key }, project: null }
+      : { kind: 'meeting', event: { title: key, start, end } },
+});
+const crowd = async (items, columnPx) => {
+  const { foldBlocks, gridDays } = await model();
+  const [column] = gridDays({ days: [at(12, 22)] }, items, now);
+  return { column, ...foldBlocks(column.blocks, column.sided, columnPx) };
+};
+const TEN = at(12, 22, 10);
+const HOUR = 3_600_000;
+
+test('fourteen sessions that overlap fold into one « +14 » where the strip holds none side by side', async () => {
+  const sessions = Array.from({ length: 14 }, (_, i) =>
+    entry(`s${i}`, TEN + i * 60_000, TEN + HOUR + i * 60_000, 'session'),
+  );
+  const narrow = await crowd(sessions, 130);
+  // 20 % of 130 px: room for one mark of 14 px, which is the « +14 ».
+  assert.deepEqual(narrow.blocks, []);
+  assert.equal(narrow.more.length, 1);
+  const [more] = narrow.more;
+  assert.deepEqual([more.items.length, more.lane, more.lanes, more.side], [14, 0, 1, true]);
+  assert.deepEqual(
+    more.items.map((item) => item.key),
+    sessions.map((item) => item.key),
+  );
+  assert.ok(more.height > 0);
+
+  const wide = await crowd(sessions, 700);
+  // 20 % of 700 px = 140 px: ten marks of 14 px, nine of them sessions and the last one the « +5 ».
+  assert.equal(wide.blocks.length, 9);
+  assert.deepEqual([...new Set(wide.blocks.map((block) => block.lanes))], [10]);
+  assert.deepEqual(
+    wide.blocks.map((block) => block.lane),
+    [0, 1, 2, 3, 4, 5, 6, 7, 8],
+  );
+  assert.deepEqual([wide.more[0].items.length, wide.more[0].lane, wide.more[0].lanes], [5, 9, 10]);
+
+  const everything = await crowd(sessions, Infinity);
+  assert.equal(everything.blocks.length, 14);
+  assert.deepEqual(everything.more, []);
+  const unlaidOut = await crowd(sessions, 1400);
+  assert.equal(unlaidOut.more.length, 0, 'room for the fourteen marks of 14 px in 20 % of 1400 px');
+});
+
+test('meetings keep 60 px each: three that overlap in 130 px leave one and a « +2 »', async () => {
+  const meetings = [entry('a', TEN, TEN + HOUR), entry('b', TEN, TEN + HOUR), entry('c', TEN, TEN + HOUR)];
+  const folded = await crowd(meetings, 130);
+  assert.deepEqual(
+    folded.blocks.map((block) => [block.item.key, block.lane, block.lanes]),
+    [['a', 0, 2]],
+  );
+  assert.deepEqual(
+    folded.more.map((more) => [more.items.map((item) => item.key), more.lane, more.lanes, more.side]),
+    [[['b', 'c'], 1, 2, false]],
+  );
+  const two = await crowd(meetings.slice(0, 2), 130);
+  assert.equal(two.more.length, 0, 'two fit');
+  assert.equal(two.blocks.length, 2);
+  const room = await crowd(meetings, 180);
+  assert.equal(room.more.length, 0, 'three fit in 180 px');
+});
+
+test('only the cluster that is too crowded folds, and the « +N » spans the time of what it folds', async () => {
+  const items = [
+    entry('a', TEN, TEN + HOUR),
+    entry('b', TEN + 15 * 60_000, TEN + 2 * HOUR),
+    entry('c', TEN + 30 * 60_000, TEN + 90 * 60_000),
+    entry('d', TEN + 3 * HOUR, TEN + 4 * HOUR),
+  ];
+  // 130 px hold two lanes of 60 px: the first lane keeps its entry, the second is the « +2 ».
+  const { column, blocks, more } = await crowd(items, 130);
+  assert.deepEqual(
+    blocks.map((block) => [block.item.key, block.lane, block.lanes]),
+    [
+      ['a', 0, 2],
+      ['d', 0, 1],
+    ],
+    'the next cluster has the whole column',
+  );
+  const folded = column.blocks.filter((block) => ['b', 'c'].includes(block.item.key));
+  assert.equal(more.length, 1);
+  assert.deepEqual(
+    more[0].items.map((item) => item.key),
+    ['b', 'c'],
+  );
+  assert.equal(more[0].top, Math.min(...folded.map((block) => block.top)));
+  assert.equal(more[0].height, Math.max(...folded.map((block) => block.top + block.height)) - more[0].top);
+  // 100 px hold one lane: it is the « +3 », and nothing else is drawn for that cluster.
+  const one = await crowd(items, 100);
+  assert.deepEqual(
+    one.blocks.map((block) => block.item.key),
+    ['d'],
+  );
+  assert.deepEqual(
+    one.more.map((fold) => fold.items.map((item) => item.key)),
+    [['a', 'b', 'c']],
+  );
+});
+
+test('meetings and sessions fold apart: the strip does not take the room of the blocks', async () => {
+  const items = [
+    entry('m1', TEN, TEN + HOUR),
+    entry('m2', TEN, TEN + HOUR),
+    ...Array.from({ length: 4 }, (_, i) => entry(`s${i}`, TEN, TEN + HOUR, 'session')),
+  ];
+  // 400 px: blocks have 80 % = 320 px (5 lanes of 60 px), the strip 80 px (5 marks of 14 px): nothing folds.
+  assert.deepEqual((await crowd(items, 400)).more, []);
+  // 200 px: blocks have 160 px (2 lanes), the strip 40 px (2 marks): two meetings fit, four sessions fold into one and a « +3 ».
+  const narrow = await crowd(items, 200);
+  assert.equal(narrow.blocks.filter((block) => !block.side).length, 2);
+  assert.deepEqual(
+    narrow.more.map((more) => [more.side, more.items.length]),
+    [[true, 3]],
+  );
+  assert.equal(narrow.blocks.filter((block) => block.side).length, 1);
+});
+
+test('the inspector lists what a « +N » folds, each entry on its own line', async () => {
+  const items = [entry('a', TEN, TEN + HOUR), entry('b', TEN, TEN + HOUR)];
+  const html = await markup('agenda/AgendaInspector.tsx', 'FoldedList', {
+    group: { title: 'Mardi 22 décembre : 2 entrées de plus', items },
+    onPick: () => {},
+  });
+  assert.match(html, /<h3>Mardi 22 décembre : 2 entrées de plus<\/h3>/);
+  assert.equal([...html.matchAll(/<li><button type="button"/g)].length, 2);
+  assert.match(html, /aria-label="a"[^>]*><span class="ag-folded-hour">10:00<\/span><span>a<\/span>/);
+});
+
+test('a « +N » of the grid lists what it folds in the inspector, until another entry is picked', async () => {
+  const period = await periodOf('week', at(12, 21));
+  const keep = [
+    ['agenda/AgendaGrid.tsx', 'AgendaGrid'],
+    ['agenda/AgendaInspector.tsx', 'FoldedList'],
+    ['agenda/AgendaInspector.tsx', 'AgendaInspector'],
+  ];
+  const group = { title: 'Mardi 22 décembre : 2 entrées de plus', items: [entry('a', TEN, TEN + HOUR)] };
+  const closed = await render('agenda/AgendaSpace.tsx', 'AgendaScreen', screenProps({ period }), [], keep);
+  assert.equal(findAll(closed.tree, (node) => node.props?.group !== undefined).length, 0, 'nothing folded yet');
+  const [grid] = findAll(closed.tree, (node) => node.props?.onMore !== undefined);
+  grid.props.onMore(group);
+  assert.equal(closed.updates.length, 1);
+  const { index } = closed.updates[0];
+  assert.equal(closed.updates[0].value, group);
+
+  const states = [];
+  states[index] = group;
+  const open = await render('agenda/AgendaSpace.tsx', 'AgendaScreen', screenProps({ period }), states, keep);
+  const lists = findAll(open.tree, (node) => node.props?.group === group);
+  assert.equal(lists.length, 1, 'the list takes the place of the detail');
+  assert.equal(
+    findAll(open.tree, (node) => node.props?.item !== undefined && node.props?.leadMs !== undefined).length,
+    0,
+    'the detail is not drawn with it',
+  );
+  // Picking an entry of the list picks it and closes the list; so does picking one in the grid.
+  calls.length = 0;
+  lists[0].props.onPick('meeting:a');
+  assert.deepEqual(open.updates, [{ index, value: null }]);
+  assert.deepEqual(calls, [['select', 'meeting:a']]);
+  open.updates.length = 0;
+  calls.length = 0;
+  findAll(open.tree, (node) => node.props?.onMore !== undefined)[0].props.onSelect('run:r1');
+  assert.deepEqual(open.updates, [{ index, value: null }]);
+  assert.deepEqual(calls, [['select', 'run:r1']]);
+});
+
+test('a « +N » is a button over the time of what it folds, that gives the folded entries when it is pressed', async () => {
+  const more = (patch = {}) => ({
+    key: 'more:main:a',
+    top: 10,
+    height: 20,
+    lane: 1,
+    lanes: 2,
+    side: false,
+    items: [entry('a', TEN, TEN + HOUR), entry('b', TEN, TEN + HOUR), entry('c', TEN, TEN + HOUR)],
+    ...patch,
+  });
+  const html = async (props) =>
+    markup('agenda/AgendaGrid.tsx', 'MoreButton', { sided: false, onMore: () => {}, ...props });
+  assert.equal(
+    await html({ more: more() }),
+    '<button type="button" class="ag-more" style="top:10%;height:20%;left:50%;width:50%" aria-label="3 entrées de plus : a, b, c" title="3 entrées de plus : a, b, c">+3</button>',
+  );
+  // Beside the strip of the sessions the blocks have 80 % of the column; in the strip it has the last 20 %.
+  assert.match(await html({ more: more(), sided: true }), /left:40%;width:40%/);
+  assert.match(
+    await html({ more: more({ side: true, lane: 0, lanes: 1 }), sided: true }),
+    /class="ag-more side" style="top:10%;height:20%;left:80%;width:20%"/,
+  );
+  const picked = [];
+  const { tree } = await render('agenda/AgendaGrid.tsx', 'MoreButton', {
+    more: more(),
+    sided: false,
+    onMore: (items) => picked.push(items),
+  });
+  tree.props.onClick();
+  assert.deepEqual(
+    picked.map((items) => items.map((item) => item.key)),
+    [['a', 'b', 'c']],
+  );
+});
+
+test('a column folds what its measured width does not hold, and names the day in what a « +N » opens', async () => {
+  const { gridDays, dayTitle } = await model();
+  const meetings = [entry('a', TEN, TEN + HOUR), entry('b', TEN, TEN + HOUR), entry('c', TEN, TEN + HOUR)];
+  const [column] = gridDays({ days: [at(12, 22)] }, meetings, now);
+  const draw = async (width) => {
+    const opened = [];
+    const states = width === undefined ? [] : [width];
+    const { tree } = await render(
+      'agenda/AgendaGrid.tsx',
+      'ColumnBlocks',
+      { column, selected: null, onSelect: () => {}, onMore: (group) => opened.push(group) },
+      states,
+    );
+    return {
+      opened,
+      blocks: findAll(
+        tree,
+        (node) => node.type === 'button' && String(node.props?.className).split(' ').includes('ag-ev'),
+      ),
+      pills: findAll(
+        tree,
+        (node) => node.type === 'button' && String(node.props?.className).split(' ').includes('ag-more'),
+      ),
+    };
+  };
+  const before = await draw();
+  assert.deepEqual([before.blocks.length, before.pills.length], [3, 0], 'before the first measure nothing is folded');
+  const wide = await draw(1000);
+  assert.deepEqual([wide.blocks.length, wide.pills.length], [3, 0]);
+  const narrow = await draw(130);
+  assert.deepEqual([narrow.blocks.length, narrow.pills.length], [1, 1]);
+  // With a strip of sessions the blocks have 80 % of the column: 104 px hold one lane of 60 px, not two.
+  const withStrip = gridDays(
+    { days: [at(12, 22)] },
+    [...meetings.slice(0, 2), entry('s', TEN, TEN + HOUR, 'session')],
+    now,
+  )[0];
+  const sided = await render(
+    'agenda/AgendaGrid.tsx',
+    'ColumnBlocks',
+    { column: withStrip, selected: null, onSelect: () => {}, onMore: () => {} },
+    [130],
+  );
+  const inside = (kind) =>
+    findAll(sided.tree, (node) => node.type === 'button' && String(node.props?.className).split(' ').includes(kind));
+  assert.equal(withStrip.sided, true);
+  assert.deepEqual(
+    [inside('ag-ev').length, inside('ag-more').length],
+    [1, 1],
+    'the session mark, the « +2 » of the meetings',
+  );
+  narrow.pills[0].props.onClick();
+  assert.deepEqual(
+    narrow.opened.map((group) => [group.title, group.items.map((item) => item.key)]),
+    [[`${dayTitle(at(12, 22))} : 2 entrées de plus`, ['b', 'c']]],
+  );
+  assert.match(narrow.opened[0].title, /^mardi 22 décembre : 2 entrées de plus$/i);
+});
+
+test('spans that end the day another begins are on separate lines', async () => {
+  const { gridDays, spanBars } = await model();
+  const columns = gridDays(await periodOf('week', at(12, 21)), [], now);
+  const bars = spanBars(columns, [
+    meeting('Premier', at(12, 22), at(12, 23, 12)),
+    meeting('Second', at(12, 23, 8), at(12, 25, 12)),
+    meeting('Troisième', at(12, 26), at(12, 27, 12)),
+  ]);
+  assert.deepEqual(
+    bars.map((bar) => [bar.title, bar.first, bar.last, bar.row]),
+    [
+      ['Premier', 1, 2, 0],
+      ['Second', 2, 4, 1],
+      ['Troisième', 5, 6, 0],
+    ],
+  );
+});
+
+test('an entry alone is never folded, however narrow the column', async () => {
+  const lone = await crowd([entry('a', TEN, TEN + HOUR)], 40);
+  assert.deepEqual([lone.blocks.length, lone.more.length], [1, 0]);
+  const session = await crowd([entry('s', TEN, TEN + HOUR, 'session')], 40);
+  assert.deepEqual([session.blocks.length, session.more.length], [1, 0]);
+});
+
+test('clusters that touch fold apart, each into its own « +N » over its own time', async () => {
+  const items = ['a', 'b', 'c']
+    .map((key) => entry(key, TEN, TEN + HOUR))
+    .concat(['d', 'e', 'f'].map((key) => entry(key, TEN + HOUR, TEN + 2 * HOUR)));
+  const { more, blocks } = await crowd(items, 130);
+  assert.deepEqual(
+    blocks.map((block) => block.item.key),
+    ['a', 'd'],
+  );
+  assert.deepEqual(
+    more.map((fold) => fold.items.map((item) => item.key)),
+    [
+      ['b', 'c'],
+      ['e', 'f'],
+    ],
+  );
+  assert.ok(more[0].top + more[0].height <= more[1].top, 'the first ends where the second begins');
 });

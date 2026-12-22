@@ -21,6 +21,7 @@ const view = {
   meetings: [],
   items: [],
   occurrences: [],
+  spans: [],
   truncated: [],
   todos: [],
 };

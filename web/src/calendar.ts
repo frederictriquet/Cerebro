@@ -1,5 +1,10 @@
 import { DEFAULT_REMINDER_MINUTES } from '../../shared/agenda-reminders.ts';
-import { LEGACY_CALENDAR_WINDOW_AFTER_MS, type CalendarEvent, type CalendarStatus } from '../../shared/machine.ts';
+import {
+  isSpan,
+  LEGACY_CALENDAR_WINDOW_AFTER_MS,
+  type CalendarEvent,
+  type CalendarStatus,
+} from '../../shared/machine.ts';
 
 // [SPEC: Calendrier Outlook > Widget] What the « Agenda » widget shows at `now`.
 
@@ -23,11 +28,13 @@ export interface AgendaView {
 }
 
 export function agendaView(
-  events: CalendarEvent[],
+  all: CalendarEvent[],
   now: number,
   fresh: ReadonlySet<string> = new Set(),
   leadMs: number = ALERT_BEFORE_MS,
 ): AgendaView {
+  // [SPEC-AG-1] The chip and the widget are about meetings: an event of 24 hours or more is not one.
+  const events = all.filter((event) => !isSpan(event));
   const current = events.filter((event) => event.start <= now && event.end > now);
   const upcoming = events.filter((event) => event.start > now);
   const first = upcoming.reduce<number | null>(
@@ -51,7 +58,9 @@ export function dueAlerts(
   signalled: ReadonlySet<string>,
   leadMs: number = ALERT_BEFORE_MS,
 ): CalendarEvent[] {
-  return events.filter((event) => event.start > now && event.start - now <= leadMs && !signalled.has(alertKey(event)));
+  return events.filter(
+    (event) => !isSpan(event) && event.start > now && event.start - now <= leadMs && !signalled.has(alertKey(event)),
+  );
 }
 
 /** [SPEC: Calendrier Outlook > Widget] What this browser knows of one machine's feed. */

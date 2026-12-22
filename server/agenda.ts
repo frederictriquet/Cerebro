@@ -137,6 +137,7 @@ export function buildAgenda(source: AgendaSource): AgendaView {
       windowTo: calendar.windowTo,
     },
     meetings: calendar.events,
+    spans: calendar.spans,
     items,
     occurrences,
     truncated,

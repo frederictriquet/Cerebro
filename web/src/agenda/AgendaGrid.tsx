@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type DragEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { clock } from '../calendar.ts';
 import { DayCounts } from './DayCounts.tsx';
 import {
@@ -14,11 +14,17 @@ import {
   blockBox,
   DAY_FROM_HOUR,
   DAY_TO_HOUR,
+  dayTitle,
+  dayTracks,
+  foldBlocks,
   gridColumns,
   hourMarks,
   type Block,
   type DayColumn,
+  type FoldedGroup,
   type GridItem,
+  type MoreBlock,
+  type SpanBar,
 } from './grid-model.ts';
 
 // [SPEC-AG-6] The grid of the week or of the day: a column a day, the hours of the day in the middle (9 h to 20 h), the
@@ -26,6 +32,7 @@ import {
 // say where they stand; the sessions that no item started have a narrow strip at the right of the column. A block is a
 // button: it picks the entry for the inspector. A run that has not started and a to-do item can be dragged to another
 // hour of a day: the column draws where it would land, snapped to a quarter of an hour; the bands refuse a drop.
+// [SPEC-AG-1] The events of 24 hours or more (a leave, a trip) are bands above the grid, over the days they cover.
 
 const HOURS = DAY_TO_HOUR - DAY_FROM_HOUR;
 
@@ -93,6 +100,98 @@ function BlockButton({
   );
 }
 
+/** The « +N » that stands for the entries of a crowded column that no longer fit side by side. */
+export function MoreButton({
+  more,
+  sided,
+  onMore,
+}: {
+  more: MoreBlock;
+  sided: boolean;
+  onMore: (items: GridItem[]) => void;
+}) {
+  const box = blockBox(more, sided);
+  const style: CSSProperties = {
+    top: `${more.top}%`,
+    height: `${more.height}%`,
+    left: `${box.left}%`,
+    width: `${box.width}%`,
+  };
+  const label = `${more.items.length} entrées de plus : ${more.items.map((item) => item.title).join(', ')}`;
+  return (
+    <button
+      type="button"
+      className={`ag-more${more.side ? ' side' : ''}`}
+      style={style}
+      aria-label={label}
+      title={label}
+      onClick={() => onMore(more.items)}
+    >
+      {`+${more.items.length}`}
+    </button>
+  );
+}
+
+/**
+ * The width of the element, in pixels, as it is laid out; unknown (infinite: nothing is folded) before the first
+ * measure, and where nothing is laid out.
+ */
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(Infinity);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    const read = (): void => setWidth(element.clientWidth === 0 ? Infinity : element.clientWidth);
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return { ref, width };
+}
+
+/** The blocks of a column, folded into « +N » where the column is too narrow for the entries that overlap. */
+export function ColumnBlocks({
+  column,
+  selected,
+  drag,
+  onSelect,
+  onMore,
+}: {
+  column: DayColumn;
+  selected: string | null;
+  drag?: DragHandlers;
+  onSelect: (key: string) => void;
+  onMore: (group: FoldedGroup) => void;
+}) {
+  const { ref, width } = useWidth();
+  const { blocks, more } = foldBlocks(column.blocks, column.sided, width);
+  return (
+    <div className="ag-blocks" ref={ref}>
+      {blocks.map((block) => (
+        <BlockButton
+          key={block.item.key}
+          block={block}
+          sided={column.sided}
+          selected={block.item.key === selected}
+          drag={drag}
+          onSelect={onSelect}
+        />
+      ))}
+      {more.map((fold) => (
+        <MoreButton
+          key={fold.key}
+          more={fold}
+          sided={column.sided}
+          onMore={(items) => onMore({ title: `${dayTitle(column.day)} : ${items.length} entrées de plus`, items })}
+        />
+      ))}
+    </div>
+  );
+}
+
 function Band({
   name,
   items,
@@ -138,18 +237,24 @@ function dropAt(event: DragEvent<HTMLElement>, column: Pick<DayColumn, 'day'>): 
 
 export function AgendaGrid({
   columns,
+  spans = [],
   selected,
   now,
   drag,
   onSelect,
+  onMore = () => undefined,
 }: {
   columns: DayColumn[];
+  /** The events of 24 hours or more over the columns, one band each. */
+  spans?: SpanBar[];
   selected: string | null;
   /** The clock of the screen: a drop on an hour that is over is drawn as refused. */
   now: number;
   /** Without it the grid takes no drag. */
   drag?: DragHandlers;
   onSelect: (key: string) => void;
+  /** A « +N » was clicked: the entries it folds are to be listed. */
+  onMore?: (group: FoldedGroup) => void;
 }) {
   // The column and the hour where a drag is over the grid, for the line that says where a drop would land.
   const [hover, setHover] = useState<{ key: string; at: number } | null>(null);
@@ -172,6 +277,30 @@ export function AgendaGrid({
           <DayCounts className="ag-counts" column={column} />
         </div>
       ))}
+      {spans.length === 0 ? null : (
+        <>
+          <div className="ag-label">Plusieurs jours</div>
+          <div
+            className="ag-spans"
+            role="group"
+            aria-label="Événements de plusieurs jours"
+            style={{ gridTemplateColumns: dayTracks(columns) }}
+          >
+            {spans.map((bar) => (
+              <div
+                key={bar.key}
+                className={`ag-span${bar.before ? ' before' : ''}${bar.after ? ' after' : ''}`}
+                style={{ gridColumn: `${bar.first + 1} / ${bar.last + 2}`, gridRow: bar.row + 1 }}
+                role="note"
+                title={bar.label}
+                aria-label={bar.label}
+              >
+                {bar.title}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       <div className="ag-label">Nuit</div>
       {columns.map((column) => (
         <Band
@@ -214,16 +343,7 @@ export function AgendaGrid({
             drag.drop(drag.active, dropAt(event, column));
           }}
         >
-          {column.blocks.map((block) => (
-            <BlockButton
-              key={block.item.key}
-              block={block}
-              sided={column.sided}
-              selected={block.item.key === selected}
-              drag={drag}
-              onSelect={onSelect}
-            />
-          ))}
+          <ColumnBlocks column={column} selected={selected} drag={drag} onSelect={onSelect} onMore={onMore} />
           {drag === undefined || drag.active === null || hover === null || hover.key !== column.key ? null : (
             <div
               className={`ag-drop${dropProblem(drag.active, hover.at, now) === null ? '' : ' refused'}`}

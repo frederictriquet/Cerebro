@@ -4,7 +4,7 @@ import { DEFAULT_PLANNED_MINUTES } from '../../../shared/todos.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { href } from '../route.ts';
-import { runFacts, sessionFacts, todoFacts, type GridItem, type GridTone } from './grid-model.ts';
+import { runFacts, sessionFacts, todoFacts, type FoldedGroup, type GridItem, type GridTone } from './grid-model.ts';
 import { meetingFacts } from './model.ts';
 
 // [SPEC-AG-6] The inspector of the Agenda screen: what the picked entry says. A meeting is read from the calendar of the
@@ -281,6 +281,25 @@ function SessionDetail({ item, now }: { item: GridItem; now: number }) {
         Session qu’aucun élément planifié n’a lancée (la file, un epic ou un lancement à la main) : elle est dessinée de
         son démarrage à sa dernière activité.
       </p>
+    </aside>
+  );
+}
+
+/** [SPEC-AG-6] The entries that a « +N » of the grid folds: each opens in the inspector. */
+export function FoldedList({ group, onPick }: { group: FoldedGroup; onPick: (key: string) => void }) {
+  return (
+    <aside className="space-inspector" aria-label="Entrées regroupées">
+      <h3>{group.title}</h3>
+      <ul className="ag-folded">
+        {group.items.map((item) => (
+          <li key={item.key}>
+            <button type="button" aria-label={item.label} title={item.label} onClick={() => onPick(item.key)}>
+              <span className="ag-folded-hour">{item.at}</span>
+              <span>{item.title}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </aside>
   );
 }

@@ -1,3 +1,4 @@
+import { isSpan } from '../../shared/machine.ts';
 import { readFlag, writeStored } from './storage.ts';
 
 // [SPEC-AG-4] « Silence pendant les réunions Outlook »: while a meeting is in progress this browser plays no beep and
@@ -15,7 +16,8 @@ let meetings: readonly Span[] = [];
 
 /** What the last reading of the calendar says of the meetings; a machine without a calendar gives an empty list. */
 export function rememberMeetings(events: readonly Span[]): void {
-  meetings = events.map(({ start, end }) => ({ start, end }));
+  // [SPEC-AG-1] An event of 24 hours or more (a leave, a trip) is not a meeting: it does not silence anything.
+  meetings = events.filter((event) => !isSpan(event)).map(({ start, end }) => ({ start, end }));
 }
 
 /** A meeting has started and is not over at `now` (its start counts, its end does not). */
