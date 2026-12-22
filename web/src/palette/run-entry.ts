@@ -1,5 +1,5 @@
 import { scopeHash } from '../route.ts';
-import type { FocusSpace } from '../focus-request.ts';
+import { PLAN_RECURRING, type FocusSpace } from '../focus-request.ts';
 import type { PaletteEntry } from './palette-model.ts';
 
 // [SPEC-UI-11] [SPEC-TP-7] What Enter does with an entry of the palette. Opening a session, a task (of a project or of
@@ -12,7 +12,7 @@ export interface PaletteEnv {
   scopeProjectId: string | null;
   go: (hash: string) => void;
   /** Asks the space to pick the item once it shows ([SPEC-UI-11], web/src/focus-request.ts). */
-  focus: (space: FocusSpace, key: string) => void;
+  focus: (space: FocusSpace, key: string, text?: string) => void;
   openNewSession: (request: { projectId: string | null; prompt: string }) => void;
   /** Adds the task to the backlog of the project, or to the global backlog when `projectId` is null. */
   addTask: (projectId: string | null, text: string) => Promise<void>;
@@ -55,6 +55,11 @@ export async function runEntry(entry: PaletteEntry, env: PaletteEnv): Promise<Pa
     case 'new-session':
       env.close();
       env.openNewSession({ projectId: env.scopeProjectId, prompt: target.prompt });
+      return { kind: 'opened' };
+    case 'plan-recurring':
+      env.focus('agenda', PLAN_RECURRING, target.text);
+      env.close();
+      env.go(scopeHash(env.scopeProjectId, 'agenda'));
       return { kind: 'opened' };
     case 'add-task':
       await env.addTask(target.projectId, target.text);

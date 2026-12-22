@@ -137,6 +137,21 @@ export function horizonPeriod(now: number): Pick<Period, 'from' | 'to'> {
 /** « Planifier »: a new model, once, at `at`, in the project the screen is on when there is one. */
 export const newDraft = (at: number, projectId: string | null): EditorDraft => ({ ...blank(at), projectId });
 
+/** The first line of `text`, cut to what a title may hold: what « Planifier une tâche récurrente… » puts in the title. */
+const titleOf = (text: string): string => (text.split('\n')[0] ?? '').trim().slice(0, TITLE_MAX);
+
+/**
+ * « Planifier une tâche récurrente… » of the palette ([SPEC-UI-11]): a new model every day at `at`, with the text typed
+ * in the palette as its instructions and its first line as the title. Nothing is saved until the editor says so.
+ */
+export const recurringDraft = (at: number, projectId: string | null, text: string): EditorDraft => ({
+  ...blank(at),
+  projectId,
+  recurrence: 'daily',
+  title: titleOf(text),
+  instructions: text.slice(0, INSTRUCTIONS_MAX),
+});
+
 /** A task of the backlog put on the grid at `at`: it keeps its text and its settings, the editor sets the hour. */
 export const taskDraft = (task: Pick<Task, 'id' | 'text' | 'projectId'>, at: number): EditorDraft => ({
   ...blank(at),

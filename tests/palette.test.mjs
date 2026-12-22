@@ -358,12 +358,12 @@ test('le champ de la palette est une liste de choix : il désigne la ligne chois
   const options = [...html.matchAll(/<div id="(p-\d+)" role="option" aria-selected="(true|false)"/g)];
   assert.deepEqual(
     options.map((match) => match[1]),
-    ['p-0', 'p-1', 'p-2', 'p-3', 'p-4'],
-    'trois groupes de résultats d’une ligne, puis les deux actions',
+    ['p-0', 'p-1', 'p-2', 'p-3', 'p-4', 'p-5'],
+    'trois groupes de résultats d’une ligne, puis les trois actions',
   );
   assert.deepEqual(
     options.map((match) => match[2]),
-    ['true', 'false', 'false', 'false', 'false'],
+    ['true', 'false', 'false', 'false', 'false', 'false'],
   );
 });
 
@@ -376,7 +376,7 @@ test('les résultats se rangent par section avec leur nombre, et la frappe y est
       ['Sessions', '1'],
       ['Tâches', '1'],
       ['Agenda', '1'],
-      ['Actions', '2'],
+      ['Actions', '3'],
     ],
   );
   assert.match(html, /Étape 2 · <mark>Récu<\/mark>rrence/);
@@ -391,6 +391,8 @@ test('les actions disent ce qu’elles font avant d’être choisies : l’une o
   const html = view({ query: 'recu', data: inputData(), scope: { projectId: 'fournil', projectName: 'Fournil' } });
   assert.match(html, /Nouvelle session avec ce texte…/);
   assert.match(html, /ouvre « Nouvelle session », prompt prérempli ; rien n’est lancé/);
+  assert.match(html, /Planifier une tâche récurrente…/);
+  assert.match(html, /ouvre l’éditeur de l’Agenda, « recu » comme consigne ; rien n’est planifié/);
   assert.match(html, /Ajouter au backlog : « recu »/);
   assert.match(html, /Fournil · tâche sans epic/);
   assert.match(html, /<kbd class="palette-key">(⌘\+Entrée|Ctrl\+Entrée)<\/kbd>/, 'le raccourci de la première');
@@ -403,17 +405,21 @@ test('les actions disent ce qu’elles font avant d’être choisies : l’une o
 test('une action donne sa ligne entière en infobulle, que l’ellipse peut couper ; le champ refuse la saisie semi-automatique', () => {
   const html = view({ query: 'recu', data: inputData(), scope: { projectId: 'fournil', projectName: 'Fournil' } });
   const rows = [...html.matchAll(/<div id="p-\d+" role="option"[^>]*>/g)].map((match) => match[0]);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
   assert.deepEqual(
     rows.map((row) => row.includes(' title="')),
-    [false, false, false, true, true],
+    [false, false, false, true, true, true],
     'seules les actions portent une infobulle',
   );
   assert.match(
     rows[3],
     /title="Nouvelle session avec ce texte…\nouvre « Nouvelle session », prompt prérempli ; rien n’est lancé"/,
   );
-  assert.match(rows[4], /title="Ajouter au backlog : « recu »\nFournil · tâche sans epic"/);
+  assert.match(
+    rows[4],
+    /title="Planifier une tâche récurrente…\nouvre l’éditeur de l’Agenda, « recu » comme consigne ; rien n’est planifié"/,
+  );
+  assert.match(rows[5], /title="Ajouter au backlog : « recu »\nFournil · tâche sans epic"/);
   // The browser would list the earlier entries of the field under it: a drop-down list.
   assert.match(html, /<input[^>]*autoComplete="off"/);
 });
@@ -435,7 +441,7 @@ test('les filtres sont un groupe de boutons à cinq choix, sans Topics, et « To
     match[2].replace(/<[^>]+>/g, '').replace(/<!-- -->/g, ''),
   ]);
   assert.deepEqual(choices, [
-    ['false', 'Tout 5'],
+    ['false', 'Tout 6'],
     ['false', 'Sessions'],
     ['true', 'Tâches'],
     ['false', 'Topics'],
@@ -470,7 +476,7 @@ test('un topic se lit comme les autres résultats : son titre, son projet et sa 
     flattenSections(paletteSections(paletteEntries(input), actionEntries('levain', noScope), 'levain', 'all')).map(
       (entry) => entry.group,
     ),
-    ['topics', 'topics', 'actions', 'actions'],
+    ['topics', 'topics', 'actions', 'actions', 'actions'],
   );
   const filtered = view({ query: 'levain', data: input, filter: 'topics' });
   assert.match(filtered, /aria-checked="true"[^>]*>Topics/);
@@ -481,7 +487,7 @@ test('les lignes se numérotent dans l’ordre des sections : c’est l’ordre 
   const sections = paletteSections(paletteEntries(inputData()), actionEntries('recu', noScope), 'recu', 'all');
   assert.deepEqual(
     flattenSections(sections).map((entry) => entry.group),
-    ['sessions', 'tasks', 'agenda', 'actions', 'actions'],
+    ['sessions', 'tasks', 'agenda', 'actions', 'actions', 'actions'],
   );
   assert.deepEqual(flattenSections([]), []);
   const html = view({ query: 'recu', data: inputData() });
@@ -490,7 +496,14 @@ test('les lignes se numérotent dans l’ordre des sections : c’est l’ordre 
   );
   assert.deepEqual(
     titles.map(([index]) => index),
-    ['0', '1', '2', '3', '4'],
+    ['0', '1', '2', '3', '4', '5'],
+  );
+  assert.deepEqual(
+    flattenSections(sections)
+      .filter((entry) => entry.group === 'actions')
+      .map((entry) => entry.id),
+    ['action:new-session', 'action:plan-recurring', 'action:add-task'],
+    'Entrée atteint « Nouvelle session… » avant « Planifier… »',
   );
   assert.deepEqual(
     titles.map(([, title]) => title),
@@ -574,7 +587,7 @@ test('cliquer une ligne l’ouvre, survoler une autre la choisit, et la souris n
     listId: 'p',
     query: 'recu',
     filter: 'all',
-    allTotal: 5,
+    allTotal: 6,
     sections: paletteSections(paletteEntries(inputData()), actionEntries('recu', noScope), 'recu', 'all'),
     tokens: queryTokens('recu'),
     active: 0,
@@ -595,7 +608,7 @@ test('cliquer une ligne l’ouvre, survoler une autre la choisit, et la souris n
     if (typeof node.type !== 'function') walk(node.props.children);
   };
   walk(element);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
   rows[2].props.onClick();
   rows[0].props.onMouseMove();
   rows[3].props.onMouseMove();
@@ -680,6 +693,7 @@ test('une demande d’ouverture attend son espace, n’est lue que par lui et di
     assert.deepEqual(heard, ['changed'], 'les espaces montés l’apprennent');
     const request = focus.usePendingFocus('tasks');
     assert.equal(request.key, 't1');
+    assert.equal(request.text, '', 'sans texte, la demande n’en porte pas');
     assert.equal(focus.usePendingFocus('agenda'), null, 'un autre espace ne la voit pas');
     focus.consumeFocus(request.seq + 100);
     assert.equal(focus.usePendingFocus('tasks').key, 't1', 'une autre demande ne défait pas celle-ci');
@@ -687,7 +701,15 @@ test('une demande d’ouverture attend son espace, n’est lue que par lui et di
     assert.equal(focus.usePendingFocus('tasks'), null);
     assert.deepEqual(heard, ['changed', 'changed']);
     unsubscribe();
+    assert.equal(focus.PLAN_RECURRING, 'plan-recurring');
+    focus.requestFocus('agenda', focus.PLAN_RECURRING, 'Relancer les paniers');
+    assert.deepEqual(
+      [focus.usePendingFocus('agenda').key, focus.usePendingFocus('agenda').text],
+      ['plan-recurring', 'Relancer les paniers'],
+      'la demande porte le texte de la palette',
+    );
     focus.requestFocus('agenda', 'k');
+    assert.equal(focus.usePendingFocus('agenda').text, '', 'la demande suivante repart sans texte');
     assert.deepEqual(heard, ['changed', 'changed'], 'plus d’écoute après le désabonnement');
     // A request that nobody takes is dropped after its delay.
     assert.equal(timers.at(-1).ms, focus.EXPIRES_MS);

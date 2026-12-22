@@ -19,7 +19,6 @@ import {
 // [SPEC-UI-11] [SPEC-TP-7] What the palette searches and offers: sessions, tasks (the global backlog included), topics
 // and meetings of every project, then the actions that take the typed text. Pure functions: the window (Palette.tsx)
 // only shows what they return.
-// « Planifier une tâche récurrente… » joins with the lot 6, which creates the editor that it opens.
 
 export type PaletteGroup = 'sessions' | 'tasks' | 'topics' | 'agenda' | 'actions';
 export type PaletteFilter = 'all' | PaletteGroup;
@@ -61,7 +60,9 @@ export type PaletteTarget =
   /** Opens the window « Nouvelle session » with `prompt` in the field. Never launches. */
   | { kind: 'new-session'; prompt: string }
   /** Adds a task to the backlog of `projectId`, or to the global backlog when null. */
-  | { kind: 'add-task'; projectId: string | null; text: string };
+  | { kind: 'add-task'; projectId: string | null; text: string }
+  /** Opens the editor of the Agenda on a new recurring model that starts from `text`. Saves nothing. */
+  | { kind: 'plan-recurring'; text: string };
 
 export interface PaletteEntry {
   id: string;
@@ -239,14 +240,16 @@ export interface PaletteScope {
 }
 
 /**
- * The actions that take the typed text: « Nouvelle session avec ce texte… » opens the window with the text, and
- * « Ajouter au backlog » writes a task, in the backlog of the project of the scope or in the global backlog. None
- * without text. The first one is the one that writes nothing: it is the one Enter reaches first when nothing else matches.
+ * The actions that take the typed text: « Nouvelle session avec ce texte… » opens the window with the text,
+ * « Planifier une tâche récurrente… » opens the editor of the Agenda with the text as the instructions of a new model,
+ * and « Ajouter au backlog » writes a task, in the backlog of the project of the scope or in the global backlog. The
+ * first one is the one that writes nothing: it is the one Enter reaches first when nothing else matches. None without
+ * text. « Planifier… » comes second so that Enter keeps reaching the same action (choice of the lot 6 complement).
  */
 export function actionEntries(query: string, scope: PaletteScope): PaletteEntry[] {
   const text = query.trim();
-  if (text === '') return [];
   const project = scope.projectId !== null && scope.projectName !== null ? scope : null;
+  if (text === '') return [];
   return [
     entry({
       id: 'action:new-session',
@@ -258,6 +261,16 @@ export function actionEntries(query: string, scope: PaletteScope): PaletteEntry[
       priority: 0,
       rank: 0,
       target: { kind: 'new-session', prompt: text },
+    }),
+    entry({
+      id: 'action:plan-recurring',
+      group: 'actions',
+      title: 'Planifier une tâche récurrente…',
+      meta: `ouvre l’éditeur de l’Agenda, « ${truncate(text, 60)} » comme consigne ; rien n’est planifié`,
+      tail: '',
+      priority: 0,
+      rank: 0,
+      target: { kind: 'plan-recurring', text },
     }),
     entry({
       id: 'action:add-task',

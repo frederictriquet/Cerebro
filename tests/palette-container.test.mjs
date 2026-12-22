@@ -105,7 +105,7 @@ async function mount({
       'Dialog.tsx': { Modal: function Modal() {} },
       'palette/PaletteView.tsx': { PaletteView: function PaletteView() {} },
       'route.ts': { go: (hash) => calls.go.push(hash), scopeHash },
-      'focus-request.ts': { requestFocus: (...args) => calls.focus.push(args) },
+      'focus-request.ts': { requestFocus: (...args) => calls.focus.push(args), PLAN_RECURRING: 'plan-recurring' },
     },
     {
       ...fake.react,
@@ -195,12 +195,12 @@ test('la ligne en surbrillance reste visible : la liste défile jusqu’à elle,
   try {
     const { runEffects, view } = await mount({ states: state({ query: 'paiement', active: 1 }) });
     runEffects();
-    assert.equal(titles(view).length, 3, 'une session et deux actions : trois lignes');
+    assert.equal(titles(view).length, 4, 'une session et trois actions : quatre lignes');
     assert.deepEqual(scrolled, [['pal-1', { block: 'nearest' }]]);
     scrolled.length = 0;
     const past = await mount({ states: state({ query: 'paiement', active: 40 }) });
     past.runEffects();
-    assert.deepEqual(scrolled, [['pal-2', { block: 'nearest' }]], 'la dernière ligne, pas une ligne absente');
+    assert.deepEqual(scrolled, [['pal-3', { block: 'nearest' }]], 'la dernière ligne, pas une ligne absente');
   } finally {
     delete globalThis.document;
   }
@@ -283,8 +283,8 @@ test('⌘+Entrée sans texte ne fait rien : l’action n’existe pas', async ()
 });
 
 test('« Ajouter au backlog » écrit dans le projet de la portée, dit où, vide le champ et garde la palette ouverte', async () => {
-  const { view, calls, updates } = await mount({ states: state({ query: 'Revoir la cuisson', active: 1 }) });
-  assert.match(view.sections.at(-1).entries[1].title, /^Ajouter au backlog : « Revoir la cuisson »$/);
+  const { view, calls, updates } = await mount({ states: state({ query: 'Revoir la cuisson', active: 2 }) });
+  assert.match(view.sections.at(-1).entries[2].title, /^Ajouter au backlog : « Revoir la cuisson »$/);
   view.onKeyDown(press('Enter'));
   assert.deepEqual(
     updates,
@@ -307,7 +307,7 @@ test('« Ajouter au backlog » écrit dans le projet de la portée, dit où, vid
 });
 
 test('avec « Tous », « Ajouter au backlog » écrit dans le backlog global', async () => {
-  const { view, calls, updates } = await mount({ states: state({ query: 'Une idée', active: 1 }), scope: null });
+  const { view, calls, updates } = await mount({ states: state({ query: 'Une idée', active: 2 }), scope: null });
   view.onKeyDown(press('Enter'));
   await settle();
   assert.deepEqual(calls.createdGlobal, [['Une idée', null, null]]);
@@ -316,16 +316,16 @@ test('avec « Tous », « Ajouter au backlog » écrit dans le backlog global', 
 });
 
 test('une idée ajoutée au backlog global se relit aussitôt pour être cherchée ; une tâche de projet ou un refus non', async () => {
-  const added = await mount({ states: state({ query: 'Une idée', active: 1 }), scope: null });
+  const added = await mount({ states: state({ query: 'Une idée', active: 2 }), scope: null });
   added.view.onKeyDown(press('Enter'));
   await settle();
   assert.equal(added.calls.refreshed, 1);
-  const project = await mount({ states: state({ query: 'Une idée', active: 1 }) });
+  const project = await mount({ states: state({ query: 'Une idée', active: 2 }) });
   project.view.onKeyDown(press('Enter'));
   await settle();
   assert.equal(project.calls.refreshed, 0, 'les tâches de projet arrivent par le magasin');
   const refused = await mount({
-    states: state({ query: 'Une idée', active: 1 }),
+    states: state({ query: 'Une idée', active: 2 }),
     scope: null,
     api: { refuse: 'Lecture seule' },
   });
@@ -336,7 +336,7 @@ test('une idée ajoutée au backlog global se relit aussitôt pour être cherch�
 
 test('un projet de la portée inconnu écrit aussi dans le backlog global, et la tâche coupée tient sur une ligne', async () => {
   const long = 'x'.repeat(200);
-  const { view, calls, updates } = await mount({ states: state({ query: long, active: 1 }), scope: 'disparu' });
+  const { view, calls, updates } = await mount({ states: state({ query: long, active: 2 }), scope: 'disparu' });
   view.onKeyDown(press('Enter'));
   await settle();
   assert.equal(calls.createdGlobal.length, 1);
@@ -345,7 +345,7 @@ test('un projet de la portée inconnu écrit aussi dans le backlog global, et la
 });
 
 test('un refus du serveur reste dans la palette, avec son message ; le texte tapé et la fenêtre ne bougent pas', async () => {
-  const project = await mount({ states: state({ query: 'Revoir', active: 1 }), store: { refuse: 'Disque plein' } });
+  const project = await mount({ states: state({ query: 'Revoir', active: 2 }), store: { refuse: 'Disque plein' } });
   project.view.onKeyDown(press('Enter'));
   await settle();
   const failure = lastUpdate(project.updates, 5);
@@ -360,7 +360,7 @@ test('un refus du serveur reste dans la palette, avec son message ; le texte tap
   assert.equal(project.calls.closed, 0);
 
   const global = await mount({
-    states: state({ query: 'Revoir', active: 1 }),
+    states: state({ query: 'Revoir', active: 2 }),
     scope: null,
     api: { refuse: 'Lecture seule' },
   });
@@ -372,7 +372,7 @@ test('un refus du serveur reste dans la palette, avec son message ; le texte tap
 test('une écriture en cours ne se lance pas deux fois : ni Entrée ni un clic ne repartent', async () => {
   const { view, calls } = await mount({ states: state({ query: 'Revoir', active: 1, busy: true }) });
   view.onKeyDown(press('Enter'));
-  view.onPick(view.sections.at(-1).entries[1]);
+  view.onPick(view.sections.at(-1).entries[2]);
   await settle();
   assert.deepEqual(calls.created, []);
   assert.equal(view.busy, true);
@@ -388,10 +388,10 @@ test('un clic sur une ligne de résultat l’ouvre comme Entrée', async () => {
 
 test('« Tout » compte les résultats de tous les groupes, même quand un filtre n’en montre qu’un', async () => {
   const all = await mount({ states: state({ query: 'paiement' }) });
-  assert.equal(all.view.allTotal, 3, 'une session et les deux actions');
+  assert.equal(all.view.allTotal, 4, 'une session et les trois actions');
   const filtered = await mount({ states: state({ query: 'paiement', filter: 'sessions' }) });
   assert.deepEqual(titles(filtered.view), ['Page de paiement']);
-  assert.equal(filtered.view.allTotal, 3);
+  assert.equal(filtered.view.allTotal, 4);
 });
 
 test('une lecture d’agenda qui échoue s’écrit sous les résultats de Tout et d’Agenda, pas ailleurs', async () => {
@@ -555,6 +555,21 @@ test('ouvrir une réunion demande à l’Agenda de la choisir, puis y va avec la
   assert.equal(calls.focus.length, 1);
   assert.equal(calls.focus[0][0], 'agenda');
   assert.deepEqual(calls.go, ['#/p/fournil/agenda']);
+});
+
+test('« Planifier une tâche récurrente… » demande à l’Agenda un nouveau modèle avec le texte, y va avec la portée, et n’écrit rien', async () => {
+  const { view, calls } = await mount({ states: state({ query: '  Relancer les paniers  ', active: 1 }) });
+  assert.equal(view.sections.at(-1).entries[1].title, 'Planifier une tâche récurrente…');
+  view.onKeyDown(press('Enter'));
+  await settle();
+  assert.deepEqual(calls.focus, [['agenda', 'plan-recurring', 'Relancer les paniers']]);
+  assert.equal(calls.closed, 1);
+  assert.deepEqual(calls.go, ['#/p/fournil/agenda']);
+  assert.deepEqual([calls.created, calls.createdGlobal, calls.newSession], [[], [], []]);
+  const everywhere = await mount({ states: state({ query: 'Relancer', active: 1 }), scope: null });
+  everywhere.view.onKeyDown(press('Enter'));
+  await settle();
+  assert.deepEqual(everywhere.calls.go, ['#/agenda']);
 });
 
 test('les touches de la saisie qui ne sont pas à la palette lui restent : lettres, composition', async () => {

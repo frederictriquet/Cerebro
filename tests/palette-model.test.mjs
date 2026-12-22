@@ -316,7 +316,7 @@ test('« Tout » coupe chaque groupe à ALL_LIMIT et garde le total, un filtre m
     [
       ['sessions', ALL_LIMIT, 70],
       ['tasks', ALL_LIMIT, 8],
-      ['actions', 2, 2],
+      ['actions', 3, 3],
     ],
   );
   const onlySessions = sectionsFor(input, 'cuisson', 'sessions');
@@ -332,11 +332,16 @@ test('« Tout » coupe chaque groupe à ALL_LIMIT et garde le total, un filtre m
 
 test('les actions prennent le texte tapé et le disent : une seule ouvre une fenêtre, une seule écrit', () => {
   const scope = { projectId: 'fournil', projectName: 'Fournil' };
-  const [newSession, addTask] = actionEntries('  récurrence des tâches  ', scope);
+  const [newSession, planRecurring, addTask] = actionEntries('  récurrence des tâches  ', scope);
   assert.equal(newSession.title, 'Nouvelle session avec ce texte…');
   assert.match(newSession.meta, /rien n’est lancé/);
   assert.equal(newSession.submitKey, true);
   assert.deepEqual(newSession.target, { kind: 'new-session', prompt: 'récurrence des tâches' });
+  assert.equal(planRecurring.title, 'Planifier une tâche récurrente…');
+  assert.match(planRecurring.meta, /éditeur de l’Agenda, « récurrence des tâches » comme consigne/);
+  assert.match(planRecurring.meta, /rien n’est planifié/);
+  assert.equal(planRecurring.submitKey, false, 'Entrée atteint toujours « Nouvelle session… » en premier');
+  assert.deepEqual(planRecurring.target, { kind: 'plan-recurring', text: 'récurrence des tâches' });
   assert.equal(addTask.title, 'Ajouter au backlog : « récurrence des tâches »');
   assert.equal(addTask.meta, 'Fournil · tâche sans epic');
   assert.equal(addTask.submitKey, false);
@@ -349,7 +354,13 @@ test('« Ajouter au backlog » vise le backlog global avec la portée « Tous »
     { projectId: null, projectName: null },
     { projectId: 'disparu', projectName: null },
   ]) {
-    const [, addTask] = actionEntries(long, scope);
+    const [, planRecurring, addTask] = actionEntries(long, scope);
+    assert.deepEqual(
+      planRecurring.target,
+      { kind: 'plan-recurring', text: long },
+      'le texte entier part dans la cible',
+    );
+    assert.ok(planRecurring.meta.length < long.length, 'la ligne dit le début seulement');
     assert.equal(addTask.meta, 'Backlog global · tâche sans epic');
     assert.deepEqual(addTask.target, { kind: 'add-task', projectId: null, text: long });
     assert.ok(addTask.title.length < long.length, 'le titre est coupé');
@@ -373,7 +384,7 @@ test('les actions suivent les sessions, les tâches et l’agenda, et restent pr
   );
   assert.deepEqual(
     flattenSections(sectionsFor(input, 'cuisson')).map((item) => item.id),
-    ['session:a', 'action:new-session', 'action:add-task'],
+    ['session:a', 'action:new-session', 'action:plan-recurring', 'action:add-task'],
   );
 });
 
@@ -514,7 +525,7 @@ test('les topics viennent entre les tâches et l’agenda, « Tout » les coupe 
       ['tasks', 'Tâches', 1, 1],
       ['topics', 'Topics', ALL_LIMIT, 7],
       ['agenda', 'Agenda', 1, 1],
-      ['actions', 'Actions', 2, 2],
+      ['actions', 'Actions', 3, 3],
     ],
   );
   const alone = sectionsFor(input, 'cuisson', 'topics');

@@ -11,8 +11,10 @@ export type FocusSpace = 'tasks' | 'agenda' | 'topics';
 
 export interface FocusRequest {
   space: FocusSpace;
-  /** The id of the task, the key of the meeting or the id of the topic. */
+  /** The id of the task, the key of the meeting or the id of the topic; `PLAN_RECURRING` for the editor of the Agenda. */
   key: string;
+  /** What the request carries beside its key: the text the editor of the Agenda starts from. Empty otherwise. */
+  text: string;
   /** Distinguishes two requests for the same item. */
   seq: number;
 }
@@ -29,10 +31,13 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-export function requestFocus(space: FocusSpace, key: string): void {
+/** The key that asks the Agenda for a new recurring model, `text` being its instructions ([SPEC-UI-11], [SPEC-AG-6]). */
+export const PLAN_RECURRING = 'plan-recurring';
+
+export function requestFocus(space: FocusSpace, key: string, text = ''): void {
   counter += 1;
   const seq = counter;
-  pending = { space, key, seq };
+  pending = { space, key, text, seq };
   clearTimeout(expiry);
   expiry = setTimeout(() => consumeFocus(seq), EXPIRES_MS);
   emit();

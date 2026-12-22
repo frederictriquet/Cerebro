@@ -73,6 +73,24 @@ test('a new item is a model, once, at the next quarter of an hour of today or at
   assert.ok(horizon.to - horizon.from <= 62 * 86_400_000);
 });
 
+test('« Planifier une tâche récurrente… » of the palette starts a daily model from the text typed there', () => {
+  const text = '  Relancer les paniers en retard\nchaque lundi  ';
+  const draft = model.recurringDraft(at(12, 21, 10, 45), 'p1', text);
+  assert.deepEqual([draft.kind, draft.recurrence, draft.itemId, draft.projectId], ['template', 'daily', null, 'p1']);
+  assert.deepEqual([draft.date, draft.time], ['2026-12-21', '10:45']);
+  assert.equal(draft.title, 'Relancer les paniers en retard', 'the first line, trimmed, is the title');
+  assert.equal(draft.instructions, text, 'the whole text is the instructions');
+  assert.deepEqual(
+    { ...draft, recurrence: 'once', title: '', instructions: '' },
+    model.newDraft(at(12, 21, 10, 45), 'p1'),
+    'everything else is a new model',
+  );
+  assert.equal(model.recurringDraft(at(12, 21, 10, 45), null, 'x').projectId, null);
+  const long = model.recurringDraft(at(12, 21, 10, 45), null, `${'a'.repeat(250)}\n${'b'.repeat(25_000)}`);
+  assert.equal(long.title.length, 200, 'a title holds 200 characters');
+  assert.equal(long.instructions.length, 20_000, 'instructions hold 20 000 characters');
+});
+
 test('the day and the hour of the form are read back to an instant, or refused', () => {
   assert.equal(model.dayText(at(12, 5, 23, 59)), '2026-12-05');
   assert.equal(model.timeText(at(12, 5, 8, 5)), '08:05');

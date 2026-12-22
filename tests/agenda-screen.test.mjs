@@ -195,6 +195,7 @@ const stubs = {
   'focus-request.ts': {
     usePendingFocus: () => focus.request,
     consumeFocus: (seq) => consumed.push(seq),
+    PLAN_RECURRING: 'plan-recurring',
   },
 };
 
@@ -1033,6 +1034,30 @@ test('« open » on a meeting of the palette goes to its day and picks it, once'
     const idle = await load('agenda/AgendaSpace.tsx', stubs, [], { effects: true });
     idle.exports.AgendaSpace();
     assert.deepEqual([consumed, idle.updates], [[], []]);
+  } finally {
+    focus.request = null;
+  }
+});
+
+test('« Planifier une tâche récurrente… » of the palette opens the editor on a new daily model, once', async () => {
+  consumed.length = 0;
+  const text = 'Relancer les paniers en retard\nchaque lundi, avec la liste des clients';
+  focus.request = { space: 'agenda', key: 'plan-recurring', text, seq: 9 };
+  try {
+    const { exports, updates } = await load('agenda/AgendaSpace.tsx', stubs, ['week', at(12, 21)], { effects: true });
+    exports.AgendaSpace();
+    assert.deepEqual(consumed, [9]);
+    assert.equal(updates.length, 1, 'the day and the selection stay where they were');
+    assert.equal(updates[0].index, 4);
+    const { key, draft } = updates[0].value;
+    assert.equal(key, 'new#1');
+    assert.deepEqual(
+      [draft.itemId, draft.kind, draft.recurrence, draft.projectId, draft.date, draft.time],
+      [null, 'template', 'daily', 'p1', '2026-12-21', '10:45'],
+    );
+    assert.equal(draft.title, 'Relancer les paniers en retard');
+    assert.equal(draft.instructions, text);
+    assert.deepEqual(writes, [], 'nothing is saved until the editor says so');
   } finally {
     focus.request = null;
   }

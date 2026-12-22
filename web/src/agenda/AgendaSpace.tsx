@@ -4,7 +4,7 @@ import type { TodoItem } from '../../../shared/todos.ts';
 import type { Epic, Project, Session, Task } from '../../../shared/types.ts';
 import { projectThreshold } from '../backlog/triage-cell.ts';
 import { ALERT_BEFORE_MS, clock } from '../calendar.ts';
-import { consumeFocus, usePendingFocus } from '../focus-request.ts';
+import { consumeFocus, PLAN_RECURRING, usePendingFocus } from '../focus-request.ts';
 import { errorMessage, plural } from '../format.ts';
 import { startOfDay } from '../home/model.ts';
 import { useMachineInfo } from '../MachineSwitcher.tsx';
@@ -49,6 +49,7 @@ import {
   nextRuns,
   patchOf,
   planStart,
+  recurringDraft,
   taskDraft,
   type EditorDraft,
 } from './editor-model.ts';
@@ -332,11 +333,17 @@ export function AgendaSpace() {
   useEffect(() => {
     if (focus === null) return;
     consumeFocus(focus.seq);
+    if (focus.key === PLAN_RECURRING) {
+      // « Planifier une tâche récurrente… »: a new model in the editor, from the text typed in the palette.
+      open(recurringDraft(planStart(anchor, now), projects.length === 1 ? projects[0]!.id : null, focus.text));
+      return;
+    }
     const start = meetingStart(focus.key);
     if (start === null) return;
     setAnchor(startOfDay(start));
     setSelected(meetingKeyOf(focus.key));
-  }, [focus]);
+    // The request is consumed on its first run: the next renders see none, whatever else changes.
+  }, [focus, anchor, now, projects]);
 
   // What the screen writes. The machine tells the readings that the agenda changed; a refusal rejects with its message,
   // which the button or the editor that asked shows beside itself.
