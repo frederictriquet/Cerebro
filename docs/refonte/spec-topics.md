@@ -277,6 +277,6 @@ Non fait au lot 7 :
 - Notes de réunion : la route `/api/meetings/notes` et la collecte existent, aucun écran ne saisit une note.
 - Autres agents : le champ « Envoyer un message » et les messages d'étape d'un epic confié n'ajoutent pas de bloc ([SPEC-TP-5]) ; les sessions ouvertes par l'agenda, les consignes de `session_tasks` et les tâches d'epic sans sous-tâche n'abonnent pas (renvoi du lot 6, complément).
 - « Injecter dans une session… » et « Suivre un topic… » n'ont pas été cliqués dans un navigateur (aucune session ne tournait sur l'instance jetable).
-- La base de test (`scripts/refonte-test-base.mjs`) n'a pas de topics ([SPEC-DEV-5], « topics au lot 7 ») : elle les reçoit avec le complément du lot 6.
+- La base de test reçoit ses topics par `scripts/refonte-test-base.mjs --add-topics` ([SPEC-DEV-5], complément du lot 6) : six topics, leurs contributions, trois synthèses, des éléments « À classer » avec une proposition, trois lots, des notes de réunion et deux abonnements. L'option refuse tant que les lots de topics ne sont pas retenus.
 - Téléphone : `InstructionForm` et « Topics proposés » n'arrivent sur le téléphone qu'après `npm run build` sur la machine cible.
 - Seconde machine réelle, Firefox et Safari.

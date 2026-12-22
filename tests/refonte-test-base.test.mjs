@@ -20,9 +20,11 @@ import {
   ANALYSIS_SCENARIO,
   MARKER,
   PIPELINE_SCENARIO,
+  PLANNING_SCENARIO,
   SCENARIO,
   SESSION_PREFIX,
   SESSION_SCENARIO,
+  TOPICS_SCENARIO,
   deletableState,
   parseArguments,
 } from '../scripts/refonte-test-base.mjs';
@@ -297,6 +299,8 @@ test('deletable states and flags', () => {
     yes: true,
     addSessions: false,
     addAnalyses: false,
+    addPlanning: false,
+    addTopics: false,
     addCaps: false,
   });
   assert.deepEqual(parseArguments([], home), {
@@ -305,8 +309,12 @@ test('deletable states and flags', () => {
     yes: false,
     addSessions: false,
     addAnalyses: false,
+    addPlanning: false,
+    addTopics: false,
     addCaps: false,
   });
+  assert.equal(parseArguments(['--add-planning'], home).addPlanning, true);
+  assert.equal(parseArguments(['--add-topics'], home).addTopics, true);
   assert.equal(parseArguments(['--add-caps'], home).addCaps, true);
   assert.equal(parseArguments(['--add-sessions'], home).addSessions, true);
   assert.equal(parseArguments(['--add-analyses'], home).addAnalyses, true);
@@ -887,6 +895,555 @@ test('--add-caps refuses a missing base, a foreign directory and the main data d
   assert.match(missing.stderr, /refus : .*pas une base de test/);
   assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
   const main = run(home, '--add-caps', '--data-dir', join(home, '.cerebro'));
+  assert.equal(main.status, 1);
+  assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
+  assert.deepEqual(mainState(home), before);
+});
+
+// [SPEC-AG-11] --add-planning and [SPEC-TP-12] --add-topics: rows only, added to a base whose launches are held.
+function heldBase({ sessions = true } = {}) {
+  const base = rebuiltBase();
+  if (sessions) assert.equal(run(base.home, '--add-sessions').status, 0);
+  writeFileSync(join(base.dataDir, 'scheduler.json'), '{"maxSessions":0,"suspended":true}\n');
+  writeFileSync(join(base.dataDir, 'topics.json'), '{"held":true}\n');
+  return base;
+}
+
+function readPlanningState(dataDir) {
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  try {
+    return {
+      items: db.prepare('SELECT * FROM scheduled_items ORDER BY created_at, rowid').all(),
+      runs: db.prepare('SELECT * FROM scheduled_runs ORDER BY due_at, rowid').all(),
+      commands: db
+        .prepare('SELECT data FROM project_commands')
+        .all()
+        .map((row) => JSON.parse(row.data)),
+      tasks: db.prepare('SELECT id, text, execution FROM tasks ORDER BY text').all(),
+      sessions: count(db, 'sessions'),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+test('[SPEC-AG-11] the planned items of the scenario name what the base has, and only templates carry a history', () => {
+  const keys = PLANNING_SCENARIO.items.map((item) => item.key);
+  assert.equal(new Set(keys).size, keys.length);
+  const commands = new Map(PLANNING_SCENARIO.commands.map((command) => [command.key, command]));
+  assert.equal(commands.size, PLANNING_SCENARIO.commands.length);
+  const projectOf = (name) => SCENARIO.projects.find((project) => project.name === name);
+  for (const command of commands.values()) assert.ok(projectOf(command.project), command.key);
+  const sessions = new Map(SESSION_SCENARIO.sessions.map((session) => [session.key, session]));
+  for (const item of PLANNING_SCENARIO.items) {
+    if (item.kind === 'template') assert.ok(projectOf(item.project), item.key);
+    else if (item.command !== undefined) assert.ok(commands.has(item.command), item.key);
+    else if (item.kind === 'task')
+      assert.ok(
+        projectOf(item.project)?.tasks.some((task) => task.key === item.task),
+        item.key,
+      );
+    else
+      assert.ok(
+        projectOf(item.project)?.epics.some((epic) => epic.key === item.epic),
+        item.key,
+      );
+    if (item.kind !== 'template') assert.equal(item.recurrence.kind, 'once', `${item.key}: planned once`);
+    if (item.history !== undefined) {
+      assert.equal(item.kind, 'template', item.key);
+      assert.notEqual(item.recurrence.kind, 'once', `${item.key}: a once item has no earlier occurrence`);
+    }
+    if (item.session !== undefined) {
+      assert.equal(sessions.get(item.session)?.project, item.project, `${item.key}: a session of the same project`);
+      assert.ok(['template', 'epic'].includes(item.kind), item.key);
+    }
+  }
+  // The three kinds, a failure, a missed run, a skipped one and a command task: what the screens must show.
+  assert.deepEqual([...new Set(PLANNING_SCENARIO.items.map((item) => item.kind))].sort(), ['epic', 'task', 'template']);
+  const history = PLANNING_SCENARIO.items.flatMap((item) => item.history ?? []);
+  for (const status of ['succeeded', 'failed', 'missed', 'skipped']) assert.ok(history.includes(status), status);
+  assert.ok(PLANNING_SCENARIO.items.some((item) => item.command !== undefined));
+});
+
+test('[SPEC-AG-11] --add-planning refuses, writing nothing, unless the launches are held', () => {
+  const { home, dataDir } = heldBase();
+  const file = join(dataDir, 'scheduler.json');
+  const snapshot = readPlanningState(dataDir);
+  for (const content of [
+    '{"maxSessions":1}',
+    '{"maxSessions":0,"suspended":false}',
+    '{"maxSessions":0}',
+    '{"suspended":"true"}',
+  ]) {
+    writeFileSync(file, content);
+    const refused = run(home, '--add-planning');
+    assert.equal(refused.status, 1, content);
+    assert.match(refused.stderr, /refus : le lancement automatique n'est pas suspendu/, content);
+    assert.match(refused.stderr, /scripts\/hold-launches\.mjs/);
+    assert.deepEqual(readPlanningState(dataDir), snapshot, `${content}: nothing was written`);
+  }
+  rmSync(file);
+  assert.equal(run(home, '--add-planning').status, 1, 'no scheduler.json: nothing says it is held');
+  for (const broken of ['{not json', '[1]', 'null']) {
+    writeFileSync(file, broken);
+    const refused = run(home, '--add-planning');
+    assert.equal(refused.status, 1, broken);
+    assert.match(refused.stderr, /refus : scheduler\.json est illisible/);
+    assert.deepEqual(readPlanningState(dataDir), snapshot, `${broken}: nothing was written`);
+  }
+});
+
+test('[SPEC-AG-11] --add-planning writes every kind of item, enabled, with the runs they had and nothing that starts', () => {
+  const { home, dataDir } = heldBase();
+  const before = mainState(home);
+  const baseline = readPlanningState(dataDir);
+  assert.equal(baseline.items.length, 0);
+  const now = Date.now();
+  const result = run(home, '--add-planning');
+  const after = Date.now();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(mainState(home), before, 'the main data directory is untouched');
+  assert.ok(!result.stdout.includes('ics-secret-sentinel'));
+  assert.match(result.stdout, /8 éléments \(4 modèles, 3 tâches dont 2 commandes, 1 epic\), 7 exécutions passées/);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(dataDir, 'scheduler.json'), 'utf8')),
+    { maxSessions: 0, suspended: true },
+    'the hold is left as it was',
+  );
+
+  const state = readPlanningState(dataDir);
+  assert.equal(state.items.length, PLANNING_SCENARIO.items.length);
+  for (const kind of ['template', 'task', 'epic']) {
+    assert.equal(
+      state.items.filter((item) => item.kind === kind).length,
+      PLANNING_SCENARIO.items.filter((item) => item.kind === kind).length,
+      kind,
+    );
+  }
+  assert.ok(state.items.every((item) => item.enabled === 1));
+  for (const item of state.items) {
+    const recurrence = JSON.parse(item.recurrence);
+    // A task and an epic keep their own title; a once item is planned after now.
+    if (item.kind !== 'template') assert.deepEqual([item.title, item.instructions], ['', '']);
+    if (recurrence.kind === 'once') assert.ok(recurrence.at > now, `${item.title || item.kind}: planned in the future`);
+  }
+  // Each once item is at the day and the hour of the scenario, to the minute, or that many hours from the run.
+  const onceItems = PLANNING_SCENARIO.items.filter((spec) => spec.recurrence.kind === 'once');
+  const plannedAt = state.items
+    .map((item) => JSON.parse(item.recurrence))
+    .filter((recurrence) => recurrence.kind === 'once')
+    .map((recurrence) => recurrence.at)
+    .sort((a, b) => a - b);
+  const expectedAt = onceItems.map((spec) => {
+    if (spec.recurrence.at.inHours !== undefined) return now + spec.recurrence.at.inHours * 3_600_000;
+    const date = new Date(now);
+    date.setDate(date.getDate() + spec.recurrence.at.day);
+    const [hour, minute] = spec.recurrence.at.time.split(':').map(Number);
+    return date.setHours(hour, minute, 0, 0);
+  });
+  assert.equal(plannedAt.length, expectedAt.length);
+  expectedAt.sort((a, b) => a - b);
+  plannedAt.forEach((at, index) => {
+    assert.ok(Math.abs(at - expectedAt[index]) <= after - now + 1, `once item ${index} at ${new Date(at)}`);
+  });
+  assert.deepEqual(
+    state.items.filter((item) => item.kind === 'epic').map((item) => JSON.parse(item.execution)),
+    [{ type: 'imposed-session', sessionId: `${SESSION_PREFIX}levain` }],
+  );
+  assert.deepEqual(
+    state.items.filter((item) => item.kind === 'task').map((item) => JSON.parse(item.execution)),
+    [{ type: 'backlog' }, { type: 'backlog' }, { type: 'backlog' }],
+  );
+  // The weekly template is given to a session of its project; the others open a new one.
+  const weekly = state.items.find((item) => item.title === 'Point hebdomadaire des semis');
+  assert.deepEqual(JSON.parse(weekly.execution), { type: 'imposed-session', sessionId: `${SESSION_PREFIX}planches` });
+  const certificate = state.items.find((item) => item.title === 'Renouveler le certificat du site');
+  assert.deepEqual(JSON.parse(certificate.execution), {
+    type: 'new-session',
+    agent: 'claude',
+    model: 'haiku',
+    effort: 'low',
+  });
+
+  // Two command tasks, each on a command of its project that only exits 0.
+  assert.equal(state.commands.length, 2);
+  for (const command of state.commands) {
+    assert.equal(command.executable, '/usr/bin/true');
+    assert.deepEqual(command.args, []);
+    assert.equal(command.cwd, '.');
+    assert.equal(command.timeoutSeconds, 60);
+  }
+  const commandTasks = state.tasks.filter((task) => JSON.parse(task.execution).type === 'command');
+  assert.equal(commandTasks.length, 2);
+  for (const task of commandTasks) assert.equal(JSON.parse(task.execution).completion, 'exit-zero');
+  assert.deepEqual(
+    commandTasks.map((task) => JSON.parse(task.execution).commandId).sort(),
+    state.commands.map((command) => command.id).sort(),
+  );
+  assert.equal(state.tasks.length, baseline.tasks.length + 2, 'the command tasks are the only tasks added');
+  assert.equal(state.sessions, baseline.sessions, 'no session was added');
+
+  // The runs of the past: closed, one per occurrence, none waiting nor running.
+  const byStatus = (status) => state.runs.filter((entry) => entry.status === status).length;
+  assert.deepEqual([byStatus('succeeded'), byStatus('failed'), byStatus('missed'), byStatus('skipped')], [4, 1, 1, 1]);
+  assert.equal(state.runs.length, 7);
+  const createdAt = new Map(state.items.map((item) => [item.id, item.created_at]));
+  for (const entry of state.runs) {
+    assert.ok(entry.due_at < now, 'a run of the past');
+    assert.ok(entry.due_at > createdAt.get(entry.item_id), 'the item existed before its runs');
+    assert.equal(entry.original_due_at, entry.due_at);
+    assert.equal(entry.session_id, null);
+    const started = ['succeeded', 'failed'].includes(entry.status);
+    assert.equal(entry.started_at, started ? entry.due_at + 2_000 : null, entry.status);
+    assert.equal(entry.finished_at, started ? entry.due_at + 360_000 : entry.due_at, entry.status);
+    assert.equal(entry.summary === null, entry.status !== 'succeeded', entry.status);
+    assert.equal(entry.reason === null, ['succeeded', 'skipped'].includes(entry.status), entry.status);
+  }
+  const daily = state.items.find((item) => item.title === 'Relire les commandes du matin');
+  const dailyRuns = state.runs.filter((entry) => entry.item_id === daily.id);
+  assert.deepEqual(
+    dailyRuns.map((entry) => entry.status),
+    ['succeeded', 'succeeded', 'failed', 'succeeded', 'missed'],
+    'the latest occurrence last',
+  );
+  assert.match(dailyRuns[2].reason, /code 1/);
+  const hours = dailyRuns.map((entry) => new Date(entry.due_at).getHours() * 60 + new Date(entry.due_at).getMinutes());
+  assert.deepEqual([...new Set(hours)], [8 * 60 + 30], 'every occurrence is at the hour of the recurrence');
+  assert.ok(dailyRuns.at(-1).due_at > now - 2 * 86_400_000, 'the last one is the latest occurrence before now');
+});
+
+test('[SPEC-AG-11] --add-planning replaces its own items, and leaves an item of the instance alone', () => {
+  const { home, dataDir } = heldBase();
+  assert.equal(run(home, '--add-planning').status, 0);
+  const first = readPlanningState(dataDir);
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+  try {
+    const project = db.prepare('SELECT id FROM projects LIMIT 1').get();
+    const other = db.prepare(`SELECT id FROM projects WHERE name = 'Cadran'`).get();
+    const insert = db.prepare(
+      `INSERT INTO scheduled_items (id, kind, project_id, title, instructions, recurrence, execution, guards, enabled, created_at, updated_at)
+       VALUES (?, 'template', ?, ?, 'Penser à tout.', '{"kind":"daily","time":"07:00","end":null}', '{"type":"new-session"}', '{}', 1, 1, 1)`,
+    );
+    insert.run('mine', project.id, 'Mon rappel');
+    // The title of an item of the scenario, in another project: not the same item.
+    insert.run('twin', other.id, 'Relire les commandes du matin');
+    // A command of the instance, on the project of a command of the scenario: kept.
+    db.prepare('INSERT INTO project_commands VALUES (?, ?, ?)').run(
+      'my-command',
+      project.id,
+      JSON.stringify({
+        id: 'my-command',
+        projectId: project.id,
+        name: 'Ma commande',
+        executable: 'true',
+        args: [],
+        cwd: '.',
+        timeoutSeconds: 5,
+      }),
+    );
+  } finally {
+    db.close();
+  }
+  const again = run(home, '--add-planning');
+  assert.equal(again.status, 0, again.stderr);
+  const second = readPlanningState(dataDir);
+  assert.equal(second.items.length, first.items.length + 2);
+  assert.ok(second.items.some((item) => item.id === 'mine'));
+  assert.ok(second.items.some((item) => item.id === 'twin'));
+  assert.equal(second.runs.length, first.runs.length);
+  assert.equal(second.commands.length, 3);
+  assert.ok(second.commands.some((command) => command.id === 'my-command'));
+  assert.equal(second.tasks.length, first.tasks.length, 'the command tasks were replaced, not added again');
+  assert.deepEqual(
+    second.items
+      .filter((item) => !['mine', 'twin'].includes(item.id))
+      .map((item) => item.title)
+      .sort(),
+    first.items.map((item) => item.title).sort(),
+  );
+});
+
+test('[SPEC-AG-11] --add-planning refuses, writing nothing, when the sessions it plans are not there', () => {
+  const { home, dataDir } = heldBase({ sessions: false });
+  const snapshot = readPlanningState(dataDir);
+  const refused = run(home, '--add-planning');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /refus : .*demo-planches.* lancez d'abord --add-sessions/);
+  assert.deepEqual(readPlanningState(dataDir), snapshot, 'the command tasks written before were rolled back');
+});
+
+test('--add-planning refuses a missing base, a foreign directory and the main data directory', () => {
+  const home = scratchHome();
+  const before = mainState(home);
+  const missing = run(home, '--add-planning');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /refus : .*pas une base de test/);
+  assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
+  const main = run(home, '--add-planning', '--data-dir', join(home, '.cerebro'));
+  assert.equal(main.status, 1);
+  assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
+  assert.deepEqual(mainState(home), before);
+});
+
+function readTopicsState(dataDir) {
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'), { readOnly: true });
+  try {
+    return {
+      topics: db.prepare('SELECT * FROM topics ORDER BY created_at, rowid').all(),
+      sources: db.prepare('SELECT * FROM topic_sources ORDER BY topic_id, kind, ref').all(),
+      items: db.prepare('SELECT * FROM topic_items ORDER BY occurred_at, rowid').all(),
+      syntheses: db.prepare('SELECT * FROM topic_syntheses ORDER BY created_at, rowid').all(),
+      proposals: db.prepare('SELECT * FROM topic_proposals').all(),
+      lots: db.prepare('SELECT * FROM topic_lots ORDER BY id').all(),
+      notes: db.prepare('SELECT * FROM meeting_notes ORDER BY start').all(),
+      subscriptions: db.prepare('SELECT * FROM topic_subscriptions ORDER BY topic_id').all(),
+      sessions: count(db, 'sessions'),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+test('[SPEC-TP-12] the topics of the scenario are consistent: known topics, sessions and contributions', () => {
+  const topics = new Set(TOPICS_SCENARIO.topics.map((topic) => topic.key));
+  assert.equal(topics.size, TOPICS_SCENARIO.topics.length);
+  const items = new Set(TOPICS_SCENARIO.items.map((item) => item.key));
+  assert.equal(items.size, TOPICS_SCENARIO.items.length);
+  const projects = new Set(SCENARIO.projects.map((project) => project.name));
+  for (const topic of TOPICS_SCENARIO.topics)
+    assert.ok(topic.project === null || projects.has(topic.project), topic.key);
+  for (const item of TOPICS_SCENARIO.items) {
+    assert.ok(item.topic === undefined || topics.has(item.topic), item.key);
+    if (item.topic === undefined) assert.equal(item.mode, undefined, `${item.key}: waiting items join no topic`);
+    else assert.ok(item.mode !== undefined, `${item.key}: how it joined`);
+  }
+  for (const synthesis of TOPICS_SCENARIO.syntheses) {
+    assert.ok(topics.has(synthesis.topic));
+    for (const key of [...synthesis.read, ...synthesis.decisions.flatMap((decision) => decision.items)])
+      assert.equal(TOPICS_SCENARIO.items.find((item) => item.key === key)?.topic, synthesis.topic, key);
+  }
+  const sessions = new Set(SESSION_SCENARIO.sessions.map((session) => session.key));
+  for (const subscription of TOPICS_SCENARIO.subscriptions) {
+    assert.ok(topics.has(subscription.topic) && sessions.has(subscription.session));
+    assert.ok(subscription.received <= TOPICS_SCENARIO.syntheses.filter((s) => s.topic === subscription.topic).length);
+  }
+  // What the screens must show: an archived topic, one not followed, one of no project, a failed batch, a waiting item.
+  assert.ok(TOPICS_SCENARIO.topics.some((topic) => topic.archived));
+  assert.ok(TOPICS_SCENARIO.topics.some((topic) => topic.followed === false));
+  assert.ok(TOPICS_SCENARIO.topics.some((topic) => topic.project === null));
+  assert.ok(TOPICS_SCENARIO.lots.some((lot) => lot.failed !== undefined));
+  assert.ok(TOPICS_SCENARIO.items.some((item) => item.topic === undefined));
+  const sources = new Set(TOPICS_SCENARIO.items.map((item) => item.source));
+  for (const source of ['slack', 'ci', 'prompt', 'turn', 'meeting', 'file']) assert.ok(sources.has(source), source);
+});
+
+test('[SPEC-TP-12] --add-topics refuses, writing nothing, unless the batches are held', () => {
+  const { home, dataDir } = heldBase();
+  const file = join(dataDir, 'topics.json');
+  const snapshot = readTopicsState(dataDir);
+  for (const content of ['{}', '{"held":false}', '{"held":"true"}']) {
+    writeFileSync(file, content);
+    const refused = run(home, '--add-topics');
+    assert.equal(refused.status, 1, content);
+    assert.match(refused.stderr, /refus : les lots de topics ne sont pas retenus/, content);
+    assert.deepEqual(readTopicsState(dataDir), snapshot, `${content}: nothing was written`);
+  }
+  rmSync(file);
+  assert.equal(run(home, '--add-topics').status, 1, 'no topics.json: nothing says they are held');
+  for (const broken of ['{not json', '[1]', 'null']) {
+    writeFileSync(file, broken);
+    const refused = run(home, '--add-topics');
+    assert.equal(refused.status, 1, broken);
+    assert.match(refused.stderr, /refus : topics\.json est illisible/);
+    assert.deepEqual(readTopicsState(dataDir), snapshot, `${broken}: nothing was written`);
+  }
+});
+
+test('[SPEC-TP-12] --add-topics writes the topics, their contributions and what hangs on them, calling no agent', () => {
+  const { home, dataDir } = heldBase();
+  const before = mainState(home);
+  const baseline = readTopicsState(dataDir);
+  assert.equal(baseline.topics.length, 0);
+  const now = Date.now();
+  const result = run(home, '--add-topics');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(mainState(home), before, 'the main data directory is untouched');
+  assert.match(
+    result.stdout,
+    /6 topics, 16 contributions, 3 synthèses, 1 proposition, 3 lots, 2 notes de réunion, 2 abonnements/,
+  );
+  assert.equal(readFileSync(join(dataDir, 'topics.json'), 'utf8'), '{"held":true}\n', 'the hold is left as it was');
+
+  const state = readTopicsState(dataDir);
+  assert.equal(state.topics.length, 6);
+  assert.deepEqual(
+    state.topics.filter((topic) => topic.status === 'archived').map((topic) => topic.title),
+    ['Ancien chantier du site vitrine'],
+  );
+  assert.deepEqual(
+    state.topics.filter((topic) => topic.followed === 0).map((topic) => topic.title),
+    ['Changement de fuseau horaire en voyage'],
+  );
+  assert.equal(state.topics.filter((topic) => topic.project_id === null).length, 1);
+  assert.equal(state.items.length, TOPICS_SCENARIO.items.length);
+  assert.deepEqual([...new Set(state.items.map((item) => item.source))].sort(), [
+    'ci',
+    'file',
+    'meeting',
+    'prompt',
+    'slack',
+    'turn',
+  ]);
+  assert.ok(state.items.every((item) => item.source_ref.startsWith('demo-')));
+  const waiting = state.items.filter((item) => item.topic_id === null);
+  assert.equal(waiting.length, 3);
+  assert.ok(waiting.every((item) => item.attach_mode === null));
+  assert.equal(waiting.filter((item) => item.nearest_topic_id !== null).length, 1);
+  assert.ok(state.items.filter((item) => item.topic_id !== null).every((item) => item.attach_mode !== null));
+  assert.equal(state.sources.length, 4);
+  assert.deepEqual(state.sources.map((source) => source.kind).sort(), ['branch', 'file', 'meeting', 'slack']);
+  // Two versions of one synthesis; the contributions that came after the last one stay unread.
+  const orders = state.topics.find((topic) => topic.title.startsWith('Commandes en ligne'));
+  const versions = state.syntheses.filter((row) => row.topic_id === orders.id).map((row) => row.version);
+  assert.deepEqual(versions, [1, 2]);
+  const unread = state.items.filter((item) => item.topic_id === orders.id && item.synthesized === 0);
+  // The meeting contribution carries the key of its event as its reference.
+  assert.deepEqual(unread.map((item) => item.source_ref).sort(), ['demo-c6', 'demo-revue-hebdo']);
+  // The topic of the orders: its description, keywords and age, when it was last read, who wrote what, where.
+  assert.deepEqual(JSON.parse(orders.keywords), ['commande', 'retrait', 'créneau']);
+  assert.match(orders.description, /créneau de retrait/);
+  assert.ok(orders.created_at < now - 29 * 86_400_000);
+  assert.ok(Math.abs(orders.seen_at - (now - 24 * 3_600_000)) < 60_000);
+  assert.equal(orders.followed, 1);
+  assert.notEqual(orders.project_id, null);
+  const byRef = new Map(state.items.map((item) => [item.source_ref, item]));
+  assert.equal(byRef.get('demo-c1').author, 'Camille');
+  assert.equal(byRef.get('demo-c1').url, 'https://chat.example.test/archives/C1/p1');
+  assert.equal(byRef.get('demo-c1').attach_mode, 'thread');
+  assert.equal(byRef.get('demo-c1').project_id, orders.project_id);
+  assert.equal(byRef.get('demo-c2').author, null);
+  assert.ok(Math.abs(byRef.get('demo-c1').occurred_at - (now - 96 * 3_600_000)) < 60_000);
+  assert.equal(byRef.get('demo-o2').nearest_topic_id, orders.id);
+  assert.equal(byRef.get('demo-o2').nearest_score, 0.52);
+  assert.notEqual(byRef.get('demo-o1').project_id, null);
+  assert.equal(byRef.get('demo-o3').project_id, null);
+  const synthesisOf = (version) => state.syntheses.find((row) => row.topic_id === orders.id && row.version === version);
+  const first = JSON.parse(synthesisOf(1).content);
+  const second = JSON.parse(synthesisOf(2).content);
+  const sizes = (synthesis) => [
+    synthesis.decisions.length,
+    synthesis.facts.length,
+    synthesis.questions.length,
+    synthesis.actions.length,
+  ];
+  assert.deepEqual(sizes(first), [1, 0, 1, 0]);
+  assert.deepEqual(sizes(second), [2, 1, 2, 2]);
+  assert.deepEqual(second.decisions[1].itemIds, [byRef.get('demo-c2').id, byRef.get('demo-c3').id]);
+  assert.deepEqual(second.facts[0].itemIds, [byRef.get('demo-c4').id]);
+  assert.equal(JSON.parse(synthesisOf(1).added).length, 0);
+  assert.equal(JSON.parse(synthesisOf(2).added).length, 2);
+  assert.ok(Math.abs(synthesisOf(1).created_at - (now - 48 * 3_600_000)) < 60_000);
+  assert.ok(Math.abs(synthesisOf(2).created_at - (now - 3_600_000)) < 60_000);
+  assert.equal(synthesisOf(2).contributions, 4);
+  assert.equal(state.proposals.length, 1);
+  assert.equal(state.proposals[0].status, 'open');
+  assert.equal(state.proposals[0].score, 0.8);
+  assert.notEqual(state.proposals[0].project_id, null);
+  assert.deepEqual(JSON.parse(state.proposals[0].item_ids), [byRef.get('demo-o2').id]);
+  assert.deepEqual(
+    state.lots.map((lot) => [lot.error, lot.finished_at - lot.started_at]),
+    [
+      [null, 1234],
+      [null, 1234],
+      ['quota atteint', 1234],
+    ],
+  );
+  assert.deepEqual(
+    state.lots.map((lot) => [lot.items, lot.by_rule, lot.classified, lot.unclassified, lot.proposals]),
+    [
+      [5, 3, 2, 0, 0],
+      [4, 0, 1, 3, 1],
+      [0, 0, 0, 0, 0],
+    ],
+  );
+  assert.equal(state.notes.length, 2);
+  assert.ok(state.notes.every((note) => note.event_key.startsWith('demo-')));
+  assert.ok(state.notes.every((note) => note.start < now && note.text !== ''));
+  assert.deepEqual(state.subscriptions.map((row) => [row.session_id, row.last_version]).sort(), [
+    [`${SESSION_PREFIX}levain`, 1],
+    [`${SESSION_PREFIX}planches`, 1],
+  ]);
+  assert.equal(state.sessions, baseline.sessions, 'no session was added');
+});
+
+test('[SPEC-TP-12] --add-topics replaces its own rows, and leaves a topic, a batch and a note of the instance alone', () => {
+  const { home, dataDir } = heldBase();
+  assert.equal(run(home, '--add-topics').status, 0);
+  const first = readTopicsState(dataDir);
+  const db = new DatabaseSync(join(dataDir, 'cerebro.db'));
+  try {
+    db.prepare(
+      `INSERT INTO topics (id, slug, title, created_at, updated_at) VALUES ('mine', 'mon-topic', 'Mon topic', 1, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO topic_items (id, source, source_ref, text, occurred_at, collected_at, topic_id, attach_mode) VALUES ('my-item', 'slack', 'C9:1', 'À moi.', 1, 1, 'mine', 'manual')`,
+    ).run();
+    // The same title as a topic of the scenario, in another project: not the same topic.
+    const other = db.prepare(`SELECT id FROM projects WHERE name = 'Cadran'`).get();
+    db.prepare(
+      `INSERT INTO topics (id, slug, project_id, title, created_at, updated_at) VALUES ('twin', 'calendrier-des-semis-2', ?, 'Calendrier des semis', 1, 1)`,
+    ).run(other.id);
+    // A waiting contribution of the scenario that the owner has since put into a topic of his own, and a note he edited.
+    db.prepare(`UPDATE topic_items SET topic_id = 'mine', attach_mode = 'manual' WHERE source_ref = 'demo-o1'`).run();
+    db.prepare(`UPDATE meeting_notes SET text = 'Modifiée' WHERE event_key = 'demo-point-livraison'`).run();
+    db.prepare('INSERT INTO topic_lots (started_at, finished_at, items) VALUES (10, 2000, 1)').run();
+    db.prepare(
+      `INSERT INTO meeting_notes (id, event_key, title, start, text, created_at, updated_at) VALUES ('n', 'real-1', 'Réunion', 1, 'Note', 1, 1)`,
+    ).run();
+  } finally {
+    db.close();
+  }
+  const again = run(home, '--add-topics');
+  assert.equal(again.status, 0, again.stderr);
+  const second = readTopicsState(dataDir);
+  assert.equal(second.topics.length, first.topics.length + 2);
+  assert.ok(second.topics.some((topic) => topic.id === 'twin'));
+  assert.equal(second.items.length, first.items.length + 1);
+  const waiting = second.items.find((item) => item.source_ref === 'demo-o1');
+  assert.equal(waiting.topic_id, null, 'the scenario puts its waiting contribution back where it was');
+  assert.equal(
+    second.notes.find((note) => note.event_key === 'demo-point-livraison').text,
+    first.notes.find((note) => note.event_key === 'demo-point-livraison').text,
+    'the note is written again',
+  );
+  assert.equal(second.lots.length, first.lots.length + 1);
+  assert.equal(second.notes.length, first.notes.length + 1);
+  assert.equal(second.syntheses.length, first.syntheses.length);
+  assert.equal(second.proposals.length, first.proposals.length);
+  assert.equal(second.subscriptions.length, first.subscriptions.length);
+  assert.equal(second.sources.length, first.sources.length);
+  assert.ok(second.topics.some((topic) => topic.id === 'mine'));
+});
+
+test('[SPEC-TP-12] --add-topics refuses, writing nothing, when the sessions it subscribes are not there', () => {
+  const { home, dataDir } = heldBase({ sessions: false });
+  const snapshot = readTopicsState(dataDir);
+  const refused = run(home, '--add-topics');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /refus : .*demo-levain.* lancez d'abord --add-sessions/);
+  assert.deepEqual(readTopicsState(dataDir), snapshot, 'everything written before was rolled back');
+});
+
+test('--add-topics refuses a missing base, a foreign directory and the main data directory', () => {
+  const home = scratchHome();
+  const before = mainState(home);
+  const missing = run(home, '--add-topics');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /refus : .*pas une base de test/);
+  assert.ok(!existsSync(join(home, '.cerebro-refonte')), 'nothing was created');
+  const main = run(home, '--add-topics', '--data-dir', join(home, '.cerebro'));
   assert.equal(main.status, 1);
   assert.match(main.stderr, /^\[refonte\] refus : .*instance principale/);
   assert.deepEqual(mainState(home), before);

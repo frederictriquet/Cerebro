@@ -3,6 +3,8 @@
 //   node scripts/refonte-test-base.mjs [--yes] [--data-dir <directory>] [--port <n>]
 //   node scripts/refonte-test-base.mjs --add-sessions [--data-dir <directory>]
 //   node scripts/refonte-test-base.mjs --add-analyses [--data-dir <directory>]
+//   node scripts/refonte-test-base.mjs --add-planning [--data-dir <directory>]
+//   node scripts/refonte-test-base.mjs --add-topics [--data-dir <directory>]
 //   node scripts/refonte-test-base.mjs --add-caps [--data-dir <directory>]
 // It deletes ~/.cerebro-refonte (after a confirmation, or with --yes), creates a fresh database with the code of this
 // worktree, then fills it with test projects that point at throwaway Git repositories under <data>/repos/, and with
@@ -19,12 +21,22 @@
 // ANALYSIS_SCENARIO), replacing what an earlier call added and the decisions taken on those tasks since. It writes only
 // finished analyses: none is ever queued or running, so the instance calls no agent for them (checked before the write
 // is committed). Run it right after the first start of an instance that has the analyzer, before creating a task.
+// --add-planning does not rebuild either: it adds invented scheduled items to the Agenda ([SPEC-AG-11], see
+// PLANNING_SCENARIO): templates (daily, weekly, once) with the runs they already had, a task and two command tasks at an
+// hour, an epic given to a session at an hour. It replaces what an earlier call added. Every item is enabled, so the
+// option refuses to write unless the launches of the instance are held (`suspended` in scheduler.json, written by
+// scripts/hold-launches.mjs): an item that is not held starts at its hour. The planned sessions come from
+// --add-sessions, which must have run first.
+// --add-topics does the same for the topics ([SPEC-TP-12], see TOPICS_SCENARIO): topics with their contributions of
+// every source, syntheses, items « À classer » with a proposal, batches, meeting notes and subscriptions of the sample
+// sessions. It refuses to write unless the batches are held (`held` in topics.json, written by scripts/hold-launches.mjs):
+// a contribution that waits is sent to an agent otherwise. Run --add-sessions first.
 // The low caps (one simultaneous session) are written by the rebuild and by --add-caps, which sets them on an existing
 // base: maxSessions 1 in scheduler.json (the other keys of the file are kept, an unreadable file is refused) and
 // `parallel` 1 in the planning settings of every project (the other settings are kept). scripts/hold-launches.mjs takes
 // the machine cap back to 0 when the instance must start nothing.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -56,6 +68,8 @@ const USAGE =
   'Usage : node scripts/refonte-test-base.mjs [--yes] [--data-dir <dossier>] [--port <n>]\n' +
   '        node scripts/refonte-test-base.mjs --add-sessions [--data-dir <dossier>]\n' +
   '        node scripts/refonte-test-base.mjs --add-analyses [--data-dir <dossier>]\n' +
+  '        node scripts/refonte-test-base.mjs --add-planning [--data-dir <dossier>]\n' +
+  '        node scripts/refonte-test-base.mjs --add-topics [--data-dir <dossier>]\n' +
   '        node scripts/refonte-test-base.mjs --add-caps [--data-dir <dossier>]';
 
 // Invented names only: no real project, person or channel. `after` lists the tasks to finish first (same project);
@@ -504,6 +518,8 @@ export function parseArguments(argv, home = homedir()) {
     yes: false,
     addSessions: false,
     addAnalyses: false,
+    addPlanning: false,
+    addTopics: false,
     addCaps: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -518,6 +534,14 @@ export function parseArguments(argv, home = homedir()) {
     }
     if (flag === '--add-analyses') {
       options.addAnalyses = true;
+      continue;
+    }
+    if (flag === '--add-planning') {
+      options.addPlanning = true;
+      continue;
+    }
+    if (flag === '--add-topics') {
+      options.addTopics = true;
       continue;
     }
     if (flag === '--add-caps') {
@@ -732,6 +756,746 @@ export async function addCaps({ dataDir }, home = homedir()) {
     return { dataDir: target, ...applyLowCaps(db, target) };
   } finally {
     db.close();
+  }
+}
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/**
+ * [SPEC-AG-11] Invented scheduled items for the Agenda, the Pipeline and the mobile home, added by --add-planning.
+ * `project`, `epic` and `task` are names and keys of SCENARIO, `session` a key of SESSION_SCENARIO (run --add-sessions
+ * first), `command` a key of `commands`. `at` is `{ day, time }` (days from today, local hour) or `{ inHours }`; a task
+ * or an epic is planned once, so only templates carry a `history` (the runs the item already had, the most recent
+ * last). Each entry goes through parseItemInput, as an item typed in the editor would.
+ */
+export const PLANNING_SCENARIO = {
+  // Commands of a project that only exit 0: a command task of the scenario never touches anything when it is launched.
+  commands: [
+    {
+      key: 'sauvegarde',
+      project: 'Fournil',
+      name: 'Sauvegarde des commandes',
+      task: 'Sauvegarder la base des commandes',
+    },
+    { key: 'purge', project: 'Potager', name: 'Purge des journaux d’arrosage', task: 'Purger les journaux d’arrosage' },
+  ],
+  items: [
+    {
+      key: 'revue',
+      kind: 'template',
+      project: 'Fournil',
+      title: 'Relire les commandes du matin',
+      instructions: 'Lire les commandes arrivées cette nuit et signaler celles qui n’ont pas de créneau de retrait.',
+      recurrence: { kind: 'daily', time: '08:30', end: null },
+      maxMinutes: 30,
+      execution: { type: 'new-session' },
+      history: ['succeeded', 'succeeded', 'failed', 'succeeded', 'missed'],
+    },
+    {
+      key: 'point',
+      kind: 'template',
+      project: 'Potager',
+      title: 'Point hebdomadaire des semis',
+      instructions: 'Résumer ce qui a été semé cette semaine et ce qui reste à semer.',
+      recurrence: { kind: 'weekly', time: '09:00', days: [1], end: null },
+      maxMinutes: 45,
+      session: 'planches',
+      history: ['succeeded', 'skipped'],
+    },
+    {
+      key: 'certificat',
+      kind: 'template',
+      project: 'Cadran',
+      title: 'Renouveler le certificat du site',
+      instructions: 'Vérifier la date d’expiration du certificat et préparer son renouvellement.',
+      recurrence: { kind: 'once', at: { day: 1, time: '10:00' } },
+      maxMinutes: null,
+      execution: { type: 'new-session', agent: 'claude', model: 'haiku', effort: 'low' },
+    },
+    {
+      key: 'resume',
+      kind: 'template',
+      project: 'Fournil',
+      title: 'Résumé des ventes de la journée',
+      instructions: 'Résumer les commandes retirées aujourd’hui et les produits les plus demandés.',
+      recurrence: { kind: 'once', at: { inHours: 3 } },
+      maxMinutes: 20,
+      execution: { type: 'new-session' },
+    },
+    {
+      key: 'panier',
+      kind: 'task',
+      project: 'Fournil',
+      task: 'cmd-panier',
+      recurrence: { kind: 'once', at: { day: 1, time: '14:00' } },
+    },
+    {
+      key: 'sauvegarde',
+      kind: 'task',
+      command: 'sauvegarde',
+      recurrence: { kind: 'once', at: { inHours: 5 } },
+    },
+    {
+      key: 'purge',
+      kind: 'task',
+      command: 'purge',
+      recurrence: { kind: 'once', at: { day: 2, time: '21:00' } },
+    },
+    {
+      key: 'fiches',
+      kind: 'epic',
+      project: 'Fournil',
+      epic: 'fiches',
+      recurrence: { kind: 'once', at: { day: 1, time: '18:30' } },
+      session: 'levain',
+    },
+  ],
+};
+
+const RUN_REASON = {
+  failed: 'Session sortie avec le code 1',
+  missed: 'Machine en veille : le rattrapage est décoché',
+};
+
+/** `at` of a scenario entry as a time: a day from today at a local hour, or some hours from now. */
+function planningTime(at, now) {
+  if (at.inHours !== undefined) return now + at.inHours * HOUR;
+  const [hour, minute] = at.time.split(':').map(Number);
+  const date = new Date(now);
+  date.setDate(date.getDate() + at.day);
+  date.setHours(hour, minute, 0, 0);
+  return date.getTime();
+}
+
+/** The scheduler.json of the data directory as an object: a file that cannot be read is refused, never guessed. */
+function readSchedulerFile(target) {
+  const file = join(target, 'scheduler.json');
+  if (!existsSync(file)) return {};
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8'));
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('un objet est attendu');
+    return value;
+  } catch (error) {
+    throw new Refusal(`scheduler.json est illisible (${error.message}) : corrigez-le ou supprimez-le`);
+  }
+}
+
+/** The tasks and the epic an entry of PLANNING_SCENARIO names, looked up in the base. */
+function planningTargets(db) {
+  const projects = new Map(db.listProjects().map((project) => [project.name, project]));
+  const samples = sampleTasks(db);
+  const epics = db.listEpics();
+  const tasks = db.listTasks();
+  const commandTask = (key) => {
+    const spec = PLANNING_SCENARIO.commands.find((candidate) => candidate.key === key);
+    const project = projects.get(spec.project);
+    return tasks.find((task) => task.projectId === project?.id && task.text === spec.task) ?? null;
+  };
+  return {
+    projects,
+    template: (spec) => (spec.kind !== 'template' ? null : (projects.get(spec.project) ?? null)),
+    task: (spec) =>
+      spec.kind !== 'task'
+        ? null
+        : spec.command !== undefined
+          ? commandTask(spec.command)
+          : (samples.find((sample) => sample.project === spec.project && sample.key === spec.task)?.task ?? null),
+    epic: (spec) => {
+      if (spec.kind !== 'epic') return null;
+      const owner = projects.get(spec.project);
+      const title = SCENARIO.projects
+        .find((project) => project.name === spec.project)
+        ?.epics.find((epic) => epic.key === spec.epic)?.title;
+      return epics.find((epic) => epic.projectId === owner?.id && epic.title === title) ?? null;
+    },
+    commandTask,
+  };
+}
+
+/** What an earlier --add-planning wrote: the items of the scenario (their runs go with them), the command tasks. */
+function removeInventedPlanning(db, store) {
+  const targets = planningTargets(db);
+  for (const item of store.listItems()) {
+    const spec = PLANNING_SCENARIO.items.find((candidate) => {
+      if (item.kind === 'template')
+        return item.title === candidate.title && item.projectId === targets.template(candidate)?.id;
+      if (item.kind === 'task') return item.taskId === targets.task(candidate)?.id;
+      return item.epicId === targets.epic(candidate)?.id;
+    });
+    if (spec !== undefined) store.deleteItem(item.id);
+  }
+  for (const spec of PLANNING_SCENARIO.commands) {
+    const task = targets.commandTask(spec.key);
+    if (task !== null) db.deleteTask(task.id);
+    db.connection
+      .prepare(`DELETE FROM project_commands WHERE project_id = ? AND json_extract(data, '$.name') = ?`)
+      .run(targets.projects.get(spec.project)?.id ?? '', spec.name);
+  }
+}
+
+/** Writes PLANNING_SCENARIO into an open database; the modules are loaded by the caller, once the environment is set. */
+function insertInventedPlanning(db, { ScheduledStore, parseItemInput, previousOccurrence }, now) {
+  const store = new ScheduledStore(db);
+  const counts = { commandTasks: 0, items: 0, runs: 0, templates: 0, tasks: 0, epics: 0 };
+  removeInventedPlanning(db, store);
+  const projects = new Map(db.listProjects().map((project) => [project.name, project]));
+  for (const spec of PLANNING_SCENARIO.commands) {
+    const project = lookup(projects, spec.project, `PLANNING_SCENARIO (${spec.key})`);
+    const command = {
+      id: randomUUID(),
+      projectId: project.id,
+      name: spec.name,
+      executable: '/usr/bin/true',
+      args: [],
+      cwd: '.',
+      timeoutSeconds: 60,
+    };
+    db.connection
+      .prepare('INSERT INTO project_commands VALUES (?, ?, ?)')
+      .run(command.id, project.id, JSON.stringify(command));
+    db.createTask(project.id, spec.task, null, null, {
+      type: 'command',
+      commandId: command.id,
+      completion: 'exit-zero',
+    });
+    counts.commandTasks += 1;
+  }
+  const targets = planningTargets(db);
+  for (const spec of PLANNING_SCENARIO.items) {
+    const where = `PLANNING_SCENARIO (${spec.key})`;
+    const raw = {
+      kind: spec.kind,
+      recurrence:
+        spec.recurrence.kind === 'once' ? { kind: 'once', at: planningTime(spec.recurrence.at, now) } : spec.recurrence,
+    };
+    if (spec.kind === 'template') {
+      Object.assign(raw, {
+        projectId: lookup(projects, spec.project, where).id,
+        title: spec.title,
+        instructions: spec.instructions,
+        maxMinutes: spec.maxMinutes,
+        execution: spec.execution,
+      });
+    } else {
+      const target = spec.kind === 'task' ? targets.task(spec) : targets.epic(spec);
+      if (target === null)
+        throw new Refusal(`${where} : la ${spec.kind === 'task' ? 'tâche' : 'l’epic'} d'exemple est absent(e)`);
+      Object.assign(raw, spec.kind === 'task' ? { taskId: target.id } : { epicId: target.id });
+    }
+    if (spec.session !== undefined) {
+      const sessionId = `${SESSION_PREFIX}${spec.session}`;
+      if (db.getSession(sessionId) === null)
+        throw new Refusal(
+          `${where} : la session d'exemple « ${sessionId} » est absente : lancez d'abord --add-sessions`,
+        );
+      raw.execution = { type: 'imposed-session', sessionId };
+    }
+    const input = parseItemInput(raw);
+    if ('error' in input) throw new Refusal(`${where} : ${input.error}`);
+    const item = store.createItem(input, now - 21 * DAY);
+    counts.items += 1;
+    counts[`${spec.kind}s`] += 1;
+    // The runs the item already had: its latest occurrences before now, the oldest first.
+    const due = [];
+    for (let before = now; due.length < (spec.history?.length ?? 0);) {
+      const at = previousOccurrence(spec.recurrence, before - 1, now - 21 * DAY);
+      if (at === null) throw new Refusal(`${where} : moins de ${spec.history.length} occurrences avant maintenant`);
+      due.unshift(at);
+      before = at;
+    }
+    due.forEach((dueAt, index) => {
+      const status = spec.history[index];
+      const run = store.insertRun({
+        itemId: item.id,
+        dueAt,
+        originalDueAt: dueAt,
+        status,
+        reason: RUN_REASON[status] ?? null,
+        finishedAt: status === 'skipped' || status === 'missed' ? dueAt : dueAt + 6 * 60_000,
+      });
+      if (status === 'succeeded' || status === 'failed')
+        store.updateRun(run.id, {
+          startedAt: dueAt + 2_000,
+          ...(status === 'succeeded' ? { summary: 'Terminé : rien à signaler.' } : {}),
+        });
+      counts.runs += 1;
+    });
+  }
+  return counts;
+}
+
+/**
+ * Adds PLANNING_SCENARIO to the existing test base, replacing what an earlier call added: scheduled items with the runs
+ * they had, and the two command tasks they plan. Same write rules as addSessions (one IMMEDIATE transaction, tried again
+ * when the instance holds the lock). Refused, writing nothing, unless the launches of the instance are held
+ * (`suspended` in scheduler.json, see scripts/hold-launches.mjs): an enabled item starts at its hour otherwise.
+ */
+export async function addPlanning({ dataDir }, home = homedir(), now = Date.now()) {
+  const target = assertRefonteDataDirectory(dataDir, home);
+  if (!existsSync(join(target, MARKER)) || !existsSync(join(target, 'cerebro.db'))) {
+    throw new Refusal(`${target} n'est pas une base de test (pas de ${MARKER}) : reconstruisez-la d'abord`);
+  }
+  if (readSchedulerFile(target).suspended !== true) {
+    throw new Refusal(
+      `le lancement automatique n'est pas suspendu (${join(target, 'scheduler.json')}) : les éléments planifiés partiraient seuls à leur heure ; lancez scripts/hold-launches.mjs d'abord`,
+    );
+  }
+  for (let attempt = 1; ; attempt += 1) {
+    let db;
+    try {
+      db = await openDatabase(target);
+      const modules = {
+        ...(await import(new URL('../server/scheduled-store.ts', import.meta.url).href)),
+        ...(await import(new URL('../shared/scheduled.ts', import.meta.url).href)),
+        ...(await import(new URL('../shared/recurrence.ts', import.meta.url).href)),
+      };
+      return { dataDir: target, ...db.transaction(() => insertInventedPlanning(db, modules, now), 'IMMEDIATE') };
+    } catch (error) {
+      if (!isLocked(error) || attempt === 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } finally {
+      db?.close();
+    }
+  }
+}
+
+/**
+ * [SPEC-TP-12] Invented topics for the Topics space, the sessions' subscriptions and the Collecte et classement panel,
+ * added by --add-topics: six topics (one archived, one not followed, one without project), their contributions of every
+ * source, three syntheses, items « À classer » with a proposal and a nearest topic, three batches, two meeting notes and
+ * two subscriptions of the sample sessions. Nothing here calls an agent: the rows are written through the store and the
+ * option refuses to write unless the batches are held (`held` in topics.json). `ageHours` counts back from now; the
+ * references of a contribution are `demo-<key>`, so that a later call finds them again.
+ */
+export const TOPICS_SCENARIO = {
+  topics: [
+    {
+      key: 'commandes',
+      title: 'Commandes en ligne et créneaux de retrait',
+      project: 'Fournil',
+      keywords: ['commande', 'retrait', 'créneau'],
+      description: 'Le client choisit un créneau de retrait ; la boulangerie voit les commandes du jour.',
+      sources: [
+        { kind: 'slack', ref: 'commandes-fournil' },
+        { kind: 'branch', ref: 'feature/commandes' },
+        { kind: 'meeting', ref: 'demo-revue-hebdo' },
+      ],
+      seenHoursAgo: 24,
+    },
+    {
+      key: 'tournees',
+      title: 'Tournées de livraison',
+      project: 'Fournil',
+      keywords: ['tournée', 'carte', 'quartier'],
+      description: 'Regrouper les commandes du jour par quartier et les afficher sur une carte.',
+      sources: [{ kind: 'file', ref: 'src/tournees.ts' }],
+      seenHoursAgo: 6,
+    },
+    {
+      key: 'semis',
+      title: 'Calendrier des semis',
+      project: 'Potager',
+      keywords: ['semis', 'région'],
+      seenHoursAgo: 48,
+    },
+    { key: 'fuseau', title: 'Changement de fuseau horaire en voyage', project: 'Cadran', followed: false },
+    { key: 'charte', title: 'Charte graphique de la boutique', project: null },
+    { key: 'vitrine', title: 'Ancien chantier du site vitrine', project: 'Fournil', archived: true },
+  ],
+  // `mode` is how the contribution joined its topic; a contribution without `topic` waits in « À classer ».
+  items: [
+    {
+      key: 'c1',
+      topic: 'commandes',
+      source: 'slack',
+      mode: 'thread',
+      author: 'Camille',
+      ageHours: 96,
+      url: 'https://chat.example.test/archives/C1/p1',
+      text: 'Le client doit voir les créneaux restants avant de payer, pas après.',
+    },
+    {
+      key: 'c2',
+      topic: 'commandes',
+      source: 'prompt',
+      mode: 'session',
+      ageHours: 72,
+      text: 'Ajoute le choix du créneau de retrait à la page de paiement.',
+    },
+    {
+      key: 'c3',
+      topic: 'commandes',
+      source: 'turn',
+      mode: 'session',
+      ageHours: 71,
+      text: 'Le créneau est choisi et enregistré ; reste le cas d’un créneau complet entre le choix et le paiement.',
+    },
+    {
+      key: 'c4',
+      topic: 'commandes',
+      source: 'ci',
+      mode: 'branch',
+      ageHours: 48,
+      url: 'https://ci.example.test/pipelines/12',
+      text: 'Pipeline feature/commandes : 2 échecs sur le test des créneaux complets.',
+    },
+    {
+      key: 'c5',
+      topic: 'commandes',
+      source: 'meeting',
+      mode: 'meeting',
+      ageHours: 6,
+      ref: 'demo-revue-hebdo',
+      author: 'Équipe',
+      text: 'Revue hebdomadaire : les créneaux du samedi partent en premier, prévoir un plafond par créneau.',
+    },
+    {
+      key: 'c6',
+      topic: 'commandes',
+      source: 'slack',
+      mode: 'thread',
+      author: 'Luc',
+      ageHours: 1,
+      text: 'Un plafond de 12 commandes par créneau suffit pour le samedi.',
+    },
+    {
+      key: 't1',
+      topic: 'tournees',
+      source: 'file',
+      mode: 'file',
+      ageHours: 30,
+      text: 'src/tournees.ts : le regroupement par quartier ignore les adresses sans code postal.',
+    },
+    {
+      key: 't2',
+      topic: 'tournees',
+      source: 'prompt',
+      mode: 'manual',
+      ageHours: 20,
+      text: 'Compare deux façons de découper une tournée trop longue.',
+    },
+    {
+      key: 's1',
+      topic: 'semis',
+      source: 'slack',
+      mode: 'manual',
+      author: 'Ana',
+      ageHours: 100,
+      text: 'Les semis de tomates se font à l’intérieur avant avril dans la région du nord.',
+    },
+    {
+      key: 's2',
+      topic: 'semis',
+      source: 'prompt',
+      mode: 'manual',
+      ageHours: 90,
+      text: 'Liste les semis du mois par région.',
+    },
+    {
+      key: 'f1',
+      topic: 'fuseau',
+      source: 'prompt',
+      mode: 'manual',
+      ageHours: 200,
+      text: 'Que fait l’alarme quand le fuseau change pendant un voyage ?',
+    },
+    {
+      key: 'g1',
+      topic: 'charte',
+      source: 'slack',
+      mode: 'manual',
+      author: 'Luc',
+      ageHours: 50,
+      text: 'La charte impose un fond clair et une seule police sur tous les supports de la boutique.',
+    },
+    {
+      key: 'v1',
+      topic: 'vitrine',
+      source: 'prompt',
+      mode: 'manual',
+      ageHours: 400,
+      text: 'Ancien prompt sur la photo de la vitrine.',
+    },
+    {
+      key: 'o1',
+      project: 'Fournil',
+      source: 'slack',
+      author: 'Ana',
+      ageHours: 2,
+      text: 'Quelqu’un a-t-il la procédure de sauvegarde de la base des commandes ?',
+    },
+    {
+      key: 'o2',
+      project: 'Fournil',
+      source: 'prompt',
+      ageHours: 1.5,
+      nearest: { topic: 'commandes', score: 0.52 },
+      text: 'Compare les coûts des modèles par usage.',
+    },
+    { key: 'o3', source: 'meeting', ageHours: 1, text: 'Revue des coûts : à rediscuter.' },
+  ],
+  syntheses: [
+    {
+      topic: 'commandes',
+      ageHours: 48,
+      read: ['c1', 'c2'],
+      text: 'Le chantier laisse le client choisir son créneau de retrait avant de payer.',
+      decisions: [
+        {
+          id: 'D1',
+          date: '2026-12-19',
+          statement: 'Les créneaux restants s’affichent avant le paiement.',
+          items: ['c1'],
+        },
+      ],
+      questions: ['Que faire d’un créneau complet entre le choix et le paiement ?'],
+    },
+    {
+      topic: 'commandes',
+      ageHours: 1,
+      read: ['c1', 'c2', 'c3', 'c4'],
+      text: 'Le chantier laisse le client choisir son créneau de retrait avant de payer.\nLe choix est enregistré ; le cas d’un créneau complet échoue encore en intégration continue.',
+      decisions: [
+        {
+          id: 'D1',
+          date: '2026-12-19',
+          statement: 'Les créneaux restants s’affichent avant le paiement.',
+          items: ['c1'],
+        },
+        {
+          id: 'D2',
+          date: '2026-12-20',
+          statement: 'Le choix du créneau est enregistré dès la page de paiement.',
+          items: ['c2', 'c3'],
+        },
+      ],
+      facts: [{ label: 'CI feature/commandes', text: '2 échecs sur le test des créneaux complets', items: ['c4'] }],
+      questions: [
+        'Que faire d’un créneau complet entre le choix et le paiement ?',
+        'Faut-il un plafond de commandes par créneau ?',
+      ],
+      actions: [
+        { kind: 'task', label: 'Corriger le test des créneaux complets' },
+        { kind: 'subscribe', label: 'Abonner la session de revue' },
+      ],
+      added: [
+        { kind: 'decision', ref: 'D2', text: 'Le choix du créneau est enregistré dès la page de paiement.' },
+        { kind: 'fact', ref: 'CI feature/commandes', text: '2 échecs sur le test des créneaux complets' },
+      ],
+    },
+    {
+      topic: 'semis',
+      ageHours: 80,
+      read: ['s1', 's2'],
+      text: 'Les semis de tomates se font à l’intérieur avant avril dans le nord.',
+      decisions: [],
+      questions: ['Faut-il un calendrier par région ou un seul calendrier avec des décalages ?'],
+    },
+  ],
+  proposals: [
+    {
+      title: 'Choix des modèles par usage',
+      project: 'Fournil',
+      description: 'Inclut le modèle de chaque usage et son coût.',
+      items: ['o2'],
+      score: 0.8,
+      ageHours: 0.5,
+    },
+  ],
+  // Batches, the oldest first. Their duration is LOT_DURATION_MS, which tells them from the ones of the instance.
+  lots: [
+    { ageHours: 3, stats: { items: 5, byRule: 3, classified: 2, unclassified: 0, proposals: 0 } },
+    { ageHours: 1, stats: { items: 4, byRule: 0, classified: 1, unclassified: 3, proposals: 1 } },
+    { ageHours: 0.2, failed: 'quota atteint' },
+  ],
+  notes: [
+    {
+      key: 'demo-revue-hebdo',
+      title: 'Revue hebdomadaire',
+      startHoursAgo: 7,
+      text: 'Les créneaux du samedi partent en premier.\nPrévoir un plafond par créneau.',
+    },
+    {
+      key: 'demo-point-livraison',
+      title: 'Point livraisons',
+      startHoursAgo: 30,
+      text: 'La carte des tournées manque pour le quartier du marché.',
+    },
+  ],
+  // The sample sessions subscribed to a topic; `received` is the version of its synthesis they have already received.
+  subscriptions: [
+    { session: 'levain', topic: 'commandes', received: 1 },
+    { session: 'planches', topic: 'semis', received: 1 },
+  ],
+};
+
+/** A batch of TOPICS_SCENARIO lasts exactly this long; the batches of the instance never do. */
+const LOT_DURATION_MS = 1_234;
+
+/** The topics.json of the data directory as an object: a file that cannot be read is refused, never guessed. */
+function readTopicsFile(target) {
+  const file = join(target, 'topics.json');
+  if (!existsSync(file)) return {};
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8'));
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('un objet est attendu');
+    return value;
+  } catch (error) {
+    throw new Refusal(`topics.json est illisible (${error.message}) : corrigez-le ou supprimez-le`);
+  }
+}
+
+/**
+ * What an earlier --add-topics wrote: its topics (with their contributions, syntheses and subscriptions), the waiting
+ * contributions, the proposal and the batches. The meeting notes are written again by key, so they need no removal.
+ */
+function removeInventedTopics(db) {
+  const sql = db.connection;
+  const projects = new Map(db.listProjects().map((project) => [project.name, project.id]));
+  const ids = sql.prepare('SELECT id, title, project_id FROM topics').all();
+  for (const spec of TOPICS_SCENARIO.topics) {
+    const projectId = spec.project === null ? null : (projects.get(spec.project) ?? '');
+    for (const row of ids.filter((topic) => topic.title === spec.title && topic.project_id === projectId))
+      sql.prepare('DELETE FROM topics WHERE id = ?').run(row.id);
+  }
+  sql.prepare(`DELETE FROM topic_items WHERE source_ref LIKE 'demo-%'`).run();
+  for (const proposal of TOPICS_SCENARIO.proposals)
+    sql.prepare('DELETE FROM topic_proposals WHERE title = ?').run(proposal.title);
+  sql.prepare('DELETE FROM topic_lots WHERE finished_at - started_at = ?').run(LOT_DURATION_MS);
+}
+
+/** Writes TOPICS_SCENARIO into an open database; the modules are loaded by the caller, once the environment is set. */
+function insertInventedTopics(db, { TopicStore }, now) {
+  const store = new TopicStore(db);
+  const counts = { topics: 0, items: 0, syntheses: 0, proposals: 0, lots: 0, notes: 0, subscriptions: 0 };
+  removeInventedTopics(db);
+  const projects = new Map(db.listProjects().map((project) => [project.name, project]));
+  const ago = (hours) => now - Math.round(hours * 3_600_000);
+  const projectOf = (name, where) => (name === null ? null : lookup(projects, name, where).id);
+  const topics = new Map();
+  for (const spec of TOPICS_SCENARIO.topics) {
+    const projectId = projectOf(spec.project, `TOPICS_SCENARIO (${spec.key})`);
+    const topic = store.createTopic(
+      {
+        title: spec.title,
+        projectId,
+        keywords: spec.keywords ?? [],
+        description: spec.description ?? '',
+        sources: spec.sources ?? [],
+        followed: spec.followed,
+      },
+      ago(24 * 30),
+    );
+    if (spec.archived) store.updateTopic(topic.id, { status: 'archived' }, ago(24 * 10));
+    topics.set(spec.key, topic);
+    counts.topics += 1;
+  }
+  const items = new Map();
+  for (const spec of TOPICS_SCENARIO.items) {
+    const topic = spec.topic === undefined ? null : topics.get(spec.topic);
+    const { item } = store.addItem(
+      {
+        source: spec.source,
+        sourceRef: spec.ref ?? `demo-${spec.key}`,
+        projectId: topic === null ? projectOf(spec.project ?? null, spec.key) : topic.projectId,
+        author: spec.author ?? null,
+        text: spec.text,
+        url: spec.url ?? null,
+        occurredAt: ago(spec.ageHours),
+        topicId: topic?.id ?? null,
+        attachMode: topic === null ? null : spec.mode,
+      },
+      ago(spec.ageHours),
+    );
+    if (spec.nearest !== undefined) store.setNearest(item.id, topics.get(spec.nearest.topic).id, spec.nearest.score);
+    items.set(spec.key, item);
+    counts.items += 1;
+  }
+  for (const spec of TOPICS_SCENARIO.topics) {
+    if (spec.seenHoursAgo !== undefined) store.markSeen(topics.get(spec.key).id, ago(spec.seenHoursAgo));
+  }
+  for (const spec of TOPICS_SCENARIO.syntheses) {
+    const itemIds = (keys) => keys.map((key) => items.get(key).id);
+    const synthesis = {
+      text: spec.text,
+      decisions: spec.decisions.map(({ items: keys, ...decision }) => ({ ...decision, itemIds: itemIds(keys) })),
+      facts: (spec.facts ?? []).map(({ items: keys, ...fact }) => ({ ...fact, itemIds: itemIds(keys) })),
+      questions: spec.questions,
+      actions: spec.actions ?? [],
+    };
+    store.saveSynthesis(
+      topics.get(spec.topic).id,
+      { synthesis, added: spec.added ?? [] },
+      spec.read.map((key) => items.get(key)),
+      ago(spec.ageHours),
+    );
+    counts.syntheses += 1;
+  }
+  for (const spec of TOPICS_SCENARIO.proposals) {
+    store.createProposal(
+      {
+        projectId: projectOf(spec.project, spec.title),
+        title: spec.title,
+        description: spec.description,
+        itemIds: spec.items.map((key) => items.get(key).id),
+        score: spec.score,
+      },
+      ago(spec.ageHours),
+    );
+    counts.proposals += 1;
+  }
+  for (const spec of TOPICS_SCENARIO.lots) {
+    const started = ago(spec.ageHours);
+    const id = store.startLot(started);
+    if (spec.failed === undefined) store.finishLot(id, spec.stats, started + LOT_DURATION_MS);
+    else store.failLot(id, spec.failed, started + LOT_DURATION_MS);
+    counts.lots += 1;
+  }
+  for (const spec of TOPICS_SCENARIO.notes) {
+    store.saveNote({ eventKey: spec.key, title: spec.title, start: ago(spec.startHoursAgo), text: spec.text }, now);
+    counts.notes += 1;
+  }
+  for (const spec of TOPICS_SCENARIO.subscriptions) {
+    const sessionId = `${SESSION_PREFIX}${spec.session}`;
+    if (db.getSession(sessionId) === null)
+      throw new Refusal(
+        `TOPICS_SCENARIO : la session d'exemple « ${sessionId} » est absente : lancez d'abord --add-sessions`,
+      );
+    store.subscribe(topics.get(spec.topic).id, sessionId, spec.received, now);
+    counts.subscriptions += 1;
+  }
+  return counts;
+}
+
+/**
+ * Adds TOPICS_SCENARIO to the existing test base, replacing what an earlier call added (the contributions that were
+ * attached to those topics since go with them). Same write rules as addSessions. Refused, writing nothing, unless the
+ * batches are held (`held` in topics.json, see scripts/hold-launches.mjs): a contribution that waits is sent to an agent
+ * otherwise. The sample sessions come from --add-sessions, which must have run first.
+ */
+export async function addTopics({ dataDir }, home = homedir(), now = Date.now()) {
+  const target = assertRefonteDataDirectory(dataDir, home);
+  if (!existsSync(join(target, MARKER)) || !existsSync(join(target, 'cerebro.db'))) {
+    throw new Refusal(`${target} n'est pas une base de test (pas de ${MARKER}) : reconstruisez-la d'abord`);
+  }
+  if (readTopicsFile(target).held !== true) {
+    throw new Refusal(
+      `les lots de topics ne sont pas retenus (${join(target, 'topics.json')}) : les éléments à classer partiraient chez un agent ; lancez scripts/hold-launches.mjs d'abord`,
+    );
+  }
+  for (let attempt = 1; ; attempt += 1) {
+    let db;
+    try {
+      db = await openDatabase(target);
+      const modules = await import(new URL('../server/topic-store.ts', import.meta.url).href);
+      return { dataDir: target, ...db.transaction(() => insertInventedTopics(db, modules, now), 'IMMEDIATE') };
+    } catch (error) {
+      if (!isLocked(error) || attempt === 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } finally {
+      db?.close();
+    }
   }
 }
 
@@ -1413,6 +2177,26 @@ async function main() {
       say(`plafonds bas posés dans ${set.dataDir}`);
       say(
         `  ${LOW_CAPS.maxSessions} session à la fois pour la machine (scheduler.json), ${LOW_CAPS.parallel} par projet (${set.projects} projets)`,
+      );
+      return;
+    }
+    if (options.addTopics) {
+      const added = await addTopics(options);
+      say(`topics inventés ajoutés dans ${added.dataDir}`);
+      say(
+        `  ${added.topics} topics, ${added.items} contributions, ${added.syntheses} synthèses, ${added.proposals} proposition, ${added.lots} lots, ${added.notes} notes de réunion, ${added.subscriptions} abonnements de sessions`,
+      );
+      say('  rien ne part : les lots de topics sont retenus, aucun agent n’est appelé');
+      return;
+    }
+    if (options.addPlanning) {
+      const added = await addPlanning(options);
+      say(`éléments planifiés inventés ajoutés dans ${added.dataDir}`);
+      say(
+        `  ${added.items} éléments (${added.templates} modèles, ${added.tasks} tâches dont ${added.commandTasks} commandes, ${added.epics} epic), ${added.runs} exécutions passées`,
+      );
+      say(
+        '  rien ne part : le lancement automatique est suspendu, seul « Lancer » d’une exécution démarre quelque chose',
       );
       return;
     }
