@@ -74,6 +74,9 @@ export interface Store {
   // une boucle unique relance refreshAgents toutes les 5 s. Retourne le désabonnement.
   watchAgents: () => () => void;
   connected: boolean;
+  // [SPEC-UI-1] Pourquoi le serveur ne lit plus les processus (`ps` en échec), null tant qu'il les lit : la barre d'état
+  // l'écrit, sinon des sessions semblent mortes sans cause visible.
+  procFailure: string | null;
   // Vrai dès le premier snapshot : les listes reflètent alors le serveur.
   loaded: boolean;
   // Vrai dès que les listes montrent un état de la machine : son dernier état connu dans cette page, sinon le snapshot.
@@ -247,6 +250,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [extensions, setExtensions] = useState<Extension[]>(cached?.extensions ?? []);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [connected, setConnected] = useState(false);
+  const [procFailure, setProcFailure] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [hasData, setHasData] = useState(cached !== undefined);
   // null : snapshot de la connexion courante pas encore reçu.
@@ -344,6 +348,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const socket = openReconnectingSocket(wsUrl('/ws/events'), {
       onOpen: () => {
         setRunEvents(null);
+        // The server tells an ongoing failure again after the snapshot: one that ended meanwhile is not kept.
+        setProcFailure(null);
         setConnected(true);
       },
       onMessage: (raw) => {
@@ -409,6 +415,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             break;
           case 'git-sync':
             setGitSyncVersion((n) => n + 1);
+            break;
+          case 'proc-failure':
+            setProcFailure(msg.failure);
             break;
           case 'alert':
             setSessions((list) => upsertSession(list, msg.session));
@@ -878,6 +887,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       agentsRefreshError,
       watchAgents,
       connected,
+      procFailure,
       loaded,
       hasData,
       runPollMs,
@@ -947,6 +957,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       agentsRefreshError,
       watchAgents,
       connected,
+      procFailure,
       loaded,
       hasData,
       runPollMs,

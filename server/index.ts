@@ -27,6 +27,7 @@ import { secretMatches } from './secret-compare.ts';
 import { startHeartbeat } from './ws-heartbeat.ts';
 import { originAllowed } from './origin.ts';
 import { LOGGER_OPTIONS } from './log-redaction.ts';
+import { onProcessReadingFailure, processReadingFailure } from './proc.ts';
 import { createServices } from './services.ts';
 import { assertLoopbackPortFree } from './ports.ts';
 import { registerRemoteGateway } from './remotes.ts';
@@ -157,6 +158,8 @@ export async function buildServer(
     const sent = task === undefined ? event : { ...record, task: db.withTriage([task])[0] };
     for (const socket of eventSockets) sendSocket(socket, sent);
   };
+  // [SPEC-UI-1] The status bar says when `ps` cannot be read: the sessions then look dead without any visible cause.
+  const stopProcFailure = onProcessReadingFailure((failure) => broadcast({ type: 'proc-failure', failure }));
   const peers = new PeerSync(db, () => broadcast({ type: 'peers' }));
   const notifier = new SlackNotifier(sessions, db, peers, () => broadcast({ type: 'slack-watches' }));
   // [SPEC-TP-2] What the server observes is stored as items of the topics, before any classification.
@@ -269,6 +272,7 @@ export async function buildServer(
     await topicClassifier?.stop();
     await scheduler.stop();
     clearInterval(purgeTimer);
+    stopProcFailure();
     eventHeartbeat.stop();
     peers.stop();
     notifier.stop();
@@ -594,6 +598,9 @@ export async function buildServer(
       // Annonce les événements epic-run et command-run : sans ce champ (instance antérieure), l'UI les relit périodiquement.
       runEvents: true,
     });
+    // After the snapshot: a page that connects while `ps` fails is told at once; the interface forgets it at each connection.
+    const procFailure = processReadingFailure();
+    if (procFailure !== null) sendSocket(socket, { type: 'proc-failure', failure: procFailure });
     socket.on('close', () => eventSockets.delete(socket));
   });
 

@@ -624,6 +624,23 @@ test('la barre d’état dit une connexion perdue, le son coupé et les réglage
   assert.match(html, /Extensions <b>aucune<\/b>/);
 });
 
+test('la barre d’état écrit pourquoi le serveur ne lit plus les processus, tant que la lecture échoue', async () => {
+  const html = await statusBar(store({ procFailure: 'ps a échoué (code 2)' }));
+  assert.match(
+    html,
+    /<span class="status-item failing" role="alert" title="[^"]*refonctionne\.">Lecture des processus impossible : ps a échoué \(code 2\)<\/span>/,
+  );
+  // It stands next to the connection, before Slack.
+  assert.ok(html.indexOf('connecté') < html.indexOf('Lecture des processus impossible'));
+  assert.ok(html.indexOf('Lecture des processus impossible') < html.indexOf('Slack</button>'));
+  // Nothing while the reading works, and for a store that does not know it (an earlier machine).
+  for (const failure of [null, undefined]) {
+    assert.doesNotMatch(await statusBar(store({ procFailure: failure })), /Lecture des processus|status-item failing/);
+  }
+  // The cause is text: markup in it is not interpreted.
+  assert.match(await statusBar(store({ procFailure: '<b>x</b>' })), /impossible : &lt;b&gt;x&lt;\/b&gt;<\/span>/);
+});
+
 const plannerScopes = [];
 let plannerReading = { remaining: null, planningUnavailable: false, failure: null };
 const { PlannerItem, PlannerView } = await (

@@ -1,10 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 
 // Process discovery through /proc on Linux and through `ps` elsewhere (macOS): one `ps` call per reading, without a
 // shell. The environment of a process is read from /proc on Linux; on macOS `ps -E` appends it to the arguments of a
 // process of the user, but not of a system binary (`/bin/sleep`): `findProcessesByArgumentAndEnvironment` finds those
-// by nothing. If `ps` itself fails, the helpers find nothing and the failure is logged once.
+// by nothing. If `ps` itself fails, the helpers find nothing: the failure is logged once and kept as
+// `processReadingFailure()` until a `ps` call works again, which the status bar shows ([SPEC-UI-1]); the cause says how
+// `ps` failed, never what it wrote.
 
 export interface ProcessInfo {
   pid: number;
@@ -48,16 +50,61 @@ export function parsePsOutput(output: string): PsEntry[] {
 
 const reportedFailures = new Set<string>();
 
+/** How often a failed `ps` is tried again while the failure lasts, so that the warning goes away by itself. */
+export const PS_PROBE_INTERVAL_MS = 15_000;
+
+let readingFailure: string | null = null;
+let probe: NodeJS.Timeout | undefined;
+const failureListeners = new Set<(failure: string | null) => void>();
+
+/** Why `ps` cannot be read (« ps a échoué (code 2) »), null while it works. Never holds what `ps` wrote. */
+export function processReadingFailure(): string | null {
+  return readingFailure;
+}
+
+/** Called when `processReadingFailure()` changes; returns the function that stops the calls. */
+export function onProcessReadingFailure(listener: (failure: string | null) => void): () => void {
+  failureListeners.add(listener);
+  return () => failureListeners.delete(listener);
+}
+
+function setReadingFailure(failure: string | null): void {
+  if (failure === readingFailure) return;
+  readingFailure = failure;
+  for (const listener of failureListeners) {
+    try {
+      listener(failure);
+    } catch (error) {
+      console.error('[proc] a listener of the `ps` failure threw:', error);
+    }
+  }
+  if (failure !== null && probe === undefined) {
+    // Nothing may read the processes for a while: ask `ps` about this process until it answers.
+    probe = setInterval(() => psRun(['-p', String(process.pid), '-o', 'pid=']), PS_PROBE_INTERVAL_MS);
+    probe.unref();
+  } else if (failure === null && probe !== undefined) {
+    clearInterval(probe);
+    probe = undefined;
+  }
+}
+
+function failureCause(result: SpawnSyncReturns<string>): string | null {
+  if (result.error !== undefined) {
+    return `ps n’a pas pu être exécuté (${(result.error as NodeJS.ErrnoException).code ?? 'erreur inconnue'})`;
+  }
+  if (result.status === null) return `ps a été interrompu (${result.signal ?? 'signal inconnu'})`;
+  if (result.status !== 0 && result.status !== 1) return `ps a échoué (code ${String(result.status)})`;
+  return null;
+}
+
 /** The output of one `ps` call, or null when `ps` failed (logged once). A selection that matches nothing exits 1: an empty answer. */
 function psRun(args: string[]): string | null {
   const result = spawnSync('ps', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  const failure =
-    result.error !== undefined
-      ? result.error.message
-      : result.status !== 0 && result.status !== 1
-        ? `exit ${String(result.status)} ${result.stderr.trim()}`
-        : null;
-  if (failure !== null) {
+  const cause = failureCause(result);
+  setReadingFailure(cause);
+  if (cause !== null) {
+    // The server log keeps what `ps` said; the status bar gets the cause alone.
+    const failure = `${cause} ${result.stderr?.trim() ?? ''}`.trim();
     if (!reportedFailures.has(failure)) {
       reportedFailures.add(failure);
       console.error(`[proc] \`ps\` failed, no process is found: ${failure}`);

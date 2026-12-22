@@ -12,12 +12,13 @@ import { Popover } from './Popover.tsx';
 import { SlackPanel } from './SlackPanel.tsx';
 
 /**
- * [SPEC-UI-1] Status bar: connection, Slack, sound, notifications, Advisor, Trust, extensions, the runs of the planner
+ * [SPEC-UI-1] Status bar: connection (and, in red, the reason why the server cannot read the processes while `ps`
+ * fails), Slack, sound, notifications, Advisor, Trust, extensions, the runs of the planner
  * that remain today ([SPEC-AG-6]), quota gauges and version. A panel opens above its item; the Settings space shows the
  * same panels, over the same state (`MachineSettingsProvider`) ([SPEC-UI-2], [SPEC-UI-9]).
  */
 export function StatusBar() {
-  const { extensions, connected, muted, setMuted, desktopNotif, setDesktopNotif } = useStore();
+  const { extensions, connected, procFailure, muted, setMuted, desktopNotif, setDesktopNotif } = useStore();
   const { slack, setSlack, slackFailure, reloadSlack, advisor, trustFolders, usage } = useMachineSettings();
   const [showExtensions, setShowExtensions] = useState(false);
   const slackOn = slack?.enabled === true || slack?.watchEnabled === true;
@@ -28,6 +29,15 @@ export function StatusBar() {
         <span className="status-dot" aria-hidden="true" />
         {connected ? 'connecté' : 'reconnexion…'}
       </span>
+      {procFailure ? (
+        <span
+          className="status-item failing"
+          role="alert"
+          title="Le serveur ne peut pas lire les processus de cette machine : une session dont le processus n’est pas retrouvé peut être close à tort. Ce message disparaît quand la lecture refonctionne."
+        >
+          {`Lecture des processus impossible : ${procFailure}`}
+        </span>
+      ) : null}
       <Popover
         label="Slack"
         placement="top"

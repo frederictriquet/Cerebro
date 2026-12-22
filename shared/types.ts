@@ -714,6 +714,9 @@ export type EventsMessage =
   // [SPEC-AG-7] A scheduled item, one of its runs or the place of a to-do item in the grid changed.
   | { type: 'agenda' }
   | { type: 'git-sync' }
+  // [SPEC-UI-1] `ps` cannot be read (the cause, « ps a échoué (code 2) »), or can be again (null). A server from before
+  // this message sends none.
+  | { type: 'proc-failure'; failure: string | null }
   | { type: 'epic-run'; run: EpicRun }
   | { type: 'command-run'; run: Omit<CommandRun, 'output'> };
 
@@ -1570,6 +1573,10 @@ export function parseEventsMessage(v: unknown): EventsMessage | null {
       return { type: 'agenda' };
     case 'git-sync':
       return { type: 'git-sync' };
+    case 'proc-failure':
+      return v.failure === null || (typeof v.failure === 'string' && v.failure !== '')
+        ? { type: 'proc-failure', failure: v.failure }
+        : null;
     // Runs d'epic et de commande : le serveur et cette interface partagent leur type.
     case 'epic-run':
       return isRecord(v.run) &&

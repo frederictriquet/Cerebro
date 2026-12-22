@@ -828,6 +828,7 @@ a.status-button:hover {
   text-decoration: none;
 }
 
+.status-item.failing,
 .status-button.failing,
 .status-button.failing b {
   color: var(--danger);
