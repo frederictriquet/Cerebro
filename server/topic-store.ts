@@ -18,7 +18,13 @@ import {
   type TopicStatus,
 } from '../shared/topics.ts';
 import type { TopicItemsPage } from '../shared/topic-api.ts';
-import { parseAdditions, type SynthesisBuild, type SynthesisVersion } from '../shared/topic-synthesis.ts';
+import type { NewsTopic } from '../shared/topic-news.ts';
+import {
+  parseAdditions,
+  parseSynthesis,
+  type SynthesisBuild,
+  type SynthesisVersion,
+} from '../shared/topic-synthesis.ts';
 import type { CerebroDatabase } from './db.ts';
 
 interface TopicRow {
@@ -908,6 +914,79 @@ export class TopicStore {
       )
       .all(sessionId) as { id: string }[];
     return ids.map(({ id }) => this.getTopic(id) as Topic);
+  }
+
+  /** The sessions subscribed to a topic and the version of its synthesis each one has received, the oldest first. */
+  subscribersOf(topicId: string): { sessionId: string; lastVersion: number; createdAt: number }[] {
+    return (
+      this.sql
+        .prepare(
+          'SELECT session_id, last_version, created_at FROM topic_subscriptions WHERE topic_id = ? ORDER BY created_at, rowid',
+        )
+        .all(topicId) as { session_id: string; last_version: number; created_at: number }[]
+    ).map((row) => ({ sessionId: row.session_id, lastVersion: row.last_version, createdAt: row.created_at }));
+  }
+
+  /** The version of the synthesis the session has received from the topic, null when it is not subscribed. */
+  receivedVersion(topicId: string, sessionId: string): number | null {
+    const row = this.sql
+      .prepare('SELECT last_version FROM topic_subscriptions WHERE topic_id = ? AND session_id = ?')
+      .get(topicId, sessionId) as { last_version: number } | undefined;
+    return row === undefined ? null : row.last_version;
+  }
+
+  /**
+   * What the active topics a session is subscribed to hold that it has not received: the whole synthesis when it has
+   * received nothing (version 0), else what the versions after the last one received added. A topic whose new versions
+   * added nothing is listed with no additions, so that the session is still moved to its version. Nothing is marked
+   * here: `markReceived` does it once the text is made.
+   */
+  pendingNews(sessionId: string): { topicId: string; version: number; topic: NewsTopic | null }[] {
+    const rows = this.sql
+      .prepare(
+        `SELECT topics.id, topics.slug, topics.title, topics.synthesis, topics.synthesis_version, topic_subscriptions.last_version
+         FROM topic_subscriptions JOIN topics ON topics.id = topic_subscriptions.topic_id
+         WHERE topic_subscriptions.session_id = ? AND topics.status = 'active'
+           AND topics.synthesis_version > topic_subscriptions.last_version
+         ORDER BY topic_subscriptions.created_at, topic_subscriptions.rowid`,
+      )
+      .all(sessionId) as {
+      id: string;
+      slug: string;
+      title: string;
+      synthesis: string | null;
+      synthesis_version: number;
+      last_version: number;
+    }[];
+    return rows.map((row) => {
+      const named = { slug: row.slug, title: row.title };
+      if (row.last_version === 0) {
+        const synthesis = parseSynthesis(row.synthesis);
+        return {
+          topicId: row.id,
+          version: row.synthesis_version,
+          topic: synthesis === null ? null : { ...named, kind: 'full', synthesis },
+        };
+      }
+      const additions = (
+        this.sql
+          .prepare('SELECT added FROM topic_syntheses WHERE topic_id = ? AND version > ? ORDER BY version')
+          .all(row.id, row.last_version) as { added: string }[]
+      ).flatMap((version) => parseAdditions(version.added));
+      return {
+        topicId: row.id,
+        version: row.synthesis_version,
+        topic: additions.length === 0 ? null : { ...named, kind: 'news', additions },
+      };
+    });
+  }
+
+  /** The session has received the synthesis of each topic up to this version; never backwards. */
+  markReceived(sessionId: string, received: { topicId: string; version: number }[]): void {
+    const update = this.sql.prepare(
+      'UPDATE topic_subscriptions SET last_version = ? WHERE topic_id = ? AND session_id = ? AND last_version < ?',
+    );
+    for (const { topicId, version } of received) update.run(version, topicId, sessionId, version);
   }
 
   // Notes of meetings ([SPEC-TP-2])

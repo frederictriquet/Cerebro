@@ -16,11 +16,14 @@ const { Scheduler } = await import('../server/scheduler.ts');
 const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
 const { PROJECT_CHANGED } = await import('../server/provenance.ts');
 const { parseAutomationSettings } = await import('../shared/types.ts');
+const { DEFAULT_TOPIC_MACHINE_SETTINGS } = await import('../shared/topic-settings.ts');
+const { TopicCollector } = await import('../server/topic-collector.ts');
+const { TopicStore } = await import('../server/topic-store.ts');
 const { DEFAULT_PLANNING_SETTINGS, compareQueueEntries } = await import('../shared/scheduler.ts');
 after(() => rmSync(root, { recursive: true, force: true }));
 
 let counter = 0;
-function fixture({ maxSessions = 4, quota = 90 } = {}) {
+function fixture({ maxSessions = 4, quota = 90, topics = false } = {}) {
   const directory = join(root, `case-${counter++}`);
   mkdirSync(directory, { recursive: true });
   const db = new CerebroDatabase(join(directory, 'db.sqlite'));
@@ -34,7 +37,10 @@ function fixture({ maxSessions = 4, quota = 90 } = {}) {
     describe: () => null,
     launchOptions: (taskId) => ({ isolateForTask: taskId }),
   };
+  const topicStore = new TopicStore(db);
+  const collector = new TopicCollector(db, topicStore, { settings: () => ({ ...DEFAULT_TOPIC_MACHINE_SETTINGS }) });
   const scheduler = new Scheduler(db, settings, workspaces, {
+    ...(topics ? { topics: collector } : {}),
     createSession: async (project, overrides, options) => {
       launched.push({ project, overrides, options });
       if (failures.length) throw new Error(failures.shift());
@@ -109,6 +115,8 @@ function fixture({ maxSessions = 4, quota = 90 } = {}) {
     );
   return {
     db,
+    topicStore,
+    collector,
     settings,
     scheduler,
     launched,
@@ -492,4 +500,93 @@ test('the preview of the launch message is the text the scheduler sends: the sub
   assert.match(free.message, /## Sous-tâche 2 sur 2 : Étape 2/);
   const unanalyzed = f.db.createTask(alpha.id, 'Sans analyse', null);
   assert.equal(f.scheduler.previewLaunchMessage(unanalyzed.id), null, 'no analysis, no sub-task');
+});
+
+// [SPEC-TP-5] A session launched for a task linked to topics reads their synthesis in its message and follows them.
+const linkedTopic = (f, taskId, title, synthesisText) => {
+  const topic = f.topicStore.createTopic({ title, sources: [{ kind: 'task', ref: taskId }] }, 1);
+  if (synthesisText !== undefined)
+    f.topicStore.saveSynthesis(
+      topic.id,
+      { synthesis: { text: synthesisText, decisions: [], questions: [], facts: [], actions: [] }, added: [] },
+      [],
+      2,
+    );
+  return topic;
+};
+
+test('the launch message carries the synthesis of the topics of the task, and the session follows them at that version', async () => {
+  const f = fixture({ topics: true });
+  const alpha = f.project();
+  const made = f.task(alpha);
+  const topic = linkedTopic(f, made.id, 'Migration', 'Le point de la migration.');
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 1);
+  const { prompt } = f.launched[0].overrides;
+  assert.match(prompt, /## Sujets liés\n\[Topic « Migration » · synthèse\]\nLe point de la migration\./);
+  const [session] = f.db.listSessions();
+  assert.deepEqual(f.topicStore.subscribersOf(topic.id), [
+    { sessionId: session.id, lastVersion: 1, createdAt: f.topicStore.subscribersOf(topic.id)[0].createdAt },
+  ]);
+});
+
+test('a version made after the message was composed goes to the session as news, not lost', async () => {
+  const f = fixture({ topics: true });
+  const alpha = f.project();
+  const made = f.task(alpha);
+  const topic = linkedTopic(f, made.id, 'Migration', 'Le point.');
+  const create = f.scheduler.options.createSession;
+  f.scheduler.options.createSession = async (...args) => {
+    // The synthesis moves on while the session is being opened.
+    f.topicStore.saveSynthesis(
+      topic.id,
+      {
+        synthesis: { text: 'Le point, après.', decisions: [], questions: [], facts: [], actions: [] },
+        added: [{ kind: 'decision', ref: 'D1', text: 'Oui' }],
+      },
+      [],
+      3,
+    );
+    return create(...args);
+  };
+  await f.scheduler.tick();
+  const [session] = f.db.listSessions();
+  assert.match(f.launched[0].overrides.prompt, /Le point\./);
+  assert.doesNotMatch(f.launched[0].overrides.prompt, /après/);
+  assert.equal(f.topicStore.receivedVersion(topic.id, session.id), 1);
+  assert.match(f.collector.takeNews(session.id), /- D1 : Oui/);
+});
+
+test('the preview of the Carte shows the same text as the launch, and nothing is subscribed by looking', async () => {
+  const f = fixture({ topics: true });
+  const alpha = f.project();
+  const made = f.task(alpha);
+  const topic = linkedTopic(f, made.id, 'Migration', 'Le point.');
+  const preview = f.scheduler.previewLaunchMessage(made.id);
+  assert.match(preview.message, /## Sujets liés\n\[Topic « Migration » · synthèse\]\nLe point\./);
+  assert.deepEqual(f.topicStore.subscribersOf(topic.id), []);
+  await f.scheduler.tick();
+  assert.equal(f.launched[0].overrides.prompt, preview.message);
+});
+
+test('a task with no topic, or a scheduler with no topics, launches as before', async () => {
+  const f = fixture({ topics: true });
+  f.task(f.project());
+  await f.scheduler.tick();
+  assert.doesNotMatch(f.launched[0].overrides.prompt, /Sujets liés/);
+  const g = fixture();
+  const made = g.task(g.project());
+  linkedTopic(g, made.id, 'Migration', 'Le point.');
+  await g.scheduler.tick();
+  assert.doesNotMatch(g.launched[0].overrides.prompt, /Sujets liés/);
+  assert.equal(g.topicStore.subscribersOf(g.topicStore.listTopics()[0].id).length, 0);
+});
+
+test('a launch that fails leaves nothing subscribed', async () => {
+  const f = fixture({ topics: true });
+  const made = f.task(f.project());
+  const topic = linkedTopic(f, made.id, 'Migration', 'Le point.');
+  f.failNext('plus de place');
+  await f.scheduler.tick();
+  assert.deepEqual(f.topicStore.subscribersOf(topic.id), []);
 });

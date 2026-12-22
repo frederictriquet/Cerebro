@@ -17,10 +17,15 @@ const { WorktreeGate } = await import('../server/worktree-gate.ts');
 const { EpicWorkspaces } = await import('../server/epic-workspace.ts');
 const { EpicRunner } = await import('../server/epic-runner.ts');
 const { TaskAnalysisStore } = await import('../server/task-analysis-store.ts');
+const { DEFAULT_TOPIC_MACHINE_SETTINGS } = await import('../shared/topic-settings.ts');
+const { TopicCollector } = await import('../server/topic-collector.ts');
+const { TopicStore } = await import('../server/topic-store.ts');
 after(() => rmSync(root, { recursive: true, force: true }));
 
-async function fixture(run) {
+async function fixture(run, { topics = false } = {}) {
   const db = new CerebroDatabase(':memory:');
+  const topicStore = new TopicStore(db);
+  const collector = new TopicCollector(db, topicStore, { settings: () => ({ ...DEFAULT_TOPIC_MACHINE_SETTINGS }) });
   const project = db.createProject('Demo', root);
   const epic = db.createEpic(project.id, 'Epic', 'Contexte', null);
   const gate = new WorktreeGate();
@@ -63,7 +68,14 @@ async function fixture(run) {
     },
   };
   const events = [];
-  const runner = new EpicRunner(db, sessions, commands, (event) => events.push(event), workspaces);
+  const runner = new EpicRunner(
+    db,
+    sessions,
+    commands,
+    (event) => events.push(event),
+    workspaces,
+    topics ? collector : undefined,
+  );
   runner.inputDelayMs = 0;
   const store = new TaskAnalysisStore(db);
   const sql = db.connection;
@@ -125,6 +137,9 @@ async function fixture(run) {
   try {
     await run({
       db,
+      topicStore,
+      collector,
+      sessions,
       project,
       epic,
       runner,
@@ -385,3 +400,81 @@ test('the Pipeline is told when an entrusted run changes, and not when a tick ch
     assert.ok(pipeline() > seen, 'stopping the run is announced');
     assert.equal(pipeline(), runs());
   }));
+
+// [SPEC-TP-5] The topics a task is linked to: their synthesis goes in the message of the sub-task the session has not
+// read them for yet, and the session follows them once it is sent.
+const linkedTopic = (f, task, title, text) => {
+  const topic = f.topicStore.createTopic({ title, sources: [{ kind: 'task', ref: task.id }] }, 1);
+  f.topicStore.saveSynthesis(
+    topic.id,
+    { synthesis: { text, decisions: [], questions: [], facts: [], actions: [] }, added: [] },
+    [],
+    2,
+  );
+  return topic;
+};
+
+test('the first sub-task of a task linked to a topic carries its synthesis, the next ones leave it to the hook', async () =>
+  fixture(
+    async (f) => {
+      const first = f.task('Première tâche', ['todo', 'todo']);
+      const second = f.task('Seconde tâche', ['todo']);
+      f.db.setTaskDependencies(second.id, [first.id]);
+      const lié = linkedTopic(f, first, 'Migration', 'Le point de la migration.');
+      const autre = linkedTopic(f, second, 'Agenda', 'Le point de l’agenda.');
+      const mine = f.session();
+      await entrust(f, mine);
+      await f.until(() => f.sent().length === 1);
+      assert.match(f.sent()[0], /Sujets liés · \[Topic « Migration » · synthèse\] · Le point de la migration\./);
+      assert.doesNotMatch(f.sent()[0], /Agenda/);
+      assert.equal(f.topicStore.receivedVersion(lié.id, mine.id), 1, 'followed once the message is sent');
+
+      f.runner.stepDone(mine.id, 'Un');
+      f.endTurn(mine.id);
+      await f.until(() => f.sent().length === 2);
+      assert.doesNotMatch(f.sent()[1], /Sujets liés/, 'already followed: its news come by the hook');
+
+      f.runner.stepDone(mine.id, 'Deux');
+      f.endTurn(mine.id);
+      await f.until(() => f.sent().length === 3);
+      assert.match(f.sent()[2], /Sujets liés · \[Topic « Agenda » · synthèse\] · Le point de l’agenda\./);
+      assert.doesNotMatch(f.sent()[2], /Migration/);
+      assert.equal(f.topicStore.receivedVersion(autre.id, mine.id), 1);
+      assert.equal(f.topicStore.receivedVersion(lié.id, mine.id), 1);
+    },
+    { topics: true },
+  ));
+
+test('a step that could not be sent leaves the session unsubscribed', async () =>
+  fixture(
+    async (f) => {
+      const only = f.task('Tâche liée', ['todo']);
+      const topic = linkedTopic(f, only, 'Migration', 'Le point.');
+      const mine = f.session();
+      f.sessions.writeInput = () => false;
+      await entrust(f, mine);
+      await f.until(() => f.latest().status === 'blocked');
+      assert.match(f.latest().error, /Impossible d’envoyer la sous-tâche/);
+      assert.deepEqual(f.topicStore.subscribersOf(topic.id), []);
+    },
+    { topics: true },
+  ));
+
+test('an epic run with no topics wired, or a task with none, sends the message as before', async () => {
+  await fixture(async (f) => {
+    const only = f.task('Tâche liée', ['todo']);
+    linkedTopic(f, only, 'Migration', 'Le point.');
+    await entrust(f, f.session());
+    await f.until(() => f.sent().length === 1);
+    assert.doesNotMatch(f.sent()[0], /Sujets liés/);
+  });
+  await fixture(
+    async (f) => {
+      f.task('Tâche seule', ['todo']);
+      await entrust(f, f.session());
+      await f.until(() => f.sent().length === 1);
+      assert.doesNotMatch(f.sent()[0], /Sujets liés/);
+    },
+    { topics: true },
+  );
+});

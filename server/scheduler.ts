@@ -20,6 +20,7 @@ import { TaskExecution } from './task-execution.ts';
 import { TaskRunStore } from './task-runs.ts';
 import { loadTriageInputs } from './task-triage.ts';
 import { retryWhileProjectChanges, type TaskWorkspaces } from './task-workspaces.ts';
+import type { TopicLaunch } from './topic-collector.ts';
 import { chooseClaudeAccount, usageTracker } from './usage.ts';
 import { errorMessage } from './util.ts';
 
@@ -46,6 +47,8 @@ export interface SchedulerOptions {
   retryWaitMs?: number;
   /** A task, its sub-tasks or its run changed: the interface reads again. */
   onChange?: (taskId: string) => void;
+  /** [SPEC-TP-5] The synthesis of the topics a task is linked to for its launch message, and the session's subscription. */
+  topics?: TopicLaunch;
   /** [SPEC-AG-3] Reopens a session that has exited (`SessionManager.resume`). */
   resume?: (sessionId: string) => Promise<unknown>;
   /** [SPEC-PL-8] Gives an epic to a session (`entrustEpic`). */
@@ -329,7 +332,7 @@ export class Scheduler {
         epic: epic === null ? null : { title: epic.title, description: epic.description },
         done: subtasks.filter((candidate) => candidate.status === 'done'),
         copy: this.workspaces.describe(taskId),
-        topics: null,
+        topics: this.options.topics?.launchTopics(taskId).text ?? null,
       }),
     };
   }
@@ -573,6 +576,8 @@ export class Scheduler {
           ? await (this.options.pickAccount ?? defaultPickAccount)(candidate.agent, task.runSettings?.account)
           : { account: null, load: 0 };
       const epic = task.epicId === null ? null : this.db.getEpic(task.epicId);
+      // [SPEC-TP-5] Read once: the session is subscribed at the versions the message carries, whatever comes after.
+      const linked = this.options.topics?.launchTopics(task.id) ?? null;
       const message = launchMessage({
         taskText: task.text,
         subtask,
@@ -580,7 +585,7 @@ export class Scheduler {
         epic: epic === null ? null : { title: epic.title, description: epic.description },
         done: subtasks.filter((s) => s.status === 'done'),
         copy: this.workspaces.describe(task.id),
-        topics: null,
+        topics: linked?.text ?? null,
       });
       const settings = task.runSettings;
       const overrides: Partial<SessionDefaults> = {
@@ -601,6 +606,7 @@ export class Scheduler {
         3,
         this.options.retryWaitMs,
       );
+      linked?.subscribe(session.id);
       const copy = this.workspaces.describe(task.id);
       this.db.transaction(() => {
         this.runs.setSubtask(subtask.id, { status: 'in_progress', sessionId: session.id });

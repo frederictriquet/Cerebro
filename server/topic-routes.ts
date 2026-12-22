@@ -306,6 +306,40 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
     return reply.send(result.value);
   });
 
+  // [SPEC-TP-5] A session follows a topic: its next turn reads the synthesis, then the news of each version.
+  const subscriberId = (body: unknown): string => {
+    const id = asRecord(body)?.sessionId;
+    if (typeof id !== 'string' || id.trim() === '') throw new TopicError(400, 'sessionId attendu');
+    return id;
+  };
+  const subscribers = (topicId: string) => ({ subscribers: store.subscribersOf(topicId) });
+
+  app.post<{ Params: { id: string } }>('/api/topics/:id/subscriptions', async (request, reply) => {
+    const result = await orError(reply, () => {
+      const topic = topicOf(request.params.id);
+      if (topic.status !== 'active') throw new TopicError(409, 'Un topic archivé n’a plus de session abonnée');
+      const sessionId = subscriberId(request.body);
+      if (db.getSession(sessionId) === null) throw new TopicError(404, 'Session introuvable');
+      const created = store.subscribe(topic.id, sessionId, 0, now());
+      return { created, ...subscribers(topic.id) };
+    });
+    if (!result.ok) return result.reply;
+    if (result.value.created) changed();
+    return reply.code(result.value.created ? 201 : 200).send({ subscribers: result.value.subscribers });
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/topics/:id/subscriptions', async (request, reply) => {
+    const result = await orError(reply, () => {
+      const topic = topicOf(request.params.id);
+      if (!store.unsubscribe(topic.id, subscriberId(request.body)))
+        throw new TopicError(404, 'Cette session n’est pas abonnée à ce topic');
+      return subscribers(topic.id);
+    });
+    if (!result.ok) return result.reply;
+    changed();
+    return reply.send(result.value);
+  });
+
   const proposalOf = (id: string) => {
     const proposal = store.getProposal(id);
     if (proposal === null) throw new TopicError(404, 'Proposition introuvable');

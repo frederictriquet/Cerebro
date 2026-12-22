@@ -9,6 +9,8 @@ import {
   type TopicItem,
   type TopicSourceKind,
 } from '../shared/topics.ts';
+import { newsText, type NewsTopic } from '../shared/topic-news.ts';
+import { parseSynthesis } from '../shared/topic-synthesis.ts';
 import type { Session, Task } from '../shared/types.ts';
 import type { CerebroDatabase, TaskChange } from './db.ts';
 import { markComposed, takeComposed } from './composed-texts.ts';
@@ -33,9 +35,22 @@ export interface AttachRule {
 
 /** What the screen « Collecte et classement » says when a source could not be stored. */
 export interface CollectError {
-  source: ItemSource;
+  source: ItemSource | 'news';
   message: string;
   at: number;
+}
+
+/** [SPEC-TP-5] What a session launched for a task reads of the topics the task is linked to. */
+export interface LaunchTopics {
+  /** The synthesis of those topics for the launch message, null when there is none. */
+  text: string | null;
+  /** Subscribes the session once the message is sent, at the versions read here. */
+  subscribe: (sessionId: string) => void;
+}
+
+/** What the launch of a session for a task asks of the topics ([SPEC-TP-5]); `TopicCollector` is it. */
+export interface TopicLaunch {
+  launchTopics(taskId: string, sessionId?: string): LaunchTopics;
 }
 
 export interface CollectorOptions {
@@ -113,8 +128,102 @@ export class TopicCollector {
     }
   }
 
+  /**
+   * [SPEC-TP-5] What the session reads at the start of its turn: the news of the topics it is subscribed to, null when
+   * there is none or when the project switched the injection off (nothing moves then). `commit` moves the session to the
+   * versions this text covers: the caller calls it once the text is on its way, so a text that never reaches the session
+   * is made again. A version that arrives meanwhile is not covered. It never throws: a failure is kept for the screen and
+   * the turn goes on without the block.
+   */
+  readNews(sessionId: string): { text: string; commit: () => void } | null {
+    try {
+      const session = this.db.getSession(sessionId);
+      if (session === null) return null;
+      const project = session.projectId === null ? null : this.db.getProject(session.projectId);
+      if (project !== null && !project.topicSettings.injectNews) return null;
+      const pending = this.store.pendingNews(sessionId);
+      const commit = (): void => {
+        try {
+          this.store.markReceived(sessionId, pending);
+        } catch (cause) {
+          this.fail('news', cause);
+        }
+      };
+      const text = newsText(pending.flatMap((entry) => (entry.topic === null ? [] : [entry.topic])));
+      // Versions that added nothing still move the session on.
+      if (text === null) {
+        commit();
+        return null;
+      }
+      return { text, commit };
+    } catch (cause) {
+      this.fail('news', cause);
+      return null;
+    }
+  }
+
+  /** `readNews` for a text that cannot fail on the way: the answer of the hook. */
+  takeNews(sessionId: string): string | null {
+    const news = this.readNews(sessionId);
+    if (news === null) return null;
+    news.commit();
+    return news.text;
+  }
+
+  /**
+   * [SPEC-TP-5] The synthesis of the topics a task is linked to, read once for the launch message, and the way to
+   * subscribe the session to them at the versions read. With `sessionId`, the topics the session is already subscribed
+   * to are left out: it receives their news by the hook. Nothing is written here.
+   */
+  launchTopics(taskId: string, sessionId?: string): LaunchTopics {
+    try {
+      const known =
+        sessionId === undefined ? () => false : (id: string) => this.store.receivedVersion(id, sessionId) !== null;
+      const topics = this.store.following('task', taskId).filter((topic) => !known(topic.id));
+      const shown: NewsTopic[] = [];
+      for (const topic of topics) {
+        const synthesis = parseSynthesis(topic.synthesis);
+        if (synthesis !== null) shown.push({ slug: topic.slug, title: topic.title, kind: 'full', synthesis });
+      }
+      return {
+        text: newsText(shown),
+        subscribe: (session) =>
+          this.subscribeAt(
+            session,
+            topics.map((topic) => [topic.id, topic.synthesisVersion]),
+          ),
+      };
+    } catch (cause) {
+      this.fail('news', cause);
+      return { text: null, subscribe: () => {} };
+    }
+  }
+
+  /** A session that works on a task linked to topics follows them, with nothing received yet. */
+  subscribeTask(taskId: string, sessionId: string): void {
+    try {
+      this.subscribeAt(
+        sessionId,
+        this.store.following('task', taskId).map((topic) => [topic.id, 0]),
+      );
+    } catch (cause) {
+      this.fail('news', cause);
+    }
+  }
+
+  private subscribeAt(sessionId: string, versions: [string, number][]): void {
+    try {
+      let changed = false;
+      for (const [topicId, version] of versions)
+        if (this.store.subscribe(topicId, sessionId, version, this.now())) changed = true;
+      if (changed) this.options.onChange?.();
+    } catch (cause) {
+      this.fail('news', cause);
+    }
+  }
+
   /** Keeps the failure for the screen and in the log, and never throws. */
-  fail(source: ItemSource, cause: unknown): void {
+  fail(source: CollectError['source'], cause: unknown): void {
     this.errors.unshift({ source, message: errorMessage(cause), at: this.now() });
     this.errors.length = Math.min(this.errors.length, MAX_ERRORS);
     this.options.log?.(cause, `Collecte des topics (${source}) impossible`);

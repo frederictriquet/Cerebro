@@ -22,6 +22,7 @@ import { loadTriageInputs } from './task-triage.ts';
 import { ExecutionError, stepText } from './task-execution.ts';
 import { join, resolve } from 'node:path';
 import { git } from './git.ts';
+import type { TopicLaunch } from './topic-collector.ts';
 import { canonicalWorktreePath } from './worktree-gate.ts';
 import { errorMessage } from './util.ts';
 import type { Epic, Session, Task } from '../shared/types.ts';
@@ -123,6 +124,7 @@ export class EpicRunner {
   // Safety net for history changes that reach the database without an event.
   workspaceTtlMs = 30_000;
   private db: CerebroDatabase;
+  private topics: TopicLaunch | undefined;
   private sessions: SessionManager;
   private commands: CommandExecutor;
   private workspaces: EpicWorkspaces;
@@ -145,7 +147,9 @@ export class EpicRunner {
     commands: CommandExecutor,
     broadcast: (event: unknown) => void,
     workspaces: EpicWorkspaces,
+    topics?: TopicLaunch,
   ) {
+    this.topics = topics;
     this.db = db;
     this.sessions = sessions;
     this.commands = commands;
@@ -1233,7 +1237,14 @@ export class EpicRunner {
         'launched',
         `Sous-tâche ${subtask.position} envoyée à la session confiée : ${subtask.title}.`,
       );
-      const sent = await this.sendStepPrompt(shared.id, this.subtaskStepPrompt(run, epic, task, subtask), run.id);
+      // [SPEC-TP-5] The topics of the task the session does not follow yet: their synthesis goes in the message, and the
+      // session follows them once it is sent. The ones it follows reach it by its hook.
+      const linked = this.topics?.launchTopics(task.id, shared.id) ?? null;
+      const sent = await this.sendStepPrompt(
+        shared.id,
+        this.subtaskStepPrompt(run, epic, task, subtask, linked?.text ?? null),
+        run.id,
+      );
       if (!sent) {
         this.runs.setSubtask(subtask.id, { status: 'todo' });
         this.clearStep(run);
@@ -1241,11 +1252,18 @@ export class EpicRunner {
         if (this.closed || !after || after.status === 'stopped') return;
         throw new Error('Impossible d’envoyer la sous-tâche à la session de l’epic.');
       }
+      linked?.subscribe(shared.id);
       this.sessions.setRunning?.(shared.id);
       run.sessionId = shared.id;
     });
   }
-  private subtaskStepPrompt(run: EpicRunView, epic: Epic, task: Task, subtask: TaskSubtask): string {
+  private subtaskStepPrompt(
+    run: EpicRunView,
+    epic: Epic,
+    task: Task,
+    subtask: TaskSubtask,
+    topics: string | null,
+  ): string {
     const all = this.analyses.subtasks(task.id).filter((entry) => entry.status !== 'cancelled');
     const body = launchMessage({
       taskText: task.text,
@@ -1254,7 +1272,7 @@ export class EpicRunner {
       epic: { title: epic.title, description: epic.description },
       done: all.filter((entry) => entry.status === 'done'),
       copy: { path: run.contextRoot, branch: null },
-      topics: null,
+      topics,
       workspace: 'epic-folder',
     });
     const taskNumber = run.order.indexOf(task.id) + 1;

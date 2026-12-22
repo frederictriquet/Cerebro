@@ -24,7 +24,7 @@ if (sessionId && baseUrl) {
   }
 
   try {
-    await fetch(`${baseUrl}/api/hook/${encodeURIComponent(sessionId)}`, {
+    const response = await fetch(`${baseUrl}/api/hook/${encodeURIComponent(sessionId)}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -33,7 +33,17 @@ if (sessionId && baseUrl) {
       body: JSON.stringify({ agent, event, payload }),
       signal: AbortSignal.timeout(2_000),
     });
+    // [SPEC-TP-5] The news of the topics the session follows: the server answers 200 with the text to add to the turn,
+    // and only Claude's UserPromptSubmit reads it. The output is rebuilt from the two fields used, never copied.
+    if (agent === 'claude' && event === 'UserPromptSubmit' && response.status === 200) {
+      const output = (await response.json())?.hookSpecificOutput;
+      if (output?.hookEventName === 'UserPromptSubmit' && typeof output.additionalContext === 'string') {
+        process.stdout.write(
+          `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: output.additionalContext } })}\n`,
+        );
+      }
+    }
   } catch {
-    // Hooks must never interfere with the agent.
+    // Hooks must never interfere with the agent: no answer, an unreadable one or a late one add nothing.
   }
 }

@@ -18,6 +18,7 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { UpdateManager } = await import('../server/updates.ts');
 const { PeerSync } = await import('../server/peers.ts');
 const { buildServer } = await import('../server/index.ts');
+const { TopicStore } = await import('../server/topic-store.ts');
 mock.method(UpdateManager.prototype, 'start', () => {});
 mock.method(PeerSync.prototype, 'sync', async function () {
   this.markReady();
@@ -230,3 +231,44 @@ test('le message tapé à l’agent tient sur une ligne et donne l’identifiant
   assert.match(message, /« Titre · - point 1 · - point 2 »/);
   assert.match(message, /cerebro-backlog --done abc/);
 });
+
+// [SPEC-TP-5] A session that takes a task linked to topics follows them, with nothing received yet.
+test('la session qui rattache une tâche liée à des topics les suit, depuis l’agent comme depuis l’interface', () =>
+  withProject(async ({ app, db, project, session, send, makeSession }) => {
+    const store = new TopicStore(db);
+    const linked = db.createTask(project.id, 'Liée', null);
+    const free = db.createTask(project.id, 'Libre', null);
+    const topic = store.createTopic({ title: 'Migration', sources: [{ kind: 'task', ref: linked.id }] });
+    const archived = store.createTopic({ title: 'Rangé', sources: [{ kind: 'task', ref: linked.id }] });
+    store.updateTopic(archived.id, { status: 'archived' });
+    const unrelated = store.createTopic({ title: 'Autre', sources: [{ kind: 'branch', ref: linked.id }] });
+
+    await send('POST', '/claim', { ids: [free.id] });
+    assert.deepEqual(store.subscribersOf(topic.id), [], 'a task with no topic follows none');
+
+    const refused = await send('POST', '/claim', { ids: [linked.id, 'absente'] });
+    assert.equal(refused.statusCode >= 400, true);
+    assert.deepEqual(store.subscribersOf(topic.id), [], 'a refused claim follows nothing');
+
+    assert.equal((await send('POST', '/claim', { ids: [linked.id] })).statusCode, 200);
+    assert.deepEqual(
+      store.subscribersOf(topic.id).map((entry) => [entry.sessionId, entry.lastVersion]),
+      [[session.id, 0]],
+    );
+    assert.deepEqual(store.subscribersOf(archived.id), []);
+    assert.deepEqual(store.subscribersOf(unrelated.id), []);
+
+    const other = makeSession('token-ui');
+    const second = db.createTask(project.id, 'Liée aussi', null);
+    const more = store.createTopic({ title: 'Agenda', sources: [{ kind: 'task', ref: second.id }] });
+    const ui = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${other.id}/claim`,
+      payload: { ids: [second.id] },
+    });
+    assert.equal(ui.statusCode, 200);
+    assert.deepEqual(
+      store.subscribersOf(more.id).map((entry) => entry.sessionId),
+      [other.id],
+    );
+  }));

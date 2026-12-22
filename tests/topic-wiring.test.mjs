@@ -38,9 +38,11 @@ mock.method(PipelineWatcher.prototype, 'start', function () {
 });
 // The manager tells the collector of the prompt of each launch: its listener is kept here to call it.
 const launchListeners = [];
+const managers = [];
 const setListener = SessionManager.prototype.setLaunchPromptListener;
 mock.method(SessionManager.prototype, 'setLaunchPromptListener', function (listener) {
   launchListeners.push(listener);
+  managers.push(this);
   return setListener.call(this, listener);
 });
 mock.method(SessionManager.prototype, 'terminalSnapshot', () => '');
@@ -236,4 +238,208 @@ test('a task that is done joins the topic it is linked to', async () => {
     items().map((row) => [row.source, row.text, row.topic_id, row.attach_mode]),
     [['task', 'Tâche terminée : Lire le flux ICS', topic.id, 'task']],
   );
+});
+
+// [SPEC-TP-5] The news of the topics a session follows go with its prompt: Claude's hook is answered with them.
+const synthesis = (text = 'Le point.') => ({ text, decisions: [], questions: [], facts: [], actions: [] });
+const publish = (topic, added, text) =>
+  store.saveSynthesis(topic.id, { synthesis: synthesis(text), added }, [], Date.now());
+const decided = (n, text) => ({ kind: 'decision', ref: `D${n}`, text });
+const answerOf = (text) => ({
+  hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text },
+});
+const submit = (id = 'claude-1', prompt = 'Continue') => hook(id, 'claude', 'UserPromptSubmit', { prompt });
+const lastVersion = (topic, id = 'claude-1') => store.receivedVersion(topic.id, id);
+
+test('the hook of Claude is answered with the synthesis at the first turn, then the news, then nothing', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 0);
+  assert.equal((await submit()).statusCode, 204, 'nothing to say yet');
+  publish(topic, [decided(1, 'Un')], 'Le point.');
+  const first = await submit();
+  assert.equal(first.statusCode, 200);
+  assert.deepEqual(first.json(), answerOf('[Topic « Agenda » · synthèse]\nLe point.'));
+  assert.match(first.headers['content-type'], /application\/json/);
+  assert.equal((await submit()).statusCode, 204, 'received once');
+  publish(topic, [decided(2, 'Deux')]);
+  assert.deepEqual(
+    (await submit()).json(),
+    answerOf(
+      [
+        '[Topic « Agenda » · nouveautés depuis ton dernier tour]',
+        '- D2 : Deux',
+        'Synthèse complète : cerebro-topic show agenda',
+      ].join('\n'),
+    ),
+  );
+  assert.equal(lastVersion(topic), 2);
+});
+
+test('the prompt is collected as before, and the news that answer it are not a contribution', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 0);
+  publish(topic, [decided(1, 'Un')]);
+  assert.equal((await submit('claude-1', 'Ajoute le flux ICS')).statusCode, 200);
+  await until(() => items().length === 1, 'the prompt');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(
+    items().map((row) => [row.source, row.text]),
+    [['prompt', 'Ajoute le flux ICS']],
+  );
+});
+
+test('only the start of a turn of Claude carries the news: not another event, not another agent', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 0);
+  store.subscribe(topic.id, 'codex-1', 0);
+  publish(topic, [decided(1, 'Un')]);
+  for (const event of ['Stop', 'PostToolUse', 'Notification', 'SessionStart', 'PreToolUse']) {
+    const answer = await hook('claude-1', 'claude', event, { last_assistant_message: 'fini', tool_name: 'Read' });
+    assert.equal(answer.statusCode, 204, event);
+  }
+  assert.equal((await hook('codex-1', 'codex', 'UserPromptSubmit', { prompt: 'x' })).statusCode, 204);
+  assert.equal(lastVersion(topic), 0, 'nothing was received by those');
+  assert.equal(lastVersion(topic, 'codex-1'), 0);
+});
+
+test('with the injection switched off for the project the hook adds nothing and the session is not moved on', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 0);
+  publish(topic, [decided(1, 'Un')]);
+  db.setProjectTopicSettings(project.id, {
+    sources: ['slack'],
+    threshold: 0.75,
+    keepUnclassifiedDays: 30,
+    injectNews: false,
+  });
+  try {
+    assert.equal((await submit()).statusCode, 204);
+    assert.equal(lastVersion(topic), 0);
+  } finally {
+    db.setProjectTopicSettings(project.id, null);
+  }
+  assert.equal((await submit()).statusCode, 200);
+});
+
+test('a failure while the news are made never blocks the prompt, and shows on the screen of the lots', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 0);
+  publish(topic, [decided(1, 'Un')]);
+  const stub = mock.method(TopicStore.prototype, 'pendingNews', () => {
+    throw new Error('lecture impossible');
+  });
+  try {
+    assert.equal((await submit()).statusCode, 204);
+  } finally {
+    stub.mock.restore();
+  }
+  const lots = (await app.inject({ method: 'GET', url: '/api/topic-lots' })).json();
+  assert.ok(lots.errors.some((entry) => entry.source === 'news' && /lecture impossible/.test(entry.message)));
+  assert.equal(lastVersion(topic), 0);
+  assert.equal((await submit()).statusCode, 200, 'the next turn is served');
+});
+
+const asSession = (id, url) => app.inject({ method: 'GET', url, headers: { 'x-cerebro-token': `token-${id}` } });
+
+test('cerebro-topic list: the active topics, whether the session follows each and what it has received', async () => {
+  const followed = store.createTopic({ title: 'Suivi', projectId: project.id });
+  store.createTopic({ title: 'Zèbre', projectId: null });
+  store.createTopic({ title: 'Alpha', projectId: null });
+  store.createTopic({ title: 'Libre', projectId: null });
+  store.createTopic({ title: 'Éclair', projectId: project.id });
+  const archived = store.createTopic({ title: 'Rangé', projectId: project.id });
+  store.updateTopic(archived.id, { status: 'archived' });
+  publish(followed, [], 'Le point.');
+  store.subscribe(followed.id, 'claude-1', 1);
+  const answer = await asSession('claude-1', '/api/topic-session/claude-1');
+  assert.equal(answer.statusCode, 200);
+  assert.deepEqual(
+    answer.json().topics.map((entry) => [entry.slug, entry.title, entry.version, entry.subscribed, entry.received]),
+    [
+      ['suivi', 'Suivi', 1, true, 1],
+      ['alpha', 'Alpha', 0, false, null],
+      ['eclair', 'Éclair', 0, false, null],
+      ['libre', 'Libre', 0, false, null],
+      ['zebre', 'Zèbre', 0, false, null],
+    ],
+  );
+  assert.equal(typeof answer.json().topics[0].updatedAt, 'number');
+});
+
+test('cerebro-topic show: the whole synthesis; reading it is receiving it for a session that follows the topic', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 0);
+  publish(topic, [decided(1, 'Un')], 'Le point.');
+  publish(topic, [decided(2, 'Deux')], 'Le point, mis à jour.');
+  const answer = await asSession('claude-1', '/api/topic-session/claude-1?slug=agenda');
+  assert.equal(answer.statusCode, 200);
+  assert.equal(answer.json().text, 'Le point, mis à jour.');
+  assert.deepEqual(
+    [answer.json().topic.slug, answer.json().topic.version, answer.json().topic.received],
+    ['agenda', 2, 2],
+  );
+  assert.equal(lastVersion(topic), 2);
+  assert.equal((await submit()).statusCode, 204, 'nothing left to tell at the next turn');
+});
+
+test('cerebro-topic show leaves a session that does not follow the topic unsubscribed, and a topic with no synthesis unread', async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  const bare = await asSession('claude-1', '/api/topic-session/claude-1?slug=agenda');
+  assert.equal(bare.json().text, null);
+  assert.equal(bare.json().topic.subscribed, false);
+  publish(topic, [], 'Le point.');
+  assert.equal((await asSession('claude-1', '/api/topic-session/claude-1?slug=agenda')).json().text, 'Le point.');
+  assert.equal(lastVersion(topic), null, 'no subscription is made by reading');
+  store.subscribe(topic.id, 'codex-1', 0);
+  const other = await asSession('codex-1', '/api/topic-session/codex-1?slug=agenda');
+  assert.equal(other.json().topic.received, 1);
+});
+
+test('cerebro-topic: unknown or archived topics are not found, and the session token is required', async () => {
+  const archived = store.createTopic({ title: 'Rangé', projectId: project.id });
+  store.updateTopic(archived.id, { status: 'archived' });
+  assert.equal((await asSession('claude-1', '/api/topic-session/claude-1?slug=absent')).statusCode, 404);
+  assert.equal((await asSession('claude-1', '/api/topic-session/claude-1?slug=range')).statusCode, 404);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/topic-session/claude-1' })).statusCode, 403);
+  const wrong = await app.inject({
+    method: 'GET',
+    url: '/api/topic-session/claude-1',
+    headers: { 'x-cerebro-token': 'token-codex-1' },
+  });
+  assert.equal(wrong.statusCode, 403);
+});
+
+test("the field of the interface never adds the news to what the user writes, and the prompt stays the user's", async () => {
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'codex-1', 0);
+  publish(topic, [decided(1, 'Un')]);
+  const written = SessionManager.prototype.writeUserInput.mock.calls.length;
+  assert.equal((await input('codex-1', { data: 'dit à Codex', prompt: true })).statusCode, 204);
+  const calls = SessionManager.prototype.writeUserInput.mock.calls.slice(written);
+  assert.deepEqual(
+    calls.map((call) => call.arguments),
+    [['codex-1', 'dit à Codex']],
+  );
+  assert.deepEqual(
+    items().map((row) => [row.source, row.text]),
+    [['prompt', 'dit à Codex']],
+  );
+  assert.equal(lastVersion(topic, 'codex-1'), 0);
+});
+
+test('the manager hands the news to what Cerebro types for the other agents, and never to Claude', () => {
+  const [manager] = managers;
+  const topic = store.createTopic({ title: 'Agenda', projectId: project.id });
+  store.subscribe(topic.id, 'claude-1', 0);
+  store.subscribe(topic.id, 'codex-1', 0);
+  publish(topic, [decided(1, 'Un')], 'Le point.');
+  assert.equal(manager.promptNews('claude-1'), null, 'Claude has its hook');
+  assert.equal(lastVersion(topic), 0);
+  assert.equal(manager.promptNews('absent'), null);
+  const news = manager.promptNews('codex-1');
+  assert.equal(news.text, '[Topic « Agenda » · synthèse]\nLe point.');
+  assert.equal(lastVersion(topic, 'codex-1'), 0, 'not moved on until the text is written');
+  news.commit();
+  assert.equal(lastVersion(topic, 'codex-1'), 1);
+  assert.equal(manager.promptNews('codex-1'), null);
 });

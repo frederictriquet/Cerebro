@@ -19,9 +19,14 @@ export async function typeIntoSession(
     sessions.setPendingQuestions(sessionId, null);
     await delay(800);
   }
+  // [SPEC-TP-5] The news of the topics the session follows go in front, on one line like the rest, for the agents whose
+  // hook cannot add them. The session is moved on only once the text is written.
+  const news = sessions.promptNews?.(sessionId) ?? null;
+  const typed = news === null ? text : `${news.text.replace(/\s*\n+\s*/g, ' ')} ${text}`;
   // [SPEC-TP-2] Not a prompt of the user: the hook of the agent will report it, the topics must not collect it.
-  markComposed(sessionId, text);
-  if (!sessions.writeInput(sessionId, text)) return false;
+  markComposed(sessionId, typed);
+  if (!sessions.writeInput(sessionId, typed)) return false;
+  news?.commit();
   await delay(150);
   return sessions.writeInput(sessionId, '\r');
 }

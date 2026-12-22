@@ -13,7 +13,7 @@ const MAX_CLAIMED = 100;
 // Elles prennent l'état d'une tâche lancée depuis le backlog : démarrées, confiées à cette session, que
 // `cerebro-backlog --done <id>` peut ensuite clore. Tout ou rien : une tâche refusée n'en rattache aucune.
 export function registerClaimRoutes(ctx: RouteContext): void {
-  const { app, db, sessions, epicRunner, broadcast, tokenSession, requireSession } = ctx;
+  const { app, db, sessions, epicRunner, topics, broadcast, tokenSession, requireSession } = ctx;
 
   const label = (t: Task): string => `« ${t.text.split('\n')[0]?.slice(0, 60)} »`;
 
@@ -95,7 +95,11 @@ export function registerClaimRoutes(ctx: RouteContext): void {
         (task) => db.updateTask(task.id, { status: 'started', sessionId: session.id, automation: 'manual' }) ?? task,
       ),
     );
-    for (const task of claimed) broadcast({ type: 'task', task });
+    for (const task of claimed) {
+      broadcast({ type: 'task', task });
+      // [SPEC-TP-5] A session that takes a task linked to topics follows them; it reads their synthesis at its next turn.
+      topics.subscribeTask(task.id, session.id);
+    }
     return { ok: true, claimed, already };
   };
   const summary = (claimed: Task[]) => claimed.map(({ id, text, epicId }) => ({ id, text, epicId }));

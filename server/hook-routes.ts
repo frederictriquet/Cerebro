@@ -5,6 +5,9 @@ import { PipelineWatchError } from './pipeline-watches.ts';
 import { WatchError } from './slack.ts';
 import { watchRequestFrom } from './slack-state.ts';
 import type { TaskQuestion } from '../shared/analysis.ts';
+import { synthesisLines } from '../shared/topic-news.ts';
+import { parseSynthesis } from '../shared/topic-synthesis.ts';
+import type { Topic } from '../shared/topics.ts';
 import { isAgent } from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error, routeErrors, statusCodeOf } from './routes-util.ts';
@@ -15,8 +18,18 @@ const { orError: pipelineOrError } = routeErrors(statusCodeOf(PipelineWatchError
 
 // Routes appelées par les agents (hooks, cerebro-notify), authentifiées par le jeton de la session.
 export function registerHookRoutes(ctx: RouteContext): void {
-  const { app, sessions, scheduler, notifier, pipelines, topics, requireSession, sessionTokenValid, tokenSession } =
-    ctx;
+  const {
+    app,
+    sessions,
+    scheduler,
+    notifier,
+    pipelines,
+    topics,
+    topicStore,
+    requireSession,
+    sessionTokenValid,
+    tokenSession,
+  } = ctx;
 
   app.post<{ Params: { id: string } }>('/api/notify/:id', async (request, reply) => {
     const checked = tokenSession(request, reply);
@@ -126,6 +139,46 @@ export function registerHookRoutes(ctx: RouteContext): void {
     return reply.send({ removed });
   });
 
+  // [SPEC-TP-5] `cerebro-topic`: the active topics and whether the session follows each; with `?slug=`, the synthesis of
+  // one of them. Reading it is receiving it: a session that follows the topic is moved to its version.
+  app.get<{ Params: { id: string }; Querystring: { slug?: string } }>(
+    '/api/topic-session/:id',
+    async (request, reply) => {
+      const checked = tokenSession(request, reply);
+      if (!checked.ok) return checked.reply;
+      const session = checked.value;
+      const entryOf = (topic: Topic) => {
+        const received = topicStore.receivedVersion(topic.id, session.id);
+        return {
+          slug: topic.slug,
+          title: topic.title,
+          version: topic.synthesisVersion,
+          updatedAt: topic.updatedAt,
+          subscribed: received !== null,
+          received,
+        };
+      };
+      const { slug } = request.query;
+      if (slug === undefined) {
+        // The ones the session follows first, then by title.
+        const topics = topicStore
+          .listTopics({ status: 'active' })
+          .map(entryOf)
+          .sort((a, b) => Number(b.subscribed) - Number(a.subscribed) || a.title.localeCompare(b.title, 'fr'));
+        return reply.send({ topics });
+      }
+      const topic = topicStore.getTopicBySlug(slug);
+      if (topic === null || topic.status !== 'active') return error(reply, 404, 'Topic introuvable');
+      const synthesis = parseSynthesis(topic.synthesis);
+      // Nothing moves for a session that does not follow the topic, nor before a first version.
+      topicStore.markReceived(session.id, [{ topicId: topic.id, version: topic.synthesisVersion }]);
+      return reply.send({
+        topic: entryOf(topic),
+        text: synthesis === null ? null : synthesisLines(synthesis).join('\n'),
+      });
+    },
+  );
+
   app.post<{ Params: { id: string } }>('/api/hook/:id', async (request, reply) => {
     if (!sessionTokenValid(request)) return error(reply, 403, 'Token de hook invalide');
     const body = asRecord(request.body);
@@ -147,6 +200,13 @@ export function registerHookRoutes(ctx: RouteContext): void {
       topics.userPrompt(sessionId, prompt),
     );
     if (body.event === 'PostToolUse') notifier.watchAfterPost(session.id, body.payload);
+    // [SPEC-TP-5] Only the hook of Claude can add context to the turn; the answer is the one it reads, else nothing.
+    if (body.agent === 'claude' && body.event === 'UserPromptSubmit') {
+      const news = topics.takeNews(session.id);
+      if (news !== null) {
+        return reply.send({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: news } });
+      }
+    }
     return reply.code(204).send();
   });
 }

@@ -341,7 +341,7 @@ export async function buildServer(
         finishedAt: operation.finishedAt ?? Date.now(),
       });
   };
-  const epicRunner = new EpicRunner(db, sessions, commands, broadcast, epicWorkspaces);
+  const epicRunner = new EpicRunner(db, sessions, commands, broadcast, epicWorkspaces, topicCollector);
   epicRunner.onResult = (run) => {
     notifier.operations.record({
       id: `epic:${run.id}:${run.status}`,
@@ -452,6 +452,7 @@ export async function buildServer(
     new TaskWorkspaces(worktrees, automaticCommits, automaticCommitContexts(db, worktrees, services)),
     {
       createSession: (project, overrides, createOptions) => sessions.create(project, overrides, createOptions),
+      topics: topicCollector,
       kill: (sessionId) => sessions.kill(sessionId),
       alert: (sessionId, reason) => sessions.alertAttention(sessionId, reason),
       type: (sessionId, text) => typeIntoSession(sessions, sessionId, text),
@@ -475,6 +476,8 @@ export async function buildServer(
   scheduler.recover();
   if (options.scheduler !== undefined) scheduler.start();
   sessions.onPromptTyped = (id) => scheduler.execution.answeredByHand(id);
+  // [SPEC-TP-5] Claude gets the news through its hook; the other agents, in front of what Cerebro types.
+  sessions.promptNews = (id) => (db.getSession(id)?.agent === 'claude' ? null : topicCollector.readNews(id));
   sessions.onSessionReleased = (id, root) => {
     void worktrees.releaseSession(id, root);
   };

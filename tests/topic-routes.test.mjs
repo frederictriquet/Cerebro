@@ -879,6 +879,7 @@ test('the routes of the topics are relayed to a remote machine, the ones of an a
   for (const path of [
     'topics',
     'topics/abc/items',
+    'topics/abc/subscriptions',
     'topic-items',
     'topic-proposals/p/create',
     'topic-lots',
@@ -888,4 +889,105 @@ test('the routes of the topics are relayed to a remote machine, the ones of an a
     assert.equal(relayableApiPath(path), true, path);
   assert.equal(relayableApiPath('topic-session/abc'), false);
   assert.equal(relayableApiPath('meetings/other'), false);
+});
+
+// [SPEC-TP-5] A session follows a topic from the topic: its next turn reads the synthesis, then the news.
+const follow = (topicId, sessionId) => call('POST', `/api/topics/${topicId}/subscriptions`, { sessionId });
+const unfollow = (topicId, sessionId) => call('DELETE', `/api/topics/${topicId}/subscriptions`, { sessionId });
+
+test('a session follows a topic, once: nothing received yet, and the answer lists who follows', async () => {
+  const topic = await create({ title: 'Agenda' });
+  const first = await follow(topic.id, 'live');
+  assert.equal(first.status, 201);
+  assert.deepEqual(
+    first.body.subscribers.map((entry) => [entry.sessionId, entry.lastVersion]),
+    [['live', 0]],
+  );
+  assert.equal(typeof first.body.subscribers[0].createdAt, 'number');
+  const again = await follow(topic.id, 'live');
+  assert.equal(again.status, 200);
+  assert.deepEqual(again.body, first.body);
+  assert.deepEqual(store.subscribersOf(topic.id).length, 1);
+  assert.deepEqual((await call('GET', `/api/topics/${topic.id}`)).body.subscribers, ['live']);
+});
+
+test('a session that already received a version keeps it when it follows the topic again', async () => {
+  const topic = await create({ title: 'Agenda' });
+  store.subscribe(topic.id, 'live', 4);
+  assert.equal((await follow(topic.id, 'live')).status, 200);
+  assert.equal(store.receivedVersion(topic.id, 'live'), 4);
+});
+
+test('following is refused for a topic or a session that does not exist, an archived topic, or a body without a session', async () => {
+  const topic = await create({ title: 'Agenda' });
+  const unknownTopic = await follow('absent', 'live');
+  assert.deepEqual([unknownTopic.status, unknownTopic.body.error], [404, 'Topic introuvable']);
+  const unknownSession = await follow(topic.id, 'absent');
+  assert.deepEqual([unknownSession.status, unknownSession.body.error], [404, 'Session introuvable']);
+  for (const payload of [undefined, {}, { sessionId: '' }, { sessionId: '  ' }, { sessionId: 3 }, ['live']]) {
+    const refused = await call('POST', `/api/topics/${topic.id}/subscriptions`, payload);
+    assert.deepEqual([refused.status, refused.body.error], [400, 'sessionId attendu'], JSON.stringify(payload));
+  }
+  store.updateTopic(topic.id, { status: 'archived' });
+  const archived = await follow(topic.id, 'live');
+  assert.equal(archived.status, 409);
+  assert.match(archived.body.error, /archivé/);
+  assert.deepEqual(store.subscribersOf(topic.id), []);
+});
+
+test('a session stops following a topic; one that did not is not found', async () => {
+  const topic = await create({ title: 'Agenda' });
+  db.createSession(
+    {
+      id: 'other',
+      projectId: project.id,
+      agent: 'claude',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: 'other',
+      status: 'idle',
+      agentSessionId: 'fake',
+    },
+    'token-other',
+  );
+  store.subscribe(topic.id, 'live', 0);
+  store.subscribe(topic.id, 'other', 0, Date.now() + 1);
+  const removed = await unfollow(topic.id, 'live');
+  assert.equal(removed.status, 200);
+  assert.deepEqual(
+    removed.body.subscribers.map((entry) => entry.sessionId),
+    ['other'],
+  );
+  const missing = await unfollow(topic.id, 'live');
+  assert.deepEqual([missing.status, missing.body.error], [404, 'Cette session n’est pas abonnée à ce topic']);
+  assert.equal((await unfollow('absent', 'live')).status, 404);
+  const blank = await call('DELETE', `/api/topics/${topic.id}/subscriptions`, {});
+  assert.deepEqual([blank.status, blank.body.error], [400, 'sessionId attendu']);
+});
+
+test('the clients are told when a session starts or stops following a topic, not when nothing changed', async () => {
+  const messages = [];
+  const socket = await app.injectWS(
+    '/ws/events',
+    {},
+    { onInit: (ws) => ws.on('message', (data) => messages.push(JSON.parse(data.toString()))) },
+  );
+  const told = async (action) => {
+    const before = messages.filter((message) => message.type === 'topics').length;
+    const answer = await action();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return [answer.status, messages.filter((message) => message.type === 'topics').length - before];
+  };
+  try {
+    const topic = await create({ title: 'Agenda' });
+    assert.deepEqual(await told(() => follow(topic.id, 'live')), [201, 1], 'follow');
+    assert.deepEqual(await told(() => follow(topic.id, 'live')), [200, 0], 'follow again');
+    assert.deepEqual(await told(() => follow(topic.id, 'absent')), [404, 0], 'unknown session');
+    assert.deepEqual(await told(() => unfollow(topic.id, 'live')), [200, 1], 'stop');
+    assert.deepEqual(await told(() => unfollow(topic.id, 'live')), [404, 0], 'stop again');
+  } finally {
+    socket.terminate();
+  }
 });

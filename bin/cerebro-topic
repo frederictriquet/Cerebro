@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+
+import { request, requireSession, run, sessionPath } from './cerebro-client.mjs';
+
+const HELP = `Usage : cerebro-topic <commande>
+
+Les topics de Cerebro regroupent ce qui se dit d'un même sujet (Slack, pipelines,
+prompts, réunions) et en tiennent une synthèse à jour. Une session abonnée à un
+topic en reçoit les nouveautés au début de chaque tour.
+
+  list [--json]            topics actifs de cette machine, avec leur version de
+                           synthèse et l'abonnement de la session
+  show <slug> [--json]     synthèse complète d'un topic ; si la session y est
+                           abonnée, elle est tenue pour reçue
+  --help, -h               cette aide`;
+
+function describe(topic) {
+  const follow = topic.subscribed ? 'abonnée' : 'non abonnée';
+  const version = topic.version === 0 ? 'pas encore de synthèse' : `synthèse v${topic.version}`;
+  return `${topic.slug}  « ${topic.title} » · ${version} · ${follow}`;
+}
+
+await run('cerebro-topic', async () => {
+  const args = process.argv.slice(2);
+  const command = args.shift();
+  if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+    process.stdout.write(`${HELP}\n`);
+    return;
+  }
+  requireSession();
+  const json = args.includes('--json');
+  const rest = args.filter((arg) => arg !== '--json');
+  const unknown = rest.find((arg) => arg.startsWith('--'));
+  if (unknown !== undefined) throw new Error(`option inconnue : ${unknown}`);
+  if (command === 'list') {
+    if (rest.length !== 0) throw new Error('list [--json]');
+    const { topics } = await request(sessionPath('topic-session'));
+    if (json) process.stdout.write(`${JSON.stringify(topics, null, 2)}\n`);
+    else if (topics.length === 0) process.stdout.write('Aucun topic actif sur cette machine.\n');
+    else process.stdout.write(`${topics.map(describe).join('\n')}\n`);
+    return;
+  }
+  if (command === 'show') {
+    if (rest.length !== 1) throw new Error('show <slug> [--json]');
+    const { topic, text } = await request(`${sessionPath('topic-session')}?slug=${encodeURIComponent(rest[0])}`);
+    if (json) process.stdout.write(`${JSON.stringify({ topic, text }, null, 2)}\n`);
+    else if (text === null) process.stdout.write(`${describe(topic)}\nCe topic n'a pas encore de synthèse.\n`);
+    else process.stdout.write(`${describe(topic)}\n\n${text}\n`);
+    return;
+  }
+  throw new Error(`commande inconnue : ${command} (voir --help)`);
+});

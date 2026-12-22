@@ -293,6 +293,11 @@ export class SessionManager {
   onSessionReleased: (id: string, workspaceRoot: string | null) => void = () => {};
   /** A prompt was submitted in a session, by hand or typed by Cerebro ([SPEC-PL-9]: an answer to a question). */
   onPromptTyped: ((id: string) => void) | null = null;
+  /**
+   * [SPEC-TP-5] The news of the topics a session follows, for the agents whose hook cannot add context: they precede the
+   * next text Cerebro types. `commit` is called once the text was written.
+   */
+  promptNews: ((id: string) => { text: string; commit: () => void } | null) | null = null;
   /** A paused project was automatically resumed because a session started on it. */
   onProjectResumed: (projectId: string) => void = () => {};
   /** Stop project-scoped background work and prevent new starts until removal finishes. */
