@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { WorkspaceMode } from '../../../shared/types.ts';
 import {
   parsePreparedWorktreeOperation,
@@ -30,6 +31,10 @@ import { OtherWorktrees } from './OtherWorktrees.tsx';
 import { StartingContentDialog } from './StartingContentDialog.tsx';
 import { useWorktreeInventory } from './useWorktreeInventory.ts';
 
+/** The inspector goes to the column that the Git space keeps for it, or stays beside the table when there is none. */
+export const placeInspector = (inspector: ReactElement, host: HTMLElement | null): ReactNode =>
+  host === null ? inspector : createPortal(inspector, host);
+
 /**
  * [SPEC-UI-8] The working copies of the scope: the table of the copies in progress and the inspector of the one
  * selected, or the history of those already cleaned up. Keeps preserved work visible, without presenting the main
@@ -39,11 +44,14 @@ export function Worktrees({
   projectId,
   workspaceMode,
   onEditor,
+  inspectorHost,
 }: {
   projectId?: string;
   workspaceMode?: WorkspaceMode;
   /** Opens VS Code on the folder of a copy: the Git space swaps its screen for the editor. */
   onEditor: (target: EditorTarget) => void;
+  /** [SPEC-UI-8] The column of the Git space that holds the inspector, full height beside the three sections. Without it the inspector sits beside the table. */
+  inspectorHost?: HTMLElement | null;
 }) {
   const path = projectId ? `/api/projects/${projectId}/worktrees` : '/api/worktrees';
   const machineBase = apiBase();
@@ -56,6 +64,7 @@ export function Worktrees({
       projectId={projectId}
       workspaceMode={workspaceMode}
       onEditor={onEditor}
+      inspectorHost={inspectorHost ?? null}
     />
   );
 }
@@ -66,12 +75,14 @@ function WorktreesPanel({
   projectId,
   workspaceMode,
   onEditor,
+  inspectorHost,
 }: {
   path: string;
   machineBase: string;
   projectId?: string;
   workspaceMode?: WorkspaceMode;
   onEditor: (target: EditorTarget) => void;
+  inspectorHost: HTMLElement | null;
 }) {
   const {
     inventory: visibleInventory,
@@ -281,7 +292,7 @@ function WorktreesPanel({
             <p className="empty-hint">Aucune copie de conversation à traiter.</p>
           ) : null}
           {copies.length > 0 ? (
-            <div className={`git-copies-body${selectedView ? ' has-inspector' : ''}`}>
+            <div className={`git-copies-body${selectedView && inspectorHost === null ? ' has-inspector' : ''}`}>
               <CopiesTable
                 copies={copies}
                 showProject={!projectId}
@@ -289,18 +300,21 @@ function WorktreesPanel({
                 locked={busy}
                 actions={actions}
               />
-              {selectedView ? (
-                <CopyInspector
-                  key={selectedView.id}
-                  view={selectedView}
-                  locked={busy}
-                  result={results.get(selectedView.id)}
-                  resolver={resolvers.get(selectedView.id)}
-                  actions={actions}
-                  onClose={() => setSelected(null)}
-                  onEditor={onEditor}
-                />
-              ) : null}
+              {selectedView
+                ? placeInspector(
+                    <CopyInspector
+                      key={selectedView.id}
+                      view={selectedView}
+                      locked={busy}
+                      result={results.get(selectedView.id)}
+                      resolver={resolvers.get(selectedView.id)}
+                      actions={actions}
+                      onClose={() => setSelected(null)}
+                      onEditor={onEditor}
+                    />,
+                    inspectorHost,
+                  )
+                : null}
             </div>
           ) : null}
           {historyOnly && cleaned.length ? (

@@ -36,12 +36,13 @@ const OtherWorktrees = stub('other');
 const calls = [];
 const inventoryArguments = [];
 let inventoryWorktrees = [view()];
-const { Worktrees } = await (
+const { Worktrees, placeInspector } = await (
   await compile('worktrees/Worktrees')
 )({
   // Hooks run with their initial state: the component is called as a plain function and its tree read.
   react: { useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}] },
   'react/jsx-runtime': jsx,
+  'react-dom': { createPortal: (child, host) => ({ type: 'portal', props: { host: host.name, children: child } }) },
   '../../../shared/worktrees.ts': shared,
   '../api.ts': {
     api: async () => ({}),
@@ -118,6 +119,16 @@ test('the panel of the Git space reads the copies of its scope, and « Actualise
   refresh.props.onClick();
   // Both readings are started at once; neither waits for the other.
   assert.deepEqual(calls.toSorted(), ['scope reading', 'shared reading']);
+});
+
+test('[SPEC-UI-8] the inspector goes to the column of the Git space when there is one, else it stays beside the table', () => {
+  const inspector = { type: 'i', props: { 'data-stub': 'inspector' } };
+  assert.equal(placeInspector(inspector, null), inspector, 'no column: the element itself, drawn beside the table');
+  const host = { name: 'git-side' };
+  assert.deepEqual(placeInspector(inspector, host), {
+    type: 'portal',
+    props: { host: 'git-side', children: inspector },
+  });
 });
 
 test('the panel of every project reads the inventory of the machine', () => {

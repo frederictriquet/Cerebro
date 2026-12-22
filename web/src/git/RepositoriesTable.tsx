@@ -135,7 +135,7 @@ export function RepositoriesTable({
               <col className="git-col-gap" />
               <col className="git-col-dirty" />
               <col />
-              <col className="git-col-when" />
+              <col className="git-col-when git-optional" />
               <col className="git-col-sessions" />
               <col className="git-col-ci" />
               <col className="git-col-actions" />
@@ -149,7 +149,9 @@ export function RepositoriesTable({
                   Modif.
                 </th>
                 <th scope="col">Dernier commit</th>
-                <th scope="col">Quand</th>
+                <th scope="col" className="git-optional">
+                  Quand
+                </th>
                 <th scope="col">Sessions</th>
                 <th scope="col">CI</th>
                 <th scope="col" className="git-actions-cell">
@@ -254,7 +256,9 @@ export function RepositoriesTable({
                         {git.dirty}
                       </td>
                       <td title={last.subject ?? undefined}>{last.subject ?? '—'}</td>
-                      <td title={last.date ?? undefined}>{last.when ?? '—'}</td>
+                      <td className="git-optional" title={last.date ?? undefined}>
+                        {last.when ?? '—'}
+                      </td>
                       <td>
                         <a href={href(scopeHash(project.id, 'sessions'))} title="Ouvrir les sessions du projet">
                           {cells.text}

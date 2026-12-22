@@ -148,6 +148,7 @@ const { PullAllDialog } = await (
   },
 });
 const gitSpaceCalls = { scope: [] };
+const gitSpaceCss = await readFile(new URL('../web/src/git/git-space.css', import.meta.url), 'utf8');
 const { GitSpace } = await (
   await compile('git/GitSpace')
 )({
@@ -940,6 +941,10 @@ test('l’espace Git assemble les dépôts, les copies et les pipelines de sa po
   gitSpaceCalls.scope.length = 0;
   const all = html(h(GitSpace, {}));
   assert.match(all, /<h1 class="sr-only">Git<\/h1>/);
+  // [SPEC-UI-8] The three sections stand in one column; the inspector of a copy has a column of its own beside them in a
+  // wide window, which a render with no window to measure does not draw.
+  assert.match(all, /<div class="git-split"><div class="git-main">.*<\/div><\/div><\/div>$/s);
+  assert.doesNotMatch(all, /git-side/);
   assert.deepEqual(gitSpaceCalls.scope.at(-1), ['p1', 'p2'], 'the scope « Tous » reads every project');
   assert.match(all, /data-names="Fournil,Potager"/);
   assert.match(all, /data-stub="copies" data-project="" data-mode=""/);
@@ -954,4 +959,18 @@ test('l’espace Git assemble les dépôts, les copies et les pipelines de sa po
   assert.match(one, /data-names="Potager"/);
   assert.match(one, /data-stub="copies" data-project="p2" data-mode="shared"/);
   assert.match(one, /data-stub="pipelines" data-project="p2"/);
+});
+
+test('[SPEC-UI-8] the inspector column is drawn only while a copy is selected, and the narrow window keeps it under the table', () => {
+  assert.match(gitSpaceCss, /\.git-split:has\(\.git-side > \*\) \{\s*grid-template-columns: minmax\(0, 1fr\) 400px;/);
+  assert.match(gitSpaceCss, /\.git-side:empty \{\s*display: none;/);
+  assert.match(gitSpaceCss, /\.git-main \{[^}]*container: gitmain \/ inline-size;/s);
+  assert.match(
+    gitSpaceCss,
+    /@container gitmain \(max-width: 1000px\) \{\s*\.git-copies \.git-optional \{\s*display: none;/,
+  );
+  assert.match(
+    gitSpaceCss,
+    /\.git-copies-body\.has-inspector \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);/,
+  );
 });
