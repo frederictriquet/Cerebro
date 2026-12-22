@@ -35,7 +35,6 @@ export function TopicTimeline({
   return (
     <div className="topic-timeline">
       <div className="topic-detail-sec">
-        <h3>Chronologie</h3>
         <ChoiceGroup
           compact
           label="Sources de la chronologie"

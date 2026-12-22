@@ -6,8 +6,12 @@ import { useStore } from '../store.tsx';
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
 import type { ItemSource } from '../../../shared/topics.ts';
 import { markTopicSeen, setTopicFollowed } from './topic-api.ts';
+import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { subscriberNames, subscribersLine, synthesisOf } from './topic-detail-model.ts';
+import { INSPECTOR_TABS, type InspectorTab } from './topic-inspector-model.ts';
 import { TopicGesturesRow } from './TopicGestures.tsx';
+import { TopicHistory } from './TopicHistory.tsx';
+import { TopicLinks } from './TopicLinks.tsx';
 import { TopicSynthesis } from './TopicSynthesis.tsx';
 import { TopicTimeline } from './TopicTimeline.tsx';
 import { useTopicDetail } from './useTopicDetail.ts';
@@ -19,13 +23,16 @@ import { useTopicSettings } from './useTopicSettings.ts';
 export function TopicDetail({
   topic,
   projectName,
+  allTopics,
   now,
 }: {
   topic: TopicListEntry;
   projectName: (projectId: string) => string;
+  /** Every topic of the machine, to name the ones a merge involves. */
+  allTopics: readonly TopicListEntry[];
   now: number;
 }) {
-  const { connected, sessions } = useStore();
+  const { connected, sessions, projects } = useStore();
   const settings = useTopicSettings();
   const [filter, setFilter] = useState<ItemSource | null>(null);
   const [openedSeenAt] = useState(topic.seenAt);
@@ -35,6 +42,7 @@ export function TopicDetail({
   const follow = useAsyncAction(() => setTopicFollowed(topic.id, !topic.followed), {
     fallback: topic.followed ? 'Impossible de ne plus suivre le topic' : 'Impossible de suivre le topic',
   });
+  const [tab, setTab] = useState<InspectorTab>('timeline');
   // The server broadcasts after the mark, and the list is read again: the effect depends on the topic, not on what is read.
   useEffect(() => {
     if (!connected) return;
@@ -107,16 +115,37 @@ export function TopicDetail({
           onAsk={gestures.ask}
           onTask={gestures.createTask}
         />
-        <TopicTimeline
-          items={detail.items}
-          loaded={detail.loaded}
-          hasMore={detail.next !== null}
-          filter={filter}
-          onFilter={setFilter}
-          onMore={detail.loadMore}
-          synthesis={synthesis}
-          openedSeenAt={openedSeenAt}
-        />
+        <div className="topic-inspector">
+          <ChoiceGroup
+            compact
+            label="Inspecteur du topic"
+            value={tab}
+            options={INSPECTOR_TABS.map((entry) => ({ value: entry.value, label: entry.label }))}
+            onChange={setTab}
+          />
+          {tab === 'timeline' ? (
+            <TopicTimeline
+              items={detail.items}
+              loaded={detail.loaded}
+              hasMore={detail.next !== null}
+              filter={filter}
+              onFilter={setFilter}
+              onMore={detail.loadMore}
+              synthesis={synthesis}
+              openedSeenAt={openedSeenAt}
+            />
+          ) : tab === 'links' ? (
+            <TopicLinks
+              topic={topic}
+              synthesis={synthesis}
+              versions={detail.versions}
+              injectNews={projects.find((project) => project.id === topic.projectId)?.topicSettings.injectNews ?? null}
+              gestures={gestures}
+            />
+          ) : (
+            <TopicHistory topic={topic} versions={detail.versions} others={allTopics} />
+          )}
+        </div>
       </div>
     </section>
   );

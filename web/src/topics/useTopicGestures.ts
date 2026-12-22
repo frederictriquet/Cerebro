@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAsyncAction } from '../async-action.ts';
 import { taskHash } from '../route.ts';
-import { createTaskFromTopic, sendToSlack, subscribeSession } from './topic-api.ts';
+import { createTaskFromTopic, sendToSlack, subscribeSession, unsubscribeSession } from './topic-api.ts';
 
 // [SPEC-TP-7] The gestures of the detail of a topic: « Résumer sur Slack », « Poser sur Slack », « Créer une tâche »,
 // « Injecter dans une session… ». Each one tells what it did (`notice`) or why it could not (`error`), above the
@@ -36,14 +36,20 @@ export function useTopicGestures(topicId: string) {
         : { text: 'Tâche créée dans le projet et liée au topic.', href: taskHash(made.projectId, made.taskId) },
     );
   }, options('Création de la tâche impossible'));
+  const unsubscribe = useAsyncAction(async (sessionId: string) => {
+    setNotice(null);
+    await unsubscribeSession(topicId, sessionId);
+    setNotice({ text: 'Session désabonnée : elle ne lit plus ce topic.', href: null });
+  }, options('Désabonnement impossible'));
   return {
     notice,
     error,
     setError,
-    busy: summarize.busy || ask.busy || createTask.busy,
+    busy: summarize.busy || ask.busy || createTask.busy || unsubscribe.busy,
     summarize: summarize.run,
     ask: ask.run,
     createTask: createTask.run,
+    unsubscribe: unsubscribe.run,
     /** For the picker, which shows the failure itself: it rejects. */
     subscribe: async (sessionId: string): Promise<void> => {
       setNotice(null);

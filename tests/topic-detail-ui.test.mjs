@@ -28,7 +28,7 @@ const api = {
   subscribeFail: null,
   made: { global: false, taskId: 'k1', projectId: 'p1' },
 };
-const store = { connected: true, topicsVersion: 0, sessions: [] };
+const store = { connected: true, topicsVersion: 0, sessions: [], projects: [] };
 const settings = { view: null };
 const stubs = {
   'store.tsx': { useStore: () => store },
@@ -143,7 +143,7 @@ const reset = () => {
     subscribeFail: null,
     made: { global: false, taskId: 'k1', projectId: 'p1' },
   });
-  Object.assign(store, { connected: true, topicsVersion: 0, sessions: [] });
+  Object.assign(store, { connected: true, topicsVersion: 0, sessions: [], projects: [] });
   settings.view = null;
   gesturesStub.value = quietGestures;
 };
@@ -444,6 +444,23 @@ const detailStubs = {
       }),
   },
   'topics/useTopicGestures.ts': { useTopicGestures: () => gesturesStub.value },
+  'topics/TopicLinks.tsx': {
+    TopicLinks: (props) =>
+      h('div', {
+        'data-links': props.topic.id,
+        'data-inject': String(props.injectNews),
+        'data-versions': String(props.versions?.length ?? 'null'),
+        onClick: () => props,
+      }),
+  },
+  'topics/TopicHistory.tsx': {
+    TopicHistory: (props) =>
+      h('div', {
+        'data-history': props.topic.id,
+        'data-others': String(props.others.length),
+        'data-versions': String(props.versions?.length ?? 'null'),
+      }),
+  },
   'topics/TopicGestures.tsx': {
     TopicGesturesRow: (props) => h('div', { 'data-gestures': String(props.hasSynthesis), onClick: () => props }),
   },
@@ -472,12 +489,15 @@ const mountDetail = async (props, { states = [], connected = true, unmount = fal
     },
   };
   const tree = await createTree(detailStubs, react).load('topics/TopicDetail.tsx');
-  const rendered = expand(tree.TopicDetail({ projectName: () => 'Atelier', now: NOW, topic: topic(), ...props }));
+  const rendered = expand(
+    tree.TopicDetail({ projectName: () => 'Atelier', allTopics: [], now: NOW, topic: topic(), ...props }),
+  );
   if (unmount) cleanup();
   await settle();
   store.connected = true;
   return { tree: rendered, updates: fake.updates };
 };
+const tabs = (mounted) => findAll(mounted.tree, (node) => node.props?.['aria-label'] === 'Inspecteur du topic')[0];
 const part2 = (mounted) =>
   findAll(mounted.tree, (node) => node.props?.['data-synthesis'] !== undefined)[0].props.onClick();
 const buttons = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label);
@@ -953,4 +973,99 @@ test('the route of a topic asks the Topics space to pick it, only in that space 
   assert.deepEqual(await run('tasks', 't1'), []);
   assert.deepEqual(await run(undefined, 't1'), []);
   assert.deepEqual(focusDeps.at(-1), [undefined, 't1'], 'asked again when the space or the topic of the route changes');
+});
+
+test('the right pane has the chronology, the links and the history as tabs, the chronology first', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults, versions: [version()] };
+  const first = await mountDetail({});
+  const radios = findAll(tabs(first), (node) => node.props?.role === 'radio');
+  assert.deepEqual(
+    radios.map((node) => [textOf(node), node.props['aria-checked']]),
+    [
+      ['Chronologie', true],
+      ['Liens', false],
+      ['Historique', false],
+    ],
+  );
+  assert.equal(findAll(first.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 1);
+  assert.equal(findAll(first.tree, (node) => node.props?.['data-links'] !== undefined).length, 0);
+  assert.equal(findAll(first.tree, (node) => node.props?.['data-history'] !== undefined).length, 0);
+  radios[1].props.onClick();
+  radios[2].props.onClick();
+  assert.deepEqual(
+    first.updates.filter((update) => update.index === 5),
+    [
+      { index: 5, value: 'links' },
+      { index: 5, value: 'history' },
+    ],
+  );
+});
+
+test('the links tab gets the topic, its versions and the setting of its project, and the timeline is not mounted', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults, versions: [version(), version({ version: 1 })] };
+  store.projects = [
+    { id: 'p1', topicSettings: { injectNews: false } },
+    { id: 'p2', topicSettings: { injectNews: true } },
+  ];
+  const links = await mountDetail({}, { states: [undefined, undefined, undefined, undefined, undefined, 'links'] });
+  const [part] = findAll(links.tree, (node) => node.props?.['data-links'] !== undefined);
+  assert.deepEqual(
+    [part.props['data-links'], part.props['data-inject'], part.props['data-versions']],
+    ['t1', 'false', '2'],
+  );
+  assert.equal(findAll(links.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 0);
+  assert.equal(
+    findAll(
+      (
+        await mountDetail(
+          { topic: topic({ projectId: 'p2' }) },
+          { states: [undefined, undefined, undefined, undefined, undefined, 'links'] },
+        )
+      ).tree,
+      (node) => node.props?.['data-inject'] !== undefined,
+    )[0].props['data-inject'],
+    'true',
+  );
+  const bare = await mountDetail(
+    { topic: topic({ projectId: null }) },
+    { states: [undefined, undefined, undefined, undefined, undefined, 'links'] },
+  );
+  assert.equal(
+    findAll(bare.tree, (node) => node.props?.['data-inject'] !== undefined)[0].props['data-inject'],
+    'null',
+    'no project, no setting',
+  );
+  const unknown = await mountDetail(
+    { topic: topic({ projectId: 'zz' }) },
+    { states: [undefined, undefined, undefined, undefined, undefined, 'links'] },
+  );
+  assert.equal(
+    findAll(unknown.tree, (node) => node.props?.['data-inject'] !== undefined)[0].props['data-inject'],
+    'null',
+  );
+});
+
+test('the history tab gets the topics of the machine to name the merges', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  const history = await mountDetail(
+    { allTopics: [topic(), topic({ id: 't2' })] },
+    { states: [undefined, undefined, undefined, undefined, undefined, 'history'] },
+  );
+  const [part] = findAll(history.tree, (node) => node.props?.['data-history'] !== undefined);
+  assert.deepEqual(
+    [part.props['data-history'], part.props['data-others'], part.props['data-versions']],
+    ['t1', '2', 'null'],
+  );
+  detailStub.value = { ...detailDefaults, versions: [version()] };
+  const read = await mountDetail({}, { states: [undefined, undefined, undefined, undefined, undefined, 'history'] });
+  assert.equal(findAll(read.tree, (node) => node.props?.['data-history'] !== undefined)[0].props['data-versions'], '1');
+  assert.deepEqual(
+    findAll(tabs(read), (node) => node.props?.role === 'radio').map((node) => node.props['aria-checked']),
+    [false, false, true],
+    'the tab shown is the one that is checked',
+  );
+  assert.equal(findAll(history.tree, (node) => node.props?.['data-timeline'] !== undefined).length, 0);
 });

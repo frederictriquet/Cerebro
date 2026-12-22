@@ -134,7 +134,13 @@ export function TopicsSpace({ project }: { project?: Project }) {
               )
             ) : (
               <ErrorBoundary zone="Détail du topic" resetKey={selected.id}>
-                <TopicDetail key={selected.id} topic={selected} projectName={projectName} now={now} />
+                <TopicDetail
+                  key={selected.id}
+                  topic={selected}
+                  projectName={projectName}
+                  allTopics={state.topics}
+                  now={now}
+                />
               </ErrorBoundary>
             )}
             {watchSections}

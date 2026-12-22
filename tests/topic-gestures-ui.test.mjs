@@ -12,6 +12,7 @@ class ApiError extends Error {}
 const calls = [];
 const api = {
   slackFail: null,
+  unsubscribeFail: null,
   taskFail: null,
   subscribeFail: null,
   made: { global: false, taskId: 'k 1', projectId: 'p1' },
@@ -31,11 +32,15 @@ const topicApi = {
     calls.push(['subscribe', id, sessionId]);
     if (api.subscribeFail !== null) throw api.subscribeFail;
   },
+  unsubscribeSession: async (id, sessionId) => {
+    calls.push(['unsubscribe', id, sessionId]);
+    if (api.unsubscribeFail !== null) throw api.unsubscribeFail;
+  },
 };
 const stubs = { 'topics/topic-api.ts': topicApi, 'store.tsx': { useStore: () => store }, 'api.ts': { ApiError } };
 const reset = () => {
   calls.length = 0;
-  Object.assign(api, { slackFail: null, taskFail: null, subscribeFail: null });
+  Object.assign(api, { slackFail: null, taskFail: null, subscribeFail: null, unsubscribeFail: null });
   api.made = { global: false, taskId: 'k 1', projectId: 'p1' };
   store.sessions = [];
 };
@@ -136,6 +141,30 @@ test('subscribing a session rejects when the server refuses, for the picker to w
   assert.equal(typeof gestures.setError, 'function');
 });
 
+test('unsubscribing a session tells it, and a refusal is the error under the header', async () => {
+  reset();
+  const { gestures, updates } = await readGestures();
+  assert.equal(await gestures.unsubscribe('s1'), true);
+  assert.deepEqual(calls, [['unsubscribe', 't1', 's1']]);
+  assert.deepEqual(values(updates, NOTICE), [
+    null,
+    { text: 'Session désabonnée : elle ne lit plus ce topic.', href: null },
+  ]);
+
+  reset();
+  api.unsubscribeFail = new ApiError('Cette session n’est pas abonnée à ce topic');
+  const failing = await readGestures();
+  assert.equal(await failing.gestures.unsubscribe('s1'), false);
+  assert.deepEqual(values(failing.updates, ERROR).at(-1), 'Cette session n’est pas abonnée à ce topic');
+  assert.deepEqual(values(failing.updates, NOTICE), [null]);
+
+  reset();
+  api.unsubscribeFail = 'refusé';
+  const bare = await readGestures();
+  await bare.gestures.unsubscribe('s1');
+  assert.equal(values(bare.updates, ERROR).at(-1), 'Désabonnement impossible');
+});
+
 test('the gestures are busy while one of them is under way', async () => {
   reset();
   const idle = await readGestures();
@@ -145,6 +174,7 @@ test('the gestures are busy while one of them is under way', async () => {
     [2, 'summarize'],
     [4, 'ask'],
     [6, 'create'],
+    [8, 'unsubscribe'],
   ]) {
     const states = [];
     states[index] = true;
