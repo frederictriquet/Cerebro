@@ -10,6 +10,7 @@ import * as gitCopies from '../web/src/git/copies.ts';
 import * as decisionSignal from '../web/src/backlog/decision-signal.ts';
 import * as homeModel from '../web/src/home/model.ts';
 import * as overviewModel from '../web/src/topics/topic-overview-model.ts';
+import * as scrollModule from '../web/src/home/scroll-to-row.ts';
 import * as todayModel from '../web/src/home/today-model.ts';
 import * as routeModule from '../web/src/route.ts';
 import * as sessionsModel from '../web/src/sessions/model.ts';
@@ -243,6 +244,7 @@ const { TodayPanel, TodayView } = await (
   '../route.ts': route,
   '../store.tsx': { useStore: () => ({ projects }) },
   './HomePanel.tsx': { HomePanel },
+  './scroll-to-row.ts': scrollModule,
   './today-model.ts': todayModel,
 });
 
@@ -254,6 +256,7 @@ const occurrence = (id, itemId, dueAt, status = 'pending', patch = {}) => ({
   itemId,
   dueAt,
   status,
+  reason: null,
   startedAt: null,
   finishedAt: null,
   ...patch,
@@ -278,7 +281,10 @@ const todayRows = (html) =>
     hours: inner.match(/<time[^>]*>([^<]*)<\/time>/)?.[1],
     title: stripTags(inner.match(/<span class="home-event-title"[^>]*>(.*?)<\/span>/)?.[1] ?? ''),
     project: inner.match(/<span class="home-pcx">([^<]*)<\/span>/)?.[1] ?? null,
-    pill: inner.match(/<span class="pill status (?:running|waiting)">([^<]*)<\/span>/)?.[1] ?? null,
+    pill:
+      inner.match(
+        /<span class="pill status (?:result )?(?:running|waiting|failed|exited)"[^>]*>([^<]*)<\/span>/,
+      )?.[1] ?? null,
   }));
 
 const items = [
@@ -304,10 +310,10 @@ test('the « Aujourd’hui » panel lists the meetings and the runs of the day b
         occurrence('r3', 'i1', at(20, 14)),
         occurrence('r4', 'i3', at(20, 21, 30)),
         occurrence('r5', 'i1', at(21, 9, 15)),
-        // Over, or never started: not listed, as a meeting that ended is not.
+        // Over, or never started: listed in their place, dimmed, with how they ended.
         occurrence('r6', 'i1', at(20, 2), 'succeeded', { startedAt: at(20, 2), finishedAt: at(20, 2, 12) }),
         occurrence('r7', 'i2', at(20, 7, 30), 'failed'),
-        occurrence('r8', 'i2', at(20, 8), 'missed'),
+        occurrence('r8', 'i2', at(20, 8), 'missed', { reason: 'quota' }),
         occurrence('r9', 'i2', at(20, 18), 'skipped'),
         occurrence('r10', 'i2', at(20, 19), 'cancelled'),
       ],
@@ -317,12 +323,19 @@ test('the « Aujourd’hui » panel lists the meetings and the runs of the day b
   const [today, tomorrow] = html.split('<section class="home-day"');
   const rows = (list) => list.map(({ cls, hours, title, project, pill }) => [cls, hours, title, project, pill]);
   assert.deepEqual(rows(todayRows(today)), [
+    ['home-event run past', '02:00', 'Sauvegarde du carnet', 'Fournil', '✓ 12 min'],
+    ['home-event run past', '07:30', 'Relecture des fiches', 'Potager', 'échouée'],
+    ['home-event meeting past', '08:00', 'Réunion finie · 08:00–09:00', null, null],
+    ['home-event run past', '08:00', 'Relecture des fiches', 'Potager', 'non lancée : quota'],
     ['home-event meeting current', '09:30', 'Point en cours · 09:30–10:30', null, 'en cours'],
     ['home-event run current', '10:00', 'Sauvegarde du carnet', 'Fournil', 'en cours'],
     ['home-event meeting soon', '10:12', 'Revue proche · 10:12–10:40', null, 'dans 12 min'],
     ['home-event run soon', '10:30', 'Relecture des fiches', 'Potager', 'à valider'],
     ['home-event run', '14:00', 'Sauvegarde du carnet', 'Fournil', null],
     ['home-event meeting', '15:00', 'Atelier de l’après-midi · 15:00–16:00', null, null],
+    // A run that was skipped or cancelled is over whatever its hour was.
+    ['home-event run past', '18:00', 'Relecture des fiches', 'Potager', 'sautée'],
+    ['home-event run past', '19:00', 'Relecture des fiches', 'Potager', 'annulée'],
     // An item that belongs to no project says none.
     ['home-event run', '21:30', 'Nettoyage des brouillons', null, null],
   ]);
@@ -337,6 +350,12 @@ test('the « Aujourd’hui » panel lists the meetings and the runs of the day b
   assert.match(html, /<span class="pill status running">en cours<\/span>/);
   assert.match(html, /<span class="pill status waiting">dans 12 min<\/span>/);
   assert.match(html, /<span class="pill status waiting">à valider<\/span>/);
+  // How a run ended is green when it went well, red when it failed or did not start, grey when it was left aside; the
+  // title says it whole, as the pill cuts a long reason.
+  assert.match(html, /<span class="pill status result running" title="✓ 12 min">✓ 12 min<\/span>/);
+  assert.match(html, /<span class="pill status result failed" title="échouée">échouée<\/span>/);
+  assert.match(html, /<span class="pill status result failed" title="non lancée : quota">non lancée : quota<\/span>/);
+  assert.match(html, /<span class="pill status result exited" title="sautée">sautée<\/span>/);
   assert.match(html, /<span class="home-event-icon" title="Exécution planifiée">/);
   assert.match(html, /<span class="home-event-icon" title="Rendez-vous">/);
   assert.match(html, /<span class="home-pcx">Fournil<\/span>/);
@@ -401,11 +420,11 @@ test('the panel reads the clock and the names of the projects itself, and shows 
   const panel = (projectId, reading) => renderToStaticMarkup(h(TodayPanel, { projectId, reading }));
   assert.deepEqual(
     todayRows(panel(null, { view, failure: null })).map((row) => row.title),
-    ['Sauvegarde du carnet', 'Atelier · 15:00–16:00', 'Relecture des fiches'],
+    ['Fini · 08:00–09:00', 'Sauvegarde du carnet', 'Atelier · 15:00–16:00', 'Relecture des fiches'],
   );
   assert.deepEqual(
     todayRows(panel('potager', { view, failure: null })).map((row) => row.title),
-    ['Atelier · 15:00–16:00', 'Relecture des fiches'],
+    ['Fini · 08:00–09:00', 'Atelier · 15:00–16:00', 'Relecture des fiches'],
   );
   assert.match(panel(null, { view: null, failure: 'Délai dépassé' }), /Lecture de l’agenda impossible : Délai dépassé/);
   assert.match(panel(null, { view: null, failure: null }), /Chargement…/);
@@ -473,7 +492,7 @@ test('the « Aujourd’hui » panel says so when nothing is left today, loads, o
   assert.match(free, /Rien de prévu aujourd’hui\./);
   assert.doesNotMatch(free, /home-day|home-events|Aucun agenda/);
 
-  // Everything of today is over: the same words.
+  // Everything of today is over: the panel still lists it, dimmed, with how it ended.
   const over = renderToday(
     agenda({
       meetings: [event('Point', at(20, 8), at(20, 9))],
@@ -481,8 +500,14 @@ test('the « Aujourd’hui » panel says so when nothing is left today, loads, o
       occurrences: [occurrence('r', 'i1', at(20, 9), 'succeeded', { startedAt: at(20, 9), finishedAt: at(20, 9, 30) })],
     }),
   );
-  assert.match(over, /Rien de prévu aujourd’hui\./);
-  assert.doesNotMatch(over, /home-events/);
+  assert.doesNotMatch(over, /Rien de prévu/);
+  assert.deepEqual(
+    todayRows(over).map((row) => [row.cls, row.title, row.pill]),
+    [
+      ['home-event meeting past', 'Point · 08:00–09:00', null],
+      ['home-event run past', 'Sauvegarde du carnet', '✓ 30 min'],
+    ],
+  );
 
   assert.match(renderToday(null), /<p class="empty-hint" role="status">Chargement…<\/p>/);
 

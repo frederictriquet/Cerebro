@@ -23,12 +23,13 @@ const run = (id, itemId, dueAt, status = 'pending', patch = {}) => ({
   itemId,
   dueAt,
   status,
+  reason: null,
   startedAt: null,
   finishedAt: null,
   ...patch,
 });
-const plan = (view, { projectId = null, now = NOW } = {}) =>
-  model.todayPlan({ meetings: [], items: [], occurrences: [], ...view }, now, projectId, nameOf);
+const plan = (view, { projectId = null, now = NOW, withPast = false } = {}) =>
+  model.todayPlan({ meetings: [], items: [], occurrences: [], ...view }, now, projectId, nameOf, withPast);
 const titles = (entries) => entries.map((entry) => entry.title);
 
 test('what a run says on its right: going on, waiting for a person or a place, late, or due within the hour', () => {
@@ -87,6 +88,97 @@ test('the meetings that are not over and the runs that have not ended are listed
     ],
   );
   assert.deepEqual(found.tomorrow, []);
+});
+
+test('the desktop day lists what is over too, in its place, with how a run ended', () => {
+  const view = {
+    meetings: [
+      meeting('Fini', at(12, 22, 9), at(12, 22, 10, 30)),
+      meeting('Hier soir', at(12, 21, 22), at(12, 21, 23)),
+      meeting('À venir', at(12, 22, 16), at(12, 22, 17)),
+    ],
+    items: [item('a', 'Sauvegarde')],
+    occurrences: [
+      run('r1', 'a', at(12, 22, 6), 'succeeded', { startedAt: at(12, 22, 6), finishedAt: at(12, 22, 6, 3) }),
+      run('r2', 'a', at(12, 22, 7), 'succeeded'),
+      run('r3', 'a', at(12, 22, 8), 'failed', { reason: 'code 1' }),
+      run('r4', 'a', at(12, 22, 8, 30), 'missed', { reason: 'quota' }),
+      run('r5', 'a', at(12, 22, 9, 30), 'skipped'),
+      run('r6', 'a', at(12, 22, 9, 40), 'cancelled'),
+      run('r7', 'a', at(12, 22, 11), 'waiting-confirm'),
+      // Over, but of yesterday: not part of the day.
+      run('r8', 'a', at(12, 21, 23), 'succeeded', { startedAt: at(12, 21, 23), finishedAt: at(12, 21, 23, 4) }),
+    ],
+  };
+  const full = plan(view, { withPast: true });
+  const row = (entry) => [entry.title, entry.past, entry.result, entry.phase?.label ?? null];
+  assert.deepEqual(full.today.map(row), [
+    ['Sauvegarde', true, { label: '✓ 3 min', tone: 'ok' }, null],
+    ['Sauvegarde', true, { label: '✓ fait', tone: 'ok' }, null],
+    ['Sauvegarde', true, { label: 'échouée : code 1', tone: 'bad' }, null],
+    ['Sauvegarde', true, { label: 'non lancée : quota', tone: 'bad' }, null],
+    ['Fini', true, null, null],
+    ['Sauvegarde', true, { label: 'sautée', tone: 'muted' }, null],
+    ['Sauvegarde', true, { label: 'annulée', tone: 'muted' }, null],
+    ['Sauvegarde', false, null, 'à valider'],
+    ['À venir', false, null, null],
+  ]);
+  // The phone keeps listing what is not over, whatever the day held.
+  assert.deepEqual(titles(plan(view).today), ['Sauvegarde', 'À venir']);
+  assert.equal(
+    plan(view).today.every((entry) => !entry.past && entry.result === null),
+    true,
+  );
+  // Tomorrow is as it was.
+  const next = plan({ items: view.items, occurrences: [run('r9', 'a', at(12, 23, 8), 'pending')] }, { withPast: true });
+  assert.deepEqual(next.tomorrow.map(row), [['Sauvegarde', false, null, null]]);
+});
+
+test('the panel opens on the first line that is not over, else on the last of the day', () => {
+  const view = {
+    meetings: [meeting('Fini', at(12, 22, 9), at(12, 22, 10)), meeting('À venir', at(12, 22, 16), at(12, 22, 17))],
+    items: [item('a', 'Sauvegarde')],
+    occurrences: [
+      run('r1', 'a', at(12, 22, 6), 'succeeded', { startedAt: at(12, 22, 6), finishedAt: at(12, 22, 6, 3) }),
+      run('r2', 'a', at(12, 22, 11), 'waiting-confirm'),
+    ],
+  };
+  const opening = (patch, now = NOW) => model.openingEntry(plan({ ...view, ...patch }, { withPast: true, now }).today);
+  // The first that is not over, not the last of the day.
+  assert.equal(opening({})?.key, 'run|r2');
+  // A run that waits for a person is not over, even when its hour went by.
+  assert.equal(opening({}, at(12, 22, 12))?.key, 'run|r2');
+  // Everything is over: the last line of the day.
+  assert.equal(opening({ meetings: [view.meetings[0]], occurrences: [view.occurrences[0]] })?.title, 'Fini');
+  assert.equal(model.openingEntry([]), null);
+});
+
+test('a run that is over by the hour it started, and one that is going on from yesterday', () => {
+  const found = plan(
+    {
+      items: [item('a', 'Sauvegarde')],
+      occurrences: [
+        // Due the day before, started and ended today: it belongs to today by its start.
+        run('r1', 'a', at(12, 21, 23, 50), 'succeeded', {
+          startedAt: at(12, 22, 0, 10),
+          finishedAt: at(12, 22, 0, 40),
+        }),
+        // Due and started the day before, over: not today.
+        run('r2', 'a', at(12, 21, 23, 0), 'failed', { startedAt: at(12, 21, 23, 5), finishedAt: at(12, 21, 23, 20) }),
+        // Going on since yesterday: today, not over.
+        run('r3', 'a', at(12, 21, 23), 'running', { startedAt: at(12, 21, 23, 10) }),
+      ],
+    },
+    { withPast: true },
+  );
+  assert.deepEqual(
+    found.today.map((entry) => [entry.key, entry.past, entry.result?.label ?? null]),
+    [
+      // By the hour it started: the one going on began the evening before.
+      ['run|r3', false, null],
+      ['run|r1', true, '✓ 30 min'],
+    ],
+  );
 });
 
 test('an entry goes with the local day it starts, and what goes on belongs to today', () => {

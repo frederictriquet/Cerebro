@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import type { AgendaView } from '../../../shared/agenda.ts';
 import type { TodayAgenda } from '../agenda/useTodayAgenda.ts';
 import { useNow } from '../polling.tsx';
 import { href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { HomePanel } from './HomePanel.tsx';
-import { todayPlan, visibleEntries, type TodayEntry, type TodayKinds } from './today-model.ts';
+import { scrollToRow } from './scroll-to-row.ts';
+import { openingEntry, todayPlan, visibleEntries, type TodayEntry, type TodayKinds } from './today-model.ts';
 
 const Icon = ({ kind }: { kind: TodayEntry['kind'] }) => (
   <svg
@@ -33,11 +34,25 @@ const Icon = ({ kind }: { kind: TodayEntry['kind'] }) => (
   </svg>
 );
 
-function EntryRow({ entry, showProject }: { entry: TodayEntry; showProject: boolean }) {
-  const { phase } = entry;
+const RESULT_PILL = { ok: 'running', bad: 'failed', muted: 'exited' } as const;
+
+function EntryRow({
+  entry,
+  showProject,
+  marker,
+}: {
+  entry: TodayEntry;
+  showProject: boolean;
+  /** Set on the line the panel opens on. */
+  marker?: Ref<HTMLLIElement>;
+}) {
+  const { phase, result } = entry;
   const title = entry.kind === 'meeting' ? `${entry.title} · ${entry.hours}` : entry.title;
   return (
-    <li className={`home-event ${entry.kind}${phase === null ? '' : ` ${phase.tone}`}`}>
+    <li
+      ref={marker}
+      className={`home-event ${entry.kind}${entry.past ? ' past' : ''}${phase === null ? '' : ` ${phase.tone}`}`}
+    >
       <time className="home-event-hours" dateTime={new Date(entry.start).toISOString()}>
         {entry.hours.split('–')[0]}
       </time>
@@ -50,6 +65,11 @@ function EntryRow({ entry, showProject }: { entry: TodayEntry; showProject: bool
       <span className="home-event-end">
         {phase === null ? null : (
           <span className={`pill status ${phase.tone === 'current' ? 'running' : 'waiting'}`}>{phase.label}</span>
+        )}
+        {result === null ? null : (
+          <span className={`pill status result ${RESULT_PILL[result.tone]}`} title={result.label}>
+            {result.label}
+          </span>
         )}
         {showProject && entry.project !== null ? <span className="home-pcx">{entry.project}</span> : null}
       </span>
@@ -106,8 +126,19 @@ export function TodayView({
 }) {
   // The two kinds of line, as the mockup's legend: each can be hidden.
   const [shown, setShown] = useState<TodayKinds>({ meeting: true, run: true });
-  const full = view === null ? null : todayPlan(view, now, projectId, nameOf);
+  const full = view === null ? null : todayPlan(view, now, projectId, nameOf, true);
   const plan = full === null ? null : visibleEntries(full, shown);
+  // The panel opens on the line of the current hour.
+  const mark = plan === null ? undefined : openingEntry(plan.today)?.key;
+  const marker = useRef<HTMLLIElement>(null);
+  const opened = useRef(false);
+  const loaded = view !== null;
+  useEffect(() => {
+    if (!loaded || opened.current) return;
+    opened.current = true;
+    const body = marker.current?.closest('.home-panel-body');
+    if (marker.current !== null && body instanceof HTMLElement) scrollToRow(marker.current, body);
+  }, [loaded]);
   const entries = full === null ? [] : [...full.today, ...full.tomorrow];
   const readError = failure ?? view?.calendar.error ?? null;
   // A reading that failed leaves the last good one on show; the machine's own failure to read the feed leaves its meetings.
@@ -169,7 +200,12 @@ export function TodayView({
           ) : (
             <ul className="home-events">
               {plan.today.map((entry) => (
-                <EntryRow key={entry.key} entry={entry} showProject={projectId === null} />
+                <EntryRow
+                  key={entry.key}
+                  entry={entry}
+                  showProject={projectId === null}
+                  marker={entry.key === mark ? marker : undefined}
+                />
               ))}
             </ul>
           )}

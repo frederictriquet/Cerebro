@@ -407,6 +407,11 @@
   border-radius: 6px;
 }
 
+/* What is over stays in the list, dimmed, with how it ended. */
+.home-event.past {
+  opacity: 0.6;
+}
+
 .home-event-hours {
   color: var(--muted);
   font-family: var(--font-mono);
@@ -445,6 +450,14 @@
 .home-event-end .pill {
   height: 18px;
   font-size: 11px;
+}
+
+/* The reason a run did not start can be long: the pill cuts it, the title says it whole. */
+.home-event-end .pill.result {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .home-day h3 {

@@ -3,10 +3,12 @@ import { projectOfItem } from '../../../shared/scheduled.ts';
 import { OPEN_RUN_STATUSES, WAITING_RUN_STATUSES } from '../agenda/grid-model.ts';
 import { dayOf } from '../agenda/runs-today.ts';
 import { clock } from '../calendar.ts';
+import { formatDuration } from '../format.ts';
 import { eventPhase, startPhase, type Phase } from './model.ts';
 
 // [SPEC-UI-4] [SPEC-AG-6] The lines of the home panel « Aujourd'hui »: the meetings and the runs of the day, then those of
-// tomorrow, from one reading of the agenda (`GET /api/agenda`). What is over is not listed, as an ended meeting is not.
+// tomorrow, from one reading of the agenda (`GET /api/agenda`). The desktop panel lists the whole day, what is over with
+// its result first; the phone lists what is not over (`withPast` false).
 
 export interface TodayEntry {
   /** Stable across readings. */
@@ -20,6 +22,15 @@ export interface TodayEntry {
   /** The project of a run, on the home of « Tous »; null for a meeting and on the home of a project. */
   project: string | null;
   phase: Phase | null;
+  /** The meeting has ended, or the run is over: the line is dimmed and a run says how it ended. */
+  past: boolean;
+  result: RunResult | null;
+}
+
+/** How a run that is over ended, in a few words: « ✓ 3 min », « ✓ fait », « non lancée : quota ». */
+export interface RunResult {
+  label: string;
+  tone: 'ok' | 'bad' | 'muted';
 }
 
 export interface TodayPlan {
@@ -59,16 +70,50 @@ export function runPhase(run: Pick<AgendaOccurrence, 'status' | 'dueAt'>, now: n
 const listed = (run: AgendaOccurrence): boolean =>
   WAITING_RUN_STATUSES.includes(run.status) || OPEN_RUN_STATUSES.includes(run.status);
 
+/** The line the desktop panel opens on: the first that is not over, else the last of the day; null for an empty day. */
+export function openingEntry(today: readonly TodayEntry[]): TodayEntry | null {
+  return today.find((entry) => !entry.past) ?? today.at(-1) ?? null;
+}
+
+/** What a run that is over says: the time it took, why it did not start, or that it was left aside. */
+export function runResult(
+  run: Pick<AgendaOccurrence, 'status' | 'startedAt' | 'finishedAt' | 'reason'>,
+): RunResult | null {
+  const why = run.reason === null || run.reason === '' ? '' : ` : ${run.reason}`;
+  switch (run.status) {
+    case 'succeeded':
+      return {
+        label:
+          run.startedAt !== null && run.finishedAt !== null
+            ? `✓ ${formatDuration(run.finishedAt - run.startedAt)}`
+            : '✓ fait',
+        tone: 'ok',
+      };
+    case 'failed':
+      return { label: `échouée${why}`, tone: 'bad' };
+    case 'missed':
+      return { label: `non lancée${why}`, tone: 'bad' };
+    case 'skipped':
+      return { label: 'sautée', tone: 'muted' };
+    case 'cancelled':
+      return { label: 'annulée', tone: 'muted' };
+    default:
+      return null;
+  }
+}
+
 /**
  * The meetings that are not over and the runs that have not ended (waiting for their time, a confirmation or a place,
  * starting, going on), by hour: those that start today, a meeting or a run that is going on included even when it started
- * before, then those of tomorrow. On the home of a project (`projectId` not null) only the runs of its items are listed.
+ * before, then those of tomorrow. With `withPast`, the meetings that ended today and the runs that ended today are listed
+ * too, in their place by hour. On the home of a project (`projectId` not null) only the runs of its items are listed.
  */
 export function todayPlan(
   view: Pick<AgendaView, 'meetings' | 'items' | 'occurrences'>,
   now: number,
   projectId: string | null,
   nameOf: (projectId: string | null) => string | null,
+  withPast = false,
 ): TodayPlan {
   // `nameOf(null)` is null: an item of no project, or one that is not in the view, names none.
   const today = dayOf(now);
@@ -76,7 +121,8 @@ export function todayPlan(
   const items = new Map(view.items.map((item) => [item.id, item]));
   const entries: TodayEntry[] = [];
   for (const event of view.meetings) {
-    if (event.end <= now) continue;
+    const past = event.end <= now;
+    if (past && (!withPast || event.end <= today.from)) continue;
     entries.push({
       key: `meeting|${event.start}|${event.title}`,
       kind: 'meeting',
@@ -85,15 +131,19 @@ export function todayPlan(
       hours: `${clock(event.start)}–${clock(event.end)}`,
       title: event.title,
       project: null,
-      phase: eventPhase(event, now),
+      phase: past ? null : eventPhase(event, now),
+      past,
+      result: null,
     });
   }
   for (const run of view.occurrences) {
-    if (!listed(run)) continue;
+    const result = withPast ? runResult(run) : null;
+    if (!listed(run) && result === null) continue;
     const item = items.get(run.itemId);
     const owner = item === undefined ? null : projectOfItem(item);
     if (projectId !== null && owner !== projectId) continue;
-    const start = OPEN_RUN_STATUSES.includes(run.status) ? (run.startedAt ?? run.dueAt) : run.dueAt;
+    const start = OPEN_RUN_STATUSES.includes(run.status) || result !== null ? (run.startedAt ?? run.dueAt) : run.dueAt;
+    if (result !== null && start < today.from) continue;
     entries.push({
       key: `run|${run.id}`,
       kind: 'run',
@@ -103,6 +153,8 @@ export function todayPlan(
       title: item?.label ?? 'Élément planifié',
       project: projectId === null ? nameOf(owner) : null,
       phase: runPhase(run, now),
+      past: result !== null,
+      result,
     });
   }
   const order = { meeting: 0, run: 1 };
