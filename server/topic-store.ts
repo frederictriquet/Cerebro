@@ -14,6 +14,7 @@ import {
   type TopicSourceKind,
   type TopicStatus,
 } from '../shared/topics.ts';
+import type { TopicItemsPage } from '../shared/topic-api.ts';
 import type { CerebroDatabase } from './db.ts';
 
 interface TopicRow {
@@ -446,6 +447,94 @@ export class TopicStore {
 
   deleteItem(id: string): boolean {
     return Number(this.sql.prepare('DELETE FROM topic_items WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /** Items « À classer »: those no topic holds, waiting for a batch or tried by one. */
+  unclassifiedCount(): number {
+    return (this.sql.prepare('SELECT COUNT(*) AS n FROM topic_items WHERE topic_id IS NULL').get() as { n: number }).n;
+  }
+
+  /** Contributions of each topic, and those that became its own after its owner last opened it (all of them if never). */
+  counts(): Map<string, { items: number; unseen: number }> {
+    const rows = this.sql
+      .prepare(
+        `SELECT topic_items.topic_id AS id, COUNT(*) AS items,
+                SUM(CASE WHEN topics.seen_at IS NULL OR COALESCE(topic_items.attached_at, topic_items.collected_at) > topics.seen_at
+                         THEN 1 ELSE 0 END) AS unseen
+         FROM topic_items JOIN topics ON topics.id = topic_items.topic_id GROUP BY topic_items.topic_id`,
+      )
+      .all() as { id: string; items: number; unseen: number }[];
+    return new Map(rows.map((row) => [row.id, { items: Number(row.items), unseen: Number(row.unseen) }]));
+  }
+
+  /** The sessions subscribed to each topic, the oldest subscription first. */
+  subscribers(): Map<string, string[]> {
+    const rows = this.sql
+      .prepare('SELECT topic_id, session_id FROM topic_subscriptions ORDER BY created_at, rowid')
+      .all() as { topic_id: string; session_id: string }[];
+    const bySession = new Map<string, string[]>();
+    for (const row of rows) bySession.set(row.topic_id, [...(bySession.get(row.topic_id) ?? []), row.session_id]);
+    return bySession;
+  }
+
+  /**
+   * One page of the chronology of a topic, newest first. `before` is the `next` of the page before: the date and the
+   * position of its last item, so that items of the same moment are neither repeated nor skipped.
+   */
+  topicItemsPage(
+    topicId: string,
+    { before, limit, source }: { before: string | null; limit: number; source: ItemSource | null },
+  ): TopicItemsPage {
+    const [moment, position] = before === null ? [null, null] : before.split('.').map(Number);
+    const rows = this.sql
+      .prepare(
+        `SELECT *, rowid AS position FROM topic_items WHERE topic_id = ?
+           AND (? IS NULL OR source = ?)
+           AND (? IS NULL OR occurred_at < ? OR (occurred_at = ? AND rowid < ?))
+         ORDER BY occurred_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(topicId, source, source, moment, moment, moment, position, limit + 1) as unknown as (ItemRow & {
+      position: number;
+    })[];
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      items: page.map(itemFromRow),
+      next: rows.length > limit && last !== undefined ? `${last.occurred_at}.${last.position}` : null,
+    };
+  }
+
+  /**
+   * [SPEC-TP-6] The contributions, the sources and the subscriptions of `fromId` pass to `intoId`; `fromId` is archived
+   * with a link to it. The topic that receives counts a new contribution, so its synthesis is made again.
+   */
+  mergeTopics(fromId: string, intoId: string, now = Date.now()): Topic {
+    return this.db.transaction(() => {
+      const target = this.getTopic(intoId) as Topic;
+      this.sql.prepare('UPDATE topic_items SET topic_id = ? WHERE topic_id = ?').run(intoId, fromId);
+      this.sql.prepare('UPDATE topic_items SET nearest_topic_id = ? WHERE nearest_topic_id = ?').run(intoId, fromId);
+      this.sql
+        .prepare(
+          `INSERT OR IGNORE INTO topic_sources (topic_id, kind, ref, created_at)
+           SELECT ?, kind, ref, created_at FROM topic_sources WHERE topic_id = ?`,
+        )
+        .run(intoId, fromId);
+      this.sql.prepare('DELETE FROM topic_sources WHERE topic_id = ?').run(fromId);
+      // A session that follows the topic from now on starts at its synthesis as it stands, and keeps its date of subscription.
+      this.sql
+        .prepare(
+          `INSERT OR IGNORE INTO topic_subscriptions (topic_id, session_id, last_version, created_at)
+           SELECT ?, session_id, ?, created_at FROM topic_subscriptions WHERE topic_id = ?`,
+        )
+        .run(intoId, target.synthesisVersion, fromId);
+      this.sql.prepare('DELETE FROM topic_subscriptions WHERE topic_id = ?').run(fromId);
+      this.sql
+        .prepare("UPDATE topics SET status = 'archived', merged_into = ?, updated_at = ? WHERE id = ?")
+        .run(intoId, now, fromId);
+      this.touch(intoId, now);
+      this.sql.prepare('UPDATE topics SET updated_at = ? WHERE id = ?').run(now, intoId);
+      return this.getTopic(intoId) as Topic;
+    });
   }
 
   /** The item a source stored under `ref`, if any. */

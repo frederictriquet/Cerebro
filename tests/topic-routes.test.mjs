@@ -1,0 +1,604 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, mock, test } from 'node:test';
+
+// [SPEC-TP-9] The routes of the topics: what the owner reads and decides. Slack is configured (its reads are not made:
+// the watches of the topics are the ones the notifier is asked for).
+const root = mkdtempSync(join(os.tmpdir(), 'cerebro-topic-routes-'));
+process.env.CEREBRO_DATA_DIR = join(root, 'data');
+delete process.env.CEREBRO_BIND_TOKEN;
+process.env.CEREBRO_SLACK_TOKEN = 'bot';
+process.env.CEREBRO_SLACK_USER = 'UFRED';
+process.env.CEREBRO_SLACK_USER_TOKEN = 'user';
+process.env.CEREBRO_SLACK_API_URL = 'http://slack.test/api';
+mock.method(os, 'homedir', () => root);
+syncBuiltinESMExports();
+
+const { CerebroDatabase } = await import('../server/db.ts');
+const { UpdateManager } = await import('../server/updates.ts');
+const { PeerSync } = await import('../server/peers.ts');
+const { SlackNotifier, WatchError } = await import('../server/slack.ts');
+const { buildServer } = await import('../server/index.ts');
+const { relayableApiPath } = await import('../server/remotes.ts');
+const { TopicStore } = await import('../server/topic-store.ts');
+mock.method(UpdateManager.prototype, 'start', () => {});
+mock.method(PeerSync.prototype, 'sync', async function () {
+  this.markReady();
+  this.markSynced();
+});
+mock.method(SlackNotifier.prototype, 'poll', async () => {});
+// What the notifier is asked for, with the real method behind it.
+const watchCalls = [];
+const originalAdd = SlackNotifier.prototype.addTopicWatch;
+const originalRemove = SlackNotifier.prototype.removeTopicWatches;
+mock.method(SlackNotifier.prototype, 'addTopicWatch', function (topicId, request) {
+  watchCalls.push(['add', topicId, request.channel, request.threadTs]);
+  return originalAdd.call(this, topicId, request);
+});
+mock.method(SlackNotifier.prototype, 'removeTopicWatches', function (topicId, ref) {
+  watchCalls.push(['remove', topicId, ref]);
+  return originalRemove.call(this, topicId, ref);
+});
+
+const THREAD = 'C0123ABC:1700000000.000100';
+let app;
+let db;
+let store;
+let project;
+
+// Topics that were there before the server started: one active, one archived, each following a Slack thread.
+let startCalls = [];
+let restoredId;
+let archivedId;
+
+before(async () => {
+  mkdirSync(process.env.CEREBRO_DATA_DIR, { recursive: true });
+  const seed = new CerebroDatabase();
+  const seeded = new TopicStore(seed);
+  restoredId = seeded.createTopic({
+    title: 'Déjà là',
+    sources: [{ kind: 'slack', ref: 'C0RESTORED:1700000000.000200' }],
+  }).id;
+  archivedId = seeded.createTopic({ title: 'Rangé', sources: [{ kind: 'slack', ref: 'C0ARCHIVED' }] }).id;
+  seeded.updateTopic(archivedId, { status: 'archived' });
+  seed.close();
+  app = await buildServer();
+  startCalls = [...watchCalls];
+  db = new CerebroDatabase();
+  store = new TopicStore(db);
+  project = db.createProject('Demo', root);
+  db.createSession(
+    {
+      id: 'live',
+      projectId: project.id,
+      agent: 'claude',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: 'live',
+      status: 'idle',
+      agentSessionId: 'fake',
+    },
+    'token-live',
+  );
+});
+
+beforeEach(() => {
+  for (const topic of store.listTopics()) store.deleteTopic(topic.id);
+  db.connection.prepare('DELETE FROM topic_items').run();
+  db.connection.prepare('DELETE FROM meeting_notes').run();
+  db.setProjectTopicSettings(project.id, null);
+  watchCalls.length = 0;
+});
+
+after(async () => {
+  await app.close();
+  db.close();
+  mock.restoreAll();
+  syncBuiltinESMExports();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const call = async (method, url, payload) => {
+  const response = await app.inject({ method, url, ...(payload === undefined ? {} : { payload }) });
+  return { status: response.statusCode, body: response.body === '' ? null : response.json() };
+};
+const create = async (payload) => {
+  const { status, body } = await call('POST', '/api/topics', payload);
+  assert.equal(status, 201, JSON.stringify(body));
+  return body;
+};
+const item = (over = {}) =>
+  store.addItem({ source: 'slack', text: 'un message', occurredAt: 1000, ...over }, Date.now() + 100).item;
+
+test('at start-up, the active topics get back their Slack watches, the archived ones none', () => {
+  assert.deepEqual(startCalls, [['add', restoredId, 'C0RESTORED', '1700000000.000200']]);
+  assert.notEqual(archivedId, undefined);
+});
+
+test('a topic is created with what the project asks of a new one, and listed with its counts', async () => {
+  db.setProjectTopicSettings(project.id, {
+    sources: ['slack', 'prompt'],
+    threshold: 0.6,
+    keepUnclassifiedDays: 10,
+    injectNews: false,
+  });
+  const topic = await create({
+    title: 'Agenda Outlook',
+    description: ' Le flux ',
+    projectId: project.id,
+    keywords: ['ics', 'ics', ' agenda '],
+  });
+  assert.deepEqual(
+    [
+      topic.slug,
+      topic.threshold,
+      topic.accepts,
+      topic.keywords,
+      topic.status,
+      topic.followed,
+      topic.items,
+      topic.unseen,
+      topic.subscribers,
+      topic.description,
+    ],
+    ['agenda-outlook', 0.6, ['slack', 'prompt'], ['ics', 'agenda'], 'active', true, 0, 0, [], 'Le flux'],
+  );
+  const own = await create({
+    title: 'Choisi',
+    projectId: project.id,
+    threshold: 0.9,
+    accepts: ['turn'],
+    followed: false,
+  });
+  assert.deepEqual(
+    [own.threshold, own.accepts, own.followed],
+    [0.9, ['turn'], false],
+    'what is given wins over the project',
+  );
+  const bare = await create({ title: 'Sans projet' });
+  assert.deepEqual([bare.threshold, bare.projectId, bare.accepts.length], [0.75, null, 5]);
+  const list = await call('GET', '/api/topics');
+  assert.deepEqual(list.body.topics.map((entry) => entry.title).sort(), ['Agenda Outlook', 'Choisi', 'Sans projet']);
+  assert.equal(list.body.unclassified, 0);
+});
+
+test('a request that is wrong is refused with what is wrong, and creates nothing', async () => {
+  const refused = async (payload, status, pattern) => {
+    const { status: got, body } = await call('POST', '/api/topics', payload);
+    assert.equal(got, status, JSON.stringify(payload));
+    assert.match(body.error, pattern);
+  };
+  await refused({}, 400, /titre est requis/);
+  await refused({ title: '  ' }, 400, /titre compte/);
+  await refused({ title: 'x'.repeat(121) }, 400, /titre compte/);
+  await refused({ title: 'A', colour: 'red' }, 400, /Champ inconnu : colour/);
+  await refused({ title: 'A', threshold: 0 }, 400, /seuil/);
+  await refused({ title: 'A', accepts: ['file'] }, 400, /sources acceptées/);
+  await refused({ title: 'A', keywords: 'x' }, 400, /mots-clés/);
+  await refused({ title: 'A', sources: [{ kind: 'slack', ref: 'pas un canal' }] }, 400, /Source Slack|source Slack/);
+  await refused({ title: 'A', sources: [{ kind: 'file', ref: '../secret' }] }, 400, /chemin relatif/);
+  await refused({ title: 'A', sources: [{ kind: 'file', ref: 'SPEC.md' }] }, 400, /sans projet/);
+  await refused({ title: 'A', projectId: 'inconnu' }, 404, /Projet introuvable/);
+  await refused({ title: 'A', sources: [{ kind: 'task', ref: 'inconnue' }] }, 404, /Tâche introuvable/);
+  assert.deepEqual(store.listTopics(), []);
+});
+
+test('a Slack thread followed from the creation is watched for the topic, and a Slack that cannot be read refuses it', async () => {
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'slack', ref: THREAD }] });
+  assert.deepEqual(watchCalls, [['add', topic.id, 'C0123ABC', '1700000000.000100']]);
+  assert.deepEqual(topic.sources, [{ kind: 'slack', ref: THREAD }]);
+  const requiring = mock.method(SlackNotifier.prototype, 'requireWatches', () => {
+    throw new WatchError(503, 'Slack n’est pas configuré');
+  });
+  try {
+    const refused = await call('POST', '/api/topics', { title: 'Autre', sources: [{ kind: 'slack', ref: 'C9' }] });
+    assert.equal(refused.status, 503);
+    assert.match(refused.body.error, /Slack/);
+  } finally {
+    requiring.mock.restore();
+  }
+  assert.deepEqual(
+    store.listTopics().map((entry) => entry.title),
+    ['Agenda'],
+    'the topic that could not follow its source was not created',
+  );
+});
+
+test('a Slack that cannot be read refuses a Slack source before anything is changed, and does not matter for the others', async () => {
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'branch', ref: 'main' }] });
+  const requiring = mock.method(SlackNotifier.prototype, 'requireWatches', () => {
+    throw new WatchError(503, 'Slack n’est pas configuré');
+  });
+  try {
+    const refused = await call('PATCH', `/api/topics/${topic.id}`, { sources: [{ kind: 'slack', ref: THREAD }] });
+    assert.equal(refused.status, 503);
+    assert.deepEqual(
+      store.getTopic(topic.id).sources,
+      [{ kind: 'branch', ref: 'main' }],
+      'the sources are as they were',
+    );
+    assert.deepEqual(watchCalls, []);
+    const fine = await call('POST', '/api/topics', { title: 'Sans Slack', sources: [{ kind: 'branch', ref: 'dev' }] });
+    assert.equal(fine.status, 201);
+    const edited = await call('PATCH', `/api/topics/${topic.id}`, { sources: [{ kind: 'branch', ref: 'dev' }] });
+    assert.equal(edited.status, 200);
+  } finally {
+    requiring.mock.restore();
+  }
+});
+
+test('a source whose watch cannot be made leaves nothing behind', async () => {
+  const adding = mock.method(SlackNotifier.prototype, 'addTopicWatch', () => {
+    throw new WatchError(502, 'Slack ne répond pas');
+  });
+  try {
+    const refused = await call('POST', '/api/topics', { title: 'Perdu', sources: [{ kind: 'slack', ref: 'C9' }] });
+    assert.equal(refused.status, 502);
+  } finally {
+    adding.mock.restore();
+  }
+  assert.deepEqual(store.listTopics(), []);
+});
+
+test('the list takes the topics of one status, counts what is new since the owner opened a topic, and lists its sessions', async () => {
+  const first = await create({ title: 'Premier' });
+  const second = await create({ title: 'Second' });
+  await call('PATCH', `/api/topics/${second.id}`, { status: 'archived' });
+  store.subscribe(first.id, 'live', 0, 10);
+  item({ sourceRef: 'a', topicId: first.id });
+  item({ sourceRef: 'b', topicId: first.id });
+  item({ sourceRef: 'c' });
+  const active = (await call('GET', '/api/topics')).body;
+  assert.deepEqual(
+    active.topics.map((entry) => [entry.title, entry.items, entry.unseen, entry.subscribers]),
+    [['Premier', 2, 2, ['live']]],
+  );
+  assert.equal(active.unclassified, 1);
+  assert.deepEqual(
+    (await call('GET', '/api/topics?status=archived')).body.topics.map((entry) => entry.title),
+    ['Second'],
+  );
+  assert.equal((await call('GET', '/api/topics?status=all')).body.topics.length, 2);
+  assert.equal((await call('GET', '/api/topics?status=oops')).status, 400);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const seen = await call('POST', `/api/topics/${first.id}/seen`);
+  assert.deepEqual([seen.status, seen.body.unseen, seen.body.items], [200, 0, 2]);
+  assert.equal((await call('POST', '/api/topics/inconnu/seen')).status, 404);
+});
+
+test('a topic is read, and one that is not there is 404', async () => {
+  const topic = await create({ title: 'Agenda' });
+  const read = await call('GET', `/api/topics/${topic.id}`);
+  assert.deepEqual([read.status, read.body.title], [200, 'Agenda']);
+  assert.equal((await call('GET', '/api/topics/inconnu')).status, 404);
+});
+
+test('a topic is edited field by field; a wrong field or an empty request is refused', async () => {
+  const topic = await create({ title: 'Agenda', projectId: project.id });
+  const patched = await call('PATCH', `/api/topics/${topic.id}`, {
+    title: 'Agenda Outlook',
+    description: 'Le flux ICS',
+    keywords: ['ics'],
+    threshold: 0.9,
+    followed: false,
+    accepts: ['slack'],
+  });
+  assert.equal(patched.status, 200);
+  assert.deepEqual(
+    [
+      patched.body.title,
+      patched.body.description,
+      patched.body.keywords,
+      patched.body.threshold,
+      patched.body.followed,
+      patched.body.accepts,
+    ],
+    ['Agenda Outlook', 'Le flux ICS', ['ics'], 0.9, false, ['slack']],
+  );
+  assert.equal((await call('PATCH', `/api/topics/${topic.id}`, {})).status, 400);
+  assert.equal((await call('PATCH', `/api/topics/${topic.id}`, { status: 'gone' })).status, 400);
+  assert.equal((await call('PATCH', `/api/topics/${topic.id}`, { id: 'x' })).status, 400);
+  assert.equal((await call('PATCH', '/api/topics/inconnu', { title: 'x' })).status, 404);
+});
+
+test('the sources of a topic are the list it is given: added ones are followed, removed ones stop, Slack ones are watched', async () => {
+  const topic = await create({ title: 'Agenda', projectId: project.id, sources: [{ kind: 'branch', ref: 'feat/a' }] });
+  const task = db.createTask(project.id, 'Lire le flux', null);
+  const changed = await call('PATCH', `/api/topics/${topic.id}`, {
+    sources: [
+      { kind: 'slack', ref: THREAD },
+      { kind: 'file', ref: 'SPEC.md' },
+      { kind: 'task', ref: task.id },
+    ],
+  });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(changed.body.sources.map((source) => source.kind).sort(), ['file', 'slack', 'task']);
+  assert.deepEqual(watchCalls, [['add', topic.id, 'C0123ABC', '1700000000.000100']]);
+  assert.deepEqual(
+    store.topicItems(topic.id).map((entry) => [entry.source, entry.text, entry.attachMode]),
+    [['task', 'Tâche liée : Lire le flux', 'task']],
+    'linking a task is a contribution',
+  );
+  watchCalls.length = 0;
+  const trimmed = await call('PATCH', `/api/topics/${topic.id}`, { sources: [{ kind: 'branch', ref: 'feat/b' }] });
+  assert.deepEqual(trimmed.body.sources, [{ kind: 'branch', ref: 'feat/b' }]);
+  assert.equal(watchCalls.length, 1);
+  assert.equal(watchCalls[0][0], 'remove');
+});
+
+test('a project that does not exist is refused when a topic is moved to it', async () => {
+  const topic = await create({ title: 'Agenda' });
+  const refused = await call('PATCH', `/api/topics/${topic.id}`, { projectId: 'inconnu' });
+  assert.equal(refused.status, 404);
+  assert.match(refused.body.error, /Projet introuvable/);
+  assert.equal(store.getTopic(topic.id).projectId, null);
+  const moved = await call('PATCH', `/api/topics/${topic.id}`, { projectId: project.id });
+  assert.equal(moved.body.projectId, project.id);
+});
+
+test('a source is the same as another only by its kind and its reference together', async () => {
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'branch', ref: 'x' }] });
+  const sameKind = await call('PATCH', `/api/topics/${topic.id}`, { sources: [{ kind: 'branch', ref: 'y' }] });
+  assert.deepEqual(sameKind.body.sources, [{ kind: 'branch', ref: 'y' }]);
+  const sameRef = await call('PATCH', `/api/topics/${topic.id}`, { sources: [{ kind: 'meeting', ref: 'y' }] });
+  assert.deepEqual(sameRef.body.sources, [{ kind: 'meeting', ref: 'y' }]);
+});
+
+test('only a task source links a task: another source whose reference is a task id links nothing', async () => {
+  const task = db.createTask(project.id, 'Lire le flux', null);
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'meeting', ref: task.id }] });
+  assert.deepEqual(store.topicItems(topic.id), []);
+});
+
+test('a source that cannot be followed refuses the whole change', async () => {
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'branch', ref: 'main' }] });
+  const refused = await call('PATCH', `/api/topics/${topic.id}`, {
+    sources: [
+      { kind: 'branch', ref: 'dev' },
+      { kind: 'file', ref: 'SPEC.md' },
+    ],
+  });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(store.getTopic(topic.id).sources, [{ kind: 'branch', ref: 'main' }], 'nothing was changed');
+  const withProject = await create({
+    title: 'Avec projet',
+    projectId: project.id,
+    sources: [{ kind: 'file', ref: 'A.md' }],
+  });
+  const detached = await call('PATCH', `/api/topics/${withProject.id}`, { projectId: null });
+  assert.equal(detached.status, 400, 'a topic that follows a file keeps its project');
+  assert.equal(store.getTopic(withProject.id).projectId, project.id);
+});
+
+test('a channel followed as a whole is watched once, however often the topic is changed', async () => {
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'slack', ref: 'C0123ABC' }] });
+  await call('PATCH', `/api/topics/${topic.id}`, { description: 'un' });
+  await call('PATCH', `/api/topics/${topic.id}`, { description: 'deux' });
+  assert.deepEqual(watchCalls, [['add', topic.id, 'C0123ABC', null]]);
+});
+
+test('archiving a topic stops its watches, and bringing it back starts them again', async () => {
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'slack', ref: THREAD }] });
+  watchCalls.length = 0;
+  const archived = await call('PATCH', `/api/topics/${topic.id}`, { status: 'archived' });
+  assert.equal(archived.body.status, 'archived');
+  assert.equal(watchCalls[0][0], 'remove');
+  watchCalls.length = 0;
+  await call('PATCH', `/api/topics/${topic.id}`, { status: 'active' });
+  assert.deepEqual(watchCalls, [['add', topic.id, 'C0123ABC', '1700000000.000100']]);
+});
+
+test('deleting a topic stops its watches and removes its contributions', async () => {
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'slack', ref: THREAD }] });
+  item({ sourceRef: 'a', topicId: topic.id });
+  watchCalls.length = 0;
+  assert.equal((await call('DELETE', `/api/topics/${topic.id}`)).status, 204);
+  assert.equal(watchCalls[0][0], 'remove');
+  assert.equal(store.getTopic(topic.id), null);
+  assert.equal(db.connection.prepare('SELECT COUNT(*) AS n FROM topic_items').get().n, 0);
+  assert.equal((await call('DELETE', `/api/topics/${topic.id}`)).status, 404);
+});
+
+test('merging passes the contributions, sources and subscribers to the other topic and archives this one with a link', async () => {
+  const from = await create({
+    title: 'Ancien',
+    sources: [
+      { kind: 'slack', ref: THREAD },
+      { kind: 'branch', ref: 'feat/a' },
+    ],
+  });
+  const into = await create({ title: 'Nouveau', sources: [{ kind: 'branch', ref: 'feat/a' }] });
+  item({ sourceRef: 'a', topicId: from.id });
+  store.subscribe(from.id, 'live', 3, 10);
+  watchCalls.length = 0;
+  const merged = await call('POST', `/api/topics/${from.id}/merge`, { into: into.id });
+  assert.equal(merged.status, 200);
+  assert.deepEqual(
+    [
+      merged.body.id,
+      merged.body.items,
+      merged.body.subscribers,
+      merged.body.sources.map((source) => source.kind).sort(),
+    ],
+    [into.id, 1, ['live'], ['branch', 'slack']],
+  );
+  const old = store.getTopic(from.id);
+  assert.deepEqual([old.status, old.mergedInto, old.sources], ['archived', into.id, []]);
+  assert.deepEqual(
+    watchCalls.map((entry) => [entry[0], entry[1]]),
+    [
+      ['remove', from.id],
+      ['add', into.id],
+    ],
+  );
+});
+
+test('a merge that makes no sense is refused', async () => {
+  const first = await create({ title: 'Premier' });
+  const second = await create({ title: 'Second' });
+  await call('PATCH', `/api/topics/${second.id}`, { status: 'archived' });
+  assert.equal((await call('POST', `/api/topics/${first.id}/merge`, {})).status, 400);
+  assert.equal((await call('POST', `/api/topics/${first.id}/merge`, { into: first.id })).status, 409);
+  assert.equal((await call('POST', `/api/topics/${first.id}/merge`, { into: second.id })).status, 409);
+  assert.equal((await call('POST', `/api/topics/${first.id}/merge`, { into: 'inconnu' })).status, 404);
+  assert.equal((await call('POST', '/api/topics/inconnu/merge', { into: first.id })).status, 404);
+});
+
+test('the chronology of a topic is served by pages, newest first, from where the last page stopped, by source', async () => {
+  const topic = await create({ title: 'Agenda' });
+  for (let i = 0; i < 5; i++) item({ sourceRef: `s${i}`, topicId: topic.id, occurredAt: 1000 + (i < 2 ? 0 : i) });
+  item({ source: 'ci', sourceRef: 'ci', topicId: topic.id, occurredAt: 500 });
+  const first = (await call('GET', `/api/topics/${topic.id}/items?limit=2`)).body;
+  assert.deepEqual(
+    first.items.map((entry) => entry.sourceRef),
+    ['s4', 's3'],
+  );
+  assert.ok(first.next);
+  const second = (await call('GET', `/api/topics/${topic.id}/items?limit=2&before=${first.next}`)).body;
+  assert.deepEqual(
+    second.items.map((entry) => entry.sourceRef),
+    ['s2', 's1'],
+  );
+  const third = (await call('GET', `/api/topics/${topic.id}/items?limit=2&before=${second.next}`)).body;
+  assert.deepEqual(
+    third.items.map((entry) => entry.sourceRef),
+    ['s0', 'ci'],
+  );
+  assert.equal(third.next, null);
+  const ci = (await call('GET', `/api/topics/${topic.id}/items?source=ci`)).body;
+  assert.deepEqual(
+    ci.items.map((entry) => entry.sourceRef),
+    ['ci'],
+  );
+  assert.equal((await call('GET', `/api/topics/${topic.id}/items?source=mail`)).status, 400);
+  assert.equal((await call('GET', `/api/topics/${topic.id}/items?limit=0`)).status, 400);
+  assert.equal((await call('GET', `/api/topics/${topic.id}/items?limit=201`)).status, 400);
+  assert.equal((await call('GET', `/api/topics/${topic.id}/items?before=abc`)).status, 400);
+  assert.equal((await call('GET', '/api/topics/inconnu/items')).status, 404);
+});
+
+test('the items to classify are listed, attached by hand to a topic, or ignored', async () => {
+  const topic = await create({ title: 'Agenda' });
+  const archived = await create({ title: 'Archivé' });
+  await call('PATCH', `/api/topics/${archived.id}`, { status: 'archived' });
+  const loose = item({ sourceRef: 'a' });
+  const other = item({ sourceRef: 'b' });
+  const held = item({ sourceRef: 'c', topicId: topic.id });
+  assert.equal((await call('GET', '/api/topic-items')).status, 400);
+  const waiting = (await call('GET', '/api/topic-items?unclassified=1')).body;
+  assert.deepEqual(waiting.map((entry) => entry.id).sort(), [loose.id, other.id].sort());
+  assert.equal((await call('POST', `/api/topic-items/${loose.id}/attach`, {})).status, 400);
+  assert.equal((await call('POST', `/api/topic-items/${loose.id}/attach`, { topicId: 'inconnu' })).status, 404);
+  assert.equal((await call('POST', `/api/topic-items/${loose.id}/attach`, { topicId: archived.id })).status, 409);
+  assert.equal((await call('POST', '/api/topic-items/inconnu/attach', { topicId: topic.id })).status, 404);
+  const attached = await call('POST', `/api/topic-items/${loose.id}/attach`, { topicId: topic.id });
+  assert.deepEqual([attached.status, attached.body.topicId, attached.body.attachMode], [200, topic.id, 'manual']);
+  assert.equal((await call('POST', `/api/topic-items/${loose.id}/attach`, { topicId: topic.id })).status, 409);
+  assert.equal((await call('DELETE', `/api/topic-items/${held.id}`)).status, 409, 'a contribution is not ignored');
+  assert.equal((await call('DELETE', `/api/topic-items/${other.id}`)).status, 204);
+  assert.equal((await call('DELETE', `/api/topic-items/${other.id}`)).status, 404);
+  assert.deepEqual((await call('GET', '/api/topic-items?unclassified=1')).body, []);
+});
+
+test('the note of a meeting is written, read back by its key, and edited in place', async () => {
+  assert.equal((await call('GET', '/api/meetings/notes')).status, 400);
+  assert.equal((await call('GET', '/api/meetings/notes?eventKey=cal-1')).status, 404);
+  const topic = await create({ title: 'Agenda', sources: [{ kind: 'meeting', ref: 'cal-1' }] });
+  const written = await call('POST', '/api/meetings/notes', {
+    eventKey: 'cal-1',
+    title: 'Point',
+    start: 1_800_000_000_000,
+    text: 'D1 : lundi',
+  });
+  assert.equal(written.status, 200);
+  assert.deepEqual([written.body.note.text, written.body.topicId], ['D1 : lundi', topic.id]);
+  const edited = await call('POST', '/api/meetings/notes', {
+    eventKey: 'cal-1',
+    title: 'Point',
+    start: 1_800_000_000_000,
+    text: 'D1 : mardi',
+  });
+  assert.equal(edited.body.note.id, written.body.note.id);
+  assert.equal((await call('GET', '/api/meetings/notes?eventKey=cal-1')).body.note.text, 'D1 : mardi');
+  assert.equal((await call('GET', '/api/meetings/notes?eventKey=%20cal-1%20')).status, 200, 'the key is trimmed');
+  assert.equal((await call('GET', '/api/meetings/notes?eventKey=%20')).status, 400);
+  assert.equal(store.topicItems(topic.id).length, 1);
+  const refused = async (payload) =>
+    assert.equal((await call('POST', '/api/meetings/notes', payload)).status, 400, JSON.stringify(payload));
+  await refused({ title: 'x', start: 1, text: '' });
+  await refused({ eventKey: 'k', start: 1, text: '' });
+  await refused({ eventKey: 'k', title: 'x', start: -1, text: '' });
+  await refused({ eventKey: 'k', title: 'x', start: 1.5, text: '' });
+  await refused({ eventKey: 'k', title: 'x', start: 1 });
+  await refused({ eventKey: 'k', title: 'x', start: 1, text: 'y'.repeat(20_001) });
+  await refused({ eventKey: 'k', title: 'x', start: 1, text: '', extra: 1 });
+});
+
+test('the clients are told of each change that was made, and of none that was refused', async () => {
+  const messages = [];
+  const socket = await app.injectWS(
+    '/ws/events',
+    {},
+    { onInit: (ws) => ws.on('message', (data) => messages.push(JSON.parse(data.toString()))) },
+  );
+  const told = async (action) => {
+    const before = messages.filter((message) => message.type === 'topics').length;
+    const answer = await action();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return [answer.status, messages.filter((message) => message.type === 'topics').length - before];
+  };
+  try {
+    let topic;
+    assert.deepEqual(
+      await told(async () => {
+        const answer = await call('POST', '/api/topics', { title: 'Agenda' });
+        topic = answer.body;
+        return answer;
+      }),
+      [201, 1],
+      'create',
+    );
+    const other = await create({ title: 'Autre' });
+    const loose = item({ sourceRef: 'a' });
+    const ignored = item({ sourceRef: 'b' });
+    assert.deepEqual(
+      await told(() => call('POST', `/api/topic-items/${loose.id}/attach`, { topicId: topic.id })),
+      [200, 1],
+      'attach',
+    );
+    assert.deepEqual(await told(() => call('DELETE', `/api/topic-items/${ignored.id}`)), [204, 1], 'ignore');
+    assert.deepEqual(
+      await told(() => call('PATCH', `/api/topics/${topic.id}`, { description: 'x' })),
+      [200, 1],
+      'patch',
+    );
+    assert.deepEqual(await told(() => call('POST', `/api/topics/${topic.id}/seen`)), [200, 1], 'seen');
+    assert.deepEqual(
+      await told(() => call('POST', '/api/meetings/notes', { eventKey: 'cal-9', title: 'Point', start: 1, text: 'x' })),
+      [200, 1],
+      'note',
+    );
+    assert.deepEqual(
+      await told(() => call('POST', `/api/topics/${topic.id}/merge`, { into: other.id })),
+      [200, 1],
+      'merge',
+    );
+    assert.deepEqual(await told(() => call('DELETE', `/api/topics/${topic.id}`)), [204, 1], 'delete');
+    assert.deepEqual(await told(() => call('PATCH', '/api/topics/inconnu', { description: 'x' })), [404, 0], 'refused');
+    assert.deepEqual(await told(() => call('POST', '/api/topics', { title: '' })), [400, 0], 'refused');
+  } finally {
+    socket.terminate();
+  }
+});
+
+test('the routes of the topics are relayed to a remote machine, the ones of an agent are not', () => {
+  for (const path of ['topics', 'topics/abc/items', 'topic-items', 'topic-proposals/p/create', 'meetings/notes'])
+    assert.equal(relayableApiPath(path), true, path);
+  assert.equal(relayableApiPath('topic-session/abc'), false);
+  assert.equal(relayableApiPath('meetings/other'), false);
+});

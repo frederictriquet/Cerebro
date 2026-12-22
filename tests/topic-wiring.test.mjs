@@ -20,6 +20,7 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { UpdateManager } = await import('../server/updates.ts');
 const { PeerSync } = await import('../server/peers.ts');
 const { SessionManager } = await import('../server/sessions.ts');
+const { PipelineWatcher } = await import('../server/pipeline-watches.ts');
 const { buildServer } = await import('../server/index.ts');
 const { markComposed } = await import('../server/composed-texts.ts');
 const { TopicStore } = await import('../server/topic-store.ts');
@@ -29,6 +30,12 @@ mock.method(PeerSync.prototype, 'sync', async function () {
   this.markSynced();
 });
 mock.method(SessionManager.prototype, 'writeUserInput', () => true);
+mock.method(SessionManager.prototype, 'writeInput', () => true);
+// The watcher of the pipelines is read by hand: its timer is not started, and the instance is kept.
+const pipelineWatchers = [];
+mock.method(PipelineWatcher.prototype, 'start', function () {
+  pipelineWatchers.push(this);
+});
 // The manager tells the collector of the prompt of each launch: its listener is kept here to call it.
 const launchListeners = [];
 const setListener = SessionManager.prototype.setLaunchPromptListener;
@@ -175,6 +182,44 @@ test('the server hands the prompt of each launch to the topics', () => {
     items().map((row) => [row.source, row.text, row.session_id]),
     [['prompt', 'écrit au formulaire', 'codex-1']],
   );
+});
+
+test('the end of a watched pipeline joins the topic that follows its branch', async () => {
+  const topic = store.createTopic({
+    title: 'Agenda',
+    projectId: project.id,
+    sources: [{ kind: 'branch', ref: 'feat/agenda' }],
+  });
+  const [watcher] = pipelineWatchers;
+  const run = (status, conclusion) => ({
+    id: 5,
+    name: 'CI',
+    status,
+    conclusion,
+    head_branch: 'feat/agenda',
+    html_url: 'https://github.com/o/r/actions/runs/5',
+    run_started_at: '2026-12-22T10:00:00Z',
+    updated_at: '2026-12-22T10:01:00Z',
+  });
+  let current = run('in_progress', null);
+  watcher.run = async (tool, args) => {
+    assert.equal(tool, 'gh');
+    assert.deepEqual(args, ['api', '--hostname', 'github.com', 'repos/o/r/actions/runs/5']);
+    return { stdout: JSON.stringify(current), stderr: '' };
+  };
+  const added = await watcher.add('claude-1', { url: 'https://github.com/o/r/actions/runs/5' });
+  assert.equal(added.finished, false);
+  watcher.polledAt.clear();
+  await watcher.poll();
+  assert.deepEqual(items(), [], 'still running: nothing to tell');
+  current = run('completed', 'success');
+  watcher.polledAt.clear();
+  await watcher.poll();
+  assert.deepEqual(
+    items().map((row) => [row.source, row.topic_id, row.attach_mode, row.session_id, row.url]),
+    [['ci', topic.id, 'branch', 'claude-1', 'https://github.com/o/r/actions/runs/5']],
+  );
+  assert.match(items()[0].text, /réussi/);
 });
 
 test('a task that is done joins the topic it is linked to', async () => {

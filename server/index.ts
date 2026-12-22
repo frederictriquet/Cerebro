@@ -45,7 +45,7 @@ import { registerAnalysisRoutes } from './analysis-routes.ts';
 import { AgendaReminders, ReminderSettingsStore, type AgendaRemindersOptions } from './agenda-reminders.ts';
 import { registerAgendaRoutes } from './agenda-routes.ts';
 import { CalendarFeed } from './calendar.ts';
-import { CALENDAR_ICS_URL, loadRemotes, MACHINE_NAME } from './config.ts';
+import { CALENDAR_ICS_URL, loadRemotes, MACHINE_NAME, SLACK_WATCH_ENABLED } from './config.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { registerExecutionRoutes } from './execution-routes.ts';
@@ -63,6 +63,8 @@ import { registerGlobalBacklogRoutes } from './global-backlog-routes.ts';
 import { registerHookRoutes } from './hook-routes.ts';
 import { PipelineWatcher } from './pipeline-watches.ts';
 import { TopicCollector } from './topic-collector.ts';
+import { registerTopicRoutes } from './topic-routes.ts';
+import { restoreTopicWatches } from './topic-watches.ts';
 import { TopicSettingsStore } from './topic-settings.ts';
 import { TopicStore } from './topic-store.ts';
 import { registerSystemRoutes } from './system-routes.ts';
@@ -160,6 +162,7 @@ export async function buildServer(
     log: (cause, message) => app.log.error(cause, message),
   });
   notifier.setTopicCollector(topicCollector);
+  if (SLACK_WATCH_ENABLED) restoreTopicWatches(notifier, topicStore, (cause) => topicCollector.fail('slack', cause));
   db.onTaskChange((change) => topicCollector.taskChanged(change));
   sessions.setLaunchPromptListener((session, prompt, user) => topicCollector.launchPrompt(session, prompt, user));
   const pipelines = new PipelineWatcher(
@@ -524,8 +527,10 @@ export async function buildServer(
     calendar,
     reminders,
     topics: topicCollector,
+    topicStore,
     broadcast,
   });
+  registerTopicRoutes(context);
   registerSessionTaskRoutes(app, db, context.sessionTokenValid, (sessionId) => {
     const session = db.getSession(sessionId);
     if (session !== null) broadcast({ type: 'session', session });

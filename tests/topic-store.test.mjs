@@ -523,3 +523,145 @@ test('the sources an active topic follows are listed with their topic, its proje
     db.close();
   }
 });
+
+test('the counts of a topic are its contributions and those that became its own after the owner opened it', () => {
+  const { db, store } = setup();
+  try {
+    const first = store.createTopic({ title: 'Premier' }, 1);
+    const second = store.createTopic({ title: 'Second' }, 2);
+    store.createTopic({ title: 'Vide' }, 3);
+    store.addItem(message({ sourceRef: 'a', topicId: first.id }), 10);
+    store.addItem(message({ sourceRef: 'b', topicId: first.id }), 20);
+    store.addItem(message({ sourceRef: 'c', topicId: second.id }), 30);
+    store.addItem(message({ sourceRef: 'd' }), 40);
+    store.addItem(message({ sourceRef: 'f', topicId: first.id }), 15);
+    store.markSeen(first.id, 15);
+    const counts = store.counts();
+    assert.deepEqual(
+      counts.get(first.id),
+      { items: 3, unseen: 1 },
+      'what arrived at the very moment of the visit was seen',
+    );
+    assert.deepEqual(counts.get(second.id), { items: 1, unseen: 1 }, 'a topic never opened since it exists: all new');
+    assert.equal(counts.size, 2, 'a topic without contribution has no count');
+    const loose = store.addItem(message({ sourceRef: 'e' }), 5).item;
+    store.attachItem(loose.id, first.id, 'manual', null, 50);
+    assert.deepEqual(store.counts().get(first.id), { items: 4, unseen: 2 }, 'attached after the visit: new');
+    store.markSeen(first.id, 60);
+    assert.equal(store.counts().get(first.id).unseen, 0);
+    const proposed = store.createTopic({ title: 'Proposé', seenAt: null }, 70);
+    store.addItem(message({ sourceRef: 'g', topicId: proposed.id }), 0);
+    assert.deepEqual(store.counts().get(proposed.id), { items: 1, unseen: 1 }, 'a topic never opened: all is new');
+    assert.equal(store.unclassifiedCount(), 1);
+    store.deleteItem(store.unclassifiedItems()[0].id);
+    assert.equal(store.unclassifiedCount(), 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('the subscribers of each topic are listed, the oldest subscription first', () => {
+  const { db, project, store } = setup();
+  try {
+    for (const id of ['s1', 's2', 's3']) makeSession(db, project, { id });
+    const first = store.createTopic({ title: 'Premier' }, 1);
+    const second = store.createTopic({ title: 'Second' }, 2);
+    store.subscribe(first.id, 's2', 0, 10);
+    store.subscribe(first.id, 's1', 0, 11);
+    store.subscribe(second.id, 's3', 0, 12);
+    assert.deepEqual(store.subscribers().get(first.id), ['s2', 's1']);
+    assert.deepEqual(store.subscribers().get(second.id), ['s3']);
+    assert.equal(store.subscribers().size, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test('a page of the chronology is cut at the cursor of the last item, keeps items of the same moment apart and filters by source', () => {
+  const { db, store } = setup();
+  try {
+    const topic = store.createTopic({ title: 'Agenda' }, 1);
+    const other = store.createTopic({ title: 'Autre' }, 2);
+    for (const [ref, at] of [
+      ['a', 100],
+      ['b', 200],
+      ['c', 200],
+      ['d', 200],
+      ['e', 300],
+    ])
+      store.addItem(message({ sourceRef: ref, occurredAt: at, topicId: topic.id }), 10);
+    store.addItem(message({ source: 'ci', sourceRef: 'ci', occurredAt: 250, topicId: topic.id }), 10);
+    store.addItem(message({ sourceRef: 'x', occurredAt: 999, topicId: other.id }), 10);
+    const refs = (page) => page.items.map((item) => item.sourceRef);
+    const first = store.topicItemsPage(topic.id, { before: null, limit: 3, source: null });
+    assert.deepEqual(refs(first), ['e', 'ci', 'd']);
+    assert.match(first.next, /^200\.\d+$/);
+    const second = store.topicItemsPage(topic.id, { before: first.next, limit: 3, source: null });
+    assert.deepEqual(refs(second), ['c', 'b', 'a']);
+    assert.equal(second.next, null, 'exactly the last page: no cursor');
+    const third = store.topicItemsPage(topic.id, { before: first.next, limit: 2, source: null });
+    assert.deepEqual(refs(third), ['c', 'b']);
+    assert.ok(third.next);
+    assert.deepEqual(refs(store.topicItemsPage(topic.id, { before: third.next, limit: 2, source: null })), ['a']);
+    assert.deepEqual(refs(store.topicItemsPage(topic.id, { before: null, limit: 10, source: 'ci' })), ['ci']);
+    assert.deepEqual(store.topicItemsPage('nobody', { before: null, limit: 10, source: null }), {
+      items: [],
+      next: null,
+    });
+  } finally {
+    db.close();
+  }
+});
+
+test('merging a topic into another passes what it holds and archives it with a link', () => {
+  const { db, project, store } = setup();
+  try {
+    makeSession(db, project, { id: 's1' });
+    makeSession(db, project, { id: 's2' });
+    const from = store.createTopic(
+      {
+        title: 'Ancien',
+        sources: [
+          { kind: 'branch', ref: 'a' },
+          { kind: 'slack', ref: 'C1' },
+        ],
+      },
+      1,
+    );
+    const into = store.createTopic({ title: 'Nouveau', sources: [{ kind: 'branch', ref: 'a' }] }, 2);
+    const third = store.createTopic({ title: 'Voisin' }, 3);
+    store.addItem(message({ sourceRef: 'a', topicId: from.id }), 10);
+    store.addItem(message({ sourceRef: 'b' }), 11);
+    const proposed = store.addItem(message({ sourceRef: 'c' }), 12).item;
+    db.connection.prepare('UPDATE topic_items SET nearest_topic_id = ? WHERE id = ?').run(from.id, proposed.id);
+    store.subscribe(from.id, 's1', 1, 20);
+    store.subscribe(from.id, 's2', 1, 21);
+    store.subscribe(into.id, 's2', 5, 22);
+    db.connection.prepare('UPDATE topics SET synthesis_version = 7 WHERE id = ?').run(into.id);
+    const merged = store.mergeTopics(from.id, into.id, 100);
+    assert.deepEqual([merged.id, merged.updatedAt, merged.lastContributionAt], [into.id, 100, 100]);
+    assert.deepEqual(merged.sources.map((source) => `${source.kind}:${source.ref}`).sort(), ['branch:a', 'slack:C1']);
+    assert.equal(store.topicItems(into.id).length, 1);
+    assert.equal(store.topicItems(from.id).length, 0);
+    assert.equal(store.getItem(proposed.id).nearestTopicId, into.id);
+    const old = store.getTopic(from.id);
+    assert.deepEqual([old.status, old.mergedInto, old.sources, old.updatedAt], ['archived', into.id, [], 100]);
+    assert.deepEqual(store.subscribers().get(into.id), ['s1', 's2'], 'by date of subscription, not by arrival');
+    assert.equal(store.subscribers().get(from.id), undefined);
+    const versions = db.connection
+      .prepare('SELECT session_id, last_version FROM topic_subscriptions WHERE topic_id = ? ORDER BY session_id')
+      .all(into.id)
+      .map((row) => [row.session_id, row.last_version]);
+    assert.deepEqual(
+      versions,
+      [
+        ['s1', 7],
+        ['s2', 5],
+      ],
+      'a new subscriber has the synthesis as it stands; an old one keeps its own',
+    );
+    assert.equal(store.getTopic(third.id).updatedAt, 3);
+  } finally {
+    db.close();
+  }
+});
