@@ -121,7 +121,7 @@ Lot 2 du plan (`docs/refonte/PLAN.md`) pour le cadre et les écrans réorganisé
 
 ## [SPEC-UI-13] Vue mobile
 
-- La vue mobile garde ses écrans (SPEC.md, « Interface › Vue mobile »). S'y ajoutent avec leur lot : réponses aux questions de l'analyse dans l'onglet « À traiter » ([SPEC-PL-3]) ; réunions et exécutions du jour sur l'accueil ([SPEC-AG-6]) ; propositions de topic dans « À traiter », avec Créer et Ignorer, « Rattacher à… » restant sur le bureau ([SPEC-TP-3], choix de cette spec).
+- La vue mobile garde ses écrans (SPEC.md, « Interface › Vue mobile »). S'y ajoutent avec leur lot : réponses aux questions de l'analyse dans l'onglet « À traiter » ([SPEC-PL-3]) ; réunions et exécutions du jour sur l'accueil ([SPEC-AG-6] ; section « Aujourd'hui » en tête de l'onglet « À traiter », complément du lot 6 [SPEC-AG-11]) ; propositions de topic dans « À traiter », avec Créer et Ignorer, « Rattacher à… » restant sur le bureau ([SPEC-TP-3], choix de cette spec).
 - Onglets en bas d'écran calqués sur le rail : hors périmètre de cette refonte (choix de cette spec : non maquettés, et la vue mobile actuelle remplace déjà les commandes Slack).
 
 ## [SPEC-UI-14] Écrans non maquettés

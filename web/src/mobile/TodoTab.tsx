@@ -5,6 +5,7 @@ import { TopicProposals } from '../topics/TopicProposals.tsx';
 import { useTopicProposals } from '../topics/useTopicProposals.ts';
 import type { Session } from '../../../shared/types.ts';
 import { SessionCard } from './SessionCard.tsx';
+import { TodaySection } from './TodaySection.tsx';
 import { todoSessions } from './todo.ts';
 
 function Section({ id, title, sessions }: { id: string; title: string; sessions: Session[] }) {
@@ -25,8 +26,18 @@ function Section({ id, title, sessions }: { id: string; title: string; sessions:
   );
 }
 
-/** Onglet « À traiter » de l'accueil : sessions qui attendent une réponse, tours terminés, puis sessions en cours. */
+/** Onglet « À traiter » de l'accueil : « Aujourd'hui » (réunions et exécutions du jour), puis ce qui attend l'utilisateur. */
 export function TodoTab() {
+  return (
+    <>
+      <TodaySection />
+      <TodoList />
+    </>
+  );
+}
+
+/** Ce qui attend : décisions, topics proposés, sessions qui attendent une réponse, tours terminés, sessions en cours. */
+function TodoList() {
   const { sessions, hasData, questions, questionsError } = useStore();
   const { proposals, topics, error: proposalsError } = useTopicProposals();
   if (!hasData) return <p className="m-hint">Chargement…</p>;

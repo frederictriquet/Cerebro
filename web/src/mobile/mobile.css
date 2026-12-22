@@ -1074,3 +1074,67 @@
   bottom: 12px;
   right: 0;
 }
+
+/* [SPEC-AG-6] « Aujourd'hui » de l'accueil : une ligne par réunion ou exécution, l'heure à gauche, l'état à droite. */
+.m-today-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.m-today-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.m-today-hours {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-today-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.m-today-kind,
+.m-today-project {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.m-today-phase {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.m-today-phase.current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.m-today-phase.soon {
+  color: var(--waiting);
+}
+
+.m-today-day {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.m-today-note {
+  display: block;
+  color: var(--muted);
+}
