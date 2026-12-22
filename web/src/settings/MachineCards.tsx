@@ -6,7 +6,7 @@ import { SlackPanel } from '../frame/SlackPanel.tsx';
 import { compatibilityText, useMachineInfo, versionLabel } from '../MachineSwitcher.tsx';
 import { useStore } from '../store.tsx';
 import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
-import { UsageDetail } from '../UsageGauges.tsx';
+import { UsageTable } from '../UsageGauges.tsx';
 import { SaveError } from './controls.tsx';
 
 // [SPEC-UI-9] The cards of the machine column. They show and change the settings the status bar reads (the frame holds
@@ -14,7 +14,7 @@ import { SaveError } from './controls.tsx';
 
 export function AccountsCard() {
   const { usage } = useMachineSettings();
-  return <UsageDetail state={usage} />;
+  return <UsageTable state={usage} />;
 }
 
 export function SlackMachineCard() {

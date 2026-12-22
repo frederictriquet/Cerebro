@@ -706,7 +706,7 @@ test('l’élément de la barre d’état lit les exécutions de tous les projet
 
 const windowOf = (label, percent, extra = {}) => ({ label, percent, resetsAt: null, minutes: null, ...extra });
 const noCeiling = { percent: null, error: null };
-const { UsageSummary, UsageDetail } = await (
+const { UsageSummary, UsageDetail, UsageTable } = await (
   await compile('UsageGauges')
 )({
   react,
@@ -1008,4 +1008,164 @@ test('the status bar marks the ceiling of the scheduler on each gauge and holds 
   const broken = renderToStaticMarkup(h(UsageDetail, { state: state({ percent: null, error: 'JSON invalide' }) }));
   assert.match(broken, /Plafond de lancement illisible : JSON invalide/);
   assert.doesNotMatch(broken, /gauge-ceiling|hors lancements/);
+});
+
+// [SPEC-UI-9] « Comptes LLM » as a table: one row per account, then what it says about itself.
+const tableUsage = () => [
+  {
+    agent: 'claude',
+    windows: [
+      windowOf('5 h', 4, { minutes: 300 }),
+      windowOf('Semaine', 15, { minutes: 10080, resetsAt: '2026-12-24T12:00:00Z' }),
+      windowOf('Semaine Fable', 61, { minutes: 10080 }),
+    ],
+    error: null,
+    auth: null,
+    updatedAt: '2026-12-20T11:59:00Z',
+  },
+  {
+    agent: 'codex',
+    windows: [],
+    error: 'Aucune session Codex récente',
+    auth: { loginExpiresAt: null, accessExpiresAt: null, renewedAt: null, error: 'Non connecté' },
+    updatedAt: null,
+  },
+];
+const idleUpdate = { updating: false, checkedAt: null, lastRun: null, error: null };
+const tableUpdates = () => [
+  { agent: 'claude', installed: '2.1.356', latest: '2.1.356', available: false, auto: true, ...idleUpdate },
+  { agent: 'codex', installed: '0.179.0', latest: '0.180.0', available: true, auto: false, ...idleUpdate },
+];
+const tableState = (usage, updates = tableUpdates()) => ({
+  usage,
+  failed: false,
+  ceiling: noCeiling,
+  updates,
+  replaceUpdate() {},
+});
+const rowsOf = (markup) => markup.split('<tr').slice(1);
+
+test('« Comptes LLM » : une ligne par compte, avec son état, ses 5 h, sa semaine et sa mise à jour automatique', () => {
+  const withCodexReading = tableUsage();
+  withCodexReading[1].updatedAt = '2026-12-20T11:55:00Z';
+  const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(withCodexReading) }));
+  assert.match(
+    markup,
+    /<th scope="col">Compte<\/th><th scope="col">État<\/th><th scope="col">5 h<\/th><th scope="col">Sem\.<\/th><th scope="col">Màj auto<\/th>/,
+  );
+  const [claude, codex] = rowsOf(markup).filter((row) => /<th scope="row"/.test(row));
+  assert.match(claude, /<th scope="row" class="usage-name">claude<\/th>/);
+  // The state: the version and « à jour », the reset of the week, the week of a model that has no column.
+  assert.match(claude, /v2\.1\.356<\/span><span class="update-ok"[^>]*>à jour/);
+  assert.match(claude, /réinit\. dans/);
+  assert.match(claude, /Semaine Fable <b class="gauge-value ok">61 %<\/b>/);
+  // The figures sit in their own columns.
+  assert.match(claude, /<td class="usage-percent"><span class="gauge-value ok"[^>]*>4 %<\/span><\/td>/);
+  assert.match(claude, /<td class="usage-percent"><span class="gauge-value ok"[^>]*>15 %<\/span><\/td>/);
+  // The checkbox of the automatic update is the one of the CLI, named by its agent.
+  assert.match(claude, /<input type="checkbox" aria-label="Mise à jour automatique : claude" checked=""\/>/);
+  assert.match(codex, /<th scope="row" class="usage-name">codex<\/th>/);
+  // Codex only publishes its quotas while it runs: the row says how old the reading is, the others do not.
+  assert.match(codex, /quotas relevés/);
+  assert.doesNotMatch(claude, /quotas relevés/);
+  assert.match(codex, /<button type="button" class="update-badge"[^>]*>↑ 0\.180\.0<\/button>/);
+  assert.match(codex, /aria-label="Mise à jour automatique : codex"/);
+  assert.doesNotMatch(codex, /checked=""/);
+  // An account without a window shows dashes, not zeros.
+  assert.equal([...codex.matchAll(/<td class="usage-percent">—<\/td>/g)].length, 2);
+});
+
+test('« Comptes LLM » : la colonne « Sem. » lit la semaine du compte, pas celle d’un modèle, et colore le niveau', () => {
+  const usage = [
+    {
+      agent: 'claude',
+      windows: [windowOf('Semaine Fable', 33), windowOf('Semaine', 95), windowOf('5 h', 72, { minutes: 300 })],
+      error: null,
+      auth: null,
+      updatedAt: null,
+    },
+    // Gemini names its windows after itself, and publishes the quota of the other models in a group of their own.
+    {
+      agent: 'gemini',
+      windows: [windowOf('Claude/GPT Semaine', 12), windowOf('Gemini Semaine', 41)],
+      error: null,
+      auth: null,
+      updatedAt: null,
+    },
+  ];
+  const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(usage, []) }));
+  const [claude, gemini] = rowsOf(markup).filter((row) => /<th scope="row"/.test(row));
+  assert.match(claude, /<td class="usage-percent"><span class="gauge-value warn"[^>]*>72 %<\/span><\/td>/);
+  assert.match(claude, /<td class="usage-percent"><span class="gauge-value high"[^>]*>95 %<\/span><\/td>/);
+  // The week of the account is in its column, the week of a model is read in the state, and only that one.
+  assert.equal([...claude.matchAll(/class="usage-other"/g)].length, 1);
+  assert.match(claude, /Semaine Fable <b class="gauge-value ok">33 %<\/b>/);
+  assert.match(gemini, /<td class="usage-percent"><span class="gauge-value ok"[^>]*>41 %<\/span><\/td>/);
+  assert.match(gemini, /Claude\/GPT Semaine <b class="gauge-value ok">12 %<\/b>/);
+  assert.doesNotMatch(gemini, /Gemini Semaine <b/);
+});
+
+test('« Comptes LLM » : la version et la case de mise à jour sont sur la ligne principale d’un agent, pas sur ses autres comptes', () => {
+  const claude = (account) => ({
+    agent: 'claude',
+    account,
+    windows: [windowOf('5 h', 5), windowOf('Semaine', 6)],
+    error: null,
+    auth: null,
+    updatedAt: null,
+  });
+  const usage = [claude({ id: null, label: 'main@example.test' }), claude({ id: 'b', label: 'two@example.test' })];
+  const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(usage) }));
+  const [main, extra] = rowsOf(markup).filter((row) => /<th scope="row"/.test(row));
+  assert.match(main, /<span class="usage-account" title="main@example\.test">main<\/span>/);
+  assert.match(main, /update-version/);
+  assert.match(main, /Mise à jour automatique/);
+  assert.match(extra, /<span class="usage-account" title="two@example\.test">two<\/span>/);
+  assert.doesNotMatch(extra, /update-version|Mise à jour automatique/);
+  assert.match(extra, /<td class="usage-auto">—<\/td>/);
+});
+
+test('« Comptes LLM » : l’échec de la dernière mise à jour est dit sous le compte, avec la dernière ligne de la sortie', () => {
+  const updates = tableUpdates();
+  updates[0].lastRun = { ok: false, at: '2026-12-20T10:00:00Z', output: 'npm warn\nnpm ERR! EACCES' };
+  updates[1].lastRun = { ok: true, at: '2026-12-20T10:00:00Z', output: 'fait' };
+  const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(tableUsage(), updates) }));
+  const notes = markup.split('<tr class="usage-note">').slice(1);
+  assert.equal(notes.length, 2, 'the failed update and the failed reading each have their line, a good run none');
+  assert.match(notes[0], /Échec de la mise à jour \([^)]+\) : npm ERR! EACCES<\/p>/);
+  assert.doesNotMatch(markup, /Échec de la mise à jour[^<]*fait/);
+});
+
+test('« Comptes LLM » : ce qui a échoué est une phrase sous le compte, une seule fois, et le Grok garde son aide', () => {
+  const usage = tableUsage();
+  usage[1].error = 'Non connecté';
+  const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(usage) }));
+  const notes = markup.split('<tr class="usage-note">').slice(1);
+  assert.equal(notes.length, 1, 'only the account that failed has a line for it');
+  assert.equal([...notes[0].matchAll(/Non connecté/g)].length, 1, 'the same sentence is not said twice');
+  assert.match(notes[0], /<p class="usage-error high"[^>]*>Non connecté<\/p>/);
+  // The login that failed is told there, not in the state cell.
+  assert.doesNotMatch(
+    rowsOf(markup).find((row) => /<th scope="row" class="usage-name">codex/.test(row)),
+    /auth-line/,
+  );
+
+  const grok = [{ agent: 'grok', windows: [], error: 'aucun quota publié', auth: null, updatedAt: null }];
+  const grokMarkup = renderToStaticMarkup(h(UsageTable, { state: tableState(grok, []) }));
+  assert.match(grokMarkup, /<p class="usage-error" title="[^"]+">aucun quota publié<\/p>/);
+  // Without an update the CLI cannot be changed from here.
+  assert.match(grokMarkup, /<td class="usage-auto">—<\/td>/);
+});
+
+test('« Comptes LLM » : le plafond illisible et l’attente se disent, et le compte au plafond est marqué', () => {
+  assert.match(renderToStaticMarkup(h(UsageTable, { state: { ...tableState(null), failed: true } })), /Indisponible/);
+  assert.match(renderToStaticMarkup(h(UsageTable, { state: tableState(null) })), /Chargement…/);
+  const state = tableState(tableUsage());
+  const broken = renderToStaticMarkup(
+    h(UsageTable, { state: { ...state, ceiling: { percent: null, error: 'JSON invalide' } } }),
+  );
+  assert.match(broken, /Plafond de lancement illisible : JSON invalide/);
+  const held = renderToStaticMarkup(h(UsageTable, { state: { ...state, ceiling: { percent: 15, error: null } } }));
+  assert.equal([...held.matchAll(/hors lancements/g)].length, 1);
+  assert.match(held, /plafond de lancement 15 %/);
 });

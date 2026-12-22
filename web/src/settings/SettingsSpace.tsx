@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { CodeEditor, projectEditor } from '../CodeEditor.tsx';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
+import { useMachineSettings } from '../frame/MachineSettings.tsx';
 import { useMachineInfo } from '../MachineSwitcher.tsx';
 import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
 import {
+  accountAlertsNote,
   cardDomId,
   GATHERED,
   MACHINE_CARDS,
@@ -104,7 +106,12 @@ function MachineCardBody({ card }: { card: SettingsCard }) {
 function Card({ card, resetKey, children }: { card: SettingsCard; resetKey?: string; children: ReactNode }) {
   const domId = cardDomId(card);
   return (
-    <section id={domId} className="card settings-card" aria-labelledby={`${domId}-title`} tabIndex={-1}>
+    <section
+      id={domId}
+      className={`card settings-card${card.id === 'accounts' ? ' settings-card-wide' : ''}`}
+      aria-labelledby={`${domId}-title`}
+      tabIndex={-1}
+    >
       <h3 id={`${domId}-title`}>{card.title}</h3>
       <ErrorBoundary zone={card.title} resetKey={resetKey}>
         {children}
@@ -120,19 +127,44 @@ function reveal(card: SettingsCard): void {
   element.focus({ preventScroll: true });
 }
 
-function MenuSection({ title, cards, empty }: { title: string; cards: readonly SettingsCard[]; empty?: string }) {
+/** A heading of the menu, then one row per card: the one last opened is marked, and a card may carry a note. */
+function MenuSection({
+  title,
+  cards,
+  empty,
+  current,
+  notes,
+  onOpen,
+}: {
+  title: string;
+  cards: readonly SettingsCard[];
+  empty?: string;
+  current: string | null;
+  notes?: Readonly<Record<string, string>>;
+  onOpen: (card: SettingsCard) => void;
+}) {
   return (
     <div className="settings-menu-section">
       <h3>{title}</h3>
       {cards.length === 0 && empty !== undefined ? <p className="meta">{empty}</p> : null}
       <ul>
-        {cards.map((card) => (
-          <li key={cardDomId(card)}>
-            <button type="button" className="settings-menu-item" onClick={() => reveal(card)}>
-              {card.title}
-            </button>
-          </li>
-        ))}
+        {cards.map((card) => {
+          const id = cardDomId(card);
+          const note = notes?.[id];
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                className={`settings-menu-item${id === current ? ' current' : ''}`}
+                aria-current={id === current ? 'location' : undefined}
+                onClick={() => onOpen(card)}
+              >
+                {card.title}
+                {note === undefined ? null : <span className="settings-menu-note">{note}</span>}
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -145,9 +177,12 @@ function MenuSection({ title, cards, empty }: { title: string; cards: readonly S
  */
 export function SettingsSpace({ project }: { project: Project | null }) {
   const { projects } = useStore();
+  const { usage } = useMachineSettings();
   const machine = useMachineInfo()?.local.name ?? 'cette machine';
   const [query, setQuery] = useState('');
   const [codeOpen, setCodeOpen] = useState(false);
+  // The card the menu opened last; the first one shown until then, and again once the search leaves it out.
+  const [opened, setOpened] = useState<string | null>(null);
   const projectCards = project === null ? [] : matchingCards(PROJECT_CARDS, query);
   const machineCards = matchingCards(MACHINE_CARDS, query);
 
@@ -155,13 +190,21 @@ export function SettingsSpace({ project }: { project: Project | null }) {
     return <CodeEditor target={projectEditor(project)} onClose={() => setCodeOpen(false)} />;
   }
 
+  const shown = [...projectCards, ...machineCards].map(cardDomId);
+  const current = opened !== null && shown.includes(opened) ? opened : (shown[0] ?? null);
+  const open = (card: SettingsCard): void => {
+    setOpened(cardDomId(card));
+    reveal(card);
+  };
+  const alerts = accountAlertsNote(usage.usage);
+  const notes = alerts === null ? undefined : { [cardDomId({ column: 'machine', id: 'accounts' })]: alerts };
   const projectTitle = project === null ? 'Projet' : `Projet · ${project.name}`;
   return (
     <div className="settings-space">
       <h1 className="sr-only">Réglages</h1>
       <div className="settings-grid">
         <div className="settings-side">
-          <nav className="settings-menu" aria-label="Menu des réglages">
+          <div className="settings-search-row">
             <input
               type="search"
               className="settings-search"
@@ -173,35 +216,47 @@ export function SettingsSpace({ project }: { project: Project | null }) {
                 if (event.key === 'Escape') setQuery('');
               }}
             />
-            <MenuSection
-              title={projectTitle}
-              cards={projectCards}
-              empty={project === null ? 'Choisissez un projet dans la barre du haut.' : undefined}
-            />
-            <MenuSection title={`Machine · ${machine}`} cards={machineCards} />
-          </nav>
-          <div className="settings-boxes">
-            <section className="settings-box" aria-label="Portée">
-              <h3>Portée</h3>
-              <dl>
-                {SCOPE_LEVELS.map(({ level, rule }) => (
-                  <div key={level}>
-                    <dt>{level}</dt>
-                    <dd>{rule}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-            <section className="settings-box" aria-label="Rassemble ici">
-              <h3>Rassemble ici</h3>
-              <ul>
-                {GATHERED.map(({ was, now }) => (
-                  <li key={was}>
-                    {was} <span aria-hidden="true">→</span> {now.join(' · ')}
-                  </li>
-                ))}
-              </ul>
-            </section>
+          </div>
+          <div className="settings-side-body">
+            <nav className="settings-menu" aria-label="Menu des réglages">
+              <MenuSection
+                title={projectTitle}
+                cards={projectCards}
+                empty={project === null ? 'Choisissez un projet dans la barre du haut.' : undefined}
+                current={current}
+                onOpen={open}
+              />
+              <MenuSection
+                title={`Machine · ${machine}`}
+                cards={machineCards}
+                current={current}
+                notes={notes}
+                onOpen={open}
+              />
+            </nav>
+            <div className="settings-boxes">
+              <section className="settings-box" aria-label="Portée">
+                <h3>Portée</h3>
+                <dl>
+                  {SCOPE_LEVELS.map(({ level, rule }) => (
+                    <div key={level}>
+                      <dt>{level}</dt>
+                      <dd>{rule}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+              <section className="settings-box" aria-label="Rassemble ici">
+                <h3>Rassemble ici</h3>
+                <ul>
+                  {GATHERED.map(({ was, now }) => (
+                    <li key={was}>
+                      {was} <span aria-hidden="true">→</span> {now.join(' · ')}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            </div>
           </div>
         </div>
 
@@ -209,52 +264,57 @@ export function SettingsSpace({ project }: { project: Project | null }) {
           <header className="settings-column-head">
             <h2>{projectTitle}</h2>
             {project === null ? null : (
-              <p className="meta">S’applique aux sessions de ce projet ; change avec l’onglet de projet.</p>
+              <p className="meta" title="S’applique aux sessions de ce projet ; change avec l’onglet de projet.">
+                S’applique aux sessions de ce projet ; change avec l’onglet de projet.
+              </p>
             )}
             {project === null ? null : (
-              <span
-                className="pill"
-                title="Un choix s’enregistre au clic, un texte à la sortie du champ. Le nom et le dossier ont leur bouton « Enregistrer »."
-              >
-                enregistrement automatique
-              </span>
+              <AutosavePill title="Un choix s’enregistre au clic, un texte à la sortie du champ. Le nom et le dossier ont leur bouton « Enregistrer »." />
             )}
           </header>
-          {project === null ? (
-            <div className="card settings-invite">
-              {projects.length === 0 ? (
-                <p>
-                  Aucun projet pour le moment : créez-en un depuis <a href={href('#/')}>l’accueil</a>.
-                </p>
-              ) : (
-                <p>
-                  Choisissez un projet dans la barre du haut pour régler ses sessions par défaut, ses commits, son
-                  council ou son Slack.
-                </p>
-              )}
-            </div>
-          ) : (
-            projectCards.map((card) => (
-              <Card key={`${project.id}-${card.id}`} card={card} resetKey={project.id}>
-                <ProjectCardBody card={card} project={project} onOpenCode={() => setCodeOpen(true)} />
-              </Card>
-            ))
-          )}
+          <div className="settings-column-body">
+            {project === null ? (
+              <div className="card settings-invite">
+                {projects.length === 0 ? (
+                  <p>
+                    Aucun projet pour le moment : créez-en un depuis <a href={href('#/')}>l’accueil</a>.
+                  </p>
+                ) : (
+                  <p>
+                    Choisissez un projet dans la barre du haut pour régler ses sessions par défaut, ses commits, son
+                    council ou son Slack.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="settings-masonry">
+                {projectCards.map((card) => (
+                  <Card key={`${project.id}-${card.id}`} card={card} resetKey={project.id}>
+                    <ProjectCardBody card={card} project={project} onOpenCode={() => setCodeOpen(true)} />
+                  </Card>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         <section className="settings-column" aria-label="Réglages de la machine">
           <header className="settings-column-head">
             <h2>{`Machine · ${machine}`}</h2>
-            <p className="meta">S’applique à toutes les sessions de cette machine, quel que soit le projet.</p>
-            <span className="pill" title="Un choix s’enregistre au clic, un texte à la sortie du champ.">
-              enregistrement automatique
-            </span>
+            <p className="meta" title="S’applique à toutes les sessions de cette machine, quel que soit le projet.">
+              S’applique à toutes les sessions de cette machine, quel que soit le projet.
+            </p>
+            <AutosavePill title="Un choix s’enregistre au clic, un texte à la sortie du champ." />
           </header>
-          {machineCards.map((card) => (
-            <Card key={card.id} card={card}>
-              <MachineCardBody card={card} />
-            </Card>
-          ))}
+          <div className="settings-column-body">
+            <div className="settings-masonry">
+              {machineCards.map((card) => (
+                <Card key={card.id} card={card}>
+                  <MachineCardBody card={card} />
+                </Card>
+              ))}
+            </div>
+          </div>
         </section>
 
         {(project === null || projectCards.length === 0) && machineCards.length === 0 ? (
@@ -262,5 +322,27 @@ export function SettingsSpace({ project }: { project: Project | null }) {
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** « ✓ enregistré automatiquement », at the right of the head of a column. */
+function AutosavePill({ title }: { title: string }) {
+  return (
+    <span className="pill ok settings-autosave" title={title}>
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="m5 12.5 4.5 4.5L19 7" />
+      </svg>
+      enregistré automatiquement
+    </span>
   );
 }

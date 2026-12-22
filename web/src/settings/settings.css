@@ -1,7 +1,27 @@
-/* [SPEC-UI-9] Settings space: a menu, the project column and the machine column side by side; one column when narrow. */
+/*
+ * [SPEC-UI-9] Settings space, as the mockup draws it: three panels side by side that fill the height (the menu, the
+ * project, the machine), each one scrolling on its own, the cards of a column in a masonry. Under 1180px the page
+ * stacks: the menu, the columns, then the two boxes, and the space itself scrolls.
+ */
+
+.pane.padded:has(.settings-space) {
+  padding: 8px;
+  overflow: hidden;
+}
+
+.view-tab-panel:has(> .settings-space) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
 
 .settings-space {
+  flex: 1;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
   container: settings / inline-size;
 }
 
@@ -13,8 +33,13 @@
 }
 
 /* Narrow and middle widths: the menu comes first and the two boxes last, around the columns. */
-.settings-side {
+.settings-side,
+.settings-side-body {
   display: contents;
+}
+
+.settings-search-row {
+  grid-column: 1 / -1;
 }
 
 .settings-menu {
@@ -26,7 +51,6 @@
 }
 
 .settings-search {
-  grid-column: 1 / -1;
   width: 100%;
 }
 
@@ -56,21 +80,39 @@
 }
 
 .settings-menu-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   width: 100%;
-  padding: 4px 8px;
+  height: 25px;
+  padding: 0 10px;
+  overflow: hidden;
   border: 0;
   border-radius: var(--radius);
   background: none;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .settings-menu-item:hover {
-  background: var(--bg-2);
+  background: var(--bg-hover);
+}
+
+.settings-menu-item.current {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.settings-menu-note {
+  flex: none;
+  margin-left: auto;
+  color: var(--danger);
+  font-size: 10.5px;
 }
 
 .settings-box {
@@ -78,8 +120,8 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--bg-1);
-  font-size: 12px;
   color: var(--muted);
+  font-size: 12px;
 }
 
 .settings-box dl {
@@ -129,12 +171,36 @@
   order: 3;
 }
 
+.pill.settings-autosave {
+  gap: 4px;
+  color: var(--running);
+  border-color: var(--running-border);
+  font-family: var(--font-sans);
+}
+
+.settings-masonry {
+  column-width: 300px;
+  column-gap: 8px;
+}
+
+/* « Comptes LLM » is a table: it takes the whole width of the machine column, above the other cards. */
+.settings-card-wide {
+  column-span: all;
+}
+
+/* A card as the mockup draws it: a box with a bar for its title, then its settings close together. */
 .settings-card {
-  margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+  margin: 0 0 8px;
+  padding: 2px 10px 8px;
+  break-inside: avoid;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-2);
+  font-size: 12px;
 }
 
 .settings-card:focus-visible {
@@ -142,11 +208,17 @@
 }
 
 .settings-card > h3 {
-  margin: 0;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 0 -10px 2px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text);
   font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--faint);
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .settings-card p {
@@ -206,6 +278,103 @@
   margin: 0;
 }
 
+/* The choices read as in the mockup: words only, so that the four agents and the four modes fit a narrow card. */
+.settings-card .choice .agent-logo,
+.settings-card .choice .mode-icon {
+  display: none;
+}
+
+.settings-card .choice-group.compact .choice {
+  padding: 2px 7px;
+}
+
+/* « Comptes LLM »: one row per account. */
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.usage-table th {
+  height: 24px;
+  padding: 0 6px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.usage-table thead th:nth-child(n + 3) {
+  text-align: right;
+}
+
+.usage-table tbody th,
+.usage-table td {
+  padding: 6px;
+  border-top: 1px solid var(--line-soft);
+  vertical-align: top;
+}
+
+.usage-table .usage-name {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.usage-table .usage-name > * {
+  margin-right: 6px;
+}
+
+.usage-table .usage-state > * {
+  display: block;
+}
+
+.usage-table .usage-state .usage-state-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.usage-table .usage-note td {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.usage-table .usage-note .usage-error {
+  margin: 0;
+}
+
+.usage-table .usage-note .usage-error.high {
+  color: var(--danger);
+}
+
+.usage-table .usage-note .usage-error + .usage-error {
+  margin-top: 2px;
+}
+
+.usage-table .usage-percent {
+  width: 52px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.usage-table .usage-auto {
+  width: 66px;
+  text-align: center;
+}
+
+.usage-table thead th {
+  white-space: nowrap;
+}
+
+.usage-table .usage-other b {
+  font-weight: 600;
+}
+
 /* The message of a search without result comes right after the (empty) columns. */
 .settings-none {
   order: 1;
@@ -217,6 +386,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
+  .settings-search-row,
   .settings-menu,
   .settings-boxes,
   .settings-none {
@@ -224,28 +394,127 @@
   }
 }
 
-/* From 1180px the menu takes the left column, with the boxes under it. */
+/* From 1180px the three panels fill the height of the space, side by side, and scroll on their own. */
 @container settings (min-width: 1180px) {
   .settings-grid {
-    grid-template-columns: 210px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: clamp(190px, 13vw, 230px) minmax(0, 1.55fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 8px;
+    align-items: stretch;
+    height: 100%;
   }
 
-  .settings-side {
-    position: sticky;
-    top: 0;
+  .settings-side,
+  .settings-column {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 0;
     min-width: 0;
-    max-height: calc(100vh - 130px);
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--bg-1);
+  }
+
+  .settings-search-row {
+    flex: none;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .settings-side-body {
+    display: block;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     scrollbar-width: thin;
   }
 
   .settings-menu,
   .settings-boxes {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+    display: block;
+  }
+
+  .settings-menu-section h3,
+  .settings-box h3 {
+    margin: 0;
+    padding: 8px 10px 4px;
+    border-top: 1px solid var(--line);
+  }
+
+  .settings-menu-section:first-child h3 {
+    border-top: 0;
+  }
+
+  .settings-menu-section ul {
+    padding-bottom: 4px;
+  }
+
+  .settings-menu-section .meta {
+    margin: 0;
+    padding: 0 10px 6px;
+  }
+
+  .settings-box {
+    padding: 0 0 8px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  .settings-box h3 {
+    padding-bottom: 6px;
+  }
+
+  .settings-box dl,
+  .settings-box ul {
+    gap: 5px;
+    padding: 0 10px;
+  }
+
+  .settings-box dt {
+    font-size: 11.5px;
+  }
+
+  .settings-column-head {
+    flex: none;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .settings-column-head h2 {
+    flex: none;
+    font-size: 13px;
+  }
+
+  .settings-column-head p {
+    flex: 1 1 auto;
+    min-width: 0;
+    order: 0;
+    overflow: hidden;
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settings-column-head .settings-autosave {
+    flex: none;
+    margin-left: auto;
+  }
+
+  .settings-column-body {
+    flex: 1;
+    min-height: 0;
+    padding: 8px;
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
 
   .settings-none {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { enqueueSave, saveDraft } from '../web/src/settings/autosave.ts';
 import {
+  accountAlertsNote,
   cardDomId,
   GATHERED,
   MACHINE_CARDS,
@@ -29,9 +30,9 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Commit et push',
     'Résolution des conflits',
     'Copies de travail',
-    'Automatisation',
     'Planification',
     'Topics du projet',
+    'Automatisation',
     'Council',
     'Slack du projet',
     'Extensions',
@@ -39,16 +40,37 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
   ]);
   assert.deepEqual(titles(MACHINE_CARDS), [
     'Comptes LLM',
-    'Planificateur',
     'Slack',
     'Notifications et son',
     'Agenda Outlook',
     'Advisor et Trust',
+    'Planificateur',
     'Topics de la machine',
     'Machines',
   ]);
   const ids = [...PROJECT_CARDS, ...MACHINE_CARDS].map(cardDomId);
   assert.equal(new Set(ids).size, ids.length, 'chaque carte a son identifiant dans la page');
+});
+
+test('le menu compte les comptes en alerte à droite de « Comptes LLM », et se tait sans alerte', () => {
+  const account = (agent, error = null, authError = null) => ({
+    agent,
+    windows: [],
+    error,
+    auth:
+      authError === null ? null : { loginExpiresAt: null, accessExpiresAt: null, renewedAt: null, error: authError },
+    updatedAt: null,
+  });
+  assert.equal(accountAlertsNote(null), null, 'before the first reading nothing is said');
+  assert.equal(accountAlertsNote([]), null);
+  assert.equal(accountAlertsNote([account('claude'), account('codex')]), null);
+  assert.equal(accountAlertsNote([account('claude'), account('codex', 'hors ligne')]), '1 alerte');
+  assert.equal(accountAlertsNote([account('claude', null, 'Non connecté')]), '1 alerte', 'a login that failed counts');
+  // An account that fails in two ways is one alert, not two.
+  assert.equal(
+    accountAlertsNote([account('claude', 'illisible', 'Non connecté'), account('gemini', 'hors ligne')]),
+    '2 alertes',
+  );
 });
 
 test('le menu « Rassemble ici » ne renvoie qu’à des cartes qui existent', () => {
@@ -74,7 +96,7 @@ test('la recherche garde les cartes dont le titre ou un réglage contient chaque
   // Automatisation card, whose « Découpage » is the one of the tasks.
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'couleur')), ['Général']);
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'découpage')), ['Commit et push', 'Automatisation']);
-  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'seuil')), ['Automatisation', 'Topics du projet']);
+  assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'seuil')), ['Topics du projet', 'Automatisation']);
   assert.deepEqual(titles(matchingCards(MACHINE_CARDS, 'retenus')), ['Topics de la machine']);
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'à classer')), ['Topics du projet']);
   assert.deepEqual(titles(matchingCards(PROJECT_CARDS, 'MODÈLE effort')), [

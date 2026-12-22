@@ -1,3 +1,5 @@
+import type { AgentUsage } from '../../../shared/machine.ts';
+import { plural } from '../format.ts';
 import { filterPickerItems } from '../picker.ts';
 
 /**
@@ -44,13 +46,6 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
     keywords: 'chemins régénérables web/dist node_modules nettoyage',
   },
   {
-    id: 'automation',
-    column: 'project',
-    title: 'Automatisation',
-    keywords:
-      'analyse découpage sous-tâches seuil confiance lancement automatique validation agent modèle effort création dépendance description',
-  },
-  {
     id: 'planning',
     column: 'project',
     title: 'Planification',
@@ -63,6 +58,13 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
     title: 'Topics du projet',
     keywords:
       'sources nouveau topic seuil score conservation à classer jours nouveautés injecter sessions abonnées slack pipelines prompts fins de tour notes de réunion',
+  },
+  {
+    id: 'automation',
+    column: 'project',
+    title: 'Automatisation',
+    keywords:
+      'analyse découpage sous-tâches seuil confiance lancement automatique validation agent modèle effort création dépendance description',
   },
   {
     id: 'council',
@@ -88,13 +90,6 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     keywords: 'quota jauges consommation réinitialisation reconnexion mise à jour cli claude codex grok gemini',
   },
   {
-    id: 'scheduler',
-    column: 'machine',
-    title: 'Planificateur',
-    keywords:
-      'global plafond sessions simultanées quota rattrapage session imposée suspendre lancement automatique pipeline',
-  },
-  {
     id: 'slack',
     column: 'machine',
     title: 'Slack',
@@ -114,6 +109,13 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
   },
   { id: 'advisor', column: 'machine', title: 'Advisor et Trust', keywords: 'advisor trust dossier approbation modèle' },
   {
+    id: 'scheduler',
+    column: 'machine',
+    title: 'Planificateur',
+    keywords:
+      'global plafond sessions simultanées quota rattrapage session imposée suspendre lancement automatique pipeline',
+  },
+  {
     id: 'topics',
     column: 'machine',
     title: 'Topics de la machine',
@@ -122,6 +124,15 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
   },
   { id: 'machines', column: 'machine', title: 'Machines', keywords: 'version cerebro compatibilité pairs' },
 ];
+
+/**
+ * The note at the right of « Comptes LLM » in the menu, in red: how many accounts the card shows with an error, a
+ * login that failed or figures that could not be read; null when none does, or before the first read.
+ */
+export function accountAlertsNote(usage: readonly AgentUsage[] | null): string | null {
+  const count = usage?.filter((entry) => entry.error !== null || (entry.auth?.error ?? null) !== null).length ?? 0;
+  return count === 0 ? null : plural(count, 'alerte', 'alertes');
+}
 
 /** The cards whose title or keywords contain every word typed in the search field, in their order. */
 export function matchingCards(cards: readonly SettingsCard[], query: string): SettingsCard[] {

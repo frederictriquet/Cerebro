@@ -1030,7 +1030,7 @@ const machineCards = await (
   '../TrustFoldersSettings.tsx': {
     TrustFoldersPanel: ({ enabled }) => h('div', { 'data-stub': 'trust', 'data-enabled': String(enabled) }),
   },
-  '../UsageGauges.tsx': { UsageDetail: () => h('div', { 'data-stub': 'usage' }) },
+  '../UsageGauges.tsx': { UsageTable: () => h('div', { 'data-stub': 'usage' }) },
 });
 
 test('les cartes de la machine lisent les réglages que la barre d’état lit', () => {
@@ -1283,7 +1283,7 @@ test('« Machines » liste la machine et ses pairs avec leur version et leur com
 });
 
 // The space itself: every card is a marker, so what is checked is the menu, the columns and the invitation.
-const spaceState = { projects: [{ id: 'p1' }], query: '', sets: [] };
+const spaceState = { projects: [{ id: 'p1' }], query: '', opened: null, sets: [], usage: [] };
 const cardMarker = (name) => (props) => h('div', { 'data-card': name, 'data-project': props.project?.id ?? '' });
 const space = await (
   await compile('settings/SettingsSpace')
@@ -1292,7 +1292,7 @@ const space = await (
   react: {
     ...react,
     useState: (initial) => [
-      typeof initial === 'string' ? spaceState.query : initial,
+      typeof initial === 'string' ? spaceState.query : initial === null ? spaceState.opened : initial,
       (value) => spaceState.sets.push(value),
     ],
   },
@@ -1300,6 +1300,7 @@ const space = await (
   '../CodeEditor.tsx': { CodeEditor: marker('code'), projectEditor: (item) => ({ key: item.id }) },
   '../ErrorBoundary.tsx': { ErrorBoundary: ({ children }) => children },
   '../MachineSwitcher.tsx': { useMachineInfo: () => ({ local: { name: 'atelier' } }) },
+  '../frame/MachineSettings.tsx': { useMachineSettings: () => ({ usage: { usage: spaceState.usage } }) },
   '../route.ts': { href: (path) => path },
   '../store.tsx': {
     useStore: () => ({
@@ -1354,22 +1355,27 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'project:Commit et push',
     'project:Résolution des conflits',
     'project:Copies de travail',
-    'project:Automatisation',
     'project:Planification',
     'project:Topics du projet',
+    'project:Automatisation',
     'project:Council',
     'project:Slack du projet',
     'project:Extensions',
     'project:Supprimer le projet',
     'machine:Comptes LLM',
-    'machine:Planificateur',
     'machine:Slack',
     'machine:Notifications et son',
     'machine:Agenda Outlook',
     'machine:Advisor et Trust',
+    'machine:Planificateur',
     'machine:Topics de la machine',
     'machine:Machines',
   ]);
+  // Only the table of the accounts takes the whole width of its column.
+  assert.deepEqual(
+    [...markup.matchAll(/<section id="([^"]+)" class="card settings-card settings-card-wide"/g)].map((m) => m[1]),
+    ['settings-machine-accounts'],
+  );
   assert.match(markup, /data-card="topics-project"/);
   assert.match(markup, /data-card="topics-machine"/);
   assert.match(markup, /data-card="agenda"/, 'the card of the agenda is the one of its body');
@@ -1377,7 +1383,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /placeholder="Chercher un réglage…"/);
   assert.match(markup, /<h2>Projet · Fournil<\/h2>/);
   assert.match(markup, /<h2>Machine · atelier<\/h2>/);
-  assert.equal([...markup.matchAll(/enregistrement automatique/g)].length, 2);
+  assert.equal([...markup.matchAll(/enregistré automatiquement/g)].length, 2);
   assert.match(markup, /data-card="delete" data-protected="false"/);
   const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
   assert.match(guarded, /data-card="delete" data-protected="true"/);
@@ -1394,18 +1400,18 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
   const all = html(h(space.SettingsSpace, { project: null }));
   assert.deepEqual(cardsOf(all), [
     'machine:Comptes LLM',
-    'machine:Planificateur',
     'machine:Slack',
     'machine:Notifications et son',
     'machine:Agenda Outlook',
     'machine:Advisor et Trust',
+    'machine:Planificateur',
     'machine:Topics de la machine',
     'machine:Machines',
   ]);
   assert.match(all, /Choisissez un projet dans la barre du haut pour régler ses sessions par défaut/);
   assert.match(all, /<p class="meta">Choisissez un projet dans la barre du haut\.<\/p>/);
   assert.match(all, /<h2>Projet<\/h2>/);
-  assert.equal([...all.matchAll(/enregistrement automatique/g)].length, 1, 'only the machine column saves by itself');
+  assert.equal([...all.matchAll(/enregistré automatiquement/g)].length, 1, 'only the machine column saves by itself');
 
   spaceState.projects = [];
   const none = html(h(space.SettingsSpace, { project: null }));
@@ -1425,7 +1431,7 @@ test('la recherche garde les cartes concernées dans le menu et les colonnes, et
     'machine:Agenda Outlook',
   ]);
   // The menu follows the search: one entry per card that stays.
-  assert.equal([...found.matchAll(/class="settings-menu-item"/g)].length, 4);
+  assert.equal([...found.matchAll(/class="settings-menu-item( current)?"/g)].length, 4);
   assert.doesNotMatch(found, /Aucun réglage ne correspond/);
 
   spaceState.query = 'introuvable';
@@ -1444,6 +1450,89 @@ test('la recherche garde les cartes concernées dans le menu et les colonnes, et
   const machineOnly = html(h(space.SettingsSpace, { project: null }));
   assert.deepEqual(cardsOf(machineOnly), ['machine:Comptes LLM', 'machine:Planificateur']);
   spaceState.query = '';
+});
+
+test('le menu marque la première carte au départ, puis la dernière ouverte, et la perd quand la recherche l’écarte', () => {
+  spaceState.query = '';
+  spaceState.projects = [{ id: 'p1' }];
+  const current = (markup) =>
+    [...markup.matchAll(/<button[^>]*class="settings-menu-item current"[^>]*>([^<]*)/g)].map((m) => m[1]);
+  assert.deepEqual(current(html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }))), ['Général']);
+  assert.match(
+    html(h(space.SettingsSpace, { project: project({ id: 'p1' }) })),
+    /<button type="button" class="settings-menu-item current" aria-current="location">Général/,
+  );
+  // With « Tous » there is no project card: the first card of the machine is the one.
+  assert.deepEqual(current(html(h(space.SettingsSpace, { project: null }))), ['Comptes LLM']);
+
+  spaceState.opened = 'settings-machine-slack';
+  assert.deepEqual(current(html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }))), ['Slack']);
+  // The card opened last is gone once the search leaves it out: the first one that stays takes its place.
+  spaceState.query = 'quota';
+  assert.deepEqual(current(html(h(space.SettingsSpace, { project: null }))), ['Comptes LLM']);
+  spaceState.opened = null;
+  spaceState.query = '';
+});
+
+test('le menu dit en rouge combien de comptes sont en alerte, à droite de « Comptes LLM » seulement', () => {
+  spaceState.query = '';
+  spaceState.projects = [{ id: 'p1' }];
+  const failing = (agent) => ({ agent, windows: [], error: 'hors ligne', auth: null, updatedAt: null });
+  assert.doesNotMatch(html(h(space.SettingsSpace, { project: null })), /settings-menu-note/);
+  spaceState.usage = [failing('claude'), failing('codex')];
+  try {
+    const markup = html(h(space.SettingsSpace, { project: null }));
+    assert.deepEqual(
+      [...markup.matchAll(/<span class="settings-menu-note">([^<]*)<\/span>/g)].map((m) => m[1]),
+      ['2 alertes'],
+    );
+    assert.match(markup, /Comptes LLM<span class="settings-menu-note">2 alertes<\/span>/);
+  } finally {
+    spaceState.usage = [];
+  }
+});
+
+test('un clic sur une ligne du menu fait défiler jusqu’à la carte, la met au point et la marque', () => {
+  spaceState.query = '';
+  spaceState.sets.length = 0;
+  const calls = [];
+  const element = {
+    scrollIntoView: (options) => calls.push(['scroll', options.block]),
+    focus: (options) => calls.push(['focus', options.preventScroll]),
+  };
+  const ids = [];
+  globalThis.document = { getElementById: (id) => (ids.push(id), id === 'settings-machine-slack' ? element : null) };
+  try {
+    const tree = expand(space.SettingsSpace({ project: null }));
+    const rows = find(tree, (node) => node.type === 'button' && node.props.className?.startsWith('settings-menu-item'));
+    const labelOf = (row) => [row.props.children].flat()[0];
+    const slack = rows.find((row) => labelOf(row) === 'Slack');
+    slack.props.onClick();
+    assert.deepEqual(spaceState.sets, ['settings-machine-slack']);
+    assert.deepEqual(calls, [
+      ['scroll', 'start'],
+      ['focus', true],
+    ]);
+    // A card the page does not hold (the search left it out meanwhile) is only marked, nothing throws.
+    rows.find((row) => labelOf(row) === 'Machines').props.onClick();
+    assert.deepEqual(ids, ['settings-machine-slack', 'settings-machine-machines']);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test('la feuille de style range les cartes en colonnes de 300 px, « Comptes LLM » sur toute la largeur, et trois panneaux dès 1180 px', async () => {
+  const css = await readFile(new URL('../web/src/settings/settings.css', import.meta.url), 'utf8');
+  assert.match(css, /\.settings-masonry \{[^}]*column-width: 300px;/);
+  assert.match(css, /\.settings-card-wide \{[^}]*column-span: all;/);
+  assert.match(
+    css,
+    /@container settings \(min-width: 1180px\) \{[\s\S]*grid-template-columns: clamp\(190px, 13vw, 230px\) minmax\(0, 1\.55fr\) minmax\(0, 1fr\);/,
+  );
+  // The three panels fill the height of the pane, and each one scrolls on its own.
+  assert.match(css, /\.pane\.padded:has\(\.settings-space\) \{[^}]*overflow: hidden;/);
+  assert.match(css, /\.settings-column-body \{[^}]*overflow-y: auto;/);
+  assert.match(css, /\.settings-side-body \{[^}]*overflow-y: auto;/);
 });
 
 test('le champ de recherche transmet ce qu’on tape, et Échap l’efface', () => {

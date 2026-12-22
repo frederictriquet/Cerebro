@@ -55,6 +55,19 @@ function usageTitle(usage: AgentUsage): string {
     : `${AGENT_LABEL[usage.agent]} · ${usage.account.label}`;
 }
 
+/** What the tooltip of a gauge says: the figure, how much of the period went by, the ceiling, the reset. */
+function gaugeTitle(window: UsageWindow, now: number, ceiling: number | null): string {
+  const elapsed = elapsedPercent(window, now);
+  return [
+    `${window.label} : ${Math.round(window.percent)} % utilisé`,
+    elapsed === null ? null : `${Math.round(elapsed)} % de la période écoulée`,
+    ceiling === null ? null : `plafond de lancement ${Math.round(ceiling)} %`,
+    window.resetsAt === null ? null : `réinitialisation ${resetDate(window.resetsAt)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function Gauge({
   window,
   now,
@@ -73,14 +86,7 @@ function Gauge({
   const percent = Math.round(window.percent);
   const elapsed = elapsedPercent(window, now);
   const mark = ceilingMark(ceiling);
-  const title = [
-    `${window.label} : ${percent} % utilisé`,
-    elapsed === null ? null : `${Math.round(elapsed)} % de la période écoulée`,
-    ceiling === null ? null : `plafond de lancement ${Math.round(ceiling)} %`,
-    window.resetsAt === null ? null : `réinitialisation ${resetDate(window.resetsAt)}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const title = gaugeTitle(window, now, ceiling);
   if (compact) {
     return (
       <span
@@ -167,60 +173,101 @@ function AuthLine({ auth, now }: { auth: AgentAuth; now: number }) {
   );
 }
 
-/** Installed version, update button when a newer one exists, and the auto-update switch. */
-function UpdateLine({ update, onChange }: { update: AgentUpdate; onChange: (next: AgentUpdate) => void }) {
+/** The call of an update action of a CLI, and what it answered when it failed. */
+function useUpdateAction(onChange: (next: AgentUpdate) => void) {
   const [failed, setFailed] = useState<string | null>(null);
   const act = (call: () => Promise<AgentUpdate>): void => {
     setFailed(null);
     void call().then(onChange, (cause: unknown) => setFailed(errorMessage(cause)));
   };
-  const lastFailure = update.lastRun !== null && !update.lastRun.ok ? update.lastRun : null;
+  return { act, failed };
+}
+
+type UpdateAct = ReturnType<typeof useUpdateAction>['act'];
+
+function UpdateVersion({ update }: { update: AgentUpdate }) {
   const checked = update.checkedAt === null ? null : `vérifié le ${formatDateTime(update.checkedAt)}`;
   return (
-    <div className="update-line">
-      <span className="update-version" title={[update.error, checked].filter(Boolean).join('\n')}>
-        {update.installed === null ? 'version inconnue' : `v${update.installed}`}
-      </span>
-      {update.updating ? (
-        <span className="update-badge busy">Mise à jour…</span>
-      ) : update.available ? (
-        <button
-          type="button"
-          className="update-badge"
-          title={`Installer ${update.latest ?? ''} (les sessions ouvertes gardent leur version jusqu'à relance)`}
-          onClick={() => act(() => startUpdate(update.agent))}
-        >
-          ↑ {update.latest}
-        </button>
-      ) : update.error === null ? (
-        <span className="update-ok" title={checked ?? undefined}>
-          à jour
-        </span>
-      ) : (
-        <span className="update-error" title={update.error}>
-          ⚠
-        </span>
-      )}
-      <label
-        className="update-auto"
-        title="Installer automatiquement les nouvelles versions (vérification toutes les heures)"
+    <span className="update-version" title={[update.error, checked].filter(Boolean).join('\n')}>
+      {update.installed === null ? 'version inconnue' : `v${update.installed}`}
+    </span>
+  );
+}
+
+/** « à jour », the button of the newer version, « Mise à jour… » or the mark of a failed check. */
+function UpdateBadge({ update, act }: { update: AgentUpdate; act: UpdateAct }) {
+  const checked = update.checkedAt === null ? null : `vérifié le ${formatDateTime(update.checkedAt)}`;
+  if (update.updating) return <span className="update-badge busy">Mise à jour…</span>;
+  if (update.available) {
+    return (
+      <button
+        type="button"
+        className="update-badge"
+        title={`Installer ${update.latest ?? ''} (les sessions ouvertes gardent leur version jusqu'à relance)`}
+        onClick={() => act(() => startUpdate(update.agent))}
       >
-        <input
-          type="checkbox"
-          checked={update.auto}
-          onChange={(event) => {
-            const auto = event.target.checked;
-            act(() => setAutoUpdate(update.agent, auto));
-          }}
-        />
-        auto update
-      </label>
+        ↑ {update.latest}
+      </button>
+    );
+  }
+  if (update.error === null) {
+    return (
+      <span className="update-ok" title={checked ?? undefined}>
+        à jour
+      </span>
+    );
+  }
+  return (
+    <span className="update-error" title={update.error}>
+      ⚠
+    </span>
+  );
+}
+
+function AutoUpdate({ update, act, label = true }: { update: AgentUpdate; act: UpdateAct; label?: boolean }) {
+  return (
+    <label
+      className="update-auto"
+      title="Installer automatiquement les nouvelles versions (vérification toutes les heures)"
+    >
+      <input
+        type="checkbox"
+        checked={update.auto}
+        aria-label={label ? undefined : `Mise à jour automatique : ${AGENT_LABEL[update.agent]}`}
+        onChange={(event) => {
+          const auto = event.target.checked;
+          act(() => setAutoUpdate(update.agent, auto));
+        }}
+      />
+      {label ? 'auto update' : null}
+    </label>
+  );
+}
+
+/** What went wrong with the last update of a CLI, or with the call that was just made. */
+function UpdateFailures({ update, failed }: { update: AgentUpdate; failed: string | null }) {
+  const lastFailure = update.lastRun !== null && !update.lastRun.ok ? update.lastRun : null;
+  return (
+    <>
       {lastFailure === null ? null : (
         <p className="usage-error" title={lastFailure.output}>
           Échec de la mise à jour ({formatDateTime(lastFailure.at)}) : {lastFailure.output.split('\n').at(-1)}
         </p>
       )}
       {failed === null ? null : <p className="usage-error">{failed}</p>}
+    </>
+  );
+}
+
+/** Installed version, update button when a newer one exists, and the auto-update switch. */
+function UpdateLine({ update, onChange }: { update: AgentUpdate; onChange: (next: AgentUpdate) => void }) {
+  const { act, failed } = useUpdateAction(onChange);
+  return (
+    <div className="update-line">
+      <UpdateVersion update={update} />
+      <UpdateBadge update={update} act={act} />
+      <AutoUpdate update={update} act={act} />
+      <UpdateFailures update={update} failed={failed} />
     </div>
   );
 }
@@ -420,5 +467,167 @@ export function UsageDetail({ state }: { state: UsageState }) {
         />
       ))}
     </div>
+  );
+}
+
+const FIVE_HOURS = 300;
+
+/** The window of an account that fills a column of the table: « 5 h » or « Semaine » of its own, not a model's week. */
+function windowOf(usage: AgentUsage, column: 'five' | 'week'): UsageWindow | undefined {
+  const prefix = `${AGENT_LABEL[usage.agent]} `;
+  return usage.windows.find((window) => {
+    const label = window.label.toLowerCase().startsWith(prefix.toLowerCase())
+      ? window.label.slice(prefix.length)
+      : window.label;
+    return column === 'five' ? window.minutes === FIVE_HOURS || label === '5 h' : label === 'Semaine';
+  });
+}
+
+function PercentCell({
+  window,
+  now,
+  ceiling,
+}: {
+  window: UsageWindow | undefined;
+  now: number;
+  ceiling: number | null;
+}) {
+  if (window === undefined) return <td className="usage-percent">—</td>;
+  return (
+    <td className="usage-percent">
+      <span className={`gauge-value ${level(window.percent)}`} title={gaugeTitle(window, now, ceiling)}>
+        {Math.round(window.percent)} %
+      </span>
+    </td>
+  );
+}
+
+function UsageRow({
+  usage,
+  update,
+  now,
+  ceiling,
+  onUpdate,
+}: {
+  usage: AgentUsage;
+  update: AgentUpdate | undefined;
+  now: number;
+  ceiling: number | null;
+  onUpdate: (next: AgentUpdate) => void;
+}) {
+  const { act, failed } = useUpdateAction(onUpdate);
+  const updated = usage.updatedAt === null ? null : Date.parse(usage.updatedAt);
+  const five = windowOf(usage, 'five');
+  const week = windowOf(usage, 'week');
+  // The other windows (the week of a model, the groups of Gemini) have no column: they are read here.
+  const others = usage.windows.filter((window) => window !== five && window !== week);
+  // What failed is a sentence, not a cell: it takes a line of its own under the account, once when two say the same.
+  const failures = [...new Set([usage.auth?.error ?? null, usage.error].filter((text) => text !== null))];
+  const lastFailure = update?.lastRun != null && !update.lastRun.ok ? update.lastRun : null;
+  const notes = failures.length > 0 || lastFailure !== null || failed !== null;
+  return (
+    <>
+      <tr>
+        <th scope="row" className="usage-name">
+          <AgentLabel agent={usage.agent} />
+          {usage.account === undefined ? null : (
+            <span className="usage-account" title={usage.account.label}>
+              {accountName(usage.account)}
+            </span>
+          )}
+          {ceiling !== null && heldOut(usage.windows, ceiling) ? <HeldOut ceiling={ceiling} /> : null}
+        </th>
+        <td className="usage-state">
+          {update === undefined ? null : (
+            <span className="usage-state-line">
+              <UpdateVersion update={update} />
+              <UpdateBadge update={update} act={act} />
+            </span>
+          )}
+          {usage.auth === null || usage.auth.error !== null ? null : <AuthLine auth={usage.auth} now={now} />}
+          {week?.resetsAt == null ? null : (
+            <span className="gauge-reset">réinit. dans {formatDuration(Date.parse(week.resetsAt) - now)}</span>
+          )}
+          {others.map((window) => (
+            <span key={window.label} className="usage-other" title={gaugeTitle(window, now, ceiling)}>
+              {window.label} <b className={`gauge-value ${level(window.percent)}`}>{Math.round(window.percent)} %</b>
+            </span>
+          ))}
+          {usage.agent === 'codex' && updated !== null ? (
+            <span className="usage-updated" title="Codex ne publie ses quotas que pendant qu'il tourne">
+              quotas relevés {relativeTime(updated, now)}
+            </span>
+          ) : null}
+        </td>
+        <PercentCell window={five} now={now} ceiling={ceiling} />
+        <PercentCell window={week} now={now} ceiling={ceiling} />
+        <td className="usage-auto">
+          {update === undefined ? '—' : <AutoUpdate update={update} act={act} label={false} />}
+        </td>
+      </tr>
+      {notes ? (
+        <tr className="usage-note">
+          <td colSpan={5}>
+            {failures.map((text) => (
+              <p
+                key={text}
+                className={`usage-error${usage.auth?.error === text ? ' high' : ''}`}
+                title={usage.agent === 'grok' && text === usage.error ? GROK_USAGE_HINT : undefined}
+              >
+                {text}
+              </p>
+            ))}
+            {update === undefined ? null : <UpdateFailures update={update} failed={failed} />}
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * [SPEC-UI-9] « Comptes LLM » as the mockup draws it: one row per account (the agent, the account when Claude has
+ * several), its state (version and update, login, reset of the week, what failed), its 5 h and weekly figures, and the
+ * automatic update of its CLI, shared by the accounts of an agent and shown on the main one.
+ */
+export function UsageTable({ state }: { state: UsageState }) {
+  const now = useNow();
+  const { usage, failed, ceiling, updates, replaceUpdate } = state;
+  if (usage === null) return <p className="empty-hint">{failed ? 'Indisponible' : 'Chargement…'}</p>;
+  return (
+    <>
+      {ceiling.error === null ? null : (
+        <p className="usage-error" role="alert">
+          Plafond de lancement illisible : {ceiling.error}
+        </p>
+      )}
+      <table className="usage-table">
+        <thead>
+          <tr>
+            <th scope="col">Compte</th>
+            <th scope="col">État</th>
+            <th scope="col">5 h</th>
+            <th scope="col">Sem.</th>
+            <th scope="col">Màj auto</th>
+          </tr>
+        </thead>
+        <tbody>
+          {usage.map((u) => (
+            <UsageRow
+              key={usageKey(u)}
+              usage={u}
+              update={u.account?.id ? undefined : updates.find((x) => x.agent === u.agent)}
+              now={now}
+              ceiling={ceiling.percent}
+              onUpdate={replaceUpdate}
+            />
+          ))}
+        </tbody>
+      </table>
+      <p className="hint">
+        « Màj auto » installe les nouvelles versions du CLI (vérification toutes les heures) ; les sessions ouvertes
+        gardent leur version jusqu’à relance.
+      </p>
+    </>
   );
 }
