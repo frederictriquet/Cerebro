@@ -196,6 +196,7 @@ const stubs = {
     usePendingFocus: () => focus.request,
     consumeFocus: (seq) => consumed.push(seq),
     PLAN_RECURRING: 'plan-recurring',
+    planTaskId: (key) => (key.startsWith('plan-task:') ? key.slice('plan-task:'.length) : null),
   },
 };
 
@@ -1060,6 +1061,79 @@ test('« Planifier une tâche récurrente… » of the palette opens the editor 
     assert.deepEqual(writes, [], 'nothing is saved until the editor says so');
   } finally {
     focus.request = null;
+  }
+});
+
+test('« Planifier… » of the inspector of a task opens its item, or a new one for the task, once the items are read', async () => {
+  const states = ['week', at(12, 21)];
+  const request = (taskId, seq) => {
+    focus.request = { space: 'agenda', key: `plan-task:${taskId}`, text: '', seq };
+  };
+  const ask = async () => {
+    const { exports, updates } = await load('agenda/AgendaSpace.tsx', stubs, states, { effects: true });
+    exports.AgendaSpace();
+    return updates;
+  };
+  const planned = scheduled({
+    id: 'i9',
+    kind: 'task',
+    taskId: 'k1',
+    title: 'Huiler les gonds',
+    label: 'Huiler les gonds',
+    recurrence: { kind: 'once', at: at(12, 22, 9) },
+    execution: { type: 'backlog' },
+  });
+  const before = { tasks: store.tasks, reading: reading.current };
+  try {
+    store.tasks = [taskOf()];
+    // The items are not read yet: the request waits, nothing opens, nothing is taken.
+    consumed.length = 0;
+    reading.current = noReading;
+    request('k1', 21);
+    assert.deepEqual([await ask(), consumed], [[], []]);
+
+    // A task that has no item: a new item for the task, from the next quarter of an hour.
+    reading.current = readingOf({ items: [] });
+    request('k1', 22);
+    const fresh = await ask();
+    assert.deepEqual(consumed, [22]);
+    assert.equal(fresh.length, 1, 'the day and the selection stay where they were');
+    assert.equal(fresh[0].index, 4);
+    const draft = fresh[0].value.draft;
+    assert.deepEqual(
+      [draft.itemId, draft.kind, draft.taskId, draft.projectId, draft.date, draft.time],
+      [null, 'task', 'k1', 'p1', '2026-12-21', '10:45'],
+    );
+    assert.equal(draft.label, 'Huiler les gonds');
+
+    // A task that is planned already: the editor opens on its item.
+    consumed.length = 0;
+    reading.current = readingOf({ items: [planned] });
+    request('k1', 23);
+    const existing = await ask();
+    assert.deepEqual(consumed, [23]);
+    assert.deepEqual(
+      [existing[0].value.draft.itemId, existing[0].value.draft.date, existing[0].value.draft.time],
+      ['i9', '2026-12-22', '09:00'],
+    );
+
+    // A reading that failed does not hold the request: the editor opens on a new item and the screen says the failure.
+    consumed.length = 0;
+    reading.current = { view: null, planningUnavailable: false, failure: 'Lecture impossible' };
+    request('k1', 24);
+    const failed = await ask();
+    assert.deepEqual(consumed, [24]);
+    assert.equal(failed[0].value.draft.taskId, 'k1');
+
+    // A task the store does not hold is taken and opens nothing.
+    consumed.length = 0;
+    reading.current = readingOf({ items: [] });
+    request('inconnue', 25);
+    assert.deepEqual([await ask(), consumed], [[], [25]]);
+  } finally {
+    focus.request = null;
+    store.tasks = before.tasks;
+    reading.current = before.reading;
   }
 });
 

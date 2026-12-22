@@ -150,6 +150,21 @@ const task = (patch = {}) => ({
 });
 const ids = (tasks, items = []) => drop.plannableTasks(tasks, items).map((one) => one.id);
 
+test('« Planifier… » of the inspector is offered to the same tasks, planned already or not [SPEC-AG-11]', () => {
+  assert.equal(drop.isPlannableTask(task()), true);
+  assert.equal(
+    drop.isPlannableTask(task({ execution: { type: 'command' }, triage: null, automation: 'manual' })),
+    true,
+  );
+  assert.equal(drop.isPlannableTask(task({ automation: 'manual' })), false);
+  assert.equal(drop.isPlannableTask(task({ triage: null })), false);
+  assert.equal(drop.isPlannableTask(task({ triage: { ...task().triage, verdict: 'human' } })), false);
+  assert.equal(drop.isPlannableTask(task({ status: 'started' })), false);
+  assert.equal(drop.isPlannableTask(task({ sessionId: 's1' })), false);
+  // Planned already: still plannable (the Agenda opens its item), but not offered in « Planifiables ».
+  assert.deepEqual(ids([task()], [{ taskId: 't1' }]), []);
+});
+
 test('« Planifiables » offers the tasks that an agent can run alone, or a command, and that nothing plans yet', () => {
   assert.deepEqual(ids([task()]), ['t1']);
   assert.deepEqual(ids([task({ id: 'c1', execution: { type: 'command' }, triage: null, automation: 'manual' })]), [

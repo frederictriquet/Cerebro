@@ -152,6 +152,7 @@ const stubs = {
     usePendingFocus: () => state.focus,
     consumeFocus: (seq) => state.calls.push(['consumeFocus', seq]),
     requestFocus: (space, key) => state.calls.push(['requestFocus', space, key]),
+    planTaskKey: (taskId) => `plan-task:${taskId}`,
   },
 };
 const tree = createTree(stubs);
@@ -807,6 +808,45 @@ test('the buttons of the inspector of a task start, close and delete that task',
   const finished = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
   click(finished.TaskInspector({ task: done }), byLabel('Rouvrir'));
   assert.deepEqual(state.calls, [['updateTask', 'done', { status: 'todo' }]]);
+});
+
+test('« Planifier… » is offered to the task that the queue can start alone, and opens the Agenda on it [SPEC-AG-11]', async () => {
+  const autonomous = { verdict: 'autonomous', confidence: 0.9, corrected: false, openQuestions: 0, analysis: null };
+  const planLabels = (candidate) => buttons(inspect(candidate)).filter((label) => label === 'Planifier…');
+  const offered = [
+    task('a1', { triage: autonomous }),
+    task('c1', { execution: command }),
+    task('c2', { execution: command, triage: { ...autonomous, verdict: 'human' } }),
+  ];
+  setWorld({ tasks: offered });
+  assert.deepEqual(
+    offered.map((candidate) => planLabels(candidate).length),
+    [1, 1, 1],
+    'an autonomous task and a command, whatever the analysis says of the command',
+  );
+  const refused = [
+    task('n1'),
+    task('n2', { triage: { ...autonomous, verdict: 'human' } }),
+    task('n3', { triage: autonomous, automation: 'manual' }),
+    task('n4', { triage: autonomous, status: 'started' }),
+    task('n5', { triage: autonomous, sessionId: 's9' }),
+    task('n6', { triage: autonomous, status: 'done' }),
+  ];
+  setWorld({ tasks: refused });
+  assert.deepEqual(
+    refused.map((candidate) => planLabels(candidate).length),
+    [0, 0, 0, 0, 0, 0],
+    'not analysed, for a human, taken over, started, in a session, done',
+  );
+
+  const planned = task('a1', { triage: autonomous });
+  setWorld({ tasks: [planned], epics: [] });
+  const { TaskInspector: Inspector } = await plain('backlog/TaskInspector.tsx', [false, 'Text']);
+  click(Inspector({ task: planned }), byLabel('Planifier…'));
+  assert.deepEqual(state.calls, [
+    ['requestFocus', 'agenda', 'plan-task:a1'],
+    ['go', '#/p/p/agenda'],
+  ]);
 });
 
 test('the delegation and the claim of the inspector are given the task, its project and the error zone', async () => {

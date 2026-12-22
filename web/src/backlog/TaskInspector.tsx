@@ -3,7 +3,9 @@ import type { Task } from '../../../shared/types.ts';
 import { ClaimToSessionButton } from '../ClaimControls.tsx';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { errorMessage, sessionTitle } from '../format.ts';
-import { href } from '../route.ts';
+import { isPlannableTask } from '../agenda/drop-model.ts';
+import { planTaskKey, requestFocus } from '../focus-request.ts';
+import { go, href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { CommandRunView } from './CommandRunView.tsx';
 import { useBacklog } from './context.ts';
@@ -71,6 +73,19 @@ export function TaskInspector({ task }: { task: Task }) {
             title={state.start.title}
           >
             {state.start.label}
+          </button>
+        ) : null}
+        {isPlannableTask(task) ? (
+          <button
+            type="button"
+            className="btn"
+            title="Ouvre l’Agenda sur cette tâche : à l’heure posée, la file la lance seule"
+            onClick={() => {
+              requestFocus('agenda', planTaskKey(task.id));
+              go(scopeHash(task.projectId, 'agenda'));
+            }}
+          >
+            Planifier…
           </button>
         ) : null}
         {state.canDelegate ? (

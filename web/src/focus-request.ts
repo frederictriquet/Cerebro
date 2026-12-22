@@ -34,6 +34,15 @@ function emit(): void {
 /** The key that asks the Agenda for a new recurring model, `text` being its instructions ([SPEC-UI-11], [SPEC-AG-6]). */
 export const PLAN_RECURRING = 'plan-recurring';
 
+const PLAN_TASK_PREFIX = 'plan-task:';
+
+/** The key that asks the Agenda to plan a task of the backlog: its editor opens on it ([SPEC-AG-11]). */
+export const planTaskKey = (taskId: string): string => `${PLAN_TASK_PREFIX}${taskId}`;
+
+/** The task a key asks to plan, null for any other key. */
+export const planTaskId = (key: string): string | null =>
+  key.startsWith(PLAN_TASK_PREFIX) ? key.slice(PLAN_TASK_PREFIX.length) : null;
+
 export function requestFocus(space: FocusSpace, key: string, text = ''): void {
   counter += 1;
   const seq = counter;

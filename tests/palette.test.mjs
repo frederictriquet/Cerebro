@@ -702,6 +702,11 @@ test('une demande d’ouverture attend son espace, n’est lue que par lui et di
     assert.deepEqual(heard, ['changed', 'changed']);
     unsubscribe();
     assert.equal(focus.PLAN_RECURRING, 'plan-recurring');
+    assert.equal(focus.planTaskKey('k1'), 'plan-task:k1');
+    assert.equal(focus.planTaskId('plan-task:k1'), 'k1');
+    assert.equal(focus.planTaskId(focus.planTaskKey('a:b')), 'a:b', 'the id is what follows the prefix');
+    assert.equal(focus.planTaskId('plan-recurring'), null);
+    assert.equal(focus.planTaskId('meeting:x'), null);
     focus.requestFocus('agenda', focus.PLAN_RECURRING, 'Relancer les paniers');
     assert.deepEqual(
       [focus.usePendingFocus('agenda').key, focus.usePendingFocus('agenda').text],

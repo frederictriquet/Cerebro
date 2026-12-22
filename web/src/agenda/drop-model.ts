@@ -118,19 +118,19 @@ export function dropNotice(payload: DragPayload, at: number, now: number, valida
 export const BAND_REFUSAL = `Les bandes Nuit et Soirée listent ce qui tombe hors de ${DAY_FROM_HOUR} h – ${DAY_TO_HOUR} h : déposer dans la grille.`;
 
 /**
- * The tasks of the backlog that can be put on the grid: not done, not started, not planned yet, and that the queue
- * starts alone at the hour given: a command, or a task that the analysis found autonomous and that the owner has not
- * taken over ([SPEC-PL-4]).
+ * A task of the backlog that can be put on the grid: not done, not started, and that the queue starts alone at the hour
+ * given: a command, or a task that the analysis found autonomous and that the owner has not taken over ([SPEC-PL-4]).
+ * « Planifier… » of the inspector of a task is offered to the same tasks ([SPEC-AG-11]).
  */
+export const isPlannableTask = (task: Task): boolean =>
+  task.status === 'todo' &&
+  task.sessionId === null &&
+  (task.execution.type === 'command' || (task.automation === 'auto' && task.triage?.verdict === 'autonomous'));
+
+/** The plannable tasks that are not planned yet: what « Planifiables » offers. */
 export function plannableTasks(tasks: readonly Task[], items: readonly Pick<LabelledItem, 'taskId'>[]): Task[] {
   const planned = new Set(items.map((item) => item.taskId));
-  return tasks.filter(
-    (task) =>
-      task.status === 'todo' &&
-      task.sessionId === null &&
-      !planned.has(task.id) &&
-      (task.execution.type === 'command' || (task.automation === 'auto' && task.triage?.verdict === 'autonomous')),
-  );
+  return tasks.filter((task) => !planned.has(task.id) && isPlannableTask(task));
 }
 
 export interface PlannableRow {

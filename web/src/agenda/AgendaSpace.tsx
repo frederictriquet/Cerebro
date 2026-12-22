@@ -4,7 +4,7 @@ import type { TodoItem } from '../../../shared/todos.ts';
 import type { Epic, Project, Session, Task } from '../../../shared/types.ts';
 import { projectThreshold } from '../backlog/triage-cell.ts';
 import { ALERT_BEFORE_MS, clock } from '../calendar.ts';
-import { consumeFocus, PLAN_RECURRING, usePendingFocus } from '../focus-request.ts';
+import { consumeFocus, PLAN_RECURRING, planTaskId, usePendingFocus } from '../focus-request.ts';
 import { errorMessage, plural } from '../format.ts';
 import { startOfDay } from '../home/model.ts';
 import { useMachineInfo } from '../MachineSwitcher.tsx';
@@ -332,7 +332,19 @@ export function AgendaSpace() {
   const focus = usePendingFocus('agenda');
   useEffect(() => {
     if (focus === null) return;
+    const taskId = planTaskId(focus.key);
+    // « Planifier… » of the inspector of a task: the editor opens on its item when it has one, on a new item otherwise.
+    // Whether it has one is told by the reading of the items: the request waits for it (it expires after 10 s).
+    if (taskId !== null && context.view === null && context.failure === null) return;
     consumeFocus(focus.seq);
+    if (taskId !== null) {
+      const item = context.view?.items.find((candidate) => candidate.taskId === taskId);
+      const task = tasks.find((candidate) => candidate.id === taskId);
+      const draft =
+        item !== undefined ? draftOfItem(item) : task !== undefined ? taskDraft(task, planStart(anchor, now)) : null;
+      if (draft !== null) open(draft);
+      return;
+    }
     if (focus.key === PLAN_RECURRING) {
       // « Planifier une tâche récurrente… »: a new model in the editor, from the text typed in the palette.
       open(recurringDraft(planStart(anchor, now), projects.length === 1 ? projects[0]!.id : null, focus.text));
@@ -343,7 +355,7 @@ export function AgendaSpace() {
     setAnchor(startOfDay(start));
     setSelected(meetingKeyOf(focus.key));
     // The request is consumed on its first run: the next renders see none, whatever else changes.
-  }, [focus, anchor, now, projects]);
+  }, [focus, anchor, now, projects, tasks, context]);
 
   // What the screen writes. The machine tells the readings that the agenda changed; a refusal rejects with its message,
   // which the button or the editor that asked shows beside itself.
