@@ -991,3 +991,37 @@ test('the clients are told when a session starts or stops following a topic, not
     socket.terminate();
   }
 });
+
+test('the neighbours of a topic come with the topic, the score and why, and an archived topic has none', async () => {
+  const base = await create({
+    title: 'Flux agenda',
+    keywords: ['ics'],
+    sources: [{ kind: 'slack', ref: THREAD }],
+  });
+  const close = await create({ title: 'Agenda ics', sources: [{ kind: 'slack', ref: THREAD }] });
+  await create({ title: 'Facturation' });
+  item({ sourceRef: 'n1', topicId: close.id });
+  const answer = await call('GET', `/api/topics/${base.id}/neighbours`);
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.length, 1);
+  const [entry] = answer.body;
+  assert.deepEqual(
+    [entry.topic.id, entry.topic.title, entry.topic.items, entry.sharedWords, entry.sharedSources, entry.score],
+    [close.id, 'Agenda ics', 1, ['agenda', 'ics'], 1, 2 / 3],
+  );
+  assert.equal('topicId' in entry, false);
+  assert.equal((await call('GET', '/api/topics/inconnu/neighbours')).status, 404);
+  await call('PATCH', `/api/topics/${base.id}`, { status: 'archived' });
+  assert.deepEqual((await call('GET', `/api/topics/${base.id}/neighbours`)).body, []);
+});
+
+test('a topic that was merged already is not merged again', async () => {
+  const first = await create({ title: 'Premier' });
+  const second = await create({ title: 'Second' });
+  const third = await create({ title: 'Troisième' });
+  assert.equal((await call('POST', `/api/topics/${first.id}/merge`, { into: second.id })).status, 200);
+  const again = await call('POST', `/api/topics/${first.id}/merge`, { into: third.id });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /déjà fusionné/);
+  assert.equal(store.getTopic(first.id).mergedInto, second.id);
+});

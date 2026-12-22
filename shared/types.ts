@@ -707,6 +707,8 @@ export type EventsMessage =
   | { type: 'peers' }
   | { type: 'slack-watches' }
   | { type: 'pipeline-watches' }
+  // [SPEC-TP-9] A topic, one of its contributions, a proposal or a lot changed.
+  | { type: 'topics' }
   // [SPEC-PL-12] The analysis of a task, its questions or its decisions changed.
   | { type: 'pipeline' }
   // [SPEC-AG-7] A scheduled item, one of its runs or the place of a to-do item in the grid changed.
@@ -1557,6 +1559,8 @@ export function parseEventsMessage(v: unknown): EventsMessage | null {
       return { type: 'slack-watches' };
     case 'pipeline-watches':
       return { type: 'pipeline-watches' };
+    case 'topics':
+      return { type: 'topics' };
     case 'pipeline':
       return { type: 'pipeline' };
     case 'agenda':

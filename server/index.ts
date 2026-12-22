@@ -33,6 +33,7 @@ import { registerRemoteGateway } from './remotes.ts';
 import { SessionManager } from './sessions.ts';
 import { registerSessionTaskRoutes } from './session-tasks.ts';
 import { notifyAnalysisQuestions } from './decision-notifications.ts';
+import { notifyTopicProposals } from './topic-notifications.ts';
 import { SlackNotifier } from './slack.ts';
 import { registerVscodeRelay, VscodeServer } from './vscode.ts';
 import { NEWS_TYPED_MAX } from '../shared/topic-news.ts';
@@ -174,6 +175,7 @@ export async function buildServer(
       ? null
       : new TopicClassifier(db, topicStore, topicSettings, {
           onChange: () => broadcast({ type: 'topics' }),
+          onProposals: notifyTopicProposals(topicStore, notifier, (cause) => topicCollector.fail('proposal', cause)),
           onArchived: (topic) => syncSlackWatches(notifier, topic),
           collectFiles: () => topicCollector.collectFiles(),
           log: (cause, message) => app.log.error(cause, message),

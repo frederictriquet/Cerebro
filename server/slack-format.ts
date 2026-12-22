@@ -146,6 +146,34 @@ const MAX_DECISION_TEXT = 160;
  * [SPEC-SL-3] The direct message for the decisions an analysis asks of the owner: the project and the task, one line per
  * decision (the first ones when there are many), and the link to the task in Cerebro. One answers in Cerebro, not here.
  */
+/**
+ * [SPEC-SL-3] [SPEC-TP-3] One direct message for the topics a batch proposes in one scope (a project, or none): each
+ * title with what it gathers, and the link to the screen where the owner decides. The titles come from an agent that
+ * read third-party messages: they are escaped and cut.
+ */
+export function proposalMessage(
+  projectName: string | null,
+  projectId: string | null,
+  proposals: readonly { title: string; items: number; sources: number }[],
+): string {
+  const count = proposals.length;
+  const lines = proposals.slice(0, MAX_DECISIONS_LISTED).map((proposal) => {
+    const title =
+      proposal.title.length > MAX_DECISION_TEXT ? `${proposal.title.slice(0, MAX_DECISION_TEXT - 1)}…` : proposal.title;
+    const sources = `${proposal.sources} ${proposal.sources > 1 ? 'sources' : 'source'}`;
+    return `• « ${escapeMrkdwn(title)} » : ${proposal.items} ${proposal.items > 1 ? 'éléments' : 'élément'}, ${sources}`;
+  });
+  const more = count > MAX_DECISIONS_LISTED ? [`… et ${count - MAX_DECISIONS_LISTED} autres`] : [];
+  const link = cerebroLink(
+    projectId === null ? '#/topics' : `#/p/${encodeURIComponent(projectId)}/topics`,
+    'Ouvrir « À classer » dans Cerebro',
+  );
+  const where = projectName === null ? '' : ` *${escapeMrkdwn(projectName)}* ·`;
+  return [`:bulb:${where} ${count} ${count > 1 ? 'topics proposés' : 'topic proposé'}`, ...lines, ...more, link].join(
+    '\n',
+  );
+}
+
 export function decisionMessage(
   projectName: string,
   taskTitle: string,

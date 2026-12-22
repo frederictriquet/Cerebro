@@ -1,6 +1,8 @@
 import { decisionsToTake } from '../backlog/decision-signal.ts';
 import { PendingQuestions } from '../backlog/PendingQuestions.tsx';
 import { useStore } from '../store.tsx';
+import { TopicProposals } from '../topics/TopicProposals.tsx';
+import { useTopicProposals } from '../topics/useTopicProposals.ts';
 import type { Session } from '../../../shared/types.ts';
 import { SessionCard } from './SessionCard.tsx';
 import { todoSessions } from './todo.ts';
@@ -26,10 +28,18 @@ function Section({ id, title, sessions }: { id: string; title: string; sessions:
 /** Onglet « À traiter » de l'accueil : sessions qui attendent une réponse, tours terminés, puis sessions en cours. */
 export function TodoTab() {
   const { sessions, hasData, questions, questionsError } = useStore();
+  const { proposals, topics, error: proposalsError } = useTopicProposals();
   if (!hasData) return <p className="m-hint">Chargement…</p>;
   const { awaiting, running } = todoSessions(sessions);
   const toDecide = decisionsToTake(questions, null);
-  if (awaiting.length === 0 && running.length === 0 && toDecide.length === 0 && questionsError === null) {
+  if (
+    awaiting.length === 0 &&
+    running.length === 0 &&
+    toDecide.length === 0 &&
+    questionsError === null &&
+    proposals.length === 0 &&
+    proposalsError === null
+  ) {
     return <p className="m-hint">Rien à traiter.</p>;
   }
   return (
@@ -45,6 +55,19 @@ export function TodoTab() {
             </p>
           )}
           <PendingQuestions pending={toDecide} />
+        </section>
+      ) : null}
+      {proposals.length > 0 || proposalsError !== null ? (
+        <section className="m-section" aria-labelledby="m-todo-topics">
+          <h3 className="m-section-title" id="m-todo-topics">
+            Topics proposés
+          </h3>
+          {proposalsError === null ? null : (
+            <p className="form-error" role="alert">
+              {proposalsError}
+            </p>
+          )}
+          <TopicProposals proposals={proposals} topics={topics} />
         </section>
       ) : null}
       <Section

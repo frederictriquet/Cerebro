@@ -653,6 +653,84 @@ test('a proposal that is sure enough creates its topic when the machine says so,
   }
 });
 
+test('a batch that opens proposals tells onProposals once, after it is committed, only of the ones that wait for the owner', async () => {
+  const told = [];
+  let env;
+  env = setup({
+    onProposals: (opened) =>
+      told.push({ opened, stored: opened.map((entry) => env.store.getProposal(entry.id)?.status) }),
+  });
+  try {
+    env.db.setProjectTopicSettings(env.project.id, {
+      sources: ['slack', 'prompt'],
+      threshold: 0.6,
+      keepUnclassifiedDays: 30,
+      injectNews: true,
+    });
+    env.write({ createAlone: true, createScore: 0.9, proposeItems: 2, proposeSources: 1 });
+    const make = (ref, source, projectId) =>
+      env.item({ sourceRef: ref, source, projectId, url: source === 'slack' ? 'https://x/p?thread_ts=1.1' : null });
+    const [a, b, c, d, e, f, g] = [
+      make('a', 'slack', env.project.id),
+      make('b', 'slack', env.project.id),
+      make('c', 'prompt', env.project.id),
+      make('d', 'slack', env.project.id),
+      make('e', 'prompt', null),
+      make('f', 'prompt', null),
+      make('g', 'slack', null),
+    ];
+    env.answer = {
+      items: [],
+      proposals: [
+        { title: 'Attend', description: '', keywords: [], itemIds: [a.id, b.id, c.id], score: 0.8 },
+        { title: 'Seule', description: '', keywords: [], itemIds: [d.id, e.id], score: 0.95 },
+        { title: 'Sans projet', description: '', keywords: [], itemIds: [f.id, g.id], score: 0.5 },
+      ],
+    };
+    await env.classifier.pass();
+    assert.equal(told.length, 1, 'one call for the batch');
+    assert.deepEqual(
+      told[0].opened.map((entry) => [entry.title, entry.projectId, entry.items, entry.sources]),
+      [
+        ['Attend', env.project.id, 3, 2],
+        ['Sans projet', null, 2, 2],
+      ],
+    );
+    assert.deepEqual(told[0].stored, ['open', 'open'], 'the proposals are in the store when they are told');
+    assert.deepEqual(
+      env.store.listProposals('created').map((proposal) => proposal.title),
+      ['Seule'],
+      'the one created alone is not announced',
+    );
+    env.answer = { items: [], proposals: [] };
+    env.item({ sourceRef: 'g' });
+    await env.classifier.pass();
+    assert.equal(told.length, 1, 'a batch that opens nothing tells nothing');
+  } finally {
+    cleanup(env);
+  }
+});
+
+test('a batch that fails tells no proposal', async () => {
+  const told = [];
+  const env = setup({ onProposals: (opened) => told.push(opened) });
+  try {
+    env.write({ proposeItems: 2, proposeSources: 1 });
+    const a = env.item({ sourceRef: 'a' });
+    const b = env.item({ sourceRef: 'b' });
+    env.answer = {
+      items: [],
+      proposals: [{ title: 'Jamais', description: '', keywords: [], itemIds: [a.id, b.id], score: 0.9 }],
+    };
+    env.fail = new Error('agent en panne');
+    await env.classifier.pass();
+    assert.deepEqual(told, []);
+    assert.equal(env.store.listProposals().length, 0);
+  } finally {
+    cleanup(env);
+  }
+});
+
 test('the lot counts what the rules attached since the lot before', async () => {
   const env = setup();
   try {

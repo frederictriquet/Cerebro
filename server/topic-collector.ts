@@ -35,7 +35,7 @@ export interface AttachRule {
 
 /** What the screen « Collecte et classement » says when a source could not be stored. */
 export interface CollectError {
-  source: ItemSource | 'news';
+  source: ItemSource | 'news' | 'proposal';
   message: string;
   at: number;
 }

@@ -114,6 +114,27 @@ export interface TopicProposal {
   notifiedAt: number | null;
 }
 
+/**
+ * Where an item comes from, for « at least N threads or sources »: the thread of a Slack message when its link names
+ * one (`thread_ts`), else its channel; the source for everything else.
+ */
+export function originOf(item: TopicItem): string {
+  if (item.source !== 'slack') return item.source;
+  const thread = item.url === null ? null : /[?&]thread_ts=([0-9.]+)/.exec(item.url)?.[1];
+  if (thread !== null && thread !== undefined) return `slack:${thread}`;
+  return `slack:${(item.sourceRef ?? '').split(':')[0]}`;
+}
+
+/** An open proposal as the message that tells the owner about it describes it. */
+export interface ProposalNotice {
+  id: string;
+  projectId: string | null;
+  title: string;
+  /** Items the proposal gathers, and the distinct threads or sources they come from. */
+  items: number;
+  sources: number;
+}
+
 export interface TopicLot {
   id: number;
   startedAt: number;

@@ -9,6 +9,7 @@ import {
   type TopicListEntry,
   type TopicProposalEntry,
 } from '../shared/topic-api.ts';
+import { topicNeighbours } from '../shared/topic-neighbours.ts';
 import type { Topic, TopicSource, TopicStatus } from '../shared/topics.ts';
 import type { RouteContext } from './route-context.ts';
 import { error, routeErrors } from './routes-util.ts';
@@ -226,6 +227,23 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
     return reply.code(204).send();
   });
 
+  /** [SPEC-TP-6] The topics close to this one, with why: what « Topics voisins › proposer une fusion » offers. */
+  app.get<{ Params: { id: string } }>('/api/topics/:id/neighbours', async (request, reply) => {
+    const result = await orError(reply, () => {
+      const topic = topicOf(request.params.id);
+      const found = topicNeighbours(topic, store.listTopics());
+      const rows = entries(found.map((entry) => entry.topic));
+      return found.map((entry, index) => ({
+        topic: rows[index],
+        score: entry.score,
+        sharedWords: entry.sharedWords,
+        sharedSources: entry.sharedSources,
+      }));
+    });
+    if (!result.ok) return result.reply;
+    return reply.send(result.value);
+  });
+
   app.post<{ Params: { id: string } }>('/api/topics/:id/merge', async (request, reply) => {
     const into = asRecord(request.body)?.into;
     if (typeof into !== 'string' || into === '')
@@ -234,6 +252,7 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
       const from = topicOf(request.params.id);
       const target = topicOf(into);
       if (from.id === target.id) throw new TopicError(409, 'Un topic ne fusionne pas avec lui-même');
+      if (from.mergedInto !== null) throw new TopicError(409, 'Ce topic est déjà fusionné dans un autre');
       if (target.status !== 'active') throw new TopicError(409, 'Le topic qui reçoit la fusion est archivé');
       const merged = store.mergeTopics(from.id, target.id, now());
       syncSlackWatches(notifier, store.getTopic(from.id) as Topic);

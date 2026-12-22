@@ -1,4 +1,5 @@
 import { taskExcerpt, type TaskQuestion } from '../shared/analysis.ts';
+import type { ProposalNotice } from '../shared/topics.ts';
 import type { Session, Task } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { OperationResult, OperationResults } from './operation-results.ts';
@@ -10,6 +11,7 @@ import { SlackRateLimitError, SlackTransientError, type SlackClient, type SlackT
 import {
   cerebroLink,
   decisionMessage,
+  proposalMessage,
   escapeMrkdwn,
   safeCodeBlock,
   sessionHeader,
@@ -433,6 +435,34 @@ export class SlackAlerts {
       ),
     );
     return sent ? untold : [];
+  }
+
+  /**
+   * [SPEC-SL-3] One direct message for the proposals a batch opened in one scope. Returns the ones it told; none when the
+   * project asks for no confirmation message (a scope without project follows the settings of the machine), the project
+   * is gone, or Slack is stopped (the check is made when the message takes its turn). A proposal belongs to the machine that classified it: no other machine tells it. A
+   * failed post is thrown, the proposals stay untold.
+   */
+  async sendProposalMessage(projectId: string | null, proposals: readonly ProposalNotice[]): Promise<ProposalNotice[]> {
+    await this.peers.ready;
+    const project = projectId === null ? null : this.db.getProject(projectId);
+    if ((projectId !== null && !project) || !this.settings(projectId).waiting) return [];
+    if (proposals.length === 0) return [];
+    const text = proposalMessage(project?.name ?? null, projectId, proposals);
+    let sent = false;
+    const key = `topic-proposals:${projectId ?? ''}`;
+    await this.client.serial(key, () =>
+      this.retrySlack(
+        key,
+        async () => {
+          if (this.client.stopped) return;
+          for (const chunk of splitMessage(text)) await this.client.postToDm(chunk);
+          sent = true;
+        },
+        () => {},
+      ),
+    );
+    return sent ? [...proposals] : [];
   }
 
   /**

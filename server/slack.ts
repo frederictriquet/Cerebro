@@ -1,4 +1,5 @@
 import type { TaskQuestion } from '../shared/analysis.ts';
+import type { ProposalNotice } from '../shared/topics.ts';
 import type { ProjectSlackSettings, Task, WatchEndedDelivery } from '../shared/types.ts';
 import type { SlackStatus, SlackWatchList } from '../shared/machine.ts';
 import { SLACK_ENABLED, SLACK_WATCH_ENABLED, SLACK_WATCH_UNCONFIGURED } from './config.ts';
@@ -210,6 +211,12 @@ export class SlackNotifier {
   notifyDecisions(task: Task, questions: readonly TaskQuestion[]): Promise<TaskQuestion[]> {
     if (!SLACK_ENABLED) return Promise.resolve([]);
     return this.alerts.sendDecisionMessage(task, questions);
+  }
+
+  /** [SPEC-SL-3] Tells the owner by direct message about the topics a batch proposes in one scope; the ones told. */
+  notifyProposals(projectId: string | null, proposals: readonly ProposalNotice[]): Promise<ProposalNotice[]> {
+    if (!SLACK_ENABLED) return Promise.resolve([]);
+    return this.alerts.sendProposalMessage(projectId, proposals);
   }
 
   /**

@@ -766,6 +766,12 @@ export class TopicStore {
     ).map(proposalFromRow);
   }
 
+  /** [SPEC-SL-3] The proposals a direct message told the owner about: they are not told again. */
+  markProposalsNotified(ids: readonly string[], at: number): void {
+    const mark = this.sql.prepare('UPDATE topic_proposals SET notified_at = ? WHERE id = ? AND notified_at IS NULL');
+    for (const id of ids) mark.run(at, id);
+  }
+
   /** Settles an open proposal; false when it is gone or was settled already. */
   settleProposal(id: string, status: Exclude<ProposalStatus, 'open'>): boolean {
     return (

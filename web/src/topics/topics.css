@@ -11,3 +11,40 @@
 .topics-space .slack-watches {
   margin: 0;
 }
+
+/* [SPEC-TP-3] A topic a batch proposes: a card under the heading of the list that holds it (« À traiter » of the phone). */
+.topic-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.topic-proposal-title {
+  font-weight: 650;
+}
+
+.topic-proposal-description {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.topic-proposal-samples {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}

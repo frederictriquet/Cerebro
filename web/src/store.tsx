@@ -88,6 +88,8 @@ export interface Store {
   pipelineWatchesVersion: number;
   // [SPEC-PL-12] Incrémenté à chaque changement d'une analyse, d'une question ou d'une décision de tâche.
   pipelineVersion: number;
+  // [SPEC-TP-9] Incrémenté à chaque changement d'un topic, d'une contribution, d'une proposition ou d'un lot.
+  topicsVersion: number;
   // [SPEC-PL-3] Les questions ouvertes de la machine (« à trancher »), les plus bloquantes d'abord.
   questions: PendingQuestion[];
   // Pourquoi la liste des questions n'a pas pu être lue ; null quand elle l'a été.
@@ -250,6 +252,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [slackWatchesVersion, setSlackWatchesVersion] = useState(0);
   const [pipelineWatchesVersion, setPipelineWatchesVersion] = useState(0);
   const [pipelineVersion, setPipelineVersion] = useState(0);
+  const [topicsVersion, setTopicsVersion] = useState(0);
   const [questions, setQuestions] = useState<PendingQuestion[]>([]);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
   const [gitSyncVersion, setGitSyncVersion] = useState(0);
@@ -397,6 +400,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             break;
           case 'pipeline':
             setPipelineVersion((n) => n + 1);
+            break;
+          case 'topics':
+            setTopicsVersion((n) => n + 1);
             break;
           case 'git-sync':
             setGitSyncVersion((n) => n + 1);
@@ -876,6 +882,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       slackWatchesVersion,
       pipelineWatchesVersion,
       pipelineVersion,
+      topicsVersion,
       questions,
       questionsError,
       gitSyncVersion,
@@ -944,6 +951,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       slackWatchesVersion,
       pipelineWatchesVersion,
       pipelineVersion,
+      topicsVersion,
       questions,
       questionsError,
       gitSyncVersion,

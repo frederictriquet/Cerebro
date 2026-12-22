@@ -20,7 +20,16 @@ import {
   parseSynthesisAnswer,
   type Synthesis,
 } from '../shared/topic-synthesis.ts';
-import { DEFAULT_TOPIC_PROJECT_SETTINGS, type AttachMode, type Topic, type TopicItem } from '../shared/topics.ts';
+import {
+  DEFAULT_TOPIC_PROJECT_SETTINGS,
+  originOf,
+  type AttachMode,
+  type ProposalNotice,
+  type Topic,
+  type TopicItem,
+} from '../shared/topics.ts';
+
+export { originOf };
 import type { Agent } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import { runHeadless, type HeadlessOptions, type JsonSchema } from './headless.ts';
@@ -132,6 +141,8 @@ export interface ClassifierOptions {
   now?: () => number;
   /** A lot, an archiving or a deletion changed what the screen shows. */
   onChange?: () => void;
+  /** [SPEC-TP-3] A batch opened proposals that wait for the owner's decision, once it is committed. Must not throw. */
+  onProposals?: (opened: ProposalNotice[]) => void;
   /** A topic was archived for lack of contributions: its Slack watches stop. */
   onArchived?: (topic: Topic) => void;
   /** Reads the commits of the tracked files, at each pass ([SPEC-TP-2]). */
@@ -153,17 +164,6 @@ async function pickAccountFromUsage(agent: Agent): Promise<{ account: string | n
   const account = await chooseClaudeAccount();
   const load = usageTracker.claudeLoads().find((candidate) => candidate.id === account)?.load ?? 0;
   return { account, load };
-}
-
-/**
- * Where an item comes from, for « at least N threads or sources »: the thread of a Slack message when its link names
- * one (`thread_ts`), else its channel; the source for everything else.
- */
-export function originOf(item: TopicItem): string {
-  if (item.source !== 'slack') return item.source;
-  const thread = item.url === null ? null : /[?&]thread_ts=([0-9.]+)/.exec(item.url)?.[1];
-  if (thread !== null && thread !== undefined) return `slack:${thread}`;
-  return `slack:${(item.sourceRef ?? '').split(':')[0]}`;
 }
 
 /** The project shared by every item, or null when they come from several or from none. */
@@ -389,8 +389,9 @@ export class TopicClassifier {
       return 'failed';
     }
     this.failures = 0;
+    let opened: ProposalNotice[];
     try {
-      this.apply(lotId, machine, topics, waiting, leftover, result);
+      opened = this.apply(lotId, machine, topics, waiting, leftover, result);
     } catch (cause) {
       this.failures++;
       this.store.failLot(lotId, errorMessage(cause), this.now());
@@ -398,6 +399,7 @@ export class TopicClassifier {
       return 'failed';
     }
     this.options.onChange?.();
+    if (opened.length > 0) this.options.onProposals?.(opened);
     return 'classified';
   }
 
@@ -548,11 +550,12 @@ export class TopicClassifier {
     waiting: TopicItem[],
     leftover: TopicItem[],
     result: BatchResult,
-  ): void {
+  ): ProposalNotice[] {
     const now = this.now();
     const topicById = new Map(topics.map((topic) => [topic.id, topic]));
     const answers = new Map(result.items.map((answer) => [answer.id, answer]));
     const waitingIds = new Set(waiting.map((item) => item.id));
+    let opened: ProposalNotice[] = [];
     this.db.transaction(() => {
       // Every item the batch looked at carries its lot, the ones it attached as well as the ones it left.
       this.store.markTried(
@@ -579,6 +582,7 @@ export class TopicClassifier {
         [...waiting.filter((item) => !attachedIds.has(item.id)), ...leftover].map((item) => [item.id, item]),
       );
       const proposed = this.proposals(machine, result.proposals, eligible, now);
+      opened = proposed.opened;
       const classified = attachedIds.size + proposed.attached.filter((id) => waitingIds.has(id)).length;
       this.store.finishLot(
         lotId,
@@ -592,6 +596,7 @@ export class TopicClassifier {
         now,
       );
     });
+    return opened;
   }
 
   /** Opens the proposals the rules allow, creates the topic of one that is sure enough when the machine says so. */
@@ -600,9 +605,10 @@ export class TopicClassifier {
     proposals: BatchProposal[],
     eligible: Map<string, TopicItem>,
     now: number,
-  ): { made: number; attached: string[] } {
+  ): { made: number; attached: string[]; opened: ProposalNotice[] } {
     const taken = new Set<string>();
     const attached: string[] = [];
+    const opened: ProposalNotice[] = [];
     let made = 0;
     for (const proposal of proposals) {
       const items = proposal.itemIds
@@ -614,7 +620,7 @@ export class TopicClassifier {
       for (const item of items) taken.add(item.id);
       const projectId = commonProject(items);
       const alone = machine.createAlone && proposal.score >= machine.createScore;
-      this.store.createProposal(
+      const row = this.store.createProposal(
         {
           projectId,
           title: proposal.title,
@@ -625,6 +631,14 @@ export class TopicClassifier {
         },
         now,
       );
+      if (!alone)
+        opened.push({
+          id: row.id,
+          projectId,
+          title: proposal.title,
+          items: items.length,
+          sources: new Set(items.map(originOf)).size,
+        });
       if (alone) {
         const settings = projectId === null ? null : (this.db.getProject(projectId)?.topicSettings ?? null);
         const topic = this.store.createTopic(
@@ -643,6 +657,6 @@ export class TopicClassifier {
       }
       made++;
     }
-    return { made, attached };
+    return { made, attached, opened };
   }
 }

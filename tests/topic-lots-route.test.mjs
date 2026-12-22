@@ -33,6 +33,14 @@ mock.method(SlackNotifier.prototype, 'poll', async () => {});
 mock.method(SlackNotifier.prototype, 'addTopicWatch', () => {
   throw new Error('Slack ne répond pas');
 });
+// [SPEC-SL-3] What the server hands to Slack when a batch opens proposals, and what a refusal looks like.
+const told = [];
+const direct = { fail: null };
+mock.method(SlackNotifier.prototype, 'notifyProposals', async (projectId, proposals) => {
+  told.push([projectId, proposals.map((entry) => entry.title)]);
+  if (direct.fail !== null) throw direct.fail;
+  return proposals;
+});
 // The classifier the server built, to run a pass by hand instead of waiting for its timer.
 const started = [];
 const start = TopicClassifier.prototype.start;
@@ -44,7 +52,7 @@ mock.method(TopicClassifier.prototype, 'start', function () {
 let app;
 let db;
 let store;
-const agent = { calls: 0, fail: null };
+const agent = { calls: 0, fail: null, answer: { items: [], proposals: [] } };
 
 before(async () => {
   mkdirSync(process.env.CEREBRO_DATA_DIR, { recursive: true });
@@ -57,7 +65,7 @@ before(async () => {
       run: async () => {
         agent.calls++;
         if (agent.fail !== null) throw agent.fail;
-        return { items: [], proposals: [] };
+        return agent.answer;
       },
     },
   });
@@ -117,3 +125,54 @@ test('the timer is read from the classifier, and the lots and the errors of both
   );
   assert.equal(agent.calls, 2);
 });
+
+test('a batch that opens a proposal has it told by direct message, and a refusal of Slack shows in the errors of the screen', async () => {
+  const classifier = started[0];
+  const ids = ['prompt', 'turn', 'prompt'].map(
+    (source, index) =>
+      store.addItem({ source, sourceRef: `p${index}`, text: `texte ${index}`, occurredAt: 2000 + index }, Date.now())
+        .item.id,
+  );
+  agent.answer = {
+    items: [],
+    proposals: [{ title: 'Nouveau sujet', description: '', keywords: [], itemIds: ids, score: 0.8 }],
+  };
+  direct.fail = new Error('Slack refuse le message');
+  assert.equal(await classifier.pass(), 'classified');
+  await until(async () => (await lots()).errors.some((entry) => entry.source === 'proposal'));
+  const failed = (await lots()).errors.find((entry) => entry.source === 'proposal');
+  assert.equal(failed.message, 'Slack refuse le message');
+  assert.deepEqual(told, [[null, ['Nouveau sujet']]]);
+  const [proposal] = store.listProposals('open');
+  assert.equal(proposal.title, 'Nouveau sujet');
+  assert.equal(proposal.notifiedAt, null, 'refused: still untold');
+
+  direct.fail = null;
+  const more = ['prompt', 'turn', 'prompt'].map(
+    (source, index) =>
+      store.addItem({ source, sourceRef: `q${index}`, text: `autre ${index}`, occurredAt: 3000 + index }, Date.now())
+        .item.id,
+  );
+  agent.answer = {
+    items: [],
+    proposals: [{ title: 'Autre sujet', description: '', keywords: [], itemIds: more, score: 0.8 }],
+  };
+  assert.equal(await classifier.pass(), 'classified');
+  await until(() =>
+    store.listProposals('open').some((entry) => entry.title === 'Autre sujet' && entry.notifiedAt !== null),
+  );
+  assert.deepEqual(told.at(-1), [null, ['Autre sujet']]);
+  assert.equal(
+    store.listProposals('open').find((entry) => entry.title === 'Nouveau sujet').notifiedAt,
+    null,
+    'the refused one is not told again by the next batch',
+  );
+});
+
+async function until(ready) {
+  for (let i = 0; i < 300; i++) {
+    if (await ready()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail('condition jamais remplie');
+}
