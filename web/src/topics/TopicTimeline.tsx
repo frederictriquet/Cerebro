@@ -3,7 +3,7 @@ import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { formatDateTime } from '../format.ts';
 import type { Synthesis } from '../../../shared/topic-synthesis.ts';
 import type { ItemSource, TopicItem } from '../../../shared/topics.ts';
-import { itemMarks, isNewItem, safeUrl, TIMELINE_FILTERS } from './topic-detail-model.ts';
+import { attachLine, itemMarks, isNewItem, safeUrl, TIMELINE_FILTERS } from './topic-detail-model.ts';
 import { clip, itemHeading } from './topic-list-model.ts';
 
 // [SPEC-TP-7] « Chronologie »: the contributions of a topic, newest first, one source at a time.
@@ -58,6 +58,7 @@ export function TopicTimeline({
               <li key={item.id} className={isNewItem(item, openedSeenAt) ? 'topic-item new' : 'topic-item'}>
                 <div className="topic-item-head">
                   <span className="topic-item-source">{itemHeading(item)}</span>
+                  {attachLine(item) === null ? null : <span className="meta">· {attachLine(item)}</span>}
                   <span className="meta">{formatDateTime(item.occurredAt)}</span>
                   {isNewItem(item, openedSeenAt) ? <span className="topic-new-badge">nouveau</span> : null}
                   {marks.map((mark) => (

@@ -1,6 +1,6 @@
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
 import { parseSynthesis, type Synthesis, type SynthesisVersion } from '../../../shared/topic-synthesis.ts';
-import type { ItemSource, TopicItem } from '../../../shared/topics.ts';
+import type { AttachMode, ItemSource, TopicItem } from '../../../shared/topics.ts';
 import { formatDateTime, plural, relativeTime, sessionTitle } from '../format.ts';
 
 // [SPEC-TP-7] The detail of a topic: the lines its synthesis, its versions and its chronology show.
@@ -40,6 +40,33 @@ export function versionLine(version: Pick<SynthesisVersion, 'added' | 'contribut
   const head = added.length === 0 ? 'texte mis à jour' : `+ ${added.join(', ')}`;
   return `${head} · ${plural(version.contributions, 'contribution')}`;
 }
+
+const ATTACH_LABELS: Record<Exclude<AttachMode, 'classified'>, string> = {
+  thread: 'par fil',
+  branch: 'par branche',
+  session: 'session abonnée',
+  file: 'fichier suivi',
+  task: 'tâche liée',
+  meeting: 'réunion suivie',
+  manual: 'à la main',
+};
+
+/**
+ * [SPEC-TP-1] How a contribution joined its topic, as the chronology says it: by rule (par fil, par branche, session
+ * abonnée, fichier suivi, tâche liée, réunion suivie), « classé 0,93 » with its score, or by hand. Null for an item that
+ * is not attached.
+ */
+export function attachLine(item: Pick<TopicItem, 'attachMode' | 'score'>): string | null {
+  if (item.attachMode === null) return null;
+  if (item.attachMode !== 'classified') return ATTACH_LABELS[item.attachMode];
+  return item.score === null ? 'classé' : `classé ${String(Math.round(item.score * 100) / 100).replace('.', ',')}`;
+}
+
+/** « 2026-12-18 » as « 18/12 », the way the mockup dates a decision; the full date stays in its tooltip. Anything else as is. */
+export const decisionDay = (date: string): string => {
+  const parts = /^\d{4}-(\d{2})-(\d{2})$/.exec(date);
+  return parts === null ? date : `${parts[2]}/${parts[1]}`;
+};
 
 export const versionDate = (version: Pick<SynthesisVersion, 'createdAt'>): string => formatDateTime(version.createdAt);
 

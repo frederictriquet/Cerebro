@@ -511,6 +511,26 @@ const part2 = (mounted) =>
   findAll(mounted.tree, (node) => node.props?.['data-synthesis'] !== undefined)[0].props.onClick();
 const buttons = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node) === label);
 
+test('[SPEC-TP-7] a decision is dated by day and month, the full date in its tooltip; anything but a date stays as it is', () => {
+  assert.equal(model.decisionDay('2026-12-18'), '18/12');
+  assert.equal(model.decisionDay('2027-01-05'), '05/01');
+  assert.equal(model.decisionDay('hier'), 'hier');
+  assert.equal(model.decisionDay('2026-12-18T10:00'), '2026-12-18T10:00');
+});
+
+test('the gestures stand in the header, between the title and the button to follow', async () => {
+  reset();
+  detailStub.value = { ...detailDefaults };
+  gesturesStub.value = quietGestures;
+  const mounted = await mountDetail({});
+  const [head] = findAll(mounted.tree, (node) => node.type === 'header');
+  const kids = [].concat(head.props.children).flat();
+  const gestures = kids.findIndex((node) => node?.props?.['data-gestures'] !== undefined);
+  const follow = kids.findIndex((node) => node?.type === 'button' && /suivre/i.test(textOf(node)));
+  assert.ok(gestures > 0, 'the gestures row is a child of the header');
+  assert.ok(follow > gestures, 'the button to follow comes after the gestures');
+});
+
 test('the header of a topic names its project, its sessions and the way to follow it or not', async () => {
   reset();
   detailStub.value = { ...detailDefaults };
@@ -741,7 +761,7 @@ test('the synthesis shows its date, the contributions by source, the decisions, 
   assert.match(page, /<h3>Décisions<\/h3><span class="meta">1<\/span>/);
   assert.match(
     page,
-    /<b>D1<\/b> 2026-12-18<\/span><span>Lecture seule<\/span><span class="meta">2 contributions<\/span>/,
+    /<span class="mono" title="2026-12-18"><b>D1<\/b> 18\/12<\/span><span>Lecture seule<\/span><span class="meta">2 contributions<\/span>/,
   );
   assert.match(page, /<dt>CI<\/dt><dd>2 échecs<\/dd>/);
   assert.match(page, /<h3>Questions ouvertes<\/h3><span class="meta">1<\/span>/);
@@ -885,6 +905,36 @@ test('the chronology shows each contribution with its source, its date, what is 
     timelineProps({ items: [item({ text: 'x'.repeat(700) })] }),
   );
   assert.match(long, new RegExp(`topic-item-text">${'x'.repeat(599)}…</p>`));
+});
+
+test('[SPEC-TP-1] the chronology says how each contribution joined its topic', async () => {
+  assert.deepEqual(
+    ['thread', 'branch', 'session', 'file', 'task', 'meeting', 'manual'].map((attachMode) =>
+      model.attachLine({ attachMode, score: null }),
+    ),
+    ['par fil', 'par branche', 'session abonnée', 'fichier suivi', 'tâche liée', 'réunion suivie', 'à la main'],
+  );
+  assert.equal(model.attachLine({ attachMode: 'classified', score: 0.9312 }), 'classé 0,93');
+  assert.equal(model.attachLine({ attachMode: 'classified', score: 0.8 }), 'classé 0,8');
+  assert.equal(model.attachLine({ attachMode: 'classified', score: null }), 'classé');
+  assert.equal(model.attachLine({ attachMode: null, score: 0.5 }), null, 'an item that is not attached says nothing');
+  const page = await markup(
+    'topics/TopicTimeline.tsx',
+    'TopicTimeline',
+    timelineProps({
+      items: [
+        item({ id: 'c1', attachMode: 'classified', score: 0.93 }),
+        item({ id: 'c2', attachMode: 'thread' }),
+        item({ id: 'c3', attachMode: null }),
+      ],
+    }),
+  );
+  assert.match(
+    page,
+    /<span class="topic-item-source">Slack · Ana<\/span><span class="meta">· classé 0,93<\/span><span class="meta">/,
+  );
+  assert.match(page, /<span class="meta">· par fil<\/span>/);
+  assert.equal([...page.matchAll(/<span class="meta">· /g)].length, 2, 'no mode, no mention');
 });
 
 test('the chronology says it is reading, or that nothing came from the source asked', async () => {

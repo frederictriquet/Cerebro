@@ -271,8 +271,10 @@
   overflow-wrap: anywhere;
 }
 
-.topic-detail-head .btn {
-  margin-left: auto;
+/* The gestures (« Injecter dans une session… », « Créer une tâche », « Résumer sur Slack ») stand at the right of the
+   title, on its line, as the mockup draws them; the button to follow comes last. */
+.topic-detail-head .topic-detail-actions {
+  margin: 0 0 0 auto;
 }
 
 .topic-detail-cols {

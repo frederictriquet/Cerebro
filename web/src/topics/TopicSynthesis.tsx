@@ -3,7 +3,7 @@ import type { TopicListEntry } from '../../../shared/topic-api.ts';
 import type { Synthesis, SynthesisVersion } from '../../../shared/topic-synthesis.ts';
 import { plural } from '../format.ts';
 import { sourceCounts } from './topic-list-model.ts';
-import { synthesisLine, versionDate, versionLine } from './topic-detail-model.ts';
+import { decisionDay, synthesisLine, versionDate, versionLine } from './topic-detail-model.ts';
 
 // [SPEC-TP-7] What the detail of a topic says of it: the synthesis and its date, the contributions by source, the
 // decisions, the facts, the open questions, the actions the synthesis suggests and the versions of the synthesis.
@@ -71,8 +71,8 @@ export function TopicSynthesis({
               <ul className="topic-decisions" aria-label="Décisions">
                 {synthesis.decisions.map((decision) => (
                   <li key={decision.id}>
-                    <span className="mono">
-                      <b>{decision.id}</b> {decision.date}
+                    <span className="mono" title={decision.date}>
+                      <b>{decision.id}</b> {decisionDay(decision.date)}
                     </span>
                     <span>{decision.statement}</span>
                     <span className="meta">{plural(decision.itemIds.length, 'contribution')}</span>

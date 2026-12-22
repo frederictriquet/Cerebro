@@ -71,6 +71,7 @@ export function TopicDetail({
         {topic.status === 'archived' ? <span className="pill">Archivé</span> : null}
         <span className="meta">{topic.projectId === null ? 'Sans projet' : projectName(topic.projectId)}</span>
         <span className="meta">{subscribersLine(topic.subscribers.length)}</span>
+        <TopicGesturesRow topic={topic} hasSynthesis={synthesis !== null} gestures={gestures} />
         <button type="button" className="btn" disabled={follow.busy} onClick={() => void follow.run()}>
           {topic.followed ? 'Ne plus suivre' : 'Suivre'}
         </button>
@@ -88,7 +89,6 @@ export function TopicDetail({
           ))}
         </ul>
       )}
-      <TopicGesturesRow topic={topic} hasSynthesis={synthesis !== null} gestures={gestures} />
       {gestures.notice === null ? null : (
         <p className="topic-notice" role="status">
           {gestures.notice.text}
