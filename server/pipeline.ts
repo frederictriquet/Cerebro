@@ -10,8 +10,10 @@ import {
 import { isActiveRun, type EpicRun } from '../shared/backlog.ts';
 import type { Session } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
+import { taskOrder } from './epic-runner.ts';
 import type { HoldKind, Scheduler } from './scheduler.ts';
 import { pendingQuestions } from './task-questions.ts';
+import { errorMessage } from './util.ts';
 
 const HOLD_WAITS: Record<HoldKind, PipelineWaits> = {
   suspended: 'suspended',
@@ -23,6 +25,16 @@ const HOLD_WAITS: Record<HoldKind, PipelineWaits> = {
 };
 
 const remaining = (subtask: TaskSubtask): boolean => subtask.status !== 'done' && subtask.status !== 'cancelled';
+
+/** « 18:30 » for an hour of today, « 23/12 à 18:30 » for another day, in the time zone of the machine. */
+export function startLabel(at: number, now: number): string {
+  const date = new Date(at);
+  const two = (value: number): string => String(value).padStart(2, '0');
+  const time = `${two(date.getHours())}:${two(date.getMinutes())}`;
+  return date.toDateString() === new Date(now).toDateString()
+    ? time
+    : `${two(date.getDate())}/${two(date.getMonth() + 1)} à ${time}`;
+}
 
 /**
  * [SPEC-PL-10] The columns of the Pipeline screen, each card with what it waits for and who it waits for. `projectId`
@@ -65,9 +77,24 @@ export async function buildPipeline(
     for (const id of epicRun.order) entrusted.set(id, epicRun);
   }
 
+  // [SPEC-PL-10] The epics given to a session at an hour and the command tasks the agenda is about to start: they are
+  // not in the queue of the scheduler, so their cards are built from the agenda below, without a rank. The tasks of
+  // such an epic show their sub-tasks there instead of a card of the queue.
+  const starts = scheduler.agenda.plannedStarts().filter((start) => {
+    const owner = start.epicId === null ? null : db.getEpic(start.epicId);
+    const task = start.taskId === null ? null : db.getTask(start.taskId);
+    const projectOfStart = owner?.projectId ?? task?.projectId;
+    return projectOfStart !== undefined && inScope(projectOfStart) && task?.status !== 'done';
+  });
+  const inPlannedEpic = new Set<string>();
+  for (const start of starts)
+    if (start.epicId !== null)
+      for (const task of db.listTasks()) if (task.epicId === start.epicId) inPlannedEpic.add(task.id);
+
   // One place in the queue per task: the sub-task of smallest rank, in the order of the plan.
   const queued = new Map<string, number>();
-  for (const item of plan.items) if (!queued.has(item.taskId)) queued.set(item.taskId, queued.size + 1);
+  for (const item of plan.items)
+    if (!queued.has(item.taskId) && !inPlannedEpic.has(item.taskId)) queued.set(item.taskId, queued.size + 1);
   const itemOf = new Map(plan.items.map((item) => [item.taskId, item]));
 
   const columns = Object.fromEntries(PIPELINE_COLUMNS.map((column) => [column, [] as PipelineCard[]])) as Record<
@@ -322,7 +349,7 @@ export async function buildPipeline(
           }`,
           at: task.updatedAt,
         });
-      else if (itemOf.has(task.id)) {
+      else if (itemOf.has(task.id) && !inPlannedEpic.has(task.id)) {
         const item = itemOf.get(task.id)!;
         add({
           ...base,
@@ -335,6 +362,70 @@ export async function buildPipeline(
           detail: item.hold ?? 'Part au prochain passage',
           at: task.updatedAt,
         });
+      }
+    }
+  }
+
+  for (const start of starts) {
+    const waits = start.waiting === null ? 'window' : start.waiting.status === 'waiting-place' ? 'place' : 'session';
+    const when = startLabel(start.at, now);
+    const why = start.waiting?.reason == null ? '' : ` · ${start.waiting.reason}`;
+    if (start.kind === 'task') {
+      // A command task: its own card, the command starts at the hour with no session and no place.
+      const task = db.getTask(start.taskId!)!;
+      add({
+        key: `${task.id}:planned`,
+        column: 'queue',
+        taskId: task.id,
+        projectId: task.projectId,
+        title: taskExcerpt(task.text),
+        label: subtaskLabel(task.id, [], ''),
+        waits: 'window',
+        detail: `${when} · commande`,
+        at: start.at,
+      });
+      continue;
+    }
+    // An epic given to a session: one card per sub-task that remains, in the order the run will take them, the first
+    // one with the hour and the others after the one before.
+    const all = db.listTasks();
+    const open = all.filter((task) => task.epicId === start.epicId && task.status !== 'done');
+    let ordered = open;
+    let problem = '';
+    try {
+      ordered = taskOrder(open, all);
+    } catch (cause) {
+      // The epic cannot start as it is: the first card says why, the tasks keep the order of the backlog.
+      problem = ` · ${errorMessage(cause)}`;
+    }
+    let previous: string | null = null;
+    for (const task of ordered) {
+      if (
+        task.execution.type !== 'llm' ||
+        task.automation !== 'auto' ||
+        openRuns.has(task.id) ||
+        task.sessionId !== null
+      )
+        continue;
+      const subtasks = store.subtasks(task.id);
+      const ids = subtasks.map((subtask) => subtask.id);
+      const left = subtasks.filter(remaining);
+      for (const step of left.length === 0 ? [null] : left) {
+        const label = subtaskLabel(task.id, ids, step?.id ?? '');
+        add({
+          key: `${step?.id ?? task.id}:planned`,
+          column: 'queue',
+          taskId: task.id,
+          projectId: task.projectId,
+          title: taskExcerpt(task.text),
+          label,
+          subtask:
+            step === null ? null : { id: step.id, position: step.position, total: subtasks.length, title: step.title },
+          waits: previous === null ? (problem === '' ? waits : 'you') : 'task',
+          detail: previous === null ? `${when} · 1re de la session de l’epic${problem || why}` : `après ${previous}`,
+          at: start.at,
+        });
+        previous = label;
       }
     }
   }

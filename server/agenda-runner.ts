@@ -67,6 +67,18 @@ export interface AgendaRunnerOptions {
 /** What the queue says of a task the agenda planned: why it does not start, and whether it waits for a place. */
 export type TaskStanding = { reason: string; place: boolean } | null;
 
+/** [SPEC-PL-10] An epic given to a session, or a command task, that the agenda is about to start. */
+export interface PlannedStart {
+  itemId: string;
+  kind: 'task' | 'epic';
+  taskId: string | null;
+  epicId: string | null;
+  /** The hour it waits for. */
+  at: number;
+  /** Its run once the hour is reached and it still waits, with why; null before the hour. */
+  waiting: { status: 'pending' | 'waiting-place'; reason: string | null } | null;
+}
+
 const NO_EARLIER = { times: [] as number[], more: 0, capped: false };
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
@@ -705,6 +717,43 @@ export class AgendaRunner {
         hours.set(item.taskId, item.recurrence.at);
     }
     return hours;
+  }
+
+  /**
+   * [SPEC-PL-10] What the agenda is about to start that the queue does not hold: the epics given to a session and the
+   * command tasks, each with the hour it waits for (the one of its open run, else its next occurrence). An item whose
+   * run has started is not listed: it is in progress.
+   */
+  plannedStarts(): PlannedStart[] {
+    const starts: PlannedStart[] = [];
+    const waiting = this.store.runsWithStatus('pending', 'waiting-place');
+    const now = this.options.now();
+    for (const item of this.store.listItems()) {
+      if (!item.enabled || item.problem !== null) continue;
+      const epic = item.kind === 'epic' && item.epicId !== null;
+      const command = item.kind === 'task' && this.isCommandTask(item);
+      if (!epic && !command) continue;
+      const open = waiting.find((run) => run.itemId === item.id);
+      const upcoming =
+        open !== undefined
+          ? open.dueAt
+          : item.recurrence.kind === 'once' && this.store.runOfOccurrence(item.id, item.recurrence.at) !== null
+            ? null
+            : nextOccurrence(item.recurrence, item.recurrence.kind === 'once' ? item.updatedAt : now);
+      if (upcoming === null) continue;
+      starts.push({
+        itemId: item.id,
+        kind: epic ? 'epic' : 'task',
+        taskId: item.taskId,
+        epicId: item.epicId,
+        at: upcoming,
+        waiting:
+          open === undefined
+            ? null
+            : { status: open.status === 'waiting-place' ? 'waiting-place' : 'pending', reason: open.reason },
+      });
+    }
+    return starts.sort((a, b) => a.at - b.at);
   }
 
   /**

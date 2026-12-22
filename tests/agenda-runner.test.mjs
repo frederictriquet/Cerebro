@@ -875,6 +875,91 @@ test('[SPEC-PL-11] a run that waits for a place or a session keeps waiting while
   assert.equal(f.only(waiting.id).status, 'running');
 });
 
+test('[SPEC-PL-10] the starts to come are the epics given to a session and the command tasks, each at the hour it waits for', async () => {
+  const f = fixture();
+  const owner = f.project();
+  const imposed = f.session(owner, 'idle');
+  const commandTask = (text) => {
+    const created = f.db.createTask(owner.id, text, null);
+    f.db.connection
+      .prepare('UPDATE tasks SET execution = ? WHERE id = ?')
+      .run(JSON.stringify({ type: 'command', commandId: 'c1', completion: 'manual' }), created.id);
+    return created;
+  };
+  const planned = (kind, ids, recurrence, extra = {}) =>
+    f.item(
+      {
+        kind,
+        title: '',
+        instructions: '',
+        maxMinutes: null,
+        recurrence,
+        execution: kind === 'epic' ? { type: 'imposed-session', sessionId: imposed.id } : { type: 'backlog' },
+        ...ids,
+        ...extra,
+      },
+      local(10, 8),
+    );
+  const epic = f.db.createEpic(owner.id, 'Un epic', '', null);
+  // Created in the opposite order of their hours, so that the order of the list is the one of the hours.
+  const task = commandTask('Sauvegarder');
+  const night = planned('task', { taskId: task.id }, { kind: 'daily', time: '08:15', end: null });
+  const evening = planned('epic', { epicId: epic.id }, { kind: 'once', at: local(10, 18, 30) });
+  // An hour that came while nobody looked (the machine slept): the item still waits for its run, at that hour.
+  const missed = commandTask('Ratée');
+  const late = planned('task', { taskId: missed.id }, { kind: 'once', at: local(10, 8, 15) });
+  // Not listed: a task of the queue (the scheduler holds it), a model, an item turned off, a command that went already.
+  const ordinary = f.db.createTask(owner.id, 'Une tâche', null);
+  planned('task', { taskId: ordinary.id }, { kind: 'once', at: local(10, 19) });
+  f.item({ title: 'Revue', recurrence: { kind: 'once', at: local(10, 19) } }, local(10, 8));
+  const off = commandTask('Éteinte');
+  planned('task', { taskId: off.id }, { kind: 'once', at: local(10, 20) }, { enabled: false });
+  const gone = commandTask('Déjà partie');
+  const went = planned('task', { taskId: gone.id }, { kind: 'once', at: local(10, 8, 30) });
+  f.store.insertRun({ itemId: went.id, dueAt: local(10, 8, 30), originalDueAt: local(10, 8, 30), status: 'running' });
+
+  const summary = () =>
+    f.runner
+      .plannedStarts()
+      .map((start) => [start.itemId, start.kind, start.taskId, start.epicId, start.at, start.waiting]);
+  assert.deepEqual(summary(), [
+    [late.id, 'task', missed.id, null, local(10, 8, 15), null],
+    [evening.id, 'epic', null, epic.id, local(10, 18, 30), null],
+    [night.id, 'task', task.id, null, local(11, 8, 15), null],
+  ]);
+
+  // A run that waits for its session or a place: its hour is the one of the run, and it says why.
+  const waiting = f.store.insertRun({
+    itemId: evening.id,
+    dueAt: local(10, 8, 20),
+    originalDueAt: local(10, 18, 30),
+    status: 'pending',
+    reason: 'Attend la fin du tour de la session imposée',
+  });
+  const ofEvening = () => summary().find((start) => start[0] === evening.id);
+  assert.deepEqual(ofEvening().slice(1, 6), [
+    'epic',
+    null,
+    epic.id,
+    local(10, 8, 20),
+    { status: 'pending', reason: 'Attend la fin du tour de la session imposée' },
+  ]);
+  f.store.updateRun(waiting.id, { status: 'waiting-place', reason: 'Plafond de sessions atteint (4/4)' });
+  assert.deepEqual(ofEvening()[5], { status: 'waiting-place', reason: 'Plafond de sessions atteint (4/4)' });
+  f.store.updateRun(waiting.id, { status: 'running' });
+  assert.deepEqual(
+    summary().map((start) => start[0]),
+    [late.id, night.id],
+    'a run that started is in progress, no longer to come',
+  );
+  f.store.updateRun(waiting.id, { status: 'succeeded', finishedAt: local(10, 8, 40) });
+  assert.deepEqual(
+    summary().map((start) => start[0]),
+    [late.id, night.id],
+    'nor is the occurrence that has gone, whatever came of it',
+  );
+});
+
 test('[SPEC-PL-8] an epic given to a session starts at its hour and ends with the run of the epic', async () => {
   const f = fixture({ maxSessions: 2 });
   const owner = f.project();

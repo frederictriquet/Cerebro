@@ -13,7 +13,7 @@ process.env.CODEX_HOME = join(root, 'codex');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { Scheduler } = await import('../server/scheduler.ts');
 const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
-const { buildPipeline } = await import('../server/pipeline.ts');
+const { buildPipeline, startLabel } = await import('../server/pipeline.ts');
 const { parseAutomationSettings } = await import('../shared/types.ts');
 const { DEFAULT_PLANNING_SETTINGS } = await import('../shared/scheduler.ts');
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -442,6 +442,265 @@ test('the tasks of an epic entrusted to a session are shown as the run’s, kept
   const held = only(waiting.id);
   assert.deepEqual([held.column, held.waits, held.questionId], ['answer', 'you', question]);
   assert.match(held.detail, /Attend ta réponse/);
+});
+
+/** Tomorrow at 18:30, local time: never the day of the test, whatever the hour it runs at. */
+const tomorrow = () => {
+  const day = new Date();
+  day.setDate(day.getDate() + 1);
+  day.setHours(18, 30, 0, 0);
+  return day.getTime();
+};
+const tomorrowLabel = () => {
+  const day = new Date(tomorrow());
+  return `${String(day.getDate()).padStart(2, '0')}/${String(day.getMonth() + 1).padStart(2, '0')} à 18:30`;
+};
+
+test('an hour is « 18:30 » today and « 23/12 à 18:30 » another day, in local time [SPEC-PL-10]', () => {
+  const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).getTime();
+  assert.equal(startLabel(at(22, 18, 30), at(22, 8, 0)), '18:30');
+  assert.equal(startLabel(at(22, 9, 5), at(22, 23, 59)), '09:05', 'an hour of today that is past is still « today »');
+  assert.equal(startLabel(at(23, 18, 30), at(22, 8, 0)), '23/12 à 18:30');
+  assert.equal(startLabel(at(5, 9, 5), at(22, 8, 0)), '05/12 à 09:05');
+});
+
+test('an epic given to a session at an hour has a card per sub-task in « En file », without rank, and its tasks leave the queue [SPEC-PL-10] [SPEC-AG-11]', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 5 });
+  const other = f.project('Beta', { parallel: 5 });
+  const epic = f.db.createEpic(owner.id, 'Poser les étagères', '', null);
+  const first = f.task(owner, { subtasks: ['todo', 'todo'], text: 'Tracer' });
+  const second = f.task(owner, { subtasks: ['todo'], text: 'Percer' });
+  const bare = f.task(owner, { analysis: null, subtasks: [], text: 'Poncer' });
+  const outside = f.task(owner, { text: 'Hors epic' });
+  for (const made of [first, second, bare]) f.db.updateTask(made.id, { epicId: epic.id });
+  f.db.updateTask(second.id, { dependsOn: [first.id] });
+  f.db.updateTask(bare.id, { dependsOn: [second.id] });
+  // A command task of the epic is a step of the run, not a sub-task of a session: it has no card here.
+  const step = f.db.createTask(owner.id, 'Compiler', null);
+  f.sql
+    .prepare('UPDATE tasks SET execution = ?, epic_id = ? WHERE id = ?')
+    .run(JSON.stringify({ type: 'command', commandId: 'c1', completion: 'manual' }), epic.id, step.id);
+  const imposed = f.session(owner, 'idle');
+  const store = f.scheduler.agenda.store;
+  const planned = store.createItem({
+    kind: 'epic',
+    projectId: null,
+    taskId: null,
+    epicId: epic.id,
+    title: '',
+    instructions: '',
+    recurrence: { kind: 'once', at: tomorrow() },
+    maxMinutes: null,
+    execution: { type: 'imposed-session', sessionId: imposed.id },
+    guards: {},
+    enabled: true,
+  });
+  const view = await f.view();
+  const cards = view.columns.queue;
+  assert.deepEqual(
+    cards.map((card) => [card.taskId, card.rank]),
+    [
+      [outside.id, 1],
+      [first.id, null],
+      [first.id, null],
+      [second.id, null],
+      [bare.id, null],
+    ],
+    'the task outside the epic keeps rank 1: the epic’s tasks do not take a rank, nor a card of the queue each',
+  );
+  const label = (card) => card.label;
+  assert.deepEqual(cards.slice(1).map(label), [
+    `${first.id.slice(0, 4)}·1`,
+    `${first.id.slice(0, 4)}·2`,
+    second.id.slice(0, 4),
+    bare.id.slice(0, 4),
+  ]);
+  assert.deepEqual(
+    cards.slice(1).map((card) => card.detail),
+    [
+      `${tomorrowLabel()} · 1re de la session de l’epic`,
+      `après ${first.id.slice(0, 4)}·1`,
+      `après ${first.id.slice(0, 4)}·2`,
+      `après ${second.id.slice(0, 4)}`,
+    ],
+  );
+  assert.deepEqual(
+    cards.slice(1).map((card) => card.waits),
+    ['window', 'task', 'task', 'task'],
+  );
+  assert.deepEqual(
+    cards.slice(1).map((card) => (card.subtask === null ? null : [card.subtask.position, card.subtask.total])),
+    [[1, 2], [2, 2], [1, 1], null],
+  );
+  assert.equal(f.find(view, step.id).length, 0);
+  assert.equal(new Set(cards.map((card) => card.key)).size, cards.length, 'the keys stay distinct');
+  assert.ok(cards.slice(1).every((card) => card.at === tomorrow() && card.sessionId === null && card.runId === null));
+  assert.equal(f.find(view, outside.id).length, 1);
+
+  // Another project does not see it; a sub-task that is done is not listed; an item turned off is not listed.
+  assert.deepEqual((await f.view(other.id)).columns.queue, []);
+  f.sql.prepare('UPDATE task_subtasks SET status = ? WHERE id = ?').run('done', first.subtasks[0]);
+  const progressed = await f.view();
+  assert.deepEqual(progressed.columns.queue.slice(1).map(label), [
+    `${first.id.slice(0, 4)}·2`,
+    second.id.slice(0, 4),
+    bare.id.slice(0, 4),
+  ]);
+  assert.equal(progressed.columns.queue[1].detail, `${tomorrowLabel()} · 1re de la session de l’epic`);
+  store.updateItem(planned.id, { enabled: false });
+  const off = await f.view();
+  assert.deepEqual(
+    off.columns.queue.map((card) => card.rank),
+    [1, 2],
+    'the tasks that the queue can start are back in it, with ranks',
+  );
+  assert.deepEqual(new Set(off.columns.queue.map((card) => card.taskId)), new Set([outside.id, first.id]));
+});
+
+test('an epic whose hour is reached shows why it waits, and one that cannot start says so on its first card [SPEC-PL-10]', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 5 });
+  const epic = f.db.createEpic(owner.id, 'Un epic', '', null);
+  const only = f.task(owner, { subtasks: ['todo'] });
+  f.db.updateTask(only.id, { epicId: epic.id });
+  const imposed = f.session(owner, 'running');
+  const store = f.scheduler.agenda.store;
+  const at = Date.now() - 60_000;
+  const planned = store.createItem(
+    {
+      kind: 'epic',
+      projectId: null,
+      taskId: null,
+      epicId: epic.id,
+      title: '',
+      instructions: '',
+      recurrence: { kind: 'once', at },
+      maxMinutes: null,
+      execution: { type: 'imposed-session', sessionId: imposed.id },
+      guards: {},
+      enabled: true,
+    },
+    at - 3_600_000,
+  );
+  const run = store.insertRun({
+    itemId: planned.id,
+    dueAt: at,
+    originalDueAt: at,
+    status: 'pending',
+    reason: 'Attend la fin du tour de la session imposée',
+  });
+  let card = (await f.view()).columns.queue[0];
+  assert.deepEqual([card.waits, card.rank], ['session', null]);
+  assert.match(card.detail, /1re de la session de l’epic · Attend la fin du tour de la session imposée$/);
+  store.updateRun(run.id, { status: 'waiting-place', reason: 'Plafond de sessions atteint (4/4)' });
+  card = (await f.view()).columns.queue[0];
+  assert.deepEqual(card.waits, 'place');
+  assert.match(card.detail, /· Plafond de sessions atteint \(4\/4\)$/);
+
+  // Two tasks that wait for each other: the run would refuse the epic, the first card says so (the screen still loads).
+  const loop = f.task(owner, { subtasks: ['todo'] });
+  f.db.updateTask(loop.id, { epicId: epic.id, dependsOn: [only.id] });
+  f.db.updateTask(only.id, { dependsOn: [loop.id] });
+  const stuck = await f.view();
+  assert.equal(stuck.columns.queue.length, 2);
+  assert.deepEqual([stuck.columns.queue[0].waits, stuck.columns.queue[1].waits], ['you', 'task']);
+  assert.match(stuck.columns.queue[0].detail, /1re de la session de l’epic · Cycle de dépendances\.$/);
+});
+
+test('a task of a planned epic that already has a run or a session gets no card of the epic [SPEC-PL-10]', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 5 });
+  const epic = f.db.createEpic(owner.id, 'Un epic', '', null);
+  const going = f.running(owner, 'running');
+  const free = f.task(owner, { subtasks: ['todo'] });
+  // A run that has no session yet, a session that has no run, a task the owner took over: no card of the epic either.
+  const launching = f.task(owner, { subtasks: ['todo'] });
+  f.sql
+    .prepare(
+      `INSERT INTO task_runs (id, task_id, status, review, reason, started_at, updated_at) VALUES (?, ?, 'launching', 0, NULL, ?, ?)`,
+    )
+    .run(randomUUID(), launching.id, Date.now(), Date.now());
+  const attached = f.task(owner, { subtasks: ['todo'] });
+  f.db.updateTask(attached.id, { sessionId: f.session(owner, 'idle').id });
+  const manual = f.task(owner, { subtasks: ['todo'] });
+  f.db.updateTask(manual.id, { automation: 'manual' });
+  for (const made of [going, free, launching, attached, manual]) f.db.updateTask(made.id, { epicId: epic.id });
+  const imposed = f.session(owner, 'idle');
+  f.scheduler.agenda.store.createItem({
+    kind: 'epic',
+    projectId: null,
+    taskId: null,
+    epicId: epic.id,
+    title: '',
+    instructions: '',
+    recurrence: { kind: 'once', at: tomorrow() },
+    maxMinutes: null,
+    execution: { type: 'imposed-session', sessionId: imposed.id },
+    guards: {},
+    enabled: true,
+  });
+  const view = await f.view();
+  assert.deepEqual(
+    view.columns.queue.map((card) => card.taskId),
+    [free.id],
+    'the others are not listed as sub-tasks to come',
+  );
+  assert.equal(f.find(view, manual.id).length, 0, 'a task the owner took over is not in the pipeline at all');
+  assert.equal(f.find(view, going.id).length, 1, 'the task at work has its card of the run, and that one only');
+  assert.equal(f.find(view, going.id)[0].column, 'running');
+});
+
+test('a command task planned at an hour has a card in « En file » that says so, until the hour; a recurring one says its next hour [SPEC-PL-10]', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 5 });
+  const make = (text) => {
+    const created = f.db.createTask(owner.id, text, null);
+    f.sql
+      .prepare('UPDATE tasks SET execution = ? WHERE id = ?')
+      .run(JSON.stringify({ type: 'command', commandId: 'c1', completion: 'manual' }), created.id);
+    return created;
+  };
+  const backup = make('Sauvegarder la base');
+  const nightly = make('Nettoyer le cache');
+  const unplanned = make('Sans heure');
+  const finished = make('Déjà faite');
+  f.db.updateTask(finished.id, { status: 'done' });
+  const store = f.scheduler.agenda.store;
+  const plan = (task, recurrence) =>
+    store.createItem({
+      kind: 'task',
+      projectId: null,
+      taskId: task.id,
+      epicId: null,
+      title: '',
+      instructions: '',
+      recurrence,
+      maxMinutes: null,
+      execution: { type: 'backlog' },
+      guards: {},
+      enabled: true,
+    });
+  plan(backup, { kind: 'once', at: tomorrow() });
+  plan(nightly, { kind: 'daily', time: '03:00', end: null });
+  plan(finished, { kind: 'once', at: tomorrow() });
+  const view = await f.view();
+  const cards = view.columns.queue;
+  // The cards are in the order of their hour: the next 03:00 comes before tomorrow evening.
+  assert.deepEqual(
+    cards.map((card) => [card.taskId, card.rank, card.waits, card.label]),
+    [
+      [nightly.id, null, 'window', nightly.id.slice(0, 4)],
+      [backup.id, null, 'window', backup.id.slice(0, 4)],
+    ],
+  );
+  assert.match(cards[0].detail, /^(\d\d\/\d\d à )?03:00 · commande$/);
+  assert.equal(cards[1].detail, `${tomorrowLabel()} · commande`);
+  assert.equal(cards[1].key, `${backup.id}:planned`);
+  assert.equal(cards[1].title, 'Sauvegarder la base');
+  assert.equal(f.find(view, unplanned.id).length, 0);
+  assert.equal(f.find(view, finished.id).length, 0, 'a task that is done leaves the queue');
+  assert.deepEqual((await f.view('inconnu-hors-portee')).columns.queue, []);
 });
 
 test('the view the server computes follows the contract the interface reads', async () => {
