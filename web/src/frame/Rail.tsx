@@ -3,11 +3,12 @@ import { decisionsLabel, decisionsToTake } from '../backlog/decision-signal.ts';
 import { plural } from '../format.ts';
 import { href, type Route } from '../route.ts';
 import { useStore } from '../store.tsx';
+import { useTopicNews } from '../topics/useTopicNews.ts';
 import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { railHash, routeRailItem, scopeAttention, type RailItem } from './scope.ts';
 
 // [SPEC-UI-1] Vertical rail of spaces. Badges: the sessions to deal with on Sessions, the decisions to take on Tâches,
-// the copies to integrate on Git; Topics gets its own with the lot that creates its data.
+// the copies to integrate on Git, the followed topics with news on Topics.
 // `hint` is the shortcut of [SPEC-UI-11], shown in the tooltip.
 const ITEMS: readonly { id: RailItem; label: string; hint?: string }[] = [
   { id: 'home', label: 'Accueil' },
@@ -90,7 +91,8 @@ function RailLink({
   item: { id: RailItem; label: string; hint?: string };
   projectId: string | null;
   current: RailItem;
-  badge?: { count: number; tone: 'waiting' | 'idle'; label: string };
+  /** `text` replaces the number (« ! » for a reading that failed). */
+  badge?: { count: number; tone: 'waiting' | 'idle'; label: string; text?: string };
   onNavigate: () => void;
 }) {
   const active = item.id === current;
@@ -116,9 +118,14 @@ function RailLink({
         {ICONS[item.id]}
       </svg>
       <span>{item.label}</span>
-      {badge !== undefined && badge.count > 0 ? (
-        <span className={`rail-badge ${badge.tone}`} role="status" aria-label={badge.label}>
-          {badge.count}
+      {badge !== undefined && (badge.count > 0 || badge.text !== undefined) ? (
+        <span
+          className={`rail-badge ${badge.tone}`}
+          role="status"
+          aria-label={badge.label}
+          title={badge.text === undefined ? undefined : badge.label}
+        >
+          {badge.text ?? badge.count}
         </span>
       ) : null}
     </a>
@@ -155,6 +162,16 @@ export function Rail({
   // [SPEC-PL-3] Tâches: the decisions to take in the scope; nothing is drawn while there is none to take.
   const toDecide = decisionsToTake(questions, projectId).length;
   const tasksBadge = { count: toDecide, tone: 'waiting' as const, label: decisionsLabel(toDecide) };
+  // [SPEC-TP-7] Topics: the followed topics of the scope that received contributions since they were last read.
+  const news = useTopicNews(projectId);
+  const topicsBadge =
+    news.error === null
+      ? {
+          count: news.count,
+          tone: 'idle' as const,
+          label: plural(news.count, 'topic suivi enrichi', 'topics suivis enrichis'),
+        }
+      : { count: 0, tone: 'waiting' as const, label: news.error, text: '!' };
   return (
     <nav className="rail" id="rail" aria-label="Espaces">
       {ITEMS.map((item) => (
@@ -170,7 +187,9 @@ export function Rail({
                 ? gitBadge
                 : item.id === 'tasks'
                   ? tasksBadge
-                  : undefined
+                  : item.id === 'topics'
+                    ? topicsBadge
+                    : undefined
           }
           onNavigate={onNavigate}
         />

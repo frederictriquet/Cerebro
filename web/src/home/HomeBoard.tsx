@@ -11,6 +11,9 @@ import { usePipelineWatchList } from '../PipelineWatches.tsx';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { useTodos } from '../todos-state.tsx';
+import { enrichedTopics, toClassify } from '../topics/topic-overview-model.ts';
+import { useTopicList } from '../topics/useTopicList.ts';
+import { useTopicProposals } from '../topics/useTopicProposals.ts';
 import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { GitPipelinesPanel } from './GitPipelinesPanel.tsx';
 import { HomeIndicators } from './HomeIndicators.tsx';
@@ -19,6 +22,7 @@ import { PipelinePanel } from './PipelinePanel.tsx';
 import { failingPipelines, homeIndicators } from './model.ts';
 import { SessionsPanel } from './SessionsPanel.tsx';
 import { TodayPanel } from './TodayPanel.tsx';
+import { TopicsPanel } from './TopicsPanel.tsx';
 import './home.css';
 
 /** « Todo perso »: the list of the top bar, on the home (the same state, [SPEC-UI-2]). */
@@ -34,11 +38,11 @@ function TodoPersoPanel() {
 /**
  * [SPEC-UI-1] [SPEC-UI-4] The home, for « Tous » (`projectId` null) or for one project: the strip of indicators, then the
  * panels « À traiter », Sessions, Pipeline, Aujourd'hui, Git et pipelines and Todo perso, which fill the height of the
- * screen (a column holds what is present). « Topics actifs » joins them with its lot. The strip and the
- * panel « Git et pipelines » read the copies and the pipelines once, here, so a number is the count of the rows below.
+ * screen (a column holds what is present), and « Topics actifs ». The strip and the panels « Git et pipelines » and
+ * « Topics actifs » read the copies, the pipelines and the topics once, here, so a number is the count of the rows below.
  */
 export function HomeBoard({ projectId }: { projectId: string | null }) {
-  const { sessions, questions, questionsError } = useStore();
+  const { sessions, questions, questionsError, projects } = useStore();
   const now = useNow();
   const toDecide = useMemo(() => decisionsToTake(questions, projectId), [questions, projectId]);
   const scoped = useMemo(
@@ -56,6 +60,10 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
     () => failingPipelines(watchList.list, scoped, projectId, now),
     [watchList.list, scoped, projectId, now],
   );
+  // [SPEC-TP-7] The topics, read once for the strip (« topics enrichis ») and the panel « Topics actifs ».
+  const topics = useTopicList();
+  const proposals = useTopicProposals();
+  const enriched = enrichedTopics(topics.topics, projectId).length;
   const [filter, setFilter] = useState<AttentionFilter>('all');
   const attention = useRef<HTMLElement>(null);
   const resetKey = projectId ?? 'all';
@@ -70,6 +78,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         toDecide={toDecide.length}
         queued={pipeline.view?.columns.queue.length ?? 0}
         remaining={planner.remaining ?? 0}
+        enriched={enriched}
         onShowAttention={(next) => {
           setFilter(next);
           attention.current?.focus();
@@ -108,6 +117,15 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
           </ErrorBoundary>
           <ErrorBoundary zone="Aujourd’hui" resetKey={resetKey}>
             <TodayPanel projectId={projectId} reading={planner} />
+          </ErrorBoundary>
+          <ErrorBoundary zone="Topics actifs" resetKey={resetKey}>
+            <TopicsPanel
+              projectId={projectId}
+              state={topics}
+              toClassify={toClassify(proposals.proposals.length, topics.items, projectId)}
+              now={now}
+              nameOf={(id) => projects.find((project) => project.id === id)?.name ?? null}
+            />
           </ErrorBoundary>
         </div>
         <div className="home-col">

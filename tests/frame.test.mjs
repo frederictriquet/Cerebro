@@ -130,6 +130,8 @@ test('le badge des sessions compte celles qui attendent, dans la portée', () =>
 
 let railCopies = [];
 const railScopes = [];
+let railNews = { count: 0, error: null };
+const newsScopes = [];
 const { Rail } = await (
   await compile('frame/Rail')
 )({
@@ -143,6 +145,12 @@ const { Rail } = await (
     useCopiesToIntegrate: (projectId) => {
       railScopes.push(projectId);
       return { copies: railCopies, error: null };
+    },
+  },
+  '../topics/useTopicNews.ts': {
+    useTopicNews: (projectId) => {
+      newsScopes.push(projectId);
+      return railNews;
     },
   },
   './scope.ts': scope,
@@ -179,6 +187,41 @@ test('le rail liste les espaces, Réglages en bas, et chaque lien garde la port�
     everyProject,
     /<span class="rail-badge waiting" role="status" aria-label="3 sessions à traiter">3<\/span>/,
   );
+});
+
+test('[SPEC-TP-7] le badge de Topics compte les topics suivis enrichis de la portée et reste caché sans nouveauté', () => {
+  const render = (props = {}) =>
+    renderToStaticMarkup(h(Rail, { route: { kind: 'home' }, projectId: null, onNavigate() {}, ...props }));
+  const item = (markup, label) =>
+    markup.match(
+      new RegExp(`<a class="rail-item[^"]*" href="[^"]*"[^>]*title="${label}( \\([^"]*\\))?".*?</a>`, 's'),
+    )[0];
+  railNews = { count: 0, error: null };
+  assert.doesNotMatch(item(render(), 'Topics'), /rail-badge/);
+  assert.doesNotMatch(render(), /enrichi/);
+
+  railNews = { count: 2, error: null };
+  const every = render();
+  assert.match(
+    item(every, 'Topics'),
+    /<span class="rail-badge idle" role="status" aria-label="2 topics suivis enrichis">2<\/span>/,
+  );
+  assert.equal(newsScopes.at(-1), null);
+  assert.equal([...every.matchAll(/topics suivis enrichis/g)].length, 1, 'on the Topics item only');
+  assert.doesNotMatch(item(every, 'Git'), /enrichi/);
+  assert.match(item(every, 'Sessions'), /aria-label="3 sessions à traiter">3</);
+
+  railNews = { count: 1, error: null };
+  assert.match(item(render({ projectId: 'B' }), 'Topics'), /aria-label="1 topic suivi enrichi">1</);
+  assert.equal(newsScopes.at(-1), 'B', 'the scope of the rail is the scope of the count');
+
+  // A list that cannot be read is told on the badge, not left as « nothing new ».
+  railNews = { count: 0, error: 'Lecture des topics impossible' };
+  assert.match(
+    item(render(), 'Topics'),
+    /<span class="rail-badge waiting" role="status" aria-label="Lecture des topics impossible" title="Lecture des topics impossible">!<\/span>/,
+  );
+  railNews = { count: 0, error: null };
 });
 
 test('[SPEC-UI-11] les infobulles du rail donnent le raccourci « G puis » d’Agenda, de Tâches et de Git', () => {

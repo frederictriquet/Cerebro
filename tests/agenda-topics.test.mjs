@@ -280,6 +280,7 @@ const { TopicsSpace } = await (
   './TopicDetail.tsx': { TopicDetail: () => null },
   '../focus-request.ts': { usePendingFocus: () => null, consumeFocus: () => {} },
   './topic-list-model.ts': { inScope: (entries) => entries },
+  './topic-overview-model.ts': { itemsInScope: (items) => items },
   './TopicList.tsx': { TopicList: () => null },
   './UnclassifiedSection.tsx': { UnclassifiedSection: () => null },
   './useTopicList.ts': { useTopicList: () => ({ topics: [], items: [], missing: false, error: null, loaded: true }) },

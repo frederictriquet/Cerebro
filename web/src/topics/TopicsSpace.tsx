@@ -13,6 +13,7 @@ import { SlackWatchesPanel, useSlackWatchList } from '../SlackWatches.tsx';
 import { useStore } from '../store.tsx';
 import { CollectSection } from './CollectSection.tsx';
 import { inScope } from './topic-list-model.ts';
+import { itemsInScope } from './topic-overview-model.ts';
 import { TopicDetail } from './TopicDetail.tsx';
 import { TopicList } from './TopicList.tsx';
 import { UnclassifiedSection } from './UnclassifiedSection.tsx';
@@ -72,10 +73,7 @@ export function TopicsSpace({ project }: { project?: Project }) {
       </ErrorBoundary>
     </>
   );
-  const items =
-    scopeId === null
-      ? state.items
-      : state.items.filter((item) => item.projectId === null || item.projectId === scopeId);
+  const items = itemsInScope(state.items, scopeId);
   return (
     // `git-space`: the pipelines table takes its layout from the Git space.
     <section className="git-space topics-space" aria-label="Topics">

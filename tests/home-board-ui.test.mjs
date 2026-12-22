@@ -9,6 +9,7 @@ import * as format from '../web/src/format.ts';
 import * as gitCopies from '../web/src/git/copies.ts';
 import * as decisionSignal from '../web/src/backlog/decision-signal.ts';
 import * as homeModel from '../web/src/home/model.ts';
+import * as overviewModel from '../web/src/topics/topic-overview-model.ts';
 import * as todayModel from '../web/src/home/today-model.ts';
 import * as routeModule from '../web/src/route.ts';
 import * as sessionsModel from '../web/src/sessions/model.ts';
@@ -795,6 +796,8 @@ let boardQuestions = [];
 let boardQuestionsError = null;
 const plannerScopes = [];
 let boardPlanner = { remaining: null, planningUnavailable: false, failure: null };
+let boardTopics = { topics: [], items: [], missing: false, error: null, loaded: true };
+let boardProposals = { proposals: [], topics: [], error: null };
 const { HomeBoard } = await (
   await compile('home/HomeBoard')
 )({
@@ -828,9 +831,17 @@ const { HomeBoard } = await (
       h('i', { 'data-part': 'pending', 'data-ids': pending.map((item) => item.question.id).join(',') }),
   },
   '../store.tsx': {
-    useStore: () => ({ sessions: panelSessions, questions: boardQuestions, questionsError: boardQuestionsError }),
+    useStore: () => ({
+      sessions: panelSessions,
+      questions: boardQuestions,
+      questionsError: boardQuestionsError,
+      projects,
+    }),
   },
   '../todos-state.tsx': { useTodos: () => ({ remaining: 3 }) },
+  '../topics/topic-overview-model.ts': overviewModel,
+  '../topics/useTopicList.ts': { useTopicList: () => boardTopics },
+  '../topics/useTopicProposals.ts': { useTopicProposals: () => boardProposals },
   '../worktrees/CopiesToIntegrate.tsx': {
     useCopiesToIntegrate: (projectId) => {
       copiesScopes.push(projectId);
@@ -872,6 +883,17 @@ const { HomeBoard } = await (
         'data-same': String(reading === boardPlanner),
       }),
   },
+  './TopicsPanel.tsx': {
+    TopicsPanel: ({ projectId, state, toClassify, now: at, nameOf }) =>
+      h('i', {
+        'data-part': 'topics',
+        'data-project': String(projectId),
+        'data-same': String(state === boardTopics),
+        'data-classify': String(toClassify),
+        'data-now': String(at),
+        'data-name': String(nameOf('fournil')) + '/' + String(nameOf('absent')),
+      }),
+  },
   './home.css': {},
 });
 
@@ -885,7 +907,7 @@ test('the home puts the strip over three columns of panels, each in its own erro
     .map((chunk) => [...chunk.matchAll(/data-zone="([^"]+)"/g)].map((match) => match[1]));
   assert.deepEqual(columns, [
     ['À traiter', 'Sessions'],
-    ['Pipeline', 'Aujourd’hui'],
+    ['Pipeline', 'Aujourd’hui', 'Topics actifs'],
     ['Git et pipelines', 'Todo perso'],
   ]);
   // « Todo perso » is the list of the top bar, with what remains to do in its header.
@@ -1113,6 +1135,83 @@ test('the strip counts the runs of the Agenda that still have to start today, dr
     order.every((at) => at > 0) && order.every((at, index) => index === 0 || order[index - 1] < at),
     String(order),
   );
+});
+
+test('the strip counts the followed topics with news, draws them only when there are some, and opens the Topics space', () => {
+  const render = (props) =>
+    renderToStaticMarkup(
+      h(HomeIndicators, {
+        projectId: null,
+        indicators: { running: 0, attention: 0, questions: 0, inactive: 0 },
+        onShowAttention() {},
+        ...props,
+      }),
+    );
+  assert.doesNotMatch(render({}), /enrichi/);
+  assert.doesNotMatch(render({ enriched: 0 }), /enrichi/);
+  assert.match(
+    render({ enriched: 3 }),
+    /<li class="home-kpi enriched"><a href="#\/topics"[^>]*><b>3<\/b><span>topics enrichis<\/span><\/a><\/li>/,
+  );
+  assert.match(
+    render({ enriched: 1, projectId: 'fournil' }),
+    /<a href="#\/p\/fournil\/topics"[^>]*><b>1<\/b><span>topic enrichi<\/span>/,
+  );
+  // Between « exécutions restantes » and « copies à intégrer », as the spec lists them.
+  const all = render({ remaining: 2, enriched: 1, copies: 1, failing: 1 });
+  const order = ['exécutions restantes', 'topic enrichi', 'copie à intégrer', 'pipeline en échec'].map((text) =>
+    all.indexOf(`<span>${text}</span>`),
+  );
+  assert.ok(
+    order.every((at) => at > 0) && order.every((at, index) => index === 0 || order[index - 1] < at),
+    String(order),
+  );
+});
+
+test('the home reads the topics once for the strip and the panel, for its scope', () => {
+  panelSessions = sessions;
+  const topic = (id, over = {}) => ({
+    id,
+    status: 'active',
+    followed: true,
+    unseen: 0,
+    projectId: 'fournil',
+    ...over,
+  });
+  try {
+    boardTopics = {
+      topics: [
+        topic('a', { unseen: 2 }),
+        topic('b', { unseen: 1, projectId: null }),
+        topic('c', { unseen: 4, projectId: 'potager' }),
+        topic('d', { unseen: 1, followed: false }),
+      ],
+      items: [
+        { id: 'i1', projectId: 'fournil' },
+        { id: 'i2', projectId: null },
+        { id: 'i3', projectId: 'potager' },
+      ],
+      missing: false,
+      error: null,
+      loaded: true,
+    };
+    boardProposals = { proposals: [{ id: 'p1' }, { id: 'p2' }], topics: [], error: null };
+    const every = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
+    assert.match(every, /<b>3<\/b><span>topics enrichis<\/span>/);
+    assert.match(every, /data-part="topics" data-project="null" data-same="true" data-classify="5"/);
+    assert.match(every, new RegExp(`data-now="${now}" data-name="Fournil/null"`));
+    const own = renderToStaticMarkup(h(HomeBoard, { projectId: 'fournil' }));
+    assert.match(own, /<b>2<\/b><span>topics enrichis<\/span>/);
+    assert.match(own, /data-part="topics" data-project="fournil" data-same="true" data-classify="4"/);
+    boardTopics = { topics: [], items: [], missing: false, error: null, loaded: true };
+    boardProposals = { proposals: [], topics: [], error: null };
+    const quiet = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
+    assert.doesNotMatch(quiet, /enrichi/);
+    assert.match(quiet, /data-classify="0"/);
+  } finally {
+    boardTopics = { topics: [], items: [], missing: false, error: null, loaded: true };
+    boardProposals = { proposals: [], topics: [], error: null };
+  }
 });
 
 test('the home reads the runs of today for its scope and gives the strip their number, nothing while it has none to give', () => {

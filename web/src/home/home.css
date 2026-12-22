@@ -485,3 +485,43 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+
+/* [SPEC-TP-7] « Topics actifs »: one line per topic, then what waits in « À classer ». */
+.home-topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 5px 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.home-topic-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-topic-meta {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.home-topics-more,
+.home-topics-classify {
+  align-self: flex-start;
+  font-size: 12px;
+}
