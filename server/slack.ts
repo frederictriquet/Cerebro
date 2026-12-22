@@ -291,9 +291,11 @@ export class SlackNotifier {
     return { watch, renewed: false };
   }
 
-  /** Stops the watches of the topic named by `ref`: their id, thread timestamp, or channel for a top level. */
+  /**
+   * Stops the watches of the topic named by `ref`: their id, thread timestamp, or channel for a top level. It only
+   * forgets them, so it works whether or not Slack can be read: a topic can always be archived or deleted.
+   */
   removeTopicWatches(topicId: string, ref: string): SlackWatch[] {
-    this.requireWatches();
     const key = `topic:${topicId}`;
     const watches = this.state.watches.get(key) ?? [];
     const removed = watches.filter(

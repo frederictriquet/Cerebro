@@ -232,6 +232,27 @@ test('a Slack that cannot be read refuses a Slack source before anything is chan
   }
 });
 
+test('a topic can be archived and deleted when Slack cannot be read, but not brought back with its Slack sources', async () => {
+  const kept = await create({ title: 'Gardé', sources: [{ kind: 'slack', ref: THREAD }] });
+  const gone = await create({ title: 'Supprimé', sources: [{ kind: 'slack', ref: 'C0123ABD' }] });
+  const requiring = mock.method(SlackNotifier.prototype, 'requireWatches', () => {
+    throw new WatchError(503, 'Slack n’est pas configuré');
+  });
+  try {
+    const archived = await call('PATCH', `/api/topics/${kept.id}`, { status: 'archived' });
+    assert.equal(archived.status, 200);
+    assert.equal(archived.body.status, 'archived');
+    const back = await call('PATCH', `/api/topics/${kept.id}`, { status: 'active' });
+    assert.equal(back.status, 503);
+    assert.equal(store.getTopic(kept.id).status, 'archived', 'nothing was changed');
+    assert.equal((await call('PATCH', `/api/topics/${kept.id}`, { description: 'x' })).status, 200);
+    assert.equal((await call('DELETE', `/api/topics/${gone.id}`)).status, 204);
+  } finally {
+    requiring.mock.restore();
+  }
+  assert.deepEqual(store.getTopic(gone.id), null);
+});
+
 test('a source whose watch cannot be made leaves nothing behind', async () => {
   const adding = mock.method(SlackNotifier.prototype, 'addTopicWatch', () => {
     throw new WatchError(502, 'Slack ne répond pas');

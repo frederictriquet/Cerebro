@@ -146,10 +146,9 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
       if (fields.projectId !== undefined && fields.projectId !== null && db.getProject(fields.projectId) === null)
         throw new TopicError(404, 'Projet introuvable');
       const projectId = fields.projectId === undefined ? topic.projectId : fields.projectId;
-      checkSources(
-        projectId,
-        sources === undefined ? topic.sources.filter((source) => source.kind === 'file') : sources,
-      );
+      // A topic that comes back follows its Slack sources again, which needs a Slack that can be read.
+      const reactivated = fields.status === 'active' && topic.status !== 'active';
+      checkSources(projectId, sources ?? topic.sources.filter((source) => reactivated || source.kind === 'file'));
       store.updateTopic(topic.id, fields, now());
       if (sources !== undefined) applySources(topic, sources);
       const updated = store.getTopic(topic.id) as Topic;
