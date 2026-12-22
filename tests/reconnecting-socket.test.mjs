@@ -5,10 +5,13 @@ const { openReconnectingSocket } = await import('../web/src/reconnectingSocket.t
 
 class FakeSocket extends EventTarget {
   static instances = [];
+  static CONNECTING = 0;
+  static OPEN = 1;
   constructor(url) {
     super();
     this.url = url;
     this.closed = false;
+    this.readyState = FakeSocket.CONNECTING;
     FakeSocket.instances.push(this);
   }
   close() {
@@ -17,6 +20,7 @@ class FakeSocket extends EventTarget {
     this.dispatchEvent(new Event('close'));
   }
   open() {
+    this.readyState = FakeSocket.OPEN;
     this.dispatchEvent(new Event('open'));
   }
   receive(data) {
@@ -125,6 +129,7 @@ test('online et retour au premier plan reconnectent immédiatement', () => {
 test('close arrête tout sans rappeler onClose ni reconnecter', () => {
   let closes = 0;
   const link = openReconnectingSocket('ws://x/ws', { onClose: () => (closes += 1) });
+  FakeSocket.instances[0].open();
   link.close();
   assert.equal(FakeSocket.instances[0].closed, true);
   assert.equal(closes, 0);
@@ -132,4 +137,23 @@ test('close arrête tout sans rappeler onClose ni reconnecter', () => {
   globalThis.window.dispatchEvent(new Event('online'));
   assert.equal(FakeSocket.instances.length, 1);
   assert.equal(link.current(), null);
+});
+
+// StrictMode (development) opens the socket of a page and closes it at once: a socket closed while it connects makes the
+// browser log « WebSocket is closed before the connection is established ».
+test('close attend l’ouverture d’un socket en cours de connexion avant de le fermer', () => {
+  const opened = [];
+  let closes = 0;
+  const link = openReconnectingSocket('ws://x/ws', { onOpen: () => opened.push(true), onClose: () => (closes += 1) });
+  const [socket] = FakeSocket.instances;
+  link.close();
+  assert.equal(socket.closed, false, 'pas fermé pendant la connexion');
+  assert.equal(link.current(), null);
+  assert.equal(pending().length, 0);
+  socket.open();
+  assert.equal(socket.closed, true, 'fermé dès qu’il est ouvert');
+  assert.deepEqual(opened, [], 'la page n’est pas prévenue de cette ouverture');
+  assert.equal(closes, 0);
+  assert.equal(pending().length, 0, 'aucune reconnexion');
+  assert.equal(FakeSocket.instances.length, 1);
 });

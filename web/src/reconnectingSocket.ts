@@ -86,8 +86,14 @@ export function openReconnectingSocket(url: string, handlers: ReconnectingSocket
       timer = undefined;
       window.removeEventListener('online', reconnectNow);
       document.removeEventListener('visibilitychange', onVisibility);
-      socket?.close();
+      const closing = socket;
       socket = null;
+      // A socket that is still connecting is closed once it is open: closed earlier, the browser logs « WebSocket is
+      // closed before the connection is established » (in development, StrictMode opens and closes the socket of a page
+      // at once).
+      if (closing?.readyState === WebSocket.CONNECTING)
+        closing.addEventListener('open', () => closing.close(), { once: true });
+      else closing?.close();
     },
   };
 }
