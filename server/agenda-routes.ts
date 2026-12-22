@@ -17,7 +17,7 @@ import {
   type ScheduledItem,
   type ScheduledRun,
 } from '../shared/scheduled.ts';
-import { buildAgenda, givesOccurrence, itemLabel } from './agenda.ts';
+import { buildAgenda, givesOccurrence, itemLabel, itemProject } from './agenda.ts';
 import type { RouteContext } from './route-context.ts';
 import { error } from './routes-util.ts';
 import { ScheduledStore } from './scheduled-store.ts';
@@ -49,11 +49,13 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
   const changed = (): void => broadcast({ type: 'agenda' });
 
   const labelOf = (item: ScheduledItem): string => itemLabel(db, item);
+  const projectOf = (item: ScheduledItem): string | null => itemProject(db, item);
   const NO_HISTORY: ItemHistory = { succeeded: 0, total: 0 };
   /** The item as the clients read it: with its name and how its finished runs went ([SPEC-AG-6]). */
   const labelled = (item: ScheduledItem, histories = store.histories()): LabelledItem => ({
     ...item,
     label: labelOf(item),
+    ownerProjectId: projectOf(item),
     history: histories.get(item.id) ?? NO_HISTORY,
   });
   const stored = (run: ScheduledRun): AgendaOccurrence => ({ ...run, stored: true });
@@ -128,6 +130,7 @@ export function registerAgendaRoutes(context: RouteContext, now: () => number = 
         items: store.listItems(),
         runs: [...runs.values()],
         labelOf,
+        projectOf,
         historyOf: (item) => histories.get(item.id) ?? NO_HISTORY,
         todos: db.listTodos(),
       });

@@ -1188,3 +1188,27 @@ test('[SPEC-AG-6] the session of a run that went on past midnight is that run on
     'session:s-night',
   ]);
 });
+
+test('[SPEC-AG-6] the run of a task or an epic names the project of that task or epic on the grid', () => {
+  const view = {
+    from: at(12, 21),
+    to: at(12, 28),
+    meetings: [],
+    items: [
+      scheduled({ id: 'task', kind: 'task', projectId: null, ownerProjectId: 'p1' }),
+      scheduled({ id: 'old', kind: 'task', projectId: 'p1' }),
+      scheduled({ id: 'free', kind: 'template', projectId: null }),
+    ],
+    occurrences: [
+      run({ id: 'r1', itemId: 'task', dueAt: at(12, 21, 10), originalDueAt: at(12, 21, 10) }),
+      run({ id: 'r2', itemId: 'old', dueAt: at(12, 21, 11), originalDueAt: at(12, 21, 11) }),
+      run({ id: 'r3', itemId: 'free', dueAt: at(12, 21, 12), originalDueAt: at(12, 21, 12) }),
+    ],
+    todos: [],
+  };
+  const metas = grid.viewItems(view, (id) => (id === 'p1' ? 'Fournil' : null), at(12, 21, 8)).map((item) => item.meta);
+  assert.deepEqual(
+    metas.map((meta) => meta.startsWith('Fournil')),
+    [true, true, false],
+  );
+});

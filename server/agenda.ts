@@ -28,6 +28,14 @@ export function itemLabel(db: CerebroDatabase, item: ScheduledItem): string {
   return item.title;
 }
 
+/** The project an item works in: its own for a template, that of its task or of its epic otherwise. */
+export function itemProject(db: CerebroDatabase, item: ScheduledItem): string | null {
+  if (item.projectId !== null) return item.projectId;
+  if (item.kind === 'task') return item.taskId === null ? null : (db.getTask(item.taskId)?.projectId ?? null);
+  if (item.kind === 'epic') return item.epicId === null ? null : (db.getEpic(item.epicId)?.projectId ?? null);
+  return null;
+}
+
 /**
  * The times `item` runs in [from, to): those its recurrence gives that are after its last change. An item exists in
  * its present form from `updatedAt` on: what the recurrence would have given before (an item that was just created, or
@@ -65,6 +73,8 @@ export interface AgendaSource {
   now?: number;
   /** The name an item is shown with: its title, or that of its task or its epic. */
   labelOf: (item: ScheduledItem) => string;
+  /** The project an item works in (`itemProject`); without it, the items say nothing about it. */
+  projectOf?: (item: ScheduledItem) => string | null;
   /** How the runs of an item that are over went; without it, the items say nothing about their history. */
   historyOf?: (item: ScheduledItem) => ItemHistory;
   todos: TodoItem[];
@@ -110,6 +120,7 @@ export function buildAgenda(source: AgendaSource): AgendaView {
   const items: LabelledItem[] = source.items.map((item) => ({
     ...item,
     label: source.labelOf(item),
+    ...(source.projectOf === undefined ? {} : { ownerProjectId: source.projectOf(item) }),
     ...(source.historyOf === undefined ? {} : { history: source.historyOf(item) }),
   }));
   const todos = source.todos

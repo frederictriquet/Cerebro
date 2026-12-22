@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildAgenda, givesOccurrence, occurrenceTimes, plannedOverlaps } from '../server/agenda.ts';
 import { OCCURRENCES_PER_ITEM, parseAgenda, parseVirtualOccurrenceId, virtualOccurrenceId } from '../shared/agenda.ts';
-import { parseLabelledItem, parseScheduledItem, parseScheduledRun, runOverlaps } from '../shared/scheduled.ts';
+import {
+  parseLabelledItem,
+  parseScheduledItem,
+  parseScheduledRun,
+  projectOfItem,
+  runOverlaps,
+} from '../shared/scheduled.ts';
 import { parseTodoItem } from '../shared/todos.ts';
 import { parseEventsMessage } from '../shared/types.ts';
 
@@ -466,4 +472,40 @@ test('[SPEC-AG-6] where a run belongs, at the edges of a period', () => {
     false,
     'now is before the period',
   );
+});
+
+test('[SPEC-AG-6] an item says the project it works in, when the machine knows how to say it', () => {
+  const projects = { t: 'p-task', e: 'p-epic' };
+  const named = view({
+    items: [
+      item({ id: 'i', projectId: 'p-own' }),
+      item({ id: 't', kind: 'task', taskId: 'tk', projectId: null, recurrence: { kind: 'once', at: local(3, 12, 9) } }),
+      item({
+        id: 'e',
+        kind: 'epic',
+        epicId: 'ep',
+        projectId: null,
+        recurrence: { kind: 'once', at: local(3, 12, 10) },
+      }),
+    ],
+    projectOf: (each) => each.projectId ?? projects[each.id] ?? null,
+  });
+  assert.deepEqual(
+    named.items.map((each) => [each.id, each.ownerProjectId]),
+    [
+      ['i', 'p-own'],
+      ['t', 'p-task'],
+      ['e', 'p-epic'],
+    ],
+  );
+  assert.equal('ownerProjectId' in view({ items: [item()] }).items[0], false, 'nothing is said without the function');
+  // On the wire: optional, a string or null; an earlier machine falls back on the project of the item.
+  const good = { ...parseScheduledItem(item()), label: 'Nom' };
+  assert.equal('ownerProjectId' in parseLabelledItem(good), false);
+  assert.equal(parseLabelledItem({ ...good, ownerProjectId: 'p' }).ownerProjectId, 'p');
+  assert.equal(parseLabelledItem({ ...good, ownerProjectId: null }).ownerProjectId, null);
+  assert.equal(parseLabelledItem({ ...good, ownerProjectId: 4 }), null);
+  assert.equal(projectOfItem({ projectId: 'a' }), 'a');
+  assert.equal(projectOfItem({ projectId: 'a', ownerProjectId: 'b' }), 'b');
+  assert.equal(projectOfItem({ projectId: 'a', ownerProjectId: null }), null);
 });

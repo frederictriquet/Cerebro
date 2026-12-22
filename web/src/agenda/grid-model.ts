@@ -3,6 +3,7 @@ import type { CalendarEvent, CalendarStatus } from '../../../shared/machine.ts';
 import {
   DEFAULT_MAX_MINUTES,
   RUN_STATUS_LABELS,
+  projectOfItem,
   type LabelledItem,
   type ScheduledKind,
   type ScheduledRunStatus,
@@ -223,7 +224,7 @@ export function viewItems(
     ...view.meetings.map((event) => meetingItem(event, now)),
     ...view.occurrences.map((run) => {
       const item = items.get(run.itemId) ?? null;
-      return runItem(run, item, item === null ? null : projectName(item.projectId), now);
+      return runItem(run, item, item === null ? null : projectName(projectOfItem(item)), now);
     }),
     ...view.todos.filter(isPlaced).map((todo) => todoItem(todo, now)),
     ...sessions

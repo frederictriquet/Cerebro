@@ -240,3 +240,35 @@ test('an empty reading gives an empty plan, and the meetings a phase as in the p
     [{ label: 'en cours', tone: 'current' }, { label: 'dans 12 min', tone: 'soon' }, null],
   );
 });
+
+test('[SPEC-AG-6] a run of a task or an epic belongs to the project of that task or epic, on the home and in the names', () => {
+  // The items of a task or an epic store no project: `ownerProjectId` says the one they work in.
+  const view = {
+    items: [
+      { ...item('t', 'Sauvegarde de la base', null), ownerProjectId: 'fournil' },
+      { ...item('e', 'Fiches produits', null), ownerProjectId: 'potager' },
+      { ...item('m', 'Relecture', 'potager'), ownerProjectId: 'potager' },
+      item('old', 'Machine ancienne', 'fournil'),
+      item('none', 'Sans projet', null),
+    ],
+    occurrences: [
+      run('r1', 't', at(12, 22, 12)),
+      run('r2', 'e', at(12, 22, 13)),
+      run('r3', 'm', at(12, 22, 14)),
+      run('r4', 'old', at(12, 22, 15)),
+      run('r5', 'none', at(12, 22, 16)),
+    ],
+  };
+  assert.deepEqual(
+    plan(view).today.map((entry) => [entry.title, entry.project]),
+    [
+      ['Sauvegarde de la base', 'Fournil'],
+      ['Fiches produits', 'Potager'],
+      ['Relecture', 'Potager'],
+      ['Machine ancienne', 'Fournil'],
+      ['Sans projet', null],
+    ],
+  );
+  assert.deepEqual(titles(plan(view, { projectId: 'fournil' }).today), ['Sauvegarde de la base', 'Machine ancienne']);
+  assert.deepEqual(titles(plan(view, { projectId: 'potager' }).today), ['Fiches produits', 'Relecture']);
+});

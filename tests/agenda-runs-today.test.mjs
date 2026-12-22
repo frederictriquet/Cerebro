@@ -167,3 +167,28 @@ test('the reading is given as it is, and there is no number before it or on a ma
   assert.equal(useTodayAgenda(null).remaining, null);
   assert.equal(useTodayAgenda(null).planningUnavailable, true);
 });
+
+test('[SPEC-AG-6] the runs left on the home of a project count those of its tasks and epics', () => {
+  const now = at(12, 22, 6, 0);
+  const found = view(
+    [
+      { ...item('task', null), ownerProjectId: 'fournil' },
+      { ...item('epic', null), ownerProjectId: 'potager' },
+      item('template', 'fournil'),
+      item('older', 'fournil'),
+    ],
+    [
+      run('r1', 'task', at(12, 22, 9)),
+      run('r2', 'epic', at(12, 22, 10)),
+      run('r3', 'template', at(12, 22, 11)),
+      run('r4', 'older', at(12, 22, 12)),
+    ],
+  );
+  assert.equal(
+    runs.remainingToday(found, now, 'fournil'),
+    3,
+    'the task, the template, and the item of an older machine',
+  );
+  assert.equal(runs.remainingToday(found, now, 'potager'), 1, 'the epic');
+  assert.equal(runs.remainingToday(found, now), 4);
+});

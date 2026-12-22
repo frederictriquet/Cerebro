@@ -1,4 +1,5 @@
 import type { AgendaView } from '../../../shared/agenda.ts';
+import { projectOfItem } from '../../../shared/scheduled.ts';
 import { WAITING_RUN_STATUSES } from './grid-model.ts';
 
 /** The local day that holds `at`, from its first millisecond to the first one of the next day (excluded). */
@@ -26,7 +27,7 @@ export function todayAndTomorrow(at: number): { from: number; to: number } {
  */
 export function remainingToday(view: AgendaView, now: number, projectId: string | null = null): number {
   const { from, to } = dayOf(now);
-  const owner = new Map(view.items.map((item) => [item.id, item.projectId]));
+  const owner = new Map(view.items.map((item) => [item.id, projectOfItem(item)]));
   return view.occurrences.filter(
     (run) =>
       run.dueAt >= from &&

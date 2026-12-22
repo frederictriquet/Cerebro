@@ -1,4 +1,5 @@
 import type { AgendaOccurrence, AgendaView } from '../../../shared/agenda.ts';
+import { projectOfItem } from '../../../shared/scheduled.ts';
 import { OPEN_RUN_STATUSES, WAITING_RUN_STATUSES } from '../agenda/grid-model.ts';
 import { dayOf } from '../agenda/runs-today.ts';
 import { clock } from '../calendar.ts';
@@ -79,7 +80,8 @@ export function todayPlan(
   for (const run of view.occurrences) {
     if (!listed(run)) continue;
     const item = items.get(run.itemId);
-    if (projectId !== null && item?.projectId !== projectId) continue;
+    const owner = item === undefined ? null : projectOfItem(item);
+    if (projectId !== null && owner !== projectId) continue;
     const start = OPEN_RUN_STATUSES.includes(run.status) ? (run.startedAt ?? run.dueAt) : run.dueAt;
     entries.push({
       key: `run|${run.id}`,
@@ -88,7 +90,7 @@ export function todayPlan(
       end: start,
       hours: clock(start),
       title: item?.label ?? 'Élément planifié',
-      project: projectId === null ? nameOf(item?.projectId ?? null) : null,
+      project: projectId === null ? nameOf(owner) : null,
       phase: runPhase(run, now),
     });
   }

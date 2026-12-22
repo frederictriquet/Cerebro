@@ -520,8 +520,17 @@ export interface ItemHistory {
   total: number;
 }
 
-/** An item with the name the grid shows: its title, or the text of its task, or the title of its epic. */
-export type LabelledItem = ScheduledItem & { label: string; history?: ItemHistory };
+/**
+ * An item with the name the grid shows: its title, or the text of its task, or the title of its epic. `ownerProjectId`
+ * is the project the item works in: its own for a template, that of its task or its epic otherwise (an item of a task
+ * or an epic stores none). A machine of an earlier version does not say: `projectOfItem` falls back on `projectId`.
+ */
+export type LabelledItem = ScheduledItem & { label: string; ownerProjectId?: string | null; history?: ItemHistory };
+
+/** The project an item works in, for the screens that name it or list the items of a project. */
+export function projectOfItem(item: Pick<LabelledItem, 'projectId' | 'ownerProjectId'>): string | null {
+  return item.ownerProjectId === undefined ? item.projectId : item.ownerProjectId;
+}
 
 function parseHistory(value: unknown): ItemHistory | null {
   if (!isRecord(value)) return null;
@@ -535,8 +544,16 @@ function parseHistory(value: unknown): ItemHistory | null {
 export const parseLabelledItem: Parser<LabelledItem> = (value) => {
   const item = parseScheduledItem(value);
   const label = isRecord(value) ? asString(value.label) : null;
-  if (item === null || label === null) return null;
-  if (!isRecord(value) || value.history === undefined) return { ...item, label };
-  const history = parseHistory(value.history);
-  return history === null ? null : { ...item, label, history };
+  if (item === null || label === null || !isRecord(value)) return null;
+  const labelled: LabelledItem = { ...item, label };
+  if (value.ownerProjectId !== undefined) {
+    if (value.ownerProjectId !== null && typeof value.ownerProjectId !== 'string') return null;
+    labelled.ownerProjectId = value.ownerProjectId;
+  }
+  if (value.history !== undefined) {
+    const history = parseHistory(value.history);
+    if (history === null) return null;
+    labelled.history = history;
+  }
+  return labelled;
 };

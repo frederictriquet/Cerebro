@@ -1086,3 +1086,30 @@ test('[SPEC-AG-6] the agenda of a day that starts at midnight holds the run left
   assert.deepEqual(await idsOf(local(11), local(12)), [stored.id], 'over after midnight: it was in that day');
   assert.deepEqual(await idsOf(local(12), local(13)), [], 'and not in the day after');
 });
+
+test('[SPEC-AG-6] the items of a task and of an epic say the project they work in, though they store none', async (t) => {
+  const { db, project, call } = await serve(t);
+  const task = db.createTask(project.id, 'Régler la pendule', null);
+  const epic = db.createEpic(project.id, 'Refaire le cadran', '', null);
+  const imposed = session(db, project.id);
+  const make = async (payload) => (await call('POST', '/api/scheduled-items', payload)).json();
+  const timed = await make({ kind: 'task', taskId: task.id, recurrence: once(local(11, 14)) });
+  const entrusted = await make({
+    kind: 'epic',
+    epicId: epic.id,
+    recurrence: once(local(12, 9)),
+    execution: { type: 'imposed-session', sessionId: imposed.id },
+  });
+  const own = await make(template());
+  const owners = (items) => Object.fromEntries(items.map((item) => [item.id, [item.projectId, item.ownerProjectId]]));
+  const expected = {
+    [timed.id]: [null, project.id],
+    [entrusted.id]: [null, project.id],
+    [own.id]: [project.id, project.id],
+  };
+  assert.deepEqual(owners([timed, entrusted, own]), expected, 'as created');
+  const listed = (await call('GET', '/api/scheduled-items')).json();
+  assert.deepEqual(owners(listed), expected, 'as listed');
+  const agenda = (await call('GET', `/api/agenda?from=${local(10)}&to=${local(13)}`)).json();
+  assert.deepEqual(owners(agenda.items), expected, 'as read by the agenda');
+});
