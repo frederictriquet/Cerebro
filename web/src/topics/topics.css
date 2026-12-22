@@ -48,3 +48,140 @@
   color: var(--muted);
   font-size: 13px;
 }
+
+/* [SPEC-TP-7] The list, « À classer » and « Collecte et classement » of the Topics space. */
+.topics-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.topic-list,
+.topic-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topic-list h2,
+.topic-section h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.topic-list-head,
+.topic-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topic-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.topic-new input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.topic-rows,
+.topic-unclassified-list,
+.topic-lots,
+.topic-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.topic-row:hover,
+.topic-row.selected {
+  border-color: var(--line);
+  background: var(--bg-1);
+}
+
+.topic-row-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-new-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg-0, #fff);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.topic-row-sources {
+  display: flex;
+  gap: 4px;
+  grid-column: 1 / -1;
+}
+
+.topic-source-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.topic-row .meta {
+  grid-column: 1 / -1;
+}
+
+.topic-unclassified {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.topic-unclassified-head {
+  font-weight: 600;
+}
+
+.topic-unclassified-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.topic-follow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.topic-follow input {
+  width: 100%;
+}

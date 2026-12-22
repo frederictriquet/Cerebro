@@ -532,26 +532,47 @@ test('the counts of a topic are its contributions and those that became its own 
     store.createTopic({ title: 'Vide' }, 3);
     store.addItem(message({ sourceRef: 'a', topicId: first.id }), 10);
     store.addItem(message({ sourceRef: 'b', topicId: first.id }), 20);
-    store.addItem(message({ sourceRef: 'c', topicId: second.id }), 30);
+    store.addItem(message({ sourceRef: 'c', topicId: second.id, source: 'turn' }), 30);
     store.addItem(message({ sourceRef: 'd' }), 40);
     store.addItem(message({ sourceRef: 'f', topicId: first.id }), 15);
     store.markSeen(first.id, 15);
     const counts = store.counts();
     assert.deepEqual(
       counts.get(first.id),
-      { items: 3, unseen: 1 },
+      { items: 3, unseen: 1, bySource: { slack: 3 } },
       'what arrived at the very moment of the visit was seen',
     );
-    assert.deepEqual(counts.get(second.id), { items: 1, unseen: 1 }, 'a topic never opened since it exists: all new');
+    assert.deepEqual(
+      counts.get(second.id),
+      { items: 1, unseen: 1, bySource: { turn: 1 } },
+      'a topic never opened since it exists: all new',
+    );
     assert.equal(counts.size, 2, 'a topic without contribution has no count');
     const loose = store.addItem(message({ sourceRef: 'e' }), 5).item;
     store.attachItem(loose.id, first.id, 'manual', null, 50);
-    assert.deepEqual(store.counts().get(first.id), { items: 4, unseen: 2 }, 'attached after the visit: new');
+    assert.deepEqual(
+      store.counts().get(first.id),
+      { items: 4, unseen: 2, bySource: { slack: 4 } },
+      'attached after the visit: new',
+    );
+    const firstPrompt = store.addItem(message({ sourceRef: 'p1', topicId: first.id, source: 'prompt' }), 51).item;
+    store.addItem(message({ sourceRef: 'p2', topicId: first.id, source: 'prompt' }), 52);
+    assert.deepEqual(
+      store.counts().get(first.id).bySource,
+      { slack: 4, prompt: 2 },
+      'by source, an item that waits is no one’s',
+    );
+    store.deleteItem(firstPrompt.id);
+    assert.deepEqual(store.counts().get(first.id).bySource, { slack: 4, prompt: 1 });
     store.markSeen(first.id, 60);
     assert.equal(store.counts().get(first.id).unseen, 0);
     const proposed = store.createTopic({ title: 'Proposé', seenAt: null }, 70);
     store.addItem(message({ sourceRef: 'g', topicId: proposed.id }), 0);
-    assert.deepEqual(store.counts().get(proposed.id), { items: 1, unseen: 1 }, 'a topic never opened: all is new');
+    assert.deepEqual(
+      store.counts().get(proposed.id),
+      { items: 1, unseen: 1, bySource: { slack: 1 } },
+      'a topic never opened: all is new',
+    );
     assert.equal(store.unclassifiedCount(), 1);
     store.deleteItem(store.unclassifiedItems()[0].id);
     assert.equal(store.unclassifiedCount(), 0);

@@ -526,7 +526,7 @@ export class TopicStore {
   }
 
   /** Contributions of each topic, and those that became its own after its owner last opened it (all of them if never). */
-  counts(): Map<string, { items: number; unseen: number }> {
+  counts(): Map<string, { items: number; unseen: number; bySource: Partial<Record<ItemSource, number>> }> {
     const rows = this.sql
       .prepare(
         `SELECT topic_items.topic_id AS id, COUNT(*) AS items,
@@ -535,7 +535,19 @@ export class TopicStore {
          FROM topic_items JOIN topics ON topics.id = topic_items.topic_id GROUP BY topic_items.topic_id`,
       )
       .all() as { id: string; items: number; unseen: number }[];
-    return new Map(rows.map((row) => [row.id, { items: Number(row.items), unseen: Number(row.unseen) }]));
+    const sources = this.sql
+      .prepare(
+        'SELECT topic_id AS id, source, COUNT(*) AS items FROM topic_items WHERE topic_id IS NOT NULL GROUP BY topic_id, source',
+      )
+      .all() as { id: string; source: ItemSource; items: number }[];
+    const bySource = new Map<string, Partial<Record<ItemSource, number>>>();
+    for (const row of sources) bySource.set(row.id, { ...bySource.get(row.id), [row.source]: Number(row.items) });
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        { items: Number(row.items), unseen: Number(row.unseen), bySource: bySource.get(row.id) ?? {} },
+      ]),
+    );
   }
 
   /** The sessions subscribed to each topic, the oldest subscription first. */

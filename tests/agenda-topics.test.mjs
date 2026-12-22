@@ -12,7 +12,7 @@ import * as agendaModel from '../web/src/agenda/model.ts';
 import * as format from '../web/src/format.ts';
 import * as slackModel from '../web/src/slack-watches-model.ts';
 
-// [SPEC-UI-7] What the Agenda and the Topics spaces read, and the Topics space before the topics, rendered in memory
+// [SPEC-UI-7] What the Agenda and the Topics spaces read, and the Topics space around the topics, rendered in memory
 // with the Vite transformer: no DOM, no server. What they read is given to them. The Agenda screen is in
 // `agenda-grid.test.mjs` and `agenda-screen.test.mjs`.
 async function compile(name, extension = 'tsx') {
@@ -271,9 +271,16 @@ const { TopicsSpace } = await (
 )({
   react,
   'react/jsx-runtime': jsx,
+  '../../../shared/topics.ts': { CLASSIFIED_SOURCES: ['slack'] },
   '../ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('div', { 'data-zone': zone }, children) },
   '../git/git-space.css': {},
   './topics.css': {},
+  // The topics, « À classer » and « Collecte et classement » are in `topic-list-ui.test.mjs`.
+  './CollectSection.tsx': { CollectSection: () => null },
+  './topic-list-model.ts': { inScope: (entries) => entries },
+  './TopicList.tsx': { TopicList: () => null },
+  './UnclassifiedSection.tsx': { UnclassifiedSection: () => null },
+  './useTopicList.ts': { useTopicList: () => ({ topics: [], items: [], missing: false, error: null, loaded: true }) },
   '../git/WatchedPipelines.tsx': {
     WatchedPipelines: (props) => {
       gave.pipelines = props;
@@ -290,7 +297,7 @@ const { TopicsSpace } = await (
     },
     useSlackWatchList: () => slackState,
   },
-  '../store.tsx': { useStore: () => ({ sessions: storeSessions }) },
+  '../store.tsx': { useStore: () => ({ sessions: storeSessions, projects: [] }) },
 });
 
 test('Topics, in « Tous », gives the Slack panel every session and the pipelines every project', () => {
@@ -314,7 +321,11 @@ test('Topics, in « Tous », gives the Slack panel every session and the pipelin
 test('Topics, in a project, keeps the Slack threads of that project and asks for its pipelines', () => {
   storeSessions = running;
   slackState = { list: slackList({ watches: [slackWatch('a', 'w1')] }), error: null };
-  const html = renderToStaticMarkup(h(TopicsSpace, { project: { id: 'fournil', name: 'Fournil' } }));
+  const html = renderToStaticMarkup(
+    h(TopicsSpace, {
+      project: { id: 'fournil', name: 'Fournil', topicSettings: { keepUnclassifiedDays: 30, sources: ['slack'] } },
+    }),
+  );
   assert.deepEqual(
     gave.slack.sessions.map((session) => session.id),
     ['a', 'c'],

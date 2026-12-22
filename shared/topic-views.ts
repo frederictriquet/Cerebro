@@ -1,9 +1,20 @@
 // [SPEC-TP-7] [SPEC-TP-9] What the routes of the topics answer, read by the web interface: forgiving, one entry at a
 // time (an entry that does not follow the contract is dropped), and null when the whole answer is not the expected one.
 import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parseItems, type Parser } from './parse.ts';
-import type { TopicProposalEntry } from './topic-api.ts';
+import type { TopicList, TopicListEntry, TopicProposalEntry } from './topic-api.ts';
 import { parseTopicMachineSettings, type TopicMachineSettings } from './topic-settings.ts';
-import { ATTACH_MODES, ITEM_SOURCES, type ProposalStatus, type TopicItem, type TopicStatus } from './topics.ts';
+import {
+  ATTACH_MODES,
+  DEFAULT_THRESHOLD,
+  ITEM_SOURCES,
+  TOPIC_SOURCE_KINDS,
+  readSources,
+  type ItemSource,
+  type ProposalStatus,
+  type TopicItem,
+  type TopicSource,
+  type TopicStatus,
+} from './topics.ts';
 
 const PROPOSAL_STATUSES: readonly ProposalStatus[] = ['open', 'created', 'attached', 'ignored'];
 
@@ -193,3 +204,76 @@ export const parseTopicLots: Parser<TopicLotsView> = (v) => {
     errors: parseItems(v.errors, parseCollectError),
   };
 };
+
+function parseTopicSourceEntry(v: unknown): TopicSource | null {
+  if (!isRecord(v)) return null;
+  const kind = TOPIC_SOURCE_KINDS.find((candidate) => candidate === v.kind);
+  const ref = asString(v.ref);
+  return kind === undefined || ref === null ? null : { kind, ref };
+}
+
+/** A topic of the list: the topic, what it holds, what is new in it and who follows it. */
+export function parseTopicEntry(v: unknown): TopicListEntry | null {
+  if (!isRecord(v)) return null;
+  const id = asString(v.id);
+  const slug = asString(v.slug);
+  const title = asString(v.title);
+  const status = v.status === 'active' || v.status === 'archived' ? v.status : null;
+  const createdAt = asNumber(v.createdAt);
+  const updatedAt = asNumber(v.updatedAt);
+  const items = asNumber(v.items);
+  const unseen = asNumber(v.unseen);
+  if (
+    id === null ||
+    slug === null ||
+    title === null ||
+    status === null ||
+    createdAt === null ||
+    updatedAt === null ||
+    items === null ||
+    unseen === null
+  )
+    return null;
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+  const bySource: Partial<Record<ItemSource, number>> = {};
+  if (isRecord(v.bySource))
+    for (const source of ITEM_SOURCES) {
+      const count = asNumber(v.bySource[source]);
+      if (count !== null && count > 0) bySource[source] = count;
+    }
+  return {
+    id,
+    slug,
+    projectId: asNullableString(v.projectId) ?? null,
+    title,
+    description: asString(v.description) ?? '',
+    keywords: strings(v.keywords),
+    threshold: asNumber(v.threshold) ?? DEFAULT_THRESHOLD,
+    status,
+    followed: v.followed !== false,
+    seenAt: asNullableNumber(v.seenAt) ?? null,
+    mergedInto: asNullableString(v.mergedInto) ?? null,
+    synthesis: asNullableString(v.synthesis) ?? null,
+    synthesisVersion: asNumber(v.synthesisVersion) ?? 0,
+    accepts: readSources(v.accepts) ?? [],
+    createdAt,
+    updatedAt,
+    lastContributionAt: asNullableNumber(v.lastContributionAt) ?? null,
+    sources: parseItems(v.sources, parseTopicSourceEntry),
+    items,
+    unseen,
+    bySource,
+    subscribers: strings(v.subscribers),
+  };
+}
+
+/** `GET /api/topics`. */
+export const parseTopicList: Parser<TopicList> = (v) => {
+  if (!isRecord(v) || !Array.isArray(v.topics)) return null;
+  const unclassified = asNumber(v.unclassified);
+  return unclassified === null ? null : { topics: parseItems(v.topics, parseTopicEntry), unclassified };
+};
+
+/** `GET /api/topic-items?unclassified=1`. */
+export const parseTopicItemList: Parser<TopicItem[]> = (v) => (Array.isArray(v) ? parseItems(v, parseTopicItem) : null);

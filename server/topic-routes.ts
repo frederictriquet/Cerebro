@@ -60,6 +60,7 @@ export function registerTopicRoutes(context: RouteContext, now: () => number = D
       ...topic,
       items: counts.get(topic.id)?.items ?? 0,
       unseen: counts.get(topic.id)?.unseen ?? 0,
+      bySource: counts.get(topic.id)?.bySource ?? {},
       subscribers: subscribers.get(topic.id) ?? [],
     }));
   };

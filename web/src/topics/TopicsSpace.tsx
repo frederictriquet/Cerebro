@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { CLASSIFIED_SOURCES } from '../../../shared/topics.ts';
 import type { Project, Session } from '../../../shared/types.ts';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import '../git/git-space.css';
@@ -8,6 +10,11 @@ import { useNow } from '../polling.tsx';
 import { slackSectionNote, slackWatchSummary } from '../slack-watches-model.ts';
 import { SlackWatchesPanel, useSlackWatchList } from '../SlackWatches.tsx';
 import { useStore } from '../store.tsx';
+import { CollectSection } from './CollectSection.tsx';
+import { inScope } from './topic-list-model.ts';
+import { TopicList } from './TopicList.tsx';
+import { UnclassifiedSection } from './UnclassifiedSection.tsx';
+import { useTopicList } from './useTopicList.ts';
 
 /** The Slack threads watched for `sessions`, or the reason why there is nothing to show. */
 function SlackWatchesSection({ sessions }: { sessions: Session[] }) {
@@ -27,19 +34,71 @@ function SlackWatchesSection({ sessions }: { sessions: Session[] }) {
 }
 
 /**
- * [SPEC-UI-7] The Topics space of a scope before the lot of the topics: the Slack threads and the pipelines that the
- * sessions of the scope watch. `project`: the scope of one project, else « Tous ». The topics themselves arrive with
- * [SPEC-TP-7].
+ * [SPEC-UI-7] [SPEC-TP-7] The Topics space of a scope: the list of the topics, what waits « À classer », « Collecte et
+ * classement », then the Slack threads and the pipelines that the sessions of the scope watch. `project`: the scope of
+ * one project, else « Tous ». A machine older than the topics keeps the two watch sections and says that the topics are
+ * not available on it.
  */
 export function TopicsSpace({ project }: { project?: Project }) {
-  const { sessions } = useStore();
+  const { sessions, projects } = useStore();
   const now = useNow();
   const watches = usePipelineWatchList();
+  const state = useTopicList();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const scopeId = project?.id ?? null;
   const scoped = project === undefined ? sessions : sessions.filter((session) => session.projectId === project.id);
+  const projectName = (projectId: string): string =>
+    projects.find((entry) => entry.id === projectId)?.name ?? 'Projet inconnu';
+  const topics = inScope(state.topics, scopeId);
+  const items =
+    scopeId === null
+      ? state.items
+      : state.items.filter((item) => item.projectId === null || item.projectId === scopeId);
   return (
     // `git-space`: the pipelines table takes its layout from the Git space.
     <section className="git-space topics-space" aria-label="Topics">
       <h1 className="sr-only">Topics</h1>
+      {state.error === null ? null : (
+        <p className="form-error" role="alert">
+          {state.error}
+        </p>
+      )}
+      {state.missing ? (
+        <p className="empty-hint">
+          Les topics ne sont pas disponibles sur cette machine : sa version de Cerebro est plus ancienne.
+        </p>
+      ) : !state.loaded ? (
+        <p className="empty-hint" role="status">
+          Lecture des topics…
+        </p>
+      ) : (
+        <div className="topics-main">
+          <ErrorBoundary zone="Liste des topics" resetKey={project?.id}>
+            <TopicList
+              entries={topics}
+              projectId={scopeId}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              projectName={projectName}
+              now={now}
+            />
+          </ErrorBoundary>
+          <ErrorBoundary zone="À classer" resetKey={project?.id}>
+            <UnclassifiedSection
+              topics={topics}
+              items={items}
+              keepDays={project === undefined ? null : project.topicSettings.keepUnclassifiedDays}
+              projectName={projectName}
+            />
+          </ErrorBoundary>
+          <ErrorBoundary zone="Collecte et classement" resetKey={project?.id}>
+            <CollectSection
+              topics={topics}
+              sources={project === undefined ? CLASSIFIED_SOURCES : project.topicSettings.sources}
+            />
+          </ErrorBoundary>
+        </div>
+      )}
       <ErrorBoundary zone="Fils Slack surveillés" resetKey={project?.id}>
         <SlackWatchesSection sessions={scoped} />
       </ErrorBoundary>

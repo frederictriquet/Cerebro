@@ -273,9 +273,10 @@ test('the list takes the topics of one status, counts what is new since the owne
   await call('PATCH', `/api/topics/${second.id}`, { status: 'archived' });
   store.subscribe(first.id, 'live', 0, 10);
   item({ sourceRef: 'a', topicId: first.id });
-  item({ sourceRef: 'b', topicId: first.id });
+  item({ sourceRef: 'b', topicId: first.id, source: 'prompt' });
   item({ sourceRef: 'c' });
   const active = (await call('GET', '/api/topics')).body;
+  assert.deepEqual(active.topics[0].bySource, { slack: 1, prompt: 1 }, 'the contributions by source');
   assert.deepEqual(
     active.topics.map((entry) => [entry.title, entry.items, entry.unseen, entry.subscribers]),
     [['Premier', 2, 2, ['live']]],

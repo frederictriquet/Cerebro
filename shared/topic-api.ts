@@ -30,6 +30,8 @@ export interface TopicListEntry extends Topic {
   items: number;
   /** Contributions that arrived after `seenAt`. */
   unseen: number;
+  /** Contributions by source; a source without contribution is not there. */
+  bySource: Partial<Record<ItemSource, number>>;
   /** Ids of the sessions subscribed to the topic. */
   subscribers: string[];
 }
