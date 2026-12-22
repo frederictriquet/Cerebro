@@ -153,6 +153,7 @@ const stubs = {
     consumeFocus: (seq) => state.calls.push(['consumeFocus', seq]),
     requestFocus: (space, key) => state.calls.push(['requestFocus', space, key]),
     planTaskKey: (taskId) => `plan-task:${taskId}`,
+    planEpicKey: (epicId) => `plan-epic:${epicId}`,
   },
 };
 const tree = createTree(stubs);

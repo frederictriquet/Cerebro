@@ -163,6 +163,20 @@ export const taskDraft = (task: Pick<Task, 'id' | 'text' | 'projectId'>, at: num
   execution: 'backlog',
 });
 
+/**
+ * An epic given to a session at `at` ([SPEC-PL-8], [SPEC-AG-11]): it keeps its name and its tasks, the editor sets the
+ * hour and the session (one of its project, to pick).
+ */
+export const epicDraft = (epic: Pick<Epic, 'id' | 'title' | 'projectId'>, at: number): EditorDraft => ({
+  ...blank(at),
+  kind: 'epic',
+  epicId: epic.id,
+  label: epic.title,
+  projectId: epic.projectId,
+  maxMinutes: '',
+  execution: 'imposed-session',
+});
+
 /** A copy of a model: the same form with a new name, saved as another item. Tasks and epics are planned once. */
 export function duplicateDraft(draft: EditorDraft): EditorDraft | null {
   if (draft.kind !== 'template') return null;

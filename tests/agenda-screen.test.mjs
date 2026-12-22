@@ -136,7 +136,14 @@ const reminders = {
     return reminderView({ ...patch, slackOn: patch.slack ?? false });
   },
 };
-const store = { projects: [{ id: 'p1', name: 'Fournil' }], sessions: [], tasks: [], agendaVersion: 0, connected: true };
+const store = {
+  projects: [{ id: 'p1', name: 'Fournil' }],
+  sessions: [],
+  tasks: [],
+  epics: [],
+  agendaVersion: 0,
+  connected: true,
+};
 const todosState = {
   items: null,
   loadError: null,
@@ -197,6 +204,7 @@ const stubs = {
     consumeFocus: (seq) => consumed.push(seq),
     PLAN_RECURRING: 'plan-recurring',
     planTaskId: (key) => (key.startsWith('plan-task:') ? key.slice('plan-task:'.length) : null),
+    planEpicId: (key) => (key.startsWith('plan-epic:') ? key.slice('plan-epic:'.length) : null),
   },
 };
 
@@ -1132,6 +1140,81 @@ test('« Planifier… » of the inspector of a task opens its item, or a new one
     assert.deepEqual([await ask(), consumed], [[], [25]]);
   } finally {
     focus.request = null;
+    store.tasks = before.tasks;
+    reading.current = before.reading;
+  }
+});
+
+test('« À une heure… » of an epic opens its item, or a new one for the epic in a session to pick, once the items are read [SPEC-AG-11]', async () => {
+  const states = ['week', at(12, 21)];
+  const request = (epicId, seq) => {
+    focus.request = { space: 'agenda', key: `plan-epic:${epicId}`, text: '', seq };
+  };
+  const ask = async () => {
+    const { exports, updates } = await load('agenda/AgendaSpace.tsx', stubs, states, { effects: true });
+    exports.AgendaSpace();
+    return updates;
+  };
+  const planned = scheduled({
+    id: 'i8',
+    kind: 'epic',
+    epicId: 'e1',
+    projectId: null,
+    title: '',
+    label: 'Poser les étagères',
+    recurrence: { kind: 'once', at: at(12, 22, 18, 30) },
+    execution: { type: 'imposed-session', sessionId: 's1' },
+  });
+  const before = { epics: store.epics, tasks: store.tasks, reading: reading.current };
+  try {
+    store.epics = [{ id: 'e1', projectId: 'p1', title: 'Poser les étagères' }];
+    store.tasks = [taskOf({ id: 'e1' })];
+    // The items are not read yet: the request waits.
+    consumed.length = 0;
+    reading.current = noReading;
+    request('e1', 31);
+    assert.deepEqual([await ask(), consumed], [[], []]);
+
+    // An epic with no item: a new item for the epic, given to a session that the editor asks to pick.
+    reading.current = readingOf({ items: [] });
+    request('e1', 32);
+    const fresh = await ask();
+    assert.deepEqual(consumed, [32]);
+    assert.equal(fresh.length, 1);
+    const draft = fresh[0].value.draft;
+    assert.deepEqual(
+      [draft.itemId, draft.kind, draft.epicId, draft.taskId, draft.projectId, draft.date, draft.time],
+      [null, 'epic', 'e1', null, 'p1', '2026-12-21', '10:45'],
+    );
+    assert.deepEqual([draft.label, draft.execution, draft.sessionId], ['Poser les étagères', 'imposed-session', null]);
+
+    // An epic that is planned already: its item opens (a task of the same id is not taken for it).
+    consumed.length = 0;
+    reading.current = readingOf({ items: [scheduled(), planned] });
+    request('e1', 33);
+    const existing = await ask();
+    assert.deepEqual(consumed, [33]);
+    assert.deepEqual(
+      [existing[0].value.draft.itemId, existing[0].value.draft.sessionId, existing[0].value.draft.time],
+      ['i8', 's1', '18:30'],
+    );
+
+    // A reading that failed does not hold the request.
+    consumed.length = 0;
+    reading.current = { view: null, planningUnavailable: false, failure: 'Lecture impossible' };
+    request('e1', 34);
+    const failed = await ask();
+    assert.deepEqual(consumed, [34]);
+    assert.equal(failed[0].value.draft.epicId, 'e1');
+
+    // An epic the store does not hold is taken and opens nothing.
+    consumed.length = 0;
+    reading.current = readingOf({ items: [] });
+    request('inconnu', 35);
+    assert.deepEqual([await ask(), consumed], [[], [35]]);
+  } finally {
+    focus.request = null;
+    store.epics = before.epics;
     store.tasks = before.tasks;
     reading.current = before.reading;
   }

@@ -707,6 +707,12 @@ test('une demande d’ouverture attend son espace, n’est lue que par lui et di
     assert.equal(focus.planTaskId(focus.planTaskKey('a:b')), 'a:b', 'the id is what follows the prefix');
     assert.equal(focus.planTaskId('plan-recurring'), null);
     assert.equal(focus.planTaskId('meeting:x'), null);
+    assert.equal(focus.planTaskId(focus.planEpicKey('e1')), null, 'an epic key is not a task key');
+    assert.equal(focus.planEpicKey('e1'), 'plan-epic:e1');
+    assert.equal(focus.planEpicId('plan-epic:e1'), 'e1');
+    assert.equal(focus.planEpicId(focus.planEpicKey('a:b')), 'a:b');
+    assert.equal(focus.planEpicId(focus.planTaskKey('t1')), null, 'a task key is not an epic key');
+    assert.equal(focus.planEpicId('plan-recurring'), null);
     focus.requestFocus('agenda', focus.PLAN_RECURRING, 'Relancer les paniers');
     assert.deepEqual(
       [focus.usePendingFocus('agenda').key, focus.usePendingFocus('agenda').text],

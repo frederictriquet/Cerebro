@@ -5,9 +5,18 @@ import { createTree, fakeReact, findAll, settle } from './fixtures/component-har
 // [SPEC-PL-8] « Confier à une session » on an epic: the sessions offered, and the call a click makes.
 const calls = [];
 const store = { sessions: [] };
+const scopeOf = (projectId, space) => `#/p/${projectId}/${space}`;
 const stubs = {
   'store.tsx': { useStore: () => store },
   'pipeline/pipeline-api.ts': { entrustEpic: async (...args) => calls.push(args) },
+  'focus-request.ts': {
+    planEpicKey: (id) => `plan-epic:${id}`,
+    requestFocus: (...args) => calls.push(['requestFocus', ...args]),
+  },
+  'route.ts': {
+    go: (path) => calls.push(['go', path]),
+    scopeHash: scopeOf,
+  },
 };
 const { entrustCandidates } = await createTree({}).load('backlog/entrust-model.ts');
 
@@ -70,12 +79,27 @@ test('the button opens the choice, a session picked is entrusted with the epic, 
 
   const open = await render([true]);
   assert.match(text(open.tree), /Confier l’epic valide ses tâches/);
-  const offered = buttons(open.tree).slice(1);
+  const all = buttons(open.tree).slice(1);
+  const offered = all.slice(0, -1);
   assert.deepEqual(offered.map(text), ['Session s1 · Inactif', 'Session s2 · En cours']);
   offered[1].props.onClick();
   await settle();
   assert.deepEqual(calls, [['e1', 's2']]);
 
+  // [SPEC-AG-11] « À une heure… » hands nothing over: it opens the Agenda of the project on the epic.
+  assert.equal(text(all.at(-1)), 'À une heure…');
+  assert.match(text(open.tree), /rien ne part avant/);
+  calls.length = 0;
+  all.at(-1).props.onClick();
+  await settle();
+  assert.deepEqual(calls, [
+    ['requestFocus', 'agenda', 'plan-epic:e1'],
+    ['go', '#/p/p1/agenda'],
+  ]);
+  calls.length = 0;
+
   store.sessions = [session('gone', { status: 'exited' })];
-  assert.match(text((await render([true])).tree), /Aucune session ouverte dans ce projet/);
+  const nobody = await render([true]);
+  assert.match(text(nobody.tree), /Aucune session ouverte dans ce projet/);
+  assert.equal(text(buttons(nobody.tree).at(-1)), 'À une heure…', 'the hour can be set before any session is there');
 });

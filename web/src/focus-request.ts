@@ -43,6 +43,15 @@ export const planTaskKey = (taskId: string): string => `${PLAN_TASK_PREFIX}${tas
 export const planTaskId = (key: string): string | null =>
   key.startsWith(PLAN_TASK_PREFIX) ? key.slice(PLAN_TASK_PREFIX.length) : null;
 
+const PLAN_EPIC_PREFIX = 'plan-epic:';
+
+/** The key that asks the Agenda to plan an epic in a session at an hour: its editor opens on it ([SPEC-AG-11]). */
+export const planEpicKey = (epicId: string): string => `${PLAN_EPIC_PREFIX}${epicId}`;
+
+/** The epic a key asks to plan, null for any other key. */
+export const planEpicId = (key: string): string | null =>
+  key.startsWith(PLAN_EPIC_PREFIX) ? key.slice(PLAN_EPIC_PREFIX.length) : null;
+
 export function requestFocus(space: FocusSpace, key: string, text = ''): void {
   counter += 1;
   const seq = counter;

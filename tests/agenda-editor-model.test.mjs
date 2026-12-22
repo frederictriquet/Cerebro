@@ -218,6 +218,34 @@ test('what the form lacks is said in the words of the field, and nothing is sent
   );
 });
 
+test('« À une heure… » of an epic starts a draft in an imposed session, to be given a session before it is saved [SPEC-AG-11]', () => {
+  const epic = { id: 'e1', title: 'Poser les étagères', projectId: 'p1' };
+  const draft = model.epicDraft(epic, at(12, 22, 18, 30));
+  assert.deepEqual(
+    [draft.itemId, draft.kind, draft.epicId, draft.taskId, draft.label, draft.projectId, draft.execution],
+    [null, 'epic', 'e1', null, 'Poser les étagères', 'p1', 'imposed-session'],
+  );
+  assert.deepEqual(
+    [draft.recurrence, draft.date, draft.time, draft.sessionId, draft.maxMinutes],
+    ['once', '2026-12-22', '18:30', null, ''],
+  );
+  // A session is the one thing missing: the editor says so instead of saving.
+  assert.ok('error' in model.inputOf(draft));
+  assert.deepEqual(model.inputOf({ ...draft, sessionId: 's1', title: 'x', instructions: 'y' }), {
+    kind: 'epic',
+    projectId: null,
+    taskId: null,
+    epicId: 'e1',
+    title: '',
+    instructions: '',
+    recurrence: { kind: 'once', at: at(12, 22, 18, 30) },
+    maxMinutes: null,
+    execution: { type: 'imposed-session', sessionId: 's1' },
+    guards: DEFAULT_GUARDS,
+    enabled: true,
+  });
+});
+
 test('a task or an epic keeps its name and its instruction: only the hour, the session and the guards are sent', () => {
   const task = { id: 't1', text: 'Mettre à jour les dépendances', projectId: 'p1' };
   const draft = model.taskDraft(task, at(12, 22, 14));
