@@ -173,19 +173,26 @@ test('the base is built with fresh tables, test projects on throwaway repositori
     }
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE status = 'done'").get().n > 0, true);
     assert.equal(db.prepare('SELECT paused FROM projects WHERE name = ?').get('Cadran').paused, 1);
-    // [SPEC-DP-2] The one dependency that leaves its project: a Potager task waits for a task of Cadran.
+    // [SPEC-DP-2] The two dependencies that leave their project: a Fournil task waits for one of Potager (so that the map of
+    // Fournil has its lane « Autres projets »), a Potager task waits for one of Cadran.
     const links = db
       .prepare(
         `SELECT waiting.text AS waiting, waited.text AS waited, wp.name AS waiting_project, dp.name AS waited_project
          FROM task_dependencies d
          JOIN tasks waiting ON waiting.id = d.task_id JOIN projects wp ON wp.id = waiting.project_id
          JOIN tasks waited ON waited.id = d.depends_on_id JOIN projects dp ON dp.id = waited.project_id
-         WHERE waiting.project_id != waited.project_id`,
+         WHERE waiting.project_id != waited.project_id ORDER BY waiting.text`,
       )
       .all();
     assert.deepEqual(
       links.map((row) => ({ ...row })),
       [
+        {
+          waiting: 'Photos : import et recadrage',
+          waited: 'Banque de photos des légumes, partagée avec d’autres projets',
+          waiting_project: 'Fournil',
+          waited_project: 'Potager',
+        },
         {
           waiting: 'Rappel d’arrosage les jours de canicule',
           waited: 'Alarme qui sonne après une veille de l’ordinateur',
