@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTree, fakeReact, findAll, h, textOf } from './fixtures/component-harness.mjs';
@@ -1118,4 +1119,11 @@ test('the title of an « Epic » button is cut past 28 characters, and a title o
     ['Toutes', exact, `${'b'.repeat(27)}…`, 'Sans epic'],
   );
   assert.equal(options[2].title, over, 'the whole title stays in the tooltip');
+});
+
+test('the × of an inspector stays in the top right corner of its head, whatever the chips of the row do [SPEC-DP-4]', async () => {
+  const css = await readFile(new URL('../web/src/backlog/inspector.css', import.meta.url), 'utf8');
+  assert.match(css, /\.insp-h \{[^}]*position: relative;/);
+  assert.match(css, /\.insp-h-row \.insp-close \{[^}]*position: absolute;[^}]*top: \d+px;[^}]*right: \d+px;/);
+  assert.match(css, /\.insp-h-row:has\(\.insp-close\) \{\s*padding-right: \d+px;/, 'the chips leave the corner free');
 });

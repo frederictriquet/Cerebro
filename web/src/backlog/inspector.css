@@ -27,6 +27,7 @@
 }
 
 .insp-h {
+  position: relative;
   flex: none;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
@@ -41,8 +42,16 @@
   margin-bottom: 4px;
 }
 
+/* The × stays in the top right corner of the head, whatever the chips of the row do: they wrap in the room that is left. */
+.insp-h-row:has(.insp-close) {
+  padding-right: 24px;
+}
+
 .insp-h-row .insp-close {
-  margin-left: auto;
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  margin: 0;
 }
 
 .idc {
