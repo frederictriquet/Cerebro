@@ -100,6 +100,11 @@ test('shortPath keeps the last folders of a long path and the whole of a short o
   assert.equal(model.shortPath('~/Code/Cerebro'), '~/Code/Cerebro');
   assert.equal(model.shortPath('/private/tmp/claude/scratchpad/al-data/repos/fournil'), '…/al-data/repos/fournil');
   assert.equal(model.shortPath('/home/dev/projects/client-portal/backend'), '…/client-portal/backend');
+  // The shortened form, « …/ » included, may take exactly the room.
+  assert.equal(model.shortPath('/aa/xxxxxxxxxx/yyyyyyyy/zzzzzzzz'), '…/xxxxxxxxxx/yyyyyyyy/zzzzzzzz');
+  // A path of exactly the room is whole; one more character shortens it.
+  assert.equal(model.shortPath('/home/dev/projects/client/api1'), '/home/dev/projects/client/api1');
+  assert.equal(model.shortPath('/home/dev/projects/client/api12'), '…/dev/projects/client/api12');
   // One folder name longer than the room: it is kept whole, the row cuts it.
   assert.equal(
     model.shortPath('/x/une-tres-longue-racine-de-projet-nommee'),
@@ -187,6 +192,10 @@ test('contextRows lists what applies to the agent, in the order of the mockup', 
   // Facts that are not known leave their row out; a name not yet carried by a process reads « — ».
   assert.deepEqual(names({ workspace: undefined, branch: null, quota: null }), ['Compte', 'Extensions', 'Nom']);
   assert.equal(model.contextRows({ ...input, peerName: null }).find((row) => row.name === 'Nom').value, '—');
+  assert.equal(
+    model.contextRows({ ...input, session: session() }).find((row) => row.name === 'Extensions').value,
+    'aucune',
+  );
   assert.equal(model.contextRows({ ...input, session: session({ claudeAccount: 'labo' }) })[2].value, 'labo');
 });
 
@@ -246,7 +255,10 @@ test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, context
   pollings.length = 0;
   const html = render({
     backlogTasks: [{ id: 't1', text: 'Page de paiement\nDétail', status: 'started' }],
-    subscribed: [{ id: 'topic1', title: 'Agenda', status: 'active', synthesisVersion: 2 }],
+    subscribed: [
+      { id: 'topic1', title: 'Agenda', status: 'active', synthesisVersion: 2 },
+      { id: 'topic2', title: 'Vieux sujet', status: 'archived', synthesisVersion: 0 },
+    ],
   });
   const heads = [
     ...html.matchAll(/<h3 class="sv-sec-head">([^<]*)(?:<span class="sv-sec-count">([^<]*)<\/span>)?/g),
@@ -255,7 +267,7 @@ test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, context
     ['Backlog rattaché', '1 tâche'],
     ['Contexte', undefined],
     ['Fichiers modifiés du dossier', '2'],
-    ['Topic suivi', '1'],
+    ['Topic suivi', '2'],
   ]);
   assert.match(
     html,
@@ -266,6 +278,10 @@ test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, context
   assert.match(html, /<span class="sv-file-path" title="README.md">README.md<\/span>/);
   assert.match(html, /<a href="#\/p\/p1\/topics\/topic1">Agenda<\/a><span class="pill">abonnée<\/span>/);
   assert.match(html, /synthèse n° 2 · dernière contribution hier/);
+  assert.match(
+    html,
+    /Vieux sujet<\/a><span class="pill">archivé<\/span>[\s\S]*pas encore de synthèse · dernière contribution hier/,
+  );
   // The usage is read again every 30 seconds, from the same call as the status bar.
   assert.deepEqual(
     pollings.map(({ fetcher, ms }) => [fetcher === getUsage, ms]),
