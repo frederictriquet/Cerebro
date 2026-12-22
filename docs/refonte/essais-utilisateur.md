@@ -234,7 +234,7 @@ Sur un epic de projet d'exemple, « Confier à une session… » avec une sessio
 
 L'instance de test de l'utilisateur est verrouillée par `scripts/hold-launches.mjs` (plafond de machine à 0, planificateur suspendu, lancement « après ma validation »). Tant que le verrou tient, aucun élément planifié ne part seul, même à son heure : l'exécution d'un modèle, d'un epic ou d'une tâche de commande dont l'heure vient sous la suspension est écrite « non lancée » (« Planificateur suspendu ») et ne part pas à la reprise ; une tâche à heure posée reste dans la file, retenue (« En retard : Planificateur suspendu »), et part dès que le verrou est levé. « Lancer maintenant » ignore le verrou : c'est un geste de l'utilisateur et il lance une vraie session.
 
-Les sections « Premier départ d'un élément planifié », « Garde de confirmation », « Machine en veille » et « Lancer maintenant » lancent de vraies sessions et consomment du quota. Les autres ne lancent rien. Après ces essais, reposer le verrou : `cd /Users/fred/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check`.
+Les sections « Premier départ d'un élément planifié », « Garde de confirmation », « Machine en veille » et « Lancer maintenant » lancent de vraies sessions et consomment du quota. Les autres ne lancent rien. Après ces essais, reposer le verrou : `cd ~/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check`.
 
 Rien de ce qui suit n'a été essayé par une personne : les captures ont été faites dans Chrome sans interface, avec des réponses du serveur simulées, des événements de glisser simulés et des données inventées.
 
@@ -330,13 +330,13 @@ Les préfixes `agenda`, `scheduled-items` et `scheduled-runs` sont relayés ; un
 
 Les lots de classement et les synthèses de l'instance de test sont retenus : `~/.cerebro-refonte/topics.json` vaut `{"held": true}` (posé par `scripts/hold-launches.mjs`, vérifié par `--check` : « lots de topics : retenus »). Tant qu'il tient, rien n'est envoyé à un agent, quel que soit le nombre d'éléments en attente. La collecte, les règles de rattachement, la rétention et l'archivage continuent : aucun ne lance d'agent. La base de test ne crée aucun topic (`scripts/refonte-test-base.mjs` n'en parle pas) : l'écran Topics est vide au départ.
 
-Les sections « Premier lot réel », « Synthèse réelle » et « Session abonnée » consomment du quota. Les autres ne lancent rien. Après ces essais, reposer la retenue : `cd /Users/fred/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check`.
+Les sections « Premier lot réel », « Synthèse réelle » et « Session abonnée » consomment du quota. Les autres ne lancent rien. Après ces essais, reposer la retenue : `cd ~/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check`.
 
 Rien de ce qui suit n'a été essayé par une personne : les captures ont été faites dans Chrome sans interface, sur une instance jetable (port 4320) remplie de données inventées, sans Slack.
 
 ### Constaté avec Claude, sur une instance jetable (22/12/2026)
 
-Essai du relais de hook ([SPEC-TP-5]), sans toucher à l'instance de test. Conditions : serveur sur le port 4320, données jetables, `HOME=/Users/fred` (un `HOME` jetable donne « Not logged in »), compte de la session de l'essai, Haiku 5.5 effort bas, mode `auto`, une seule session dans un dépôt git jetable, deux prompts qui n'appellent aucun outil, `CEREBRO_SKIP_AGENT_HOOKS` posé. Résultat : la forme JSON `hookSpecificOutput.additionalContext` est acceptée, pour le prompt passé en argument comme pour le prompt tapé ; le repli en texte brut n'a pas servi.
+Essai du relais de hook ([SPEC-TP-5]), sans toucher à l'instance de test. Conditions : serveur sur le port 4320, données jetables, le `HOME` réel de l'utilisateur (un `HOME` jetable donne « Not logged in »), compte de la session de l'essai, Haiku 5.5 effort bas, mode `auto`, une seule session dans un dépôt git jetable, deux prompts qui n'appellent aucun outil, `CEREBRO_SKIP_AGENT_HOOKS` posé. Résultat : la forme JSON `hookSpecificOutput.additionalContext` est acceptée, pour le prompt passé en argument comme pour le prompt tapé ; le repli en texte brut n'a pas servi.
 - Prompt passé en argument : `UserPromptSubmit` part (champ `prompt` du journal des hooks) et le bloc de nouveautés arrive dans le contexte du tour ; la session cite sa première ligne mot pour mot.
 - Prompt tapé (`POST /api/sessions/:id/input`, `prompt: true`, puis Entrée), après un réabonnement à la version 0 : même résultat.
 - Un élément `prompt` enregistré par prompt, jamais deux.
@@ -351,6 +351,7 @@ Non vérifié, même avec les captures ; à essayer avant de compter dessus :
 - « Injecter dans une session… » et « Suivre un topic… » (onglet Topics de l'inspecteur d'une session) : aucune session n'était en cours sur l'instance jetable ; seul « Désabonner » a été cliqué.
 - Notes de réunion : la route existe (`/api/meetings/notes`), aucun écran de l'interface ne la saisit.
 - Téléphone : la consigne de la vue mobile envoie `prompt: true` et « Topics proposés » est dans « À traiter » ; seul `npm run build` sur la machine cible les fait arriver au téléphone. Voir « Téléphone ».
+- Cartes de réglages « Topics du projet » et « Topics de la machine » : tests de composant seulement, aucune capture.
 - Seconde machine, Firefox et Safari.
 
 ### Premier lot réel

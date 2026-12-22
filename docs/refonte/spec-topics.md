@@ -267,7 +267,7 @@ Constaté le 22/12/2026, sans agent réel sauf l'essai du hook :
 
 - Tests : classement, synthèse, collecte, relais, routes et interface avec un agent simulé (`tests/topic-*.test.mjs`, `tests/hook-relay.test.mjs`) ; mutations sur chaque étape.
 - Répétition de la migration sur une copie en lecture seule de la base réelle de `master` (`sqlite3 -readonly … ".backup …"` puis `scripts/refonte-rehearse.mjs`) : 27 tables et 1 378 lignes avant, 44 tables après ; integrity_check ok, aucune violation de clé étrangère, aucune ligne perdue, deux invariants vérifiés (lots 4 et 7), seconde ouverture sans modification, schéma identique à celui d'une base neuve. La copie a été supprimée après l'essai.
-- Interface : captures Chrome sans interface sur une instance jetable (port 4320) aux données inventées, sans Slack : espace Topics, détail, « Collecte et classement », cartes de réglages, rail, accueil, onglet de la session, palette.
+- Interface : captures Chrome sans interface sur une instance jetable (port 4320) aux données inventées, sans Slack : espace Topics, détail, « Collecte et classement », rail, accueil, onglet de la session, palette (les cartes de réglages n'ont que des tests de composant).
 - Essai réel du hook avec Claude Code 2.1.355 : forme JSON acceptée, pour un prompt passé en argument et pour un prompt tapé ([SPEC-TP-5]).
 
 Non fait au lot 7 :
