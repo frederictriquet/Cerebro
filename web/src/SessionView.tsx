@@ -11,6 +11,7 @@ import { errorMessage, SESSION_TASKS_STATE_LABEL } from './format.ts';
 import { SlackWatchesPanel, useSlackWatchList } from './SlackWatches.tsx';
 import { slackWatchSummary } from './slack-watches-model.ts';
 import { useDrawers } from './session-view/drawers.ts';
+import { findingsTabs } from './session-view/findings-tab.ts';
 import { SessionHeader, useProvenance } from './session-view/SessionHeader.tsx';
 import { Inspector, type InspectorTab, type InspectorTabInfo } from './session-view/Inspector.tsx';
 import { subscribedTopics, topicsTab } from './session-view/topics-tab.ts';
@@ -184,13 +185,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
       title: 'Pipelines GitLab et runs GitHub Actions surveillés pour cette session',
     },
     topicsTab(topics, subscribedTopics(topics.topics, session.id).length),
-    {
-      id: 'findings',
-      label: 'Findings',
-      badge: session.pendingFindings > 0 ? String(session.pendingFindings) : undefined,
-      tone: session.pendingFindings > 0 ? 'alert' : undefined,
-      title: 'Résultats de la review de cette session',
-    },
+    ...findingsTabs(session.pendingFindings, findings.reports.length, tab),
   ];
   const copySelection = async (): Promise<void> => {
     const text = termApi.current?.getSelection() ?? '';

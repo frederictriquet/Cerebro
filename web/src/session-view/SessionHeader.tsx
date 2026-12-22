@@ -258,10 +258,11 @@ export function sessionDetails(
 }
 
 /**
- * [SPEC-UI-5] The one-line header of the session view: renamable title, stop or resume, then the facts of the session
- * (agent, model, effort, mode, account, folder and branch, start), its task, and the tools (protect, pin, files, code
- * review, commit / push, council, resize). What does not fit is dropped by priority (`sv-p1` stays, `sv-p4` goes
- * first, see session-view.css) and the « Détails de la session » popover lists it all. In a narrow window the list and
+ * [SPEC-UI-5] The header of the session view, on two lines like the mockup. First line: renamable title, the tools
+ * (protect, pin, files, code review, commit / push, council, resize), stop or resume. Second line: the facts of the
+ * session (agent, model, effort, mode, account, folder and branch, start) and its task at the right end. What does not
+ * fit on the second line is dropped by priority (`sv-p1` stays, `sv-p4` goes first, see session-view.css) and the
+ * « Détails de la session » popover lists it all. In a narrow window the list and
  * the inspector leave the grid, and a button of the header opens each as a drawer over the terminal.
  */
 export function SessionHeader({
@@ -311,182 +312,185 @@ export function SessionHeader({
   const details = sessionDetails(session, modelLabel, workspace, branch, started);
   return (
     <header className="sv-head">
-      <button
-        type="button"
-        className={`icon-btn sv-drawer-btn sv-list-btn${drawer === 'list' ? ' active' : ''}`}
-        aria-label="Sessions du projet"
-        aria-expanded={drawer === 'list'}
-        title="Sessions du projet : ouvrir la liste par-dessus le terminal"
-        onClick={() => onDrawer('list')}
-      >
-        <ListPanelIcon />
-      </button>
-      <div className="sv-title">
-        <StatusDot status={shown} title={STATUS_LABEL[shown]} />
-        <TitleEditor key={session.id} sessionId={session.id} title={session.title} />
-      </div>
-      <SessionActions
-        session={session}
-        emphasizeResume
-        icons
-        hideDelete
-        onKill={onKill}
-        onResume={onResume}
-        onDelete={() => undefined}
-      />
-      <div className="sv-pills">
-        <span className="pill sv-p1">
-          <AgentLabel agent={session.agent} />
-        </span>
-        {modelLabel !== null ? <span className="pill sv-p2 sv-cut">{modelLabel}</span> : null}
-        {session.effort !== null ? <span className="pill sv-p3 sv-cut">effort {session.effort}</span> : null}
-        <span className="pill sv-p3 sv-cut">
-          <ModeText mode={session.mode} text={MODE_LABEL[session.mode]} />
-        </span>
-        {session.claudeAccount !== null ? (
-          <span className="pill sv-p4 sv-cut" title="Compte Claude de la session">
-            {session.claudeAccount}
-          </span>
-        ) : null}
-        {workspace !== undefined ? (
-          <Popover
-            label="Dossier de travail de la session"
-            className="sv-p1 sv-folder"
-            align="left"
-            trigger={({ open, toggle, panelId }) => (
-              <button
-                type="button"
-                className={`pill pill-toggle sv-cut${open ? ' active' : ''}`}
-                aria-expanded={open}
-                aria-controls={open ? panelId : undefined}
-                title={`${WORKSPACE_PILL[workspace.mode].title} — cliquer pour le détail`}
-                onClick={toggle}
-              >
-                {WORKSPACE_PILL[workspace.mode].label}
-                {branch !== null ? ` · ${branch}` : ''}
-              </button>
-            )}
-          >
-            {() => (
-              <div className="sv-provenance">
-                <ProvenancePanel {...provenance} />
-              </div>
-            )}
-          </Popover>
-        ) : null}
-        <span className="sv-p3 sv-group">
-          <WorktreeLabel worktree={session.worktree} />
-          <SessionEpicBadge session={session} />
-          <SessionExtensionsPill extensionIds={session.extensionIds} />
-        </span>
-        <span className="pill sv-p4" title={`Démarrée le ${started}`}>
-          {started}
-        </span>
-        {session.status === 'exited' && session.exitCode !== null ? (
-          <span className="pill">code {session.exitCode}</span>
-        ) : null}
-      </div>
-      <Popover
-        label="Détails de la session"
-        className="sv-more"
-        align="left"
-        trigger={({ open, toggle, panelId }) => (
-          <button
-            type="button"
-            className={`icon-btn sv-more-btn${open ? ' active' : ''}`}
-            aria-label="Détails de la session"
-            aria-expanded={open}
-            aria-controls={open ? panelId : undefined}
-            title="Tout ce que l’en-tête ne montre plus faute de place : modèle, effort, mode, compte, dossier, démarrage"
-            onClick={toggle}
-          >
-            <MoreIcon />
-          </button>
-        )}
-      >
-        {(close) => (
-          <dl className="sv-details">
-            {details.map(([name, value]) => (
-              <div key={name}>
-                <dt>{name}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-            <div>
-              <dt>Tâche</dt>
-              <dd className="sv-details-task">
-                {backlogTasks.length > 0 ? (
-                  <button
-                    type="button"
-                    className="pill pill-toggle"
-                    onClick={() => {
-                      onOpenBacklog();
-                      close();
-                    }}
-                  >
-                    Backlog · {backlogDone}/{backlogTasks.length}
-                  </button>
-                ) : (
-                  <ClaimTaskButton session={session} onError={onError} />
-                )}
-              </dd>
-            </div>
-          </dl>
-        )}
-      </Popover>
-      <div className="sv-task">
-        {backlogTasks.length > 0 ? (
-          <button
-            type="button"
-            className="pill pill-toggle"
-            title="Tâches du backlog confiées à cette session · terminées / total"
-            onClick={onOpenBacklog}
-          >
-            Backlog · {backlogDone}/{backlogTasks.length}
-          </button>
-        ) : (
-          <ClaimTaskButton session={session} onError={onError} />
-        )}
-      </div>
-      <div className="session-toggles sv-tools">
-        <SessionProtection session={session} onError={onError} />
-        <SessionPin session={session} onError={onError} />
+      <div className="sv-line">
         <button
           type="button"
-          className={`icon-btn session-files-toggle${filesOpen ? ' active' : ''}`}
-          aria-pressed={filesOpen}
-          aria-label="Fichiers"
-          title="Fichiers : lire les fichiers du dossier de la session à côté du terminal"
-          onClick={onToggleFiles}
+          className={`icon-btn sv-drawer-btn sv-list-btn${drawer === 'list' ? ' active' : ''}`}
+          aria-label="Sessions du projet"
+          aria-expanded={drawer === 'list'}
+          title="Sessions du projet : ouvrir la liste par-dessus le terminal"
+          onClick={() => onDrawer('list')}
         >
-          <FilesIcon />
+          <ListPanelIcon />
         </button>
-        <SessionPeerName key={session.id} session={session} onError={onError} />
-        <SessionGitActions sessionId={session.id} part="review" />
-        <SessionGitActions sessionId={session.id} part="commit" />
-        <SessionCouncilButton session={session} onError={onError} />
-        {canResize ? (
+        <div className="sv-title">
+          <StatusDot status={shown} title={STATUS_LABEL[shown]} />
+          <TitleEditor key={session.id} sessionId={session.id} title={session.title} />
+        </div>
+        <div className="session-toggles sv-tools">
+          <SessionProtection session={session} onError={onError} />
+          <SessionPin session={session} onError={onError} />
           <button
             type="button"
-            className="icon-btn"
-            aria-label="Redimensionner"
-            title="Redimensionner : réajuster le terminal à cette fenêtre et forcer la session à se redessiner"
-            onClick={onResize}
+            className={`icon-btn session-files-toggle${filesOpen ? ' active' : ''}`}
+            aria-pressed={filesOpen}
+            aria-label="Fichiers"
+            title="Fichiers : lire les fichiers du dossier de la session à côté du terminal"
+            onClick={onToggleFiles}
           >
-            <ResizeIcon />
+            <FilesIcon />
           </button>
-        ) : null}
+          <SessionPeerName key={session.id} session={session} onError={onError} />
+          <SessionGitActions sessionId={session.id} part="review" />
+          <SessionGitActions sessionId={session.id} part="commit" />
+          <SessionCouncilButton session={session} onError={onError} />
+          {canResize ? (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Redimensionner"
+              title="Redimensionner : réajuster le terminal à cette fenêtre et forcer la session à se redessiner"
+              onClick={onResize}
+            >
+              <ResizeIcon />
+            </button>
+          ) : null}
+        </div>
+        <SessionActions
+          session={session}
+          emphasizeResume
+          hideDelete
+          onKill={onKill}
+          onResume={onResume}
+          onDelete={() => undefined}
+        />
+        <button
+          type="button"
+          className={`icon-btn sv-drawer-btn sv-inspector-btn${drawer === 'inspector' ? ' active' : ''}`}
+          aria-label="Inspecteur de la session"
+          aria-expanded={drawer === 'inspector'}
+          title="Inspecteur : suivi, backlog, Slack, CI et findings, par-dessus le terminal"
+          onClick={() => onDrawer('inspector')}
+        >
+          <InspectorPanelIcon />
+        </button>
       </div>
-      <button
-        type="button"
-        className={`icon-btn sv-drawer-btn sv-inspector-btn${drawer === 'inspector' ? ' active' : ''}`}
-        aria-label="Inspecteur de la session"
-        aria-expanded={drawer === 'inspector'}
-        title="Inspecteur : suivi, backlog, Slack, CI et findings, par-dessus le terminal"
-        onClick={() => onDrawer('inspector')}
-      >
-        <InspectorPanelIcon />
-      </button>
+      <div className="sv-meta">
+        <div className="sv-pills">
+          <span className="pill sv-p1">
+            <AgentLabel agent={session.agent} />
+          </span>
+          {modelLabel !== null ? <span className="pill sv-p2 sv-cut">{modelLabel}</span> : null}
+          {session.effort !== null ? <span className="pill sv-p3 sv-cut">effort {session.effort}</span> : null}
+          <span className="pill sv-p3 sv-cut">
+            <ModeText mode={session.mode} text={MODE_LABEL[session.mode]} />
+          </span>
+          {session.claudeAccount !== null ? (
+            <span className="pill sv-p4 sv-cut" title="Compte Claude de la session">
+              {session.claudeAccount}
+            </span>
+          ) : null}
+          {workspace !== undefined ? (
+            <Popover
+              label="Dossier de travail de la session"
+              className="sv-p1 sv-folder"
+              align="left"
+              trigger={({ open, toggle, panelId }) => (
+                <button
+                  type="button"
+                  className={`pill pill-toggle sv-cut${open ? ' active' : ''}`}
+                  aria-expanded={open}
+                  aria-controls={open ? panelId : undefined}
+                  title={`${WORKSPACE_PILL[workspace.mode].title} — cliquer pour le détail`}
+                  onClick={toggle}
+                >
+                  {WORKSPACE_PILL[workspace.mode].label}
+                  {branch !== null ? ` · ${branch}` : ''}
+                </button>
+              )}
+            >
+              {() => (
+                <div className="sv-provenance">
+                  <ProvenancePanel {...provenance} />
+                </div>
+              )}
+            </Popover>
+          ) : null}
+          <span className="sv-p3 sv-group">
+            <WorktreeLabel worktree={session.worktree} />
+            <SessionEpicBadge session={session} />
+            <SessionExtensionsPill extensionIds={session.extensionIds} />
+          </span>
+          <span className="pill sv-p4" title={`Démarrée le ${started}`}>
+            {started}
+          </span>
+          {session.status === 'exited' && session.exitCode !== null ? (
+            <span className="pill">code {session.exitCode}</span>
+          ) : null}
+        </div>
+        <Popover
+          label="Détails de la session"
+          className="sv-more"
+          align="left"
+          trigger={({ open, toggle, panelId }) => (
+            <button
+              type="button"
+              className={`icon-btn sv-more-btn${open ? ' active' : ''}`}
+              aria-label="Détails de la session"
+              aria-expanded={open}
+              aria-controls={open ? panelId : undefined}
+              title="Tout ce que l’en-tête ne montre plus faute de place : modèle, effort, mode, compte, dossier, démarrage"
+              onClick={toggle}
+            >
+              <MoreIcon />
+            </button>
+          )}
+        >
+          {(close) => (
+            <dl className="sv-details">
+              {details.map(([name, value]) => (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+              <div>
+                <dt>Tâche</dt>
+                <dd className="sv-details-task">
+                  {backlogTasks.length > 0 ? (
+                    <button
+                      type="button"
+                      className="pill pill-toggle"
+                      onClick={() => {
+                        onOpenBacklog();
+                        close();
+                      }}
+                    >
+                      Backlog · {backlogDone}/{backlogTasks.length}
+                    </button>
+                  ) : (
+                    <ClaimTaskButton session={session} onError={onError} />
+                  )}
+                </dd>
+              </div>
+            </dl>
+          )}
+        </Popover>
+        <div className="sv-task">
+          {backlogTasks.length > 0 ? (
+            <button
+              type="button"
+              className="pill pill-toggle"
+              title="Tâches du backlog confiées à cette session · terminées / total"
+              onClick={onOpenBacklog}
+            >
+              Backlog · {backlogDone}/{backlogTasks.length}
+            </button>
+          ) : (
+            <ClaimTaskButton session={session} onError={onError} />
+          )}
+        </div>
+      </div>
     </header>
   );
 }

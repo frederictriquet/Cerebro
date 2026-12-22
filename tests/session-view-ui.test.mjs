@@ -11,6 +11,7 @@ import * as format from '../web/src/format.ts';
 import * as sessionGroups from '../web/src/session-groups.ts';
 import * as model from '../web/src/sessions/model.ts';
 import * as drawers from '../web/src/session-view/drawers.ts';
+import * as findingsTab from '../web/src/session-view/findings-tab.ts';
 
 // [SPEC-UI-5] The session view (list of the scope, one-line header, inspector) rendered in memory with the Vite
 // transformer: no DOM, no server.
@@ -359,14 +360,20 @@ const headerProps = (overrides = {}) => ({
 });
 const header = (overrides) => renderToStaticMarkup(h(SessionHeader, headerProps(overrides)));
 
-test('l’en-tête tient sur une ligne avec tout ce que la spec y met', () => {
+test('l’en-tête tient sur deux lignes avec tout ce que la spec y met', () => {
   const html = header();
   assert.equal(html.match(/<header /g).length, 1);
+  // First line: title and tools. Second line: the facts and the task, at the right end.
+  assert.match(
+    html,
+    /<div class="sv-line">.*<h1[ >].*sv-tools.*<\/div><div class="sv-meta">.*sv-p1.*sv-more.*sv-task.*<\/div><\/header>/,
+  );
+  assert.doesNotMatch(html.slice(0, html.indexOf('class="sv-meta"')), /sv-p1|sv-task/);
   assert.equal(html.match(/<h1[ >]/g).length, 1);
   assert.match(html, /<h1 title="Double-clic pour renommer">Migrer le stockage<\/h1>/);
   assert.match(html, /aria-label="Renommer"/);
   // Stop or resume, without deletion (it lives in the lists).
-  assert.match(html, /data-part="actions" data-flags="emphasizeResume icons hideDelete"/);
+  assert.match(html, /data-part="actions" data-flags="emphasizeResume hideDelete"/);
   // Agent, model, effort, mode, account, folder and branch, start.
   assert.match(html, /<span class="pill sv-p1"><span class="agent-label">claude<\/span><\/span>/);
   assert.match(html, /<span class="pill sv-p2 sv-cut">Opus<\/span>/);
@@ -457,6 +464,23 @@ test('[SPEC-UI-5] les onglets de l’inspecteur passent à la ligne au lieu d’
   const rule = /\.inspector-tabs \{([^}]*)\}/.exec(css)?.[1] ?? '';
   assert.match(rule, /flex-wrap: wrap/);
   assert.doesNotMatch(rule, /overflow/, 'no strip that scrolls with its scrollbar hidden');
+});
+
+test('[SPEC-UI-5] l’onglet Findings ne s’affiche que s’il y a une review à lire, sinon les cinq autres tiennent sur une rangée', () => {
+  assert.deepEqual(findingsTab.findingsTabs(0, 0, 'tasks'), [], 'no review: no tab');
+  const pending = findingsTab.findingsTabs(3, 0, 'tasks');
+  assert.deepEqual(
+    pending.map(({ id, label, badge, tone }) => ({ id, label, badge, tone })),
+    [{ id: 'findings', label: 'Findings', badge: '3', tone: 'alert' }],
+  );
+  // A report already imported keeps the tab, without the alert colour or a count.
+  const read = findingsTab.findingsTabs(0, 2, 'tasks');
+  assert.equal(read.length, 1);
+  assert.equal(read[0].badge, undefined);
+  assert.equal(read[0].tone, undefined);
+  // The route `#/s/<id>/findings` shows it even when the session has no review yet.
+  assert.equal(findingsTab.findingsTabs(0, 0, 'findings').length, 1);
+  assert.equal(findingsTab.findingsTabs(0, 0, 'ci').length, 0);
 });
 
 test('le popover de détails énumère tout ce que l’en-tête retire faute de place', () => {

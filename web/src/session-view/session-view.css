@@ -4,7 +4,7 @@
 .pane.session-screen {
   position: relative;
   display: grid;
-  grid-template-columns: clamp(216px, 15vw, 260px) minmax(0, 1fr) clamp(280px, 21vw, 380px);
+  grid-template-columns: clamp(250px, 17vw, 300px) minmax(0, 1fr) clamp(290px, 18vw, 330px);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
@@ -229,7 +229,7 @@
   margin: 12px;
 }
 
-/* ---- One-line header ---- */
+/* ---- Header on two lines: title and tools, then the facts of the session and its task ---- */
 
 .sv-head {
   position: relative;
@@ -237,15 +237,30 @@
   z-index: 6;
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 5px 10px;
+  flex-direction: column;
   border-bottom: 1px solid var(--line);
   background: var(--bg-1);
   /* What does not fit is dropped by priority (the container queries below); « ... » lists it all. */
   container-type: inline-size;
   container-name: sv-head;
+}
+
+.sv-line,
+.sv-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sv-line {
+  min-height: 38px;
+  padding: 4px 10px 2px;
+}
+
+.sv-meta {
+  min-height: 28px;
+  padding: 2px 10px 6px;
 }
 
 .sv-title {
@@ -279,7 +294,7 @@
 }
 
 .sv-pills {
-  /* The pills are flex items of the header itself: the container queries and the shrinking see them one by one. */
+  /* The pills are flex items of the second line itself: the container queries and the shrinking see them one by one. */
   display: contents;
 }
 
@@ -320,11 +335,13 @@
   cursor: pointer;
 }
 
-/* What follows the pills: the task control, the "..." button (shown by the tiers below) and the tool buttons. */
+/* What follows the pills: the "..." button (shown by the tiers below) and the task control. */
 .sv-task {
   display: flex;
   flex: none;
   align-items: center;
+  /* The task control sits at the right end of the second line. */
+  margin-left: auto;
 }
 
 .sv-tools {
@@ -378,16 +395,16 @@
 }
 
 /*
- * Widths are those of the header's content box. Natural widths measured on the demo data: agent 78, model 125, effort
- * 85, mode 109, account 70, start 109, folder up to 190, task 155, tools 208 to 236, "..." 28, title 170 at least,
- * gaps of 6. Everything fits from about 1460 px; each level drops what no longer fits, with 60 px to spare, and the
+ * Widths are those of the header, whose second line holds the facts. Natural widths measured on the demo data: agent
+ * 78, model 125, effort 85, mode 109, account 70, start 109, folder up to 190, task 155, "..." 28, gaps of 6 and 20 of
+ * padding. Everything fits from about 1040 px; each level drops what no longer fits, with some px to spare, and the
  * "..." button (shown as soon as something is dropped) lists it all and holds the task control.
  */
 /*
  * `display: none !important` below: `.pill` (styles.css) and the `.sv-cut` rule above both set `display` with the same
  * or a higher specificity, and a dropped item must stay dropped whatever the load order.
  */
-@container sv-head (max-width: 1520px) {
+@container sv-head (max-width: 1040px) {
   .sv-head .sv-p4 {
     display: none !important;
   }
@@ -397,19 +414,19 @@
   }
 }
 
-@container sv-head (max-width: 1360px) {
+@container sv-head (max-width: 800px) {
   .sv-head .sv-p3 {
     display: none !important;
   }
 }
 
-@container sv-head (max-width: 1130px) {
+@container sv-head (max-width: 640px) {
   .sv-head .sv-p2 {
     display: none !important;
   }
 }
 
-@container sv-head (max-width: 960px) {
+@container sv-head (max-width: 520px) {
   .sv-head .sv-task {
     display: none !important;
   }
@@ -463,13 +480,14 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 5px;
-  padding: 9px 9px 8px;
+  gap: 4px;
+  height: 32px;
+  padding: 0 7px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -489,14 +507,14 @@
 }
 
 .inspector-badge {
-  min-width: 16px;
-  padding: 0 5px;
+  min-width: 15px;
+  padding: 0 4px;
   border-radius: 8px;
   background: var(--bg-hover);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10px;
-  line-height: 16px;
+  line-height: 15px;
   text-align: center;
 }
 

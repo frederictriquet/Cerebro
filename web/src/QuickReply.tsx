@@ -137,15 +137,6 @@ export function QuickReply({
     <div className="quick-bar">
       <form className="quick-send" onSubmit={(e) => void onSubmit(e)}>
         <input
-          ref={inputRef}
-          value={text}
-          disabled={disabled || sending}
-          autoComplete="off"
-          placeholder="Envoyer un message (Ctrl+V pour joindre une capture d’écran)"
-          aria-label="Envoyer un message"
-          {...fieldProps}
-        />
-        <input
           ref={fileRef}
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp"
@@ -166,6 +157,15 @@ export function QuickReply({
         >
           <ImageIcon />
         </button>
+        <input
+          ref={inputRef}
+          value={text}
+          disabled={disabled || sending}
+          autoComplete="off"
+          placeholder="Envoyer un message · Ctrl+V pour joindre une capture"
+          aria-label="Envoyer un message"
+          {...fieldProps}
+        />
         <button
           type="submit"
           className="btn primary"
