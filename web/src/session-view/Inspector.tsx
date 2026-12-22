@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import './session-view.css';
 
-/** [SPEC-UI-5] Tabs of the inspector at the right of the terminal. Topics comes with its lot and is not listed. */
-export type InspectorTab = 'tasks' | 'backlog' | 'slack' | 'ci' | 'findings';
+/** [SPEC-UI-5] [SPEC-TP-7] Tabs of the inspector at the right of the terminal. */
+export type InspectorTab = 'tasks' | 'backlog' | 'slack' | 'ci' | 'topics' | 'findings';
 
 export interface InspectorTabInfo {
   id: InspectorTab;

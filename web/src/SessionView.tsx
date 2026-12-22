@@ -13,6 +13,7 @@ import { slackWatchSummary } from './slack-watches-model.ts';
 import { useDrawers } from './session-view/drawers.ts';
 import { SessionHeader, useProvenance } from './session-view/SessionHeader.tsx';
 import { Inspector, type InspectorTab, type InspectorTabInfo } from './session-view/Inspector.tsx';
+import { subscribedTopics, topicsTab } from './session-view/topics-tab.ts';
 import { SessionListPanel } from './session-view/SessionListPanel.tsx';
 import { PipelineWatchesPanel, sessionPipelineWatches, usePipelineWatchList } from './PipelineWatches.tsx';
 import { attentionTone } from './SessionMeta.tsx';
@@ -22,6 +23,8 @@ import { useNow, usePolling } from './polling.tsx';
 import { useStoredFlag } from './storage.ts';
 import { SessionTasksPanel, useSessionTasks, sessionTasksState } from './SessionTasks.tsx';
 import { useStore } from './store.tsx';
+import { SessionTopics } from './topics/SessionTopics.tsx';
+import { useTopicList } from './topics/useTopicList.ts';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Term, type TermApi } from './Term.tsx';
 import { removedCopyNotice } from './WorktreeLabel.tsx';
@@ -83,6 +86,8 @@ export function SessionView({ sessionId }: { sessionId: string }) {
   const backlogTasks = useSessionBacklogTasks(sessionId);
   const slackWatches = useSlackWatchList();
   const pipelineWatches = usePipelineWatchList();
+  // [SPEC-TP-7] The topics, without the items « À classer »: the tab says how many the session reads.
+  const topics = useTopicList(false);
   // [SPEC-UI-5] The tab of the inspector. `#/s/<id>/findings` opens the Findings tab; leaving it clears that route.
   // The tab chosen stays when another session of the list is opened.
   const [tab, setTab] = useState<InspectorTab>(() => (opensFindings(sessionId) ? 'findings' : 'tasks'));
@@ -166,6 +171,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
       tone: pipelines.some((watch) => watch.failures > 0) ? 'alert' : undefined,
       title: 'Pipelines GitLab et runs GitHub Actions surveillés pour cette session',
     },
+    topicsTab(topics, subscribedTopics(topics.topics, session.id).length),
     {
       id: 'findings',
       label: 'Findings',
@@ -288,6 +294,14 @@ export function SessionView({ sessionId }: { sessionId: string }) {
             ) : (
               <p className="empty-hint">Aucun pipeline surveillé pour cette session.</p>
             )
+          ) : tab === 'topics' ? (
+            <SessionTopics
+              session={session}
+              state={topics}
+              injectNews={project?.topicSettings.injectNews ?? null}
+              projectName={(id) => projects.find((candidate) => candidate.id === id)?.name ?? 'Projet'}
+              now={now}
+            />
           ) : (
             <FindingsPanel
               key={session.id}

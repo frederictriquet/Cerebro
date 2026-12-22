@@ -19,8 +19,11 @@ export interface TopicListState {
 
 const NONE: TopicListState = { topics: [], items: [], missing: false, error: null, loaded: false };
 
-/** [SPEC-TP-7] The topics and the items « À classer », read again at each connection and at each change of the topics. */
-export function useTopicList(): TopicListState {
+/**
+ * [SPEC-TP-7] The topics and the items « À classer », read again at each connection and at each change of the topics.
+ * `withItems: false` leaves the items unread, for what only needs the topics.
+ */
+export function useTopicList(withItems = true): TopicListState {
   const { connected, topicsVersion } = useStore();
   const [state, setState] = useState<TopicListState>(NONE);
   useEffect(() => {
@@ -28,7 +31,10 @@ export function useTopicList(): TopicListState {
     let live = true;
     void (async () => {
       try {
-        const [list, items]: [TopicList, TopicItem[]] = await Promise.all([loadTopicList(), loadUnclassifiedItems()]);
+        const [list, items]: [TopicList, TopicItem[]] = await Promise.all([
+          loadTopicList(),
+          withItems ? loadUnclassifiedItems() : Promise.resolve([]),
+        ]);
         if (live) setState({ topics: list.topics, items, missing: false, error: null, loaded: true });
       } catch (cause) {
         if (!live) return;
@@ -39,6 +45,6 @@ export function useTopicList(): TopicListState {
     return () => {
       live = false;
     };
-  }, [connected, topicsVersion]);
+  }, [connected, topicsVersion, withItems]);
   return state;
 }
