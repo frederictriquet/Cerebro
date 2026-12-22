@@ -49,6 +49,7 @@ function ProjectNumber({
   label,
   field,
   hint,
+  unit,
   stored,
   parse,
   message,
@@ -58,6 +59,7 @@ function ProjectNumber({
   label: string;
   field: string;
   hint: string;
+  unit?: string;
   stored: string;
   parse: (text: string) => number | null;
   message: string;
@@ -66,7 +68,7 @@ function ProjectNumber({
   const { run, busy, error, setError } = useProjectSave(project.id);
   const { draft, setDraft, leave } = useDraft(stored);
   return (
-    <Setting label={label} hint={hint} error={error}>
+    <Setting label={label} hint={hint} unit={unit} error={error}>
       <input
         className="threshold-field"
         aria-label={label}
@@ -96,8 +98,11 @@ export function TopicsProjectCard({ project }: { project: Project }) {
   const settings = project.topicSettings;
   return (
     <>
-      <div className="setting topics-sources">
-        <span className="field-label">Sources d’un nouveau topic</span>
+      <Setting
+        label="Sources"
+        hint="Sources d’un nouveau topic : ce qu’il accepte du classement ; chaque topic peut ensuite changer ses sources."
+        error={null}
+      >
         {CLASSIFIED_SOURCES.map((source) => (
           <ProjectToggle
             key={source}
@@ -107,15 +112,13 @@ export function TopicsProjectCard({ project }: { project: Project }) {
             toPatch={(on) => ({ topicSettings: { sources: withSource(settings.sources, source, on) } })}
           />
         ))}
-        <p className="hint">
-          Ce qu’un nouveau topic du projet accepte du classement ; chaque topic peut ensuite changer ses sources.
-        </p>
-      </div>
+      </Setting>
       <ProjectNumber
         project={project}
         label="Seuil"
         field="threshold"
-        hint="Score minimal pour qu’un lot rattache un élément à un nouveau topic du projet ; en dessous, l’élément reste « À classer ». Un nombre de 0 à 1."
+        unit="de 0 à 1"
+        hint="Score minimal pour qu’un lot rattache un élément à un nouveau topic du projet ; en dessous, l’élément reste « À classer »."
         stored={formatScore(settings.threshold)}
         parse={parseScoreText}
         message={SCORE_MESSAGE}
@@ -125,6 +128,7 @@ export function TopicsProjectCard({ project }: { project: Project }) {
         project={project}
         label="Conservation « À classer »"
         field="keepUnclassifiedDays"
+        unit="j"
         hint="Jours pendant lesquels un élément « À classer » du projet est gardé, puis supprimé."
         stored={String(settings.keepUnclassifiedDays)}
         parse={(text) => parseBounded(text, 1, MAX_KEEP_DAYS)}
@@ -133,7 +137,8 @@ export function TopicsProjectCard({ project }: { project: Project }) {
       />
       <ProjectToggle
         projectId={project.id}
-        label="Injecter les nouveautés dans les sessions abonnées"
+        field="Injection"
+        label="nouveautés au début du tour des sessions abonnées"
         title="Les nouveautés d’un topic s’ajoutent au début du message de chaque tour d’une session abonnée"
         checked={settings.injectNews}
         toPatch={(injectNews) => ({ topicSettings: { injectNews } })}
@@ -159,13 +164,13 @@ function MachineToggle({
 }) {
   const { run, busy, error } = useAsyncAction(save, { fallback: 'Enregistrement impossible' });
   return (
-    <div className="setting">
+    <>
       <label className="slack-toggle" title={title}>
         <input type="checkbox" checked={checked} disabled={busy} onChange={(event) => void run(event.target.checked)} />
         {label}
       </label>
       <SaveError message={error} />
-    </div>
+    </>
   );
 }
 
@@ -184,7 +189,7 @@ function MachineChoice({
 }) {
   const { run, busy, error } = useAsyncAction(save, { fallback: 'Enregistrement impossible' });
   return (
-    <Setting label={label} hint={hint} error={error}>
+    <Setting label={label} hint={hint} stacked error={error}>
       <ChoiceGroup
         compact
         label={label}
@@ -204,8 +209,8 @@ function MachineLlm({ view, save }: { view: NonNullable<TopicSettingsState['view
   const { run, busy, error } = useAsyncAction(save, { fallback: 'Enregistrement impossible' });
   const { agent, model, effort } = view.settings;
   return (
-    <div className="setting">
-      <span className="field-label">Agent et modèle</span>
+    <div className="setting-group">
+      <h4 className="settings-sub">Agent et modèle</h4>
       <LlmSelector
         agents={agents}
         value={{ agent, model, effort }}
@@ -231,43 +236,47 @@ export function TopicsMachineCard() {
     <>
       <div className="setting topics-hold" data-held={line.held ? 'true' : 'false'}>
         <span className="field-label">{line.label}</span>
-        {line.cause === null ? null : (
-          <p
-            className={view.error === null ? 'settings-warning' : 'form-error'}
-            role={view.error === null ? undefined : 'alert'}
-          >
-            {line.cause}
-          </p>
-        )}
-        <p className="hint">{line.pending}</p>
-        {state.failure === null ? null : (
-          <p className="form-error" role="alert">
-            {state.failure} : les valeurs affichées sont celles de la dernière lecture.
-          </p>
-        )}
+        <div className="setting-control">
+          {line.cause === null ? null : (
+            <p
+              className={view.error === null ? 'settings-warning' : 'form-error'}
+              role={view.error === null ? undefined : 'alert'}
+            >
+              {line.cause}
+            </p>
+          )}
+          <p className="hint">{line.pending}</p>
+          {state.failure === null ? null : (
+            <p className="form-error" role="alert">
+              {state.failure} : les valeurs affichées sont celles de la dernière lecture.
+            </p>
+          )}
+        </div>
       </div>
-      <div className="setting">
-        <span className="field-label">Collecte</span>
-        <p className="hint">
+      <Setting label="Collecte" error={null}>
+        <span className="unit">
           Slack au rythme de la carte Slack, pipelines suivis toutes les 30 s, prompts et fins de tour dès qu’ils
           arrivent.
-        </p>
-      </div>
-      <MachineToggle
-        label="Réponse dans un fil rattaché : rattacher au topic"
-        title="Une réponse dans un fil qu’un topic suit rejoint le topic sans passer par un lot"
-        checked={settings.ruleThread}
-        save={(ruleThread) => patch({ ruleThread })}
-      />
-      <MachineToggle
-        label="Pipeline d’une branche liée : rattacher au topic"
-        title="La fin d’un pipeline sur une branche qu’un topic suit rejoint le topic sans passer par un lot"
-        checked={settings.ruleBranch}
-        save={(ruleBranch) => patch({ ruleBranch })}
-      />
+        </span>
+      </Setting>
+      <Setting label="Par règle" hint="Rattacher au topic sans passer par un lot." error={null}>
+        <MachineToggle
+          label="réponse dans un fil rattaché"
+          title="Une réponse dans un fil qu’un topic suit rejoint le topic sans passer par un lot"
+          checked={settings.ruleThread}
+          save={(ruleThread) => patch({ ruleThread })}
+        />
+        <MachineToggle
+          label="pipeline d’une branche liée"
+          title="La fin d’un pipeline sur une branche qu’un topic suit rejoint le topic sans passer par un lot"
+          checked={settings.ruleBranch}
+          save={(ruleBranch) => patch({ ruleBranch })}
+        />
+      </Setting>
       <NumberSetting
         label="Lots"
         field="batchMinutes"
+        unit="min"
         hint="Minutes entre deux lots de classement."
         stored={String(settings.batchMinutes)}
         parse={(text) => parseBounded(text, 1, 60)}
@@ -289,6 +298,7 @@ export function TopicsMachineCard() {
         <NumberSetting
           label="Score de création"
           field="createScore"
+          unit="de 0 à 1"
           hint="Un topic est créé sans attendre à partir de ce score. Un nombre de 0 à 1."
           stored={formatScore(settings.createScore)}
           parse={parseScoreText}
@@ -299,6 +309,7 @@ export function TopicsMachineCard() {
       <NumberSetting
         label="Proposition dès"
         field="proposeItems"
+        unit="éléments"
         hint="Éléments à classer nécessaires pour proposer un topic."
         stored={String(settings.proposeItems)}
         parse={(text) => parseBounded(text, 1, 20)}
@@ -308,6 +319,7 @@ export function TopicsMachineCard() {
       <NumberSetting
         label="Venant d’au moins"
         field="proposeSources"
+        unit="fils ou sources"
         hint="Fils ou sources différents dont ces éléments doivent venir."
         stored={String(settings.proposeSources)}
         parse={(text) => parseBounded(text, 1, 10)}
@@ -317,6 +329,7 @@ export function TopicsMachineCard() {
       <NumberSetting
         label="Archivage"
         field="archiveDays"
+        unit="j"
         hint="Jours sans contribution après lesquels un topic est archivé : il reste consultable, ses sources s’arrêtent."
         stored={String(settings.archiveDays)}
         parse={(text) => parseBounded(text, 1, 365)}

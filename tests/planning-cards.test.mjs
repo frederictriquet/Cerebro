@@ -123,8 +123,14 @@ test('the planning card shows the window, the parallelism, the failure and the q
   assert.match(day, /Les tâches peuvent partir à toute heure/);
   assert.doesNotMatch(day, /type="time"/, 'no hour to set while the window is the whole day');
   assert.match(day, /aria-label="Sessions en parallèle"[^>]*value="2"/);
-  assert.match(day, /type="checkbox" checked=""[^>]*\/>Échec : me notifier/);
-  assert.match(day, /type="checkbox"[^>]*\/>Quota atteint : proposer une nouvelle session/);
+  // The number comes with its unit, the two switches share the line « Échec ».
+  assert.match(day, /aria-label="Sessions en parallèle"[^>]*\/><span class="unit">sessions au plus<\/span>/);
+  assert.match(
+    day,
+    /<span class="field-label">Échec<\/span><div class="setting-control"><label[^>]*><input type="checkbox" checked=""[^>]*\/>me notifier<\/label><label/,
+  );
+  assert.match(day, /type="checkbox" checked=""[^>]*\/>me notifier/);
+  assert.match(day, /type="checkbox"[^>]*\/>quota atteint : proposer une nouvelle session/);
   assert.doesNotMatch(day, /<select/);
 
   const windowed = await markup('settings/PlanningCard.tsx', 'PlanningCard', {
@@ -142,7 +148,7 @@ test('the planning card shows the window, the parallelism, the failure and the q
   assert.match(windowed, /aria-label="Fin de la fenêtre" value="06:00"/);
   assert.match(windowed, /la fenêtre passe minuit/);
   assert.match(windowed, /value="3"/);
-  assert.match(windowed, /type="checkbox"[^>]*\/>Quota atteint[^]*$/);
+  assert.match(windowed, /type="checkbox"[^>]*\/>quota atteint[^]*$/);
   assert.doesNotMatch(windowed, /checked=""[^>]*\/>Échec/, 'the failure box is off');
 });
 

@@ -189,10 +189,10 @@
 }
 
 /* A card as the mockup draws it: a box with a bar for its title, then its settings close together. */
-.settings-card {
+.card.settings-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
   min-width: 0;
   margin: 0 0 8px;
   padding: 2px 10px 8px;
@@ -207,7 +207,7 @@
   outline: 2px solid var(--accent-ring);
 }
 
-.settings-card > h3 {
+.card.settings-card > h3 {
   display: flex;
   align-items: center;
   height: 28px;
@@ -225,25 +225,270 @@
   margin: 0;
 }
 
-.setting {
+/*
+ * One setting on one line, as the mockup draws it: the label in a narrow column, the controls at the right, the help
+ * in small gray under the line. A group of buttons that needs the whole width puts its label above (`stacked`).
+ */
+.settings-card .setting {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 0;
+}
+
+.settings-card .setting.stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-height: 0;
+  padding: 3px 0 2px;
+}
+
+.settings-card .setting .field-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.settings-card .setting.stacked .field-label {
+  font-size: 11px;
+}
+
+.setting-control {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
   min-width: 0;
 }
 
-.setting > textarea,
-.setting > input[type='text'] {
+.setting-control > textarea,
+.setting-control > input[type='text'] {
+  flex: 1 1 100%;
   width: 100%;
+  min-width: 0;
 }
 
-.setting.edit-project {
-  align-items: stretch;
+.setting-control > textarea {
+  height: 44px;
+  min-height: 44px;
+  font-size: 11.5px;
+}
+
+.settings-card .empty-hint {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.setting-control > .setting-error,
+.setting-control > p {
+  flex: 1 1 100%;
+}
+
+.settings-card .hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 2px 0 4px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.settings-card .unit {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.settings-card .threshold-field {
+  width: 56px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 
 .setting-error {
+  grid-column: 1 / -1;
   margin: 0;
+}
+
+/* The panel of the Slack item of the status bar, as lines of the card: label, then controls. */
+.settings-card .slack-field {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 8px;
+  min-height: 28px;
+}
+
+.settings-card .slack-field-label {
+  display: inline;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.settings-card .slack-field-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.settings-card .slack-delay {
+  display: grid;
+  grid-template-columns: 82px 56px auto;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 28px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.settings-card .slack-delay input {
+  width: 56px;
+  margin-left: 0;
+}
+
+.settings-card .slack-watch-settings {
+  gap: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings-card .slack-watch-settings h3 {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 650;
+}
+
+.settings-card .slack-panel {
+  gap: 0;
+}
+
+.settings-card .color-swatches {
+  gap: 4px;
+}
+
+.settings-card .color-swatch {
+  width: 16px;
+  height: 16px;
+  border-width: 1px;
+}
+
+.settings-card .color-custom {
+  width: 20px;
+  height: 20px;
+}
+
+/* Groups of buttons: the height of the mockup, a line of 20px. */
+.settings-card .choice-group.compact .choice {
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+/* The name and the folder of the project: two lines of the same grid, then the button under the fields. */
+.settings-card .setting.edit-project {
+  display: block;
+  padding: 0;
+}
+
+.settings-card .edit-project label {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 8px;
+  min-height: 30px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.settings-card .edit-project .row-actions {
+  margin: 2px 0 2px 90px;
+}
+
+.settings-card .row-actions.indent {
+  margin-left: 90px;
+}
+
+/* A group of related settings under a small heading: the agent, the model and the effort of a task. */
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-sub {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.setting-group:first-child .settings-sub {
+  margin-top: 2px;
+}
+
+.settings-card .tuning-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+}
+
+.settings-card .tuning-row .field-label {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Switches, as in the mockup: the box keeps its keyboard and screen reader behaviour, only its look changes. */
+.settings-card input[type='checkbox'] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 26px;
+  height: 15px;
+  margin: 0;
+  border-radius: 8px;
+  background: var(--line-strong);
+  cursor: pointer;
+}
+
+.settings-card input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #c9d1df;
+  transition: left 0.12s;
+}
+
+.settings-card input[type='checkbox']:checked {
+  background: var(--accent);
+}
+
+.settings-card input[type='checkbox']:checked::after {
+  left: 13px;
+  background: #0b0d11;
+}
+
+.settings-card input[type='checkbox']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.settings-card input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+.settings-card .slack-toggle {
+  gap: 6px;
+  font-size: 12px;
 }
 
 .settings-warning {
@@ -528,6 +773,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
+  padding: 2px 0 2px 90px;
 }
 
 .window-hour {

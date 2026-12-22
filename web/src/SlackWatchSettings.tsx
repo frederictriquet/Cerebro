@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   WATCH_DELIVERIES,
   WATCH_ENDED_DELIVERIES,
@@ -36,6 +36,19 @@ const WATCH_TOGGLES: { key: 'watchIncludeSelf' | 'watchAutoOnPost'; label: strin
     hint: 'Remet aussi vos propres messages, dont ceux postés par vos sessions',
   },
 ];
+
+/**
+ * Un réglage à plusieurs cases sur une ligne, avec son libellé. Dans le panneau de la barre d'état le libellé est
+ * masqué et les cases se suivent en colonne ; la carte « Slack » des Réglages en fait une ligne.
+ */
+export function ToggleField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="slack-field">
+      <span className="slack-field-label">{label}</span>
+      <div className="slack-field-body">{children}</div>
+    </div>
+  );
+}
 
 /** Champ numérique enregistré à la sortie du champ (ou sur Entrée) ; une valeur hors bornes est refusée. */
 export function NumberSetting({
@@ -159,8 +172,8 @@ export function SlackWatchSettings({
       </fieldset>
       <NumberSetting
         key={`interval-${status.watchIntervalSec}`}
-        label="Relecture d'un fil"
-        unit="s"
+        label="Relecture"
+        unit="s entre deux lectures d'un fil"
         value={status.watchIntervalSec}
         min={5}
         max={3600}
@@ -180,16 +193,18 @@ export function SlackWatchSettings({
         onSave={(value) => save({ watchTtlDays: value })}
         onError={onError}
       />
-      {WATCH_TOGGLES.map((toggle) => (
-        <label key={toggle.key} className="slack-toggle" title={toggle.hint}>
-          <input
-            type="checkbox"
-            checked={status[toggle.key]}
-            onChange={(e) => save({ [toggle.key]: e.target.checked })}
-          />
-          {toggle.label}
-        </label>
-      ))}
+      <ToggleField label="Surveillance">
+        {WATCH_TOGGLES.map((toggle) => (
+          <label key={toggle.key} className="slack-toggle" title={toggle.hint}>
+            <input
+              type="checkbox"
+              checked={status[toggle.key]}
+              onChange={(e) => save({ [toggle.key]: e.target.checked })}
+            />
+            {toggle.label}
+          </label>
+        ))}
+      </ToggleField>
     </div>
   );
 }

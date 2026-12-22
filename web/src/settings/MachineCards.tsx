@@ -7,7 +7,7 @@ import { compatibilityText, useMachineInfo, versionLabel } from '../MachineSwitc
 import { useStore } from '../store.tsx';
 import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
 import { UsageTable } from '../UsageGauges.tsx';
-import { SaveError } from './controls.tsx';
+import { Setting } from './controls.tsx';
 
 // [SPEC-UI-9] The cards of the machine column. They show and change the settings the status bar reads (the frame holds
 // them once, `useMachineSettings`), so a change made here shows in the status bar at once.
@@ -43,33 +43,36 @@ export function NotificationsCard() {
   const [silenceError, setSilenceError] = useState<string | null>(null);
   return (
     <>
-      <label className="slack-toggle" title={muted ? 'Activer le son' : 'Couper le son'}>
-        <input type="checkbox" checked={!muted} onChange={(event) => setMuted(!event.target.checked)} />
-        Son des alertes
-      </label>
-      <label
-        className="slack-toggle"
-        title="Toaster du bureau et son de l’OS quand une session demande votre attention"
+      <Setting label="Navigateur" hint="Ces réglages valent pour ce navigateur." error={null}>
+        <label
+          className="slack-toggle"
+          title={desktopNotif ? 'Couper les notifications système' : 'Activer les notifications système'}
+        >
+          <input type="checkbox" checked={desktopNotif} onChange={(event) => setDesktopNotif(event.target.checked)} />
+          notifications
+        </label>
+        <label className="slack-toggle" title={muted ? 'Activer le son' : 'Couper le son'}>
+          <input type="checkbox" checked={!muted} onChange={(event) => setMuted(!event.target.checked)} />
+          son
+        </label>
+      </Setting>
+      <Setting
+        label="Silence"
+        hint="Pendant une réunion Outlook en cours, ni bip ni toaster pour les sessions ; les alertes restent comptées."
+        error={silenceError}
       >
-        <input type="checkbox" checked={desktopNotif} onChange={(event) => setDesktopNotif(event.target.checked)} />
-        Notifications système
-      </label>
-      <label
-        className="slack-toggle"
-        title="Pendant une réunion Outlook en cours, ni bip ni toaster pour les sessions ; les alertes restent comptées"
-      >
-        <input
-          type="checkbox"
-          checked={silence}
-          onChange={(event) => {
-            setSilenceError(writeMeetingSilence(event.target.checked));
-            setSilence(readMeetingSilence());
-          }}
-        />
-        Silence pendant les réunions Outlook
-      </label>
-      <SaveError message={silenceError} />
-      <p className="hint">Ces trois réglages valent pour ce navigateur.</p>
+        <label className="slack-toggle">
+          <input
+            type="checkbox"
+            checked={silence}
+            onChange={(event) => {
+              setSilenceError(writeMeetingSilence(event.target.checked));
+              setSilence(readMeetingSilence());
+            }}
+          />
+          pendant les réunions Outlook
+        </label>
+      </Setting>
     </>
   );
 }

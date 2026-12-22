@@ -13,6 +13,7 @@ function ParallelSetting({ project }: { project: Project }) {
   return (
     <Setting
       label="Parallèle"
+      unit="sessions au plus"
       hint="Sessions du projet au travail en même temps, dans la limite de la machine. 0 : rien ne part tout seul."
       error={error}
     >
@@ -88,26 +89,28 @@ export function PlanningCard({ project }: { project: Project }) {
         toPatch={(choice) => ({ planningSettings: { window: choice === 'all-day' ? null : DEFAULT_WINDOW } })}
       />
       {settings.window === null ? null : (
-        <div className="setting window-hours">
+        <div className="window-hours">
           <HourSetting project={project} end={false} />
           <HourSetting project={project} end />
         </div>
       )}
       <ParallelSetting project={project} />
-      <ProjectToggle
-        projectId={project.id}
-        label="Échec : me notifier"
-        title="Une exécution en échec est notifiée comme une session à regarder"
-        checked={settings.notifyOnFailure}
-        toPatch={(notifyOnFailure) => ({ planningSettings: { notifyOnFailure } })}
-      />
-      <ProjectToggle
-        projectId={project.id}
-        label="Quota atteint : proposer une nouvelle session"
-        title="Quand le compte est au plafond de quota, Cerebro propose d’ouvrir une session sur un autre compte"
-        checked={settings.proposeSessionOnQuota}
-        toPatch={(proposeSessionOnQuota) => ({ planningSettings: { proposeSessionOnQuota } })}
-      />
+      <Setting label="Échec" error={null}>
+        <ProjectToggle
+          projectId={project.id}
+          label="me notifier"
+          title="Une exécution en échec est notifiée comme une session à regarder"
+          checked={settings.notifyOnFailure}
+          toPatch={(notifyOnFailure) => ({ planningSettings: { notifyOnFailure } })}
+        />
+        <ProjectToggle
+          projectId={project.id}
+          label="quota atteint : proposer une nouvelle session"
+          title="Quand le compte est au plafond de quota, Cerebro propose d’ouvrir une session sur un autre compte"
+          checked={settings.proposeSessionOnQuota}
+          toPatch={(proposeSessionOnQuota) => ({ planningSettings: { proposeSessionOnQuota } })}
+        />
+      </Setting>
       <p className="hint">Les plafonds de la machine s’appliquent en plus : voir la carte Planificateur.</p>
     </>
   );

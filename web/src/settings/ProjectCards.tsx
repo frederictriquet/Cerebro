@@ -111,7 +111,7 @@ function PinSetting({ project }: { project: Project }) {
     'Modification de l’épingle impossible',
   );
   return (
-    <div className="setting">
+    <>
       <label
         className="slack-toggle"
         title="Basculer sur la machine du projet depuis le sélecteur ouvre ce projet. Remplace l’épingle actuelle de la machine."
@@ -122,10 +122,10 @@ function PinSetting({ project }: { project: Project }) {
           disabled={busy}
           onChange={(event) => void run(event.target.checked)}
         />
-        Projet épinglé sur sa machine
+        épinglé
       </label>
       <SaveError message={error} />
-    </div>
+    </>
   );
 }
 
@@ -137,7 +137,7 @@ function PauseSetting({ project }: { project: Project }) {
     'Modification de la mise en pause impossible',
   );
   return (
-    <div className="setting">
+    <>
       <label
         className="slack-toggle"
         title="Retire le projet des onglets actifs et coupe le git fetch automatique ; la mise en pause ramène à l’accueil."
@@ -153,10 +153,10 @@ function PauseSetting({ project }: { project: Project }) {
             });
           }}
         />
-        En pause
+        en pause
       </label>
       <SaveError message={error} />
-    </div>
+    </>
   );
 }
 
@@ -165,9 +165,15 @@ export function GeneralCard({ project, onOpenCode }: { project: Project; onOpenC
     <>
       <ProjectIdentity project={project} />
       <ProjectColor project={project} />
-      <PinSetting project={project} />
-      <PauseSetting project={project} />
-      <div className="row-actions">
+      <Setting
+        label="Onglet"
+        hint="Épinglé : projet ouvert en basculant sur cette machine depuis le sélecteur, un seul par machine. En pause : masqué des onglets actifs et exclu du git fetch périodique."
+        error={null}
+      >
+        <PinSetting project={project} />
+        <PauseSetting project={project} />
+      </Setting>
+      <div className="row-actions indent">
         <button type="button" className="btn" onClick={onOpenCode} title="Ouvrir le projet dans VS Code">
           VS Code
         </button>
@@ -217,7 +223,7 @@ export function SessionsCard({ project }: { project: Project }) {
         hint="Texte proposé au départ dans « Nouvelle session »."
         toPatch={(prompt) => ({ sessionDefaults: { prompt } })}
       />
-      <Setting label="Dossier" error={null}>
+      <Setting label="Dossier" stacked error={null}>
         <WorkspaceModeControl project={project} />
       </Setting>
       <p className="hint">
@@ -237,8 +243,8 @@ export function CommitCard({ project }: { project: Project }) {
         hint="Appliqué par « Commit… » dans l’espace Git."
         value={project.commitSettings.strategy}
         options={[
-          { value: 'single', label: 'Un seul commit', title: 'Créer un seul commit' },
-          { value: 'atomic', label: 'Un commit par intention', title: 'Créer un commit par intention' },
+          { value: 'single', label: 'un seul commit', title: 'Créer un seul commit' },
+          { value: 'atomic', label: 'un par intention', title: 'Créer un commit par intention' },
         ]}
         toPatch={(strategy) => ({ commitSettings: { strategy } })}
       />
@@ -251,7 +257,8 @@ export function CommitCard({ project }: { project: Project }) {
       />
       <ProjectToggle
         projectId={project.id}
-        label="Push auto"
+        field="Push"
+        label="dès qu’un commit arrive sur la branche du dossier du projet"
         title="Pousse la branche du dossier du projet dès qu’un nouveau commit y apparaît, qu’il vienne de Cerebro, d’un agent ou d’un merge"
         checked={project.autoPush}
         toPatch={(autoPush) => ({ autoPush })}
@@ -269,7 +276,8 @@ function ThresholdSetting({ project }: { project: Project }) {
   return (
     <Setting
       label="Seuil"
-      hint="En dessous : la question « lancer seul ? » est posée dès l’analyse. Un nombre de 0 à 1."
+      unit="de 0 à 1"
+      hint="En dessous : la question « lancer seul ? » est posée dès l’analyse."
       error={error}
     >
       <input
@@ -301,8 +309,8 @@ function AnalyzeOpenTasks({ project }: { project: Project }) {
   const { run, busy, error } = useProjectAction(project.id, () => analyzeOpenTasks(project.id), 'Analyse impossible');
   if (waiting === 0) return null;
   return (
-    <div className="setting">
-      <div className="row-actions">
+    <div className="setting-group">
+      <div className="row-actions indent">
         <button type="button" className="btn" disabled={busy} onClick={() => void run()}>
           {waiting === 1
             ? 'Analyser la tâche ouverte jamais analysée'
@@ -319,28 +327,26 @@ export function AutomationCard({ project }: { project: Project }) {
   const settings = project.automationSettings;
   return (
     <>
-      <div className="setting">
-        <span className="field-label">Analyse</span>
-        <p className="hint">Quand une tâche est analysée et découpée en sous-tâches.</p>
-      </div>
-      <ProjectToggle
-        projectId={project.id}
-        label="à la création"
-        checked={settings.analysis.onCreate}
-        toPatch={(onCreate) => ({ automationSettings: { analysis: { onCreate } } })}
-      />
-      <ProjectToggle
-        projectId={project.id}
-        label="quand une dépendance se termine"
-        checked={settings.analysis.onDependencyDone}
-        toPatch={(onDependencyDone) => ({ automationSettings: { analysis: { onDependencyDone } } })}
-      />
-      <ProjectToggle
-        projectId={project.id}
-        label="quand sa description change"
-        checked={settings.analysis.onDescriptionChange}
-        toPatch={(onDescriptionChange) => ({ automationSettings: { analysis: { onDescriptionChange } } })}
-      />
+      <Setting label="Analyse" hint="Quand une tâche est analysée et découpée en sous-tâches." error={null}>
+        <ProjectToggle
+          projectId={project.id}
+          label="à la création"
+          checked={settings.analysis.onCreate}
+          toPatch={(onCreate) => ({ automationSettings: { analysis: { onCreate } } })}
+        />
+        <ProjectToggle
+          projectId={project.id}
+          label="quand une dépendance se termine"
+          checked={settings.analysis.onDependencyDone}
+          toPatch={(onDependencyDone) => ({ automationSettings: { analysis: { onDependencyDone } } })}
+        />
+        <ProjectToggle
+          projectId={project.id}
+          label="quand sa description change"
+          checked={settings.analysis.onDescriptionChange}
+          toPatch={(onDescriptionChange) => ({ automationSettings: { analysis: { onDescriptionChange } } })}
+        />
+      </Setting>
       <ProjectLlm
         projectId={project.id}
         label="Découpage"
@@ -352,6 +358,7 @@ export function AutomationCard({ project }: { project: Project }) {
       <ProjectChoice
         projectId={project.id}
         label="Lancement"
+        stacked
         value={settings.launch}
         options={[
           { value: 'auto', label: 'automatique', title: 'Une tâche sûre part sans vous' },
@@ -376,10 +383,6 @@ export function ResolutionCard({ project }: { project: Project }) {
   const resolution = project.resolutionSettings;
   return (
     <>
-      <p className="hint">
-        Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre
-        avec l’IA » dans les copies de travail (séparation du contenu de départ et conflits de copie).
-      </p>
       <ProjectLlm
         projectId={project.id}
         value={resolution}
@@ -397,6 +400,10 @@ export function ResolutionCard({ project }: { project: Project }) {
           En mode plan, la session ne peut pas modifier les fichiers : elle proposera seulement la résolution.
         </p>
       ) : null}
+      <p className="hint">
+        Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre
+        avec l’IA » dans les copies de travail (séparation du contenu de départ et conflits de copie).
+      </p>
     </>
   );
 }
@@ -457,7 +464,7 @@ export function DeleteCard({ project, hasProtectedSessions }: { project: Project
   return (
     <>
       <p className="hint">Supprime le projet et ses conversations ; les worktrees restent dans l’inventaire global.</p>
-      <div className="row-actions">
+      <div className="row-actions indent">
         <DelayedActionButton
           onAction={() => void run()}
           disabled={hasProtectedSessions}

@@ -274,8 +274,16 @@ test('the project card shows what a new topic of the project starts with', async
     assert.match(page, new RegExp(`type="checkbox" checked=""[^>]*/>${label}`), label);
   assert.match(page, /data-field="threshold"[^>]*value="0,75"/);
   assert.match(page, /data-field="keepUnclassifiedDays"[^>]*value="30"/);
-  assert.match(page, /type="checkbox" checked=""[^>]*\/>Injecter les nouveautés dans les sessions abonnées/);
+  assert.match(page, /type="checkbox" checked=""[^>]*\/>nouveautés au début du tour des sessions abonnées/);
   assert.match(page, /Sources d’un nouveau topic/);
+  // The five sources share the line « Sources »; the numbers come with their unit.
+  assert.match(
+    page,
+    /<span class="field-label">Sources<\/span><div class="setting-control">(<label[^>]*><input type="checkbox"[^>]*\/>[^<]*<\/label>){5}<\/div>/,
+  );
+  assert.match(page, /<span class="field-label">Injection<\/span><div class="setting-control"><label/);
+  assert.match(page, /data-field="threshold"[^>]*\/><span class="unit">de 0 à 1<\/span>/);
+  assert.match(page, /data-field="keepUnclassifiedDays"[^>]*\/><span class="unit">j<\/span>/);
   assert.doesNotMatch(page, /<select/);
   const custom = await markup('TopicsProjectCard', {
     project: project({ sources: ['slack', 'turn'], threshold: 0.6, keepUnclassifiedDays: 7, injectNews: false }),
@@ -401,8 +409,8 @@ test('the machine card shows the rules, the rhythm, the creation and the archivi
   reset();
   machine.view = view({}, { ruleBranch: false, batchMinutes: 5, proposeItems: 4, proposeSources: 3, archiveDays: 60 });
   const page = await markup('TopicsMachineCard', {});
-  assert.match(page, /type="checkbox" checked=""[^>]*\/>Réponse dans un fil rattaché/);
-  assert.doesNotMatch(page, /checked=""[^>]*\/>Pipeline d’une branche liée/);
+  assert.match(page, /type="checkbox" checked=""[^>]*\/>réponse dans un fil rattaché/);
+  assert.doesNotMatch(page, /checked=""[^>]*\/>pipeline d’une branche liée/);
   assert.match(page, /data-field="batchMinutes"[^>]*value="5"/);
   assert.match(page, /data-field="proposeItems"[^>]*value="4"/);
   assert.match(page, /data-field="proposeSources"[^>]*value="3"/);

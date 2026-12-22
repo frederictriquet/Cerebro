@@ -2327,6 +2327,16 @@ a.btn:hover {
   letter-spacing: 0.04em;
 }
 
+/* In the panel of the status bar the toggles follow each other in a column and their label stays unsaid. */
+.slack-field,
+.slack-field-body {
+  display: contents;
+}
+
+.slack-field-label {
+  display: none;
+}
+
 .slack-deliveries {
   display: flex;
   flex-wrap: wrap;

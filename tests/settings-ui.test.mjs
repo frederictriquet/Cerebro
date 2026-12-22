@@ -405,6 +405,109 @@ test('un choix, une case et un texte montrent la valeur du serveur, et l’éche
   assert.deepEqual(alerts(text), ['Chemins invalides']);
 });
 
+test('un réglage tient sur une ligne : libellé, contrôles avec leur unité, aide en petit dessous, puis l’erreur', () => {
+  const line = html(
+    h(controls.Setting, { label: 'Délai', unit: 's avant alerte', hint: 'Aide', error: 'Refusé' }, h('input')),
+  );
+  assert.equal(
+    line,
+    '<div class="setting"><span class="field-label">Délai</span><div class="setting-control"><input/>' +
+      '<span class="unit">s avant alerte</span></div><p class="hint">Aide</p>' +
+      '<p class="form-error setting-error" role="alert">Refusé</p></div>',
+  );
+  // Without a unit there is no empty span; a group of buttons that needs the whole width puts its label above.
+  const bare = html(h(controls.Setting, { label: 'Agent', stacked: true, error: null }, h('input')));
+  assert.equal(
+    bare,
+    '<div class="setting stacked"><span class="field-label">Agent</span><div class="setting-control"><input/></div></div>',
+  );
+  // A switch with a `field` takes a line of its own, the label of the line says what it sets.
+  const lone = withState({}, () =>
+    html(
+      h(controls.ProjectToggle, {
+        projectId: 'p1',
+        field: 'Push',
+        hint: 'Aide du push',
+        label: 'dès qu’un commit arrive',
+        checked: true,
+        toPatch: (autoPush) => ({ autoPush }),
+      }),
+    ),
+  );
+  assert.match(lone, /^<div class="setting"><span class="field-label">Push<\/span><div class="setting-control"><label/);
+  assert.match(lone, /<p class="hint">Aide du push<\/p><\/div>$/);
+  assert.deepEqual(checkbox(lone, 'dès qu’un commit arrive'), { checked: true, disabled: false });
+  // Without it the switch is bare, to sit with the others of a `Setting`.
+  const bareToggle = withState({}, () =>
+    html(h(controls.ProjectToggle, { projectId: 'p1', label: 'épinglé', checked: false, toPatch: (x) => ({ x }) })),
+  );
+  assert.match(bareToggle, /^<label class="slack-toggle"><input type="checkbox"\/>épinglé<\/label>$/);
+});
+
+test('un nombre court dit son unité à côté du champ', () => {
+  const number = withState({}, () =>
+    html(
+      h(controls.NumberSetting, {
+        label: 'Lots',
+        field: 'batchMinutes',
+        hint: 'Minutes entre deux lots.',
+        unit: 'min',
+        stored: '2',
+        parse: (text) => Number(text),
+        message: 'Refusé',
+        save: async () => undefined,
+      }),
+    ),
+  );
+  assert.match(
+    number,
+    /data-field="batchMinutes"[^>]*value="2"\/><span class="unit">min<\/span><\/div><p class="hint">Minutes entre deux lots\./,
+  );
+});
+
+test('les groupes d’un agent, d’un modèle et d’un effort ont un sous-titre, pas un libellé de ligne', () => {
+  const group = withState({}, () =>
+    html(
+      h(controls.ProjectLlm, {
+        projectId: 'p1',
+        label: 'Message',
+        hint: 'Aide du message',
+        value: { agent: 'claude', model: 'opus', effort: 'high' },
+        toPatch: (selection) => ({ x: selection }),
+      }),
+    ),
+  );
+  assert.match(group, /^<div class="setting-group"><h4 class="settings-sub">Message<\/h4>/);
+  assert.match(group, /<p class="hint">Aide du message<\/p>/);
+  const none = withState({}, () =>
+    html(
+      h(controls.ProjectLlm, {
+        projectId: 'p1',
+        value: { agent: 'claude', model: 'opus', effort: 'high' },
+        toPatch: (selection) => ({ x: selection }),
+      }),
+    ),
+  );
+  assert.doesNotMatch(none, /settings-sub/);
+});
+
+test('le panneau Slack met ses cases dans un champ à libellé, que la barre d’état ne montre pas', async () => {
+  const watch = await (
+    await compile('SlackWatchSettings')
+  )({ react, 'react/jsx-runtime': jsx, '../../shared/machine.ts': machineTypes });
+  const field = html(h(watch.ToggleField, { label: 'Alertes' }, h('i', null, 'x')));
+  assert.equal(
+    field,
+    '<div class="slack-field"><span class="slack-field-label">Alertes</span><div class="slack-field-body"><i>x</i></div></div>',
+  );
+  const css = await readFile(new URL('../web/src/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.slack-field,\s*\.slack-field-body \{\s*display: contents;/);
+  assert.match(css, /\.slack-field-label \{\s*display: none;/);
+  const card = await readFile(new URL('../web/src/settings/settings.css', import.meta.url), 'utf8');
+  assert.match(card, /\.settings-card \.slack-field \{\s*display: grid;\s*grid-template-columns: 82px/);
+  assert.match(card, /\.settings-card \.slack-field-label \{\s*display: inline;/);
+});
+
 test('un clic enregistre la valeur choisie, sauf si elle est déjà celle du serveur', () => {
   autosave.reset();
   const group = expand(
@@ -502,13 +605,19 @@ test('« Général » montre le projet tel que le serveur le garde, et ne dépla
   assert.match(green, /class="color-swatch selected" style="background:#46a758" title="#46a758"/);
   assert.match(render({ color: null }), /class="color-swatch none selected"/);
   assert.doesNotMatch(render({ color: null }), /class="color-swatch selected"/);
-  assert.deepEqual(checkbox(green, 'Projet épinglé sur sa machine'), { checked: false, disabled: false });
-  assert.deepEqual(checkbox(render({ pinned: true }), 'Projet épinglé sur sa machine'), {
+  assert.deepEqual(checkbox(green, 'épinglé'), { checked: false, disabled: false });
+  assert.deepEqual(checkbox(render({ pinned: true }), 'épinglé'), {
     checked: true,
     disabled: false,
   });
-  assert.deepEqual(checkbox(render({ paused: true }), 'En pause'), { checked: true, disabled: false });
+  assert.deepEqual(checkbox(render({ paused: true }), 'en pause'), { checked: true, disabled: false });
   assert.match(green, /<button type="button" class="btn" title="Ouvrir le projet dans VS Code">VS Code<\/button>/);
+  // The two switches share the line « Onglet », with the help under it, as in the mockup.
+  assert.match(
+    green,
+    /<span class="field-label">Onglet<\/span><div class="setting-control"><label[^>]*><input type="checkbox"[^>]*\/>épinglé<\/label><label[^>]*><input type="checkbox"[^>]*\/>en pause<\/label><\/div><p class="hint">Épinglé : projet ouvert/,
+  );
+  assert.match(green, /<div class="row-actions indent"><button type="button" class="btn"[^>]*>VS Code/);
 
   // A swatch saves at the click, « Aucune couleur » clears the colour, the custom field saves when it is left.
   const opened = [];
@@ -594,6 +703,9 @@ test('« Sessions par défaut » reprend les valeurs du projet, et le prompt n�
   assert.match(markup, /data-stub="mode" data-label="Mode des sessions" data-value="auto"/);
   assert.match(markup, /<textarea[^>]*>Relire le diff<\/textarea>/);
   assert.match(markup, /data-stub="workspace" data-project="p\d+"/);
+  // The folder choice is a group of buttons that needs the width: its label sits above.
+  assert.match(markup, /<div class="setting stacked"><span class="field-label">Dossier<\/span>/);
+  assert.match(markup, /<span class="field-label">Prompt<\/span><div class="setting-control"><textarea/);
   assert.match(markup, /les deux écrans partagent ces valeurs/);
   assert.match(
     sessions({ sessionDefaults: { agent: 'codex', model: 'gpt', effort: 'low', mode: 'plan', prompt: '' } }),
@@ -613,19 +725,27 @@ test('« Commit et push » : découpage, message et push auto viennent du projet
   autosave.reset();
   const commit = (overrides) => html(h(cards.CommitCard, { project: project(overrides) }));
   const single = commit({});
-  assert.deepEqual(texts(single, 'Découpage'), ['Un seul commit', 'Un commit par intention']);
-  assert.deepEqual(checkedText(single, 'Découpage'), ['Un seul commit']);
+  assert.deepEqual(texts(single, 'Découpage'), ['un seul commit', 'un par intention']);
+  assert.deepEqual(checkedText(single, 'Découpage'), ['un seul commit']);
   assert.match(single, /title="Créer un commit par intention"/);
   const atomic = commit({ commitSettings: { agent: 'claude', model: 'sonnet', effort: 'medium', strategy: 'atomic' } });
-  assert.deepEqual(checkedText(atomic, 'Découpage'), ['Un commit par intention']);
+  assert.deepEqual(checkedText(atomic, 'Découpage'), ['un par intention']);
   // The selector gets the agent, the model and the effort of the commit settings, not the split.
   assert.deepEqual(llmValues(single), [{ agent: 'claude', model: 'sonnet', effort: 'medium' }]);
-  assert.deepEqual(checkbox(single, 'Push auto'), { checked: false, disabled: false });
-  assert.deepEqual(checkbox(commit({ autoPush: true }), 'Push auto'), { checked: true, disabled: false });
+  assert.match(single, /<span class="field-label">Push<\/span><div class="setting-control"><label/);
+  assert.match(single, /<h4 class="settings-sub">Message<\/h4>/);
+  assert.deepEqual(checkbox(single, 'dès qu’un commit arrive sur la branche du dossier du projet'), {
+    checked: false,
+    disabled: false,
+  });
+  assert.deepEqual(
+    checkbox(commit({ autoPush: true }), 'dès qu’un commit arrive sur la branche du dossier du projet'),
+    { checked: true, disabled: false },
+  );
 
   // Clicking the other split saves `commitSettings.strategy` alone: the server merges it with the rest.
   const tree = expand(direct.CommitCard({ project: project({ id: 'pc' }) }));
-  radio(tree, 'Un commit par intention').props.onClick();
+  radio(tree, 'un par intention').props.onClick();
   inputs(tree)[0].props.onChange({ target: { checked: true } });
   assert.deepEqual(autosave.saves, [
     ['pc', { commitSettings: { strategy: 'atomic' } }],
@@ -656,6 +776,16 @@ test('« Automatisation » : déclencheurs, découpage, seuil et lancement vienn
       launch: 'validated',
     },
   });
+  // Three switches on the line « Analyse », the launch as a group of buttons with its label above.
+  assert.match(
+    own,
+    /<span class="field-label">Analyse<\/span><div class="setting-control">(<label[^>]*><input type="checkbox"[^>]*\/>[^<]*<\/label>){3}<\/div><p class="hint">Quand une tâche est analysée/,
+  );
+  assert.match(own, /<div class="setting stacked"><span class="field-label">Lancement<\/span>/);
+  assert.match(
+    own,
+    /<span class="field-label">Seuil<\/span><div class="setting-control"><input[^>]*\/><span class="unit">de 0 à 1<\/span>/,
+  );
   assert.deepEqual(checkbox(own, 'à la création'), { checked: false, disabled: false });
   assert.deepEqual(checkbox(own, 'quand sa description change'), { checked: false, disabled: false });
   assert.deepEqual(checkedText(own, 'Lancement'), ['après ma validation']);
@@ -1050,18 +1180,24 @@ test('les cartes de la machine lisent les réglages que la barre d’état lit',
   store.muted = true;
   store.desktopNotif = false;
   const quiet = html(h(machineCards.NotificationsCard));
-  assert.deepEqual(checkbox(quiet, 'Son des alertes'), { checked: false, disabled: false });
-  assert.deepEqual(checkbox(quiet, 'Notifications système'), { checked: false, disabled: false });
+  // The browser's two boxes share the line « Navigateur », the silence has its own line.
+  assert.match(
+    html(h(machineCards.NotificationsCard)),
+    /<span class="field-label">Navigateur<\/span><div class="setting-control"><label[^>]*><input type="checkbox"[^>]*\/>notifications<\/label><label[^>]*><input type="checkbox"[^>]*\/>son<\/label><\/div>/,
+  );
+  assert.match(html(h(machineCards.NotificationsCard)), /<span class="field-label">Silence<\/span>/);
+  assert.deepEqual(checkbox(quiet, 'son'), { checked: false, disabled: false });
+  assert.deepEqual(checkbox(quiet, 'notifications'), { checked: false, disabled: false });
   assert.match(quiet, /valent pour ce navigateur/);
-  assert.deepEqual(checkbox(quiet, 'Silence pendant les réunions Outlook'), { checked: false, disabled: false });
+  assert.deepEqual(checkbox(quiet, 'pendant les réunions Outlook'), { checked: false, disabled: false });
   meetingState.on = true;
-  assert.equal(checkbox(html(h(machineCards.NotificationsCard)), 'Silence pendant les réunions Outlook').checked, true);
+  assert.equal(checkbox(html(h(machineCards.NotificationsCard)), 'pendant les réunions Outlook').checked, true);
   meetingState.on = false;
   store.muted = false;
   store.desktopNotif = true;
   const loud = html(h(machineCards.NotificationsCard));
-  assert.deepEqual(checkbox(loud, 'Son des alertes').checked, true);
-  assert.deepEqual(checkbox(loud, 'Notifications système').checked, true);
+  assert.deepEqual(checkbox(loud, 'son').checked, true);
+  assert.deepEqual(checkbox(loud, 'notifications').checked, true);
 });
 
 test('« Advisor et Trust » : le modèle se choisit au clic ou se tape, sans liste déroulante', async () => {
@@ -1529,6 +1665,20 @@ test('la feuille de style range les cartes en colonnes de 300 px, « Comptes LLM
     css,
     /@container settings \(min-width: 1180px\) \{[\s\S]*grid-template-columns: clamp\(190px, 13vw, 230px\) minmax\(0, 1\.55fr\) minmax\(0, 1fr\);/,
   );
+  // One setting per line: label column, then the controls ; the help under the line, small and gray.
+  assert.match(css, /\.settings-card \.setting \{[^}]*grid-template-columns: 82px minmax\(0, 1fr\);/);
+  assert.match(css, /\.settings-card \.setting\.stacked \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(css, /\.settings-card \.hint \{[^}]*grid-column: 1 \/ -1;[^}]*font-size: 11px;/);
+  assert.match(css, /\.setting-control \{[^}]*flex-wrap: wrap;/);
+  assert.match(css, /\.settings-card \.threshold-field \{[^}]*width: 56px;/);
+  // The boxes of the cards are drawn as switches: 26 by 15 pixels, the knob at the right once checked.
+  assert.match(
+    css,
+    /\.settings-card input\[type='checkbox'\] \{[^}]*appearance: none;[^}]*width: 26px;[^}]*height: 15px;/,
+  );
+  assert.match(css, /\.settings-card input\[type='checkbox'\]:checked::after \{[^}]*left: 13px;/);
+  // The card wins over the global `.card` (16px of padding, 24px under it).
+  assert.match(css, /\.card\.settings-card \{[^}]*padding: 2px 10px 8px;/);
   // The three panels fill the height of the pane, and each one scrolls on its own.
   assert.match(css, /\.pane\.padded:has\(\.settings-space\) \{[^}]*overflow: hidden;/);
   assert.match(css, /\.settings-column-body \{[^}]*overflow-y: auto;/);

@@ -167,13 +167,13 @@ test('the card shows the lead, the two channels of the browser and the direct me
   reset();
   const { tree } = await render('settings/AgendaCard.tsx', 'AgendaCard', [view()]);
   const words = text(tree);
-  for (const label of ['Rappel', 'Bip et notification', 'Message direct Slack', 'Bip', 'Notification système'])
+  for (const label of ['Rappel', 'Navigateur', 'Message direct Slack', 'bip', 'notification système'])
     assert.ok(words.includes(label), label);
   assert.match(words, /ces deux réglages valent pour ce navigateur/);
   const [field] = findAll(tree, (node) => node.type === 'input' && node.props['data-field'] === 'reminderMinutes');
   assert.equal(field.props.value, '5');
-  assert.equal(checkbox(tree, 'Bip').props.checked, true);
-  assert.equal(checkbox(tree, 'Notification système').props.checked, true);
+  assert.equal(checkbox(tree, 'bip').props.checked, true);
+  assert.equal(checkbox(tree, 'notification système').props.checked, true);
   assert.equal(radio(tree, 'activé').props['aria-checked'], true);
   assert.equal(radio(tree, 'désactivé').props['aria-checked'], false);
   assert.doesNotMatch(words, /illisible|refusé|ne lit aucun agenda/);
@@ -181,8 +181,8 @@ test('the card shows the lead, the two channels of the browser and the direct me
 
   Object.assign(channels, { beep: false, notification: true });
   const apart = await render('settings/AgendaCard.tsx', 'AgendaCard', [view()]);
-  assert.equal(checkbox(apart.tree, 'Bip').props.checked, false);
-  assert.equal(checkbox(apart.tree, 'Notification système').props.checked, true);
+  assert.equal(checkbox(apart.tree, 'bip').props.checked, false);
+  assert.equal(checkbox(apart.tree, 'notification système').props.checked, true);
   Object.assign(channels, { beep: true, notification: true });
 
   const off = await render('settings/AgendaCard.tsx', 'AgendaCard', [view({ slack: false, slackOn: false })]);
@@ -332,8 +332,8 @@ test('the field of the lead reads minutes from 1 to 120, and its save sends only
 test('the bip and the notification are the choices of this browser, and the card says what blocks the notification', async () => {
   reset();
   const { tree } = await render('settings/AgendaCard.tsx', 'AgendaCard', [view()]);
-  checkbox(tree, 'Bip').props.onChange({ target: { checked: false } });
-  checkbox(tree, 'Notification système').props.onChange({ target: { checked: false } });
+  checkbox(tree, 'bip').props.onChange({ target: { checked: false } });
+  checkbox(tree, 'notification système').props.onChange({ target: { checked: false } });
   assert.deepEqual(calls, [
     ['beep', false],
     ['notification', false],
@@ -386,9 +386,9 @@ test('a reading that began before a save is dropped, one that began after it is 
 test('the silence during the meetings is a choice of this browser, put back where the browser keeps it', async () => {
   reset();
   const first = await render('settings/MachineCards.tsx', 'NotificationsCard');
-  const box = checkbox(first.tree, 'Silence pendant les réunions Outlook');
+  const box = checkbox(first.tree, 'pendant les réunions Outlook');
   assert.equal(box.props.checked, false);
-  assert.match(text(first.tree), /Ces trois réglages valent pour ce navigateur/);
+  assert.match(text(first.tree), /Ces réglages valent pour ce navigateur/);
   box.props.onChange({ target: { checked: true } });
   assert.deepEqual(calls, [['silence', true]]);
   assert.deepEqual(
@@ -400,7 +400,7 @@ test('the silence during the meetings is a choice of this browser, put back wher
   reset();
   meetingState.failure = 'stockage du navigateur indisponible';
   const refused = await render('settings/MachineCards.tsx', 'NotificationsCard');
-  checkbox(refused.tree, 'Silence pendant les réunions Outlook').props.onChange({ target: { checked: true } });
+  checkbox(refused.tree, 'pendant les réunions Outlook').props.onChange({ target: { checked: true } });
   assert.deepEqual(
     refused.updates.map((update) => update.value),
     ['stockage du navigateur indisponible', false],

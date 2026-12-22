@@ -50,6 +50,7 @@ export function AgendaCard() {
       <NumberSetting
         label="Rappel"
         field="reminderMinutes"
+        unit="min avant"
         hint="Minutes avant le début d’une réunion. Vaut pour la puce, la notification et le message Slack."
         stored={String(view.reminderMinutes)}
         parse={parseReminderMinutes}
@@ -57,13 +58,13 @@ export function AgendaCard() {
         save={(reminderMinutes) => save({ reminderMinutes })}
       />
       <Setting
-        label="Bip et notification"
+        label="Navigateur"
         hint="Joués par la puce de la barre du haut tant que cette page est ouverte ; ces deux réglages valent pour ce navigateur."
         error={channels.storeError ?? notificationProblem(channels)}
       >
         <label className="slack-toggle">
           <input type="checkbox" checked={channels.beep} onChange={(event) => channels.setBeep(event.target.checked)} />
-          Bip
+          bip
         </label>
         <label className="slack-toggle">
           <input
@@ -71,10 +72,10 @@ export function AgendaCard() {
             checked={channels.notification}
             onChange={(event) => channels.setNotification(event.target.checked)}
           />
-          Notification système
+          notification système
         </label>
       </Setting>
-      <Setting label="Message direct Slack" hint={slackHint(view)} error={slack.error ?? slackFailure(view)}>
+      <Setting label="Message direct Slack" hint={slackHint(view)} stacked error={slack.error ?? slackFailure(view)}>
         <ChoiceGroup
           compact
           label="Message direct Slack"

@@ -102,6 +102,7 @@ export function SchedulerCard() {
       <NumberSetting
         label="Global"
         field="maxSessions"
+        unit="sessions"
         hint="Sessions au travail en même temps sur la machine, ouvertes à la main ou par la file. 0 : rien ne part tout seul, « Lancer » reste possible."
         stored={String(view.maxSessions)}
         parse={(text) => parseWhole(text, MAX_SESSION_CAP)}
@@ -111,6 +112,7 @@ export function SchedulerCard() {
       <NumberSetting
         label="Quota"
         field="quotaPercent"
+        unit="%"
         hint="Au-delà de ce taux d’utilisation du compte choisi, plus rien ne part tout seul. En pourcentage."
         stored={formatPercent(view.quotaPercent)}
         parse={parsePercentText}
@@ -120,6 +122,7 @@ export function SchedulerCard() {
       <NumberSetting
         label="Rattrapage"
         field="catchUpHours"
+        unit="h"
         hint="Heures de retard au-delà desquelles une exécution planifiée manquée ne part plus au réveil de la machine."
         stored={String(view.catchUpHours)}
         parse={(text) => parseWhole(text, 72)}
@@ -129,6 +132,7 @@ export function SchedulerCard() {
       <Setting
         label="Session imposée"
         hint="Un epic confié à une session ne démarre qu’après la fin du précédent."
+        stacked
         error={oneRun.error}
       >
         <ChoiceGroup

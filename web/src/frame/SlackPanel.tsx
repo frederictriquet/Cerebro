@@ -3,7 +3,7 @@ import { updateSlackSettings } from '../api.ts';
 import { errorMessage } from '../format.ts';
 import { href, scopeHash } from '../route.ts';
 import { projectSlackLabel } from '../settings/slack-settings.ts';
-import { NumberSetting, SLACK_ALERT_TOGGLES, SlackWatchSettings } from '../SlackWatchSettings.tsx';
+import { NumberSetting, SLACK_ALERT_TOGGLES, SlackWatchSettings, ToggleField } from '../SlackWatchSettings.tsx';
 import { useStore } from '../store.tsx';
 import type { SlackSettings, SlackStatus } from '../../../shared/machine.ts';
 
@@ -38,20 +38,22 @@ export function SlackPanel({
         <p className="empty-hint">Slack n'est pas configuré : ces réglages s'appliqueront une fois le jeton défini.</p>
       )}
       <ProjectSlackOverrides onNavigate={onNavigate} />
-      {SLACK_ALERT_TOGGLES.map((toggle) => (
-        <label key={toggle.key} className="slack-toggle" title={toggle.hint}>
-          <input
-            type="checkbox"
-            checked={status[toggle.key]}
-            onChange={(e) => void save({ [toggle.key]: e.target.checked })}
-          />
-          {toggle.label}
-        </label>
-      ))}
+      <ToggleField label="Alertes">
+        {SLACK_ALERT_TOGGLES.map((toggle) => (
+          <label key={toggle.key} className="slack-toggle" title={toggle.hint}>
+            <input
+              type="checkbox"
+              checked={status[toggle.key]}
+              onChange={(e) => void save({ [toggle.key]: e.target.checked })}
+            />
+            {toggle.label}
+          </label>
+        ))}
+      </ToggleField>
       <NumberSetting
         key={`delay-${status.delaySeconds}`}
-        label="Délai avant alerte"
-        unit="s"
+        label="Délai"
+        unit="s avant alerte"
         value={status.delaySeconds}
         min={0}
         max={3600}

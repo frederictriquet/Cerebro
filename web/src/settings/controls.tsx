@@ -19,22 +19,34 @@ export function SaveError({ message }: { message: string | null }) {
   );
 }
 
-/** One setting of a card: its label, its control, what it does, and why a save was refused. */
+/**
+ * One setting of a card, on one line as in the mockup: its label in a narrow column, its control or controls at the
+ * right (switches that go together share the line, a number comes with its unit), what it does in small gray under
+ * the line, and why a save was refused. `stacked` puts the label above the control, for the groups of buttons that
+ * need the whole width.
+ */
 export function Setting({
   label,
   hint,
   error,
+  unit,
+  stacked = false,
   children,
 }: {
   label: string;
   hint?: ReactNode;
   error: string | null;
+  unit?: string;
+  stacked?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="setting">
+    <div className={stacked ? 'setting stacked' : 'setting'}>
       <span className="field-label">{label}</span>
-      {children}
+      <div className="setting-control">
+        {children}
+        {unit === undefined ? null : <span className="unit">{unit}</span>}
+      </div>
       {hint ? <p className="hint">{hint}</p> : null}
       <SaveError message={error} />
     </div>
@@ -46,6 +58,7 @@ export function NumberSetting({
   label,
   field,
   hint,
+  unit,
   stored,
   parse,
   message,
@@ -54,6 +67,8 @@ export function NumberSetting({
   label: string;
   field: string;
   hint: string;
+  /** What the number counts, said right after the field: « s », « j », « min ». */
+  unit?: string;
   stored: string;
   parse: (text: string) => number | null;
   message: string;
@@ -62,7 +77,7 @@ export function NumberSetting({
   const { run, busy, error, setError } = useAsyncAction(save, { fallback: 'Enregistrement impossible' });
   const { draft, setDraft, leave } = useDraft(stored);
   return (
-    <Setting label={label} hint={hint} error={error}>
+    <Setting label={label} hint={hint} unit={unit} error={error}>
       <input
         className="threshold-field"
         aria-label={label}
@@ -91,6 +106,7 @@ export function ProjectChoice<T extends string>({
   projectId,
   label,
   hint,
+  stacked,
   value,
   options,
   toPatch,
@@ -98,13 +114,14 @@ export function ProjectChoice<T extends string>({
   projectId: string;
   label: string;
   hint?: ReactNode;
+  stacked?: boolean;
   value: T;
   options: Choice<T>[];
   toPatch: (value: T) => ProjectPatch;
 }) {
   const { run, busy, error } = useProjectSave(projectId);
   return (
-    <Setting label={label} hint={hint} error={error}>
+    <Setting label={label} hint={hint} stacked={stacked} error={error}>
       <ChoiceGroup
         compact
         label={label}
@@ -119,23 +136,27 @@ export function ProjectChoice<T extends string>({
   );
 }
 
-/** A box saved at the click. */
+/** A switch saved at the click, alone behind its `field` label or with the switches of the `Setting` around it. */
 export function ProjectToggle({
   projectId,
   label,
   title,
   checked,
   toPatch,
+  field,
+  hint,
 }: {
   projectId: string;
   label: string;
   title?: string;
   checked: boolean;
   toPatch: (checked: boolean) => ProjectPatch;
+  field?: string;
+  hint?: ReactNode;
 }) {
   const { run, busy, error } = useProjectSave(projectId);
-  return (
-    <div className="setting">
+  const box = (
+    <>
       <label className="slack-toggle" title={title}>
         <input
           type="checkbox"
@@ -146,7 +167,13 @@ export function ProjectToggle({
         {label}
       </label>
       <SaveError message={error} />
-    </div>
+    </>
+  );
+  if (field === undefined) return box;
+  return (
+    <Setting label={field} hint={hint} error={null}>
+      {box}
+    </Setting>
   );
 }
 
@@ -170,8 +197,8 @@ export function ProjectLlm({
   const { run, busy, error } = useProjectSave(projectId);
   const { agent, model, effort } = value;
   return (
-    <div className="setting">
-      {label ? <span className="field-label">{label}</span> : null}
+    <div className="setting-group">
+      {label ? <h4 className="settings-sub">{label}</h4> : null}
       <LlmSelector
         agents={agents}
         value={{ agent, model, effort }}
