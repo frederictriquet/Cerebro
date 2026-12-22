@@ -271,6 +271,8 @@ Non vérifié, même avec l'agent factice ; à essayer avant de compter dessus :
 
 Seul Chrome a été essayé. Un bloc de la grille est un `<button draggable>` : Firefox ne démarre pas toujours un glisser depuis un bouton (bug 568313 de Mozilla : déduit, non vérifié).
 
+Essayé le 22/12/2026 avec les outils `firefox-devtools` de la session : ils ne démarrent pas (`get_firefox_info`, `list_pages` et `new_page` répondent « Navigation to "about:home" is not allowed in this context »). Rien n'a été vu dans Firefox ni dans Safari.
+
 1. Refaire les essais 1 à 3 de « Glisser-déposer à la souris » dans Firefox puis dans Safari. Attendu : même résultat. Si un bloc ne se saisit pas, noter le navigateur : l'éditeur (« Modifier l'élément ») et le clic sur une ligne de « Planifiables » restent les chemins sans glisser.
 
 ### Clavier physique
