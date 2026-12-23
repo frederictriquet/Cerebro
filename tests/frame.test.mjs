@@ -1177,6 +1177,29 @@ test('« Comptes LLM » : ce qui a échoué est une phrase sous le compte, une s
   assert.match(grokMarkup, /<td class="usage-auto">—<\/td>/);
 });
 
+test('« Comptes LLM » : une phrase que l’autre contient n’est dite qu’une fois, la plus complète, en rouge si la connexion a échoué', () => {
+  const usage = [
+    {
+      agent: 'claude',
+      windows: [],
+      error: 'Pas de connexion OAuth Claude. Reconnexion : claude auth login',
+      auth: { loginExpiresAt: null, accessExpiresAt: null, renewedAt: null, error: 'Pas de connexion OAuth Claude' },
+      updatedAt: null,
+    },
+  ];
+  const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(usage, []) }));
+  const sentences = [...markup.matchAll(/<p class="usage-error[^"]*"[^>]*>([^<]*)<\/p>/g)].map(([, text]) => text);
+  assert.deepEqual(sentences, ['Pas de connexion OAuth Claude. Reconnexion : claude auth login']);
+  assert.match(markup, /<p class="usage-error high"[^>]*>Pas de connexion OAuth Claude\. Reconnexion/);
+  // Two different sentences are both said, the login one in red.
+  usage[0].error = 'Lecture des quotas impossible';
+  const both = renderToStaticMarkup(h(UsageTable, { state: tableState(usage, []) }));
+  assert.match(
+    both,
+    /<p class="usage-error high"[^>]*>Pas de connexion OAuth Claude<\/p><p class="usage-error"[^>]*>Lecture des quotas impossible<\/p>/,
+  );
+});
+
 test('« Comptes LLM » : le plafond illisible et l’attente se disent, et le compte au plafond est marqué', () => {
   assert.match(renderToStaticMarkup(h(UsageTable, { state: { ...tableState(null), failed: true } })), /Indisponible/);
   assert.match(renderToStaticMarkup(h(UsageTable, { state: tableState(null) })), /Chargement…/);

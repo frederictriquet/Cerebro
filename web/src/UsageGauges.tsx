@@ -49,6 +49,12 @@ function accountName(account: ClaudeAccountInfo): string {
   return account.label.split('@')[0] ?? account.label;
 }
 
+/** What failed, once: a sentence that another one contains (« Pas de connexion » in « Pas de connexion. Reconnexion : … ») is dropped. */
+function distinctSentences(texts: readonly (string | null)[]): string[] {
+  const unique = [...new Set(texts.filter((text) => text !== null))];
+  return unique.filter((text) => !unique.some((other) => other !== text && other.includes(text)));
+}
+
 /** « claude », « claude 2 »: the name of the status bar (the second Claude account carries its rank). */
 function accountRankName(usage: AgentUsage, all: readonly AgentUsage[]): string {
   const rank = usage.agent === 'claude' ? all.filter((entry) => entry.agent === 'claude').indexOf(usage) : 0;
@@ -531,7 +537,7 @@ function UsageRow({
   // The other windows (the week of a model, the groups of Gemini) have no column: they are read under the account.
   const others = usage.windows.filter((window) => window !== five && window !== week);
   // What failed is a sentence, not a cell: it takes a line of its own under the account, once when two say the same.
-  const failures = [...new Set([usage.auth?.error ?? null, usage.error].filter((text) => text !== null))];
+  const failures = distinctSentences([usage.auth?.error ?? null, usage.error]);
   const lastFailure = update?.lastRun != null && !update.lastRun.ok ? update.lastRun : null;
   const notes = failures.length > 0 || lastFailure !== null || failed !== null;
   // [SPEC-UI-9] The state cell is one line (the version and « à jour »); the rest of what the account says about itself
@@ -606,7 +612,7 @@ function UsageRow({
             {failures.map((text) => (
               <p
                 key={text}
-                className={`usage-error${usage.auth?.error === text ? ' high' : ''}`}
+                className={`usage-error${usage.auth?.error != null && text.includes(usage.auth.error) ? ' high' : ''}`}
                 title={usage.agent === 'grok' && text === usage.error ? GROK_USAGE_HINT : undefined}
               >
                 {text}
