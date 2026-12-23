@@ -87,7 +87,7 @@ Version : aucun lot ne modifie `package.json` ; `npm run release` est un geste d
 
 - Les specs de la refonte vivent dans `docs/refonte/` du worktree ; SPEC.md du worktree renvoie vers elles aux passages qu'elles contredisent.
 - Chaque lot réécrit dans SPEC.md les sections qu'il change, pour décrire le comportement livré, et y cite ses blocs (`[SPEC-PL-6]`) ; le renvoi correspondant disparaît. À la fusion, SPEC.md ne renvoie plus à `docs/refonte/` que pour ce qui n'est pas livré.
-- `docs/refonte/maquettes.html` est hors de la vérification Prettier (`.prettierignore`), comme les fichiers `*.md`. Il reste hors des commits tant que l'utilisateur n'a pas décidé de son sort : il contient des données reprises du réel, et un push les publierait. Les fichiers d'un commit s'ajoutent un par un.
+- `docs/refonte/maquettes.html` est hors de la vérification Prettier (`.prettierignore`), comme les fichiers `*.md`. Depuis le 23/12/2026 il est suivi par Git (version c033 de l'artefact, décision de l'utilisateur). Il contient des noms et des données repris du réel, que l'utilisateur accepte dans ce seul fichier : la règle des noms (aucun nom réel dans les rapports, specs, tests, captures citées, bases d'essai ni commits) reste valable partout ailleurs, et le scan de noms qui précède un commit exclut ce fichier et lui seul. Un push le publie avec ses noms : le push reste un geste de l'utilisateur. Les fichiers d'un commit s'ajoutent un par un.
 
 ## [SPEC-DEV-9] Schéma, redémarrage, machine plus ancienne, hors périmètre
 

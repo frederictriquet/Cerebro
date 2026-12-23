@@ -11,7 +11,7 @@ Branche `refonte`, worktree `~/Code/Cerebro-refonte`, créé depuis `master` (56
 | `spec-pipeline.md` | [SPEC-PL-1] à [SPEC-PL-16] | analyse, sous-tâches, questions, file, plafonds, exécution, écran Pipeline |
 | `spec-agenda.md` | [SPEC-AG-1] à [SPEC-AG-9] | réunions, éléments planifiés, rappels, rattrapage, écran Agenda |
 | `spec-topics.md` | [SPEC-TP-1] à [SPEC-TP-12] | collecte, classement, synthèse, sessions abonnées |
-| `maquettes.html` | | maquettes et Synthèse du 20/12/2026 (version c033 de l'artefact) ; hors des commits ([SPEC-DEV-8]) |
+| `maquettes.html` | | maquettes et Synthèse du 20/12/2026 (version c033 de l'artefact) ; suivi par Git depuis le 23/12/2026, noms réels acceptés dans ce seul fichier ([SPEC-DEV-8]) |
 
 ## Règles communes
 
