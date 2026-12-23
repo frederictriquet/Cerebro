@@ -1,4 +1,4 @@
-import { AgentLabel } from './AgentLabel.tsx';
+import { AgentLabel, AgentLogo } from './AgentLabel.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, getUpdates, getUsage, setAutoUpdate, startUpdate } from './api.ts';
 import { AGENT_LABEL, errorMessage, formatDateTime, formatDuration, relativeTime } from './format.ts';
@@ -47,6 +47,12 @@ function usageKey(usage: AgentUsage): string {
 
 function accountName(account: ClaudeAccountInfo): string {
   return account.label.split('@')[0] ?? account.label;
+}
+
+/** « claude », « claude 2 »: the name of the status bar (the second Claude account carries its rank). */
+function accountRankName(usage: AgentUsage, all: readonly AgentUsage[]): string {
+  const rank = usage.agent === 'claude' ? all.filter((entry) => entry.agent === 'claude').indexOf(usage) : 0;
+  return rank > 0 ? `${AGENT_LABEL[usage.agent]} ${rank + 1}` : AGENT_LABEL[usage.agent];
 }
 
 function usageTitle(usage: AgentUsage): string {
@@ -504,12 +510,15 @@ function PercentCell({
 
 function UsageRow({
   usage,
+  name,
   update,
   now,
   ceiling,
   onUpdate,
 }: {
   usage: AgentUsage;
+  /** « claude », « claude 2 »: the name the status bar gives the account (the stylesheet capitalizes it). */
+  name: string;
   update: AgentUpdate | undefined;
   now: number;
   ceiling: number | null;
@@ -519,17 +528,34 @@ function UsageRow({
   const updated = usage.updatedAt === null ? null : Date.parse(usage.updatedAt);
   const five = windowOf(usage, 'five');
   const week = windowOf(usage, 'week');
-  // The other windows (the week of a model, the groups of Gemini) have no column: they are read here.
+  // The other windows (the week of a model, the groups of Gemini) have no column: they are read under the account.
   const others = usage.windows.filter((window) => window !== five && window !== week);
   // What failed is a sentence, not a cell: it takes a line of its own under the account, once when two say the same.
   const failures = [...new Set([usage.auth?.error ?? null, usage.error].filter((text) => text !== null))];
   const lastFailure = update?.lastRun != null && !update.lastRun.ok ? update.lastRun : null;
   const notes = failures.length > 0 || lastFailure !== null || failed !== null;
+  // [SPEC-UI-9] The state cell is one line (the version and « à jour »); the rest of what the account says about itself
+  // is small grey text under the row across the whole width, then its other gauges on a line of their own.
+  const login = usage.auth === null || usage.auth.error !== null ? null : <AuthLine auth={usage.auth} now={now} />;
+  const reset =
+    week?.resetsAt == null ? null : (
+      <span className="gauge-reset">réinit. dans {formatDuration(Date.parse(week.resetsAt) - now)}</span>
+    );
+  const reading =
+    usage.agent === 'codex' && updated !== null ? (
+      <span className="usage-updated" title="Codex ne publie ses quotas que pendant qu'il tourne">
+        quotas relevés {relativeTime(updated, now)}
+      </span>
+    ) : null;
+  const said = login !== null || reset !== null || reading !== null;
   return (
     <>
       <tr>
         <th scope="row" className="usage-name">
-          <AgentLabel agent={usage.agent} />
+          <span className="agent-label" title={usageTitle(usage)}>
+            <AgentLogo agent={usage.agent} />
+            {name}
+          </span>
           {usage.account === undefined ? null : (
             <span className="usage-account" title={usage.account.label}>
               {accountName(usage.account)}
@@ -544,20 +570,6 @@ function UsageRow({
               <UpdateBadge update={update} act={act} />
             </span>
           )}
-          {usage.auth === null || usage.auth.error !== null ? null : <AuthLine auth={usage.auth} now={now} />}
-          {week?.resetsAt == null ? null : (
-            <span className="gauge-reset">réinit. dans {formatDuration(Date.parse(week.resetsAt) - now)}</span>
-          )}
-          {others.map((window) => (
-            <span key={window.label} className="usage-other" title={gaugeTitle(window, now, ceiling)}>
-              {window.label} <b className={`gauge-value ${level(window.percent)}`}>{Math.round(window.percent)} %</b>
-            </span>
-          ))}
-          {usage.agent === 'codex' && updated !== null ? (
-            <span className="usage-updated" title="Codex ne publie ses quotas que pendant qu'il tourne">
-              quotas relevés {relativeTime(updated, now)}
-            </span>
-          ) : null}
         </td>
         <PercentCell window={five} now={now} ceiling={ceiling} />
         <PercentCell window={week} now={now} ceiling={ceiling} />
@@ -565,6 +577,29 @@ function UsageRow({
           {update === undefined ? '—' : <AutoUpdate update={update} act={act} label={false} />}
         </td>
       </tr>
+      {said || others.length > 0 ? (
+        <tr className="usage-detail">
+          <td colSpan={5}>
+            {said ? (
+              <p className="usage-said">
+                {login}
+                {reset}
+                {reading}
+              </p>
+            ) : null}
+            {others.length === 0 ? null : (
+              <p className="usage-extras">
+                {others.map((window) => (
+                  <span key={window.label} className="usage-other" title={gaugeTitle(window, now, ceiling)}>
+                    {window.label}{' '}
+                    <b className={`gauge-value ${level(window.percent)}`}>{Math.round(window.percent)} %</b>
+                  </span>
+                ))}
+              </p>
+            )}
+          </td>
+        </tr>
+      ) : null}
       {notes ? (
         <tr className="usage-note">
           <td colSpan={5}>
@@ -616,6 +651,7 @@ export function UsageTable({ state }: { state: UsageState }) {
             <UsageRow
               key={usageKey(u)}
               usage={u}
+              name={accountRankName(u, usage)}
               update={u.account?.id ? undefined : updates.find((x) => x.agent === u.agent)}
               now={now}
               ceiling={ceiling.percent}

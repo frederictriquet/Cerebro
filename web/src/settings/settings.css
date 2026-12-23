@@ -193,6 +193,7 @@
 /* « Comptes LLM » is a table: it takes the whole width of the machine column, above the other cards. */
 .settings-card-wide {
   column-span: all;
+  container: accounts / inline-size;
 }
 
 /* A card as the mockup draws it: a box with a bar for its title, then its settings close together. */
@@ -583,18 +584,61 @@
   white-space: nowrap;
 }
 
-.usage-table .usage-name > * {
-  margin-right: 6px;
+.usage-table .usage-name .agent-label {
+  text-transform: capitalize;
 }
 
-.usage-table .usage-state > * {
+/* The account is told apart under the name, in small grey; the whole label is in the tooltip. */
+.usage-table .usage-name > .usage-account,
+.usage-table .usage-name > .usage-held {
   display: block;
+  max-width: 14ch;
+  margin: 0;
+  padding-left: 20px;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
 }
 
-.usage-table .usage-state .usage-state-line {
+/* The state is one line: the version and « à jour ». What else the account says goes under the row. */
+.usage-table .usage-state-line {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 0 6px;
+  white-space: nowrap;
+}
+
+/* The table needs 367px (the width of the card without its padding) to keep the state on one line, 329px when it wraps and 309px with tighter cells: below, it gives way, it never scrolls. */
+@container accounts (max-width: 366px) {
+  .usage-table .usage-state-line {
+    flex-wrap: wrap;
+  }
+}
+
+@container accounts (max-width: 328px) {
+  .usage-table th,
+  .usage-table tbody th,
+  .usage-table td {
+    padding-inline: 4px;
+  }
+}
+
+.usage-table .usage-detail td {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.usage-table .usage-detail p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.usage-table .usage-detail p + p {
+  margin-top: 2px;
 }
 
 .usage-table .usage-note td {

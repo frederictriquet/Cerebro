@@ -1043,7 +1043,14 @@ const tableState = (usage, updates = tableUpdates()) => ({
   updates,
   replaceUpdate() {},
 });
-const rowsOf = (markup) => markup.split('<tr').slice(1);
+// One chunk per account: its row, the small grey lines under it and the sentences of what failed.
+const accountsOf = (markup) =>
+  markup
+    .split('<tr><th scope="row"')
+    .slice(1)
+    .map((chunk) => `<tr><th scope="row"${chunk}`);
+const labelOf = (agent, name = agent, title = agent) =>
+  new RegExp(`<span class="agent-label" title="${title}"><i>${agent}</i>${name}</span>`);
 
 test('« Comptes LLM » : une ligne par compte, avec son état, ses 5 h, sa semaine et sa mise à jour automatique', () => {
   const withCodexReading = tableUsage();
@@ -1053,18 +1060,28 @@ test('« Comptes LLM » : une ligne par compte, avec son état, ses 5 h, sa sema
     markup,
     /<th scope="col">Compte<\/th><th scope="col">État<\/th><th scope="col">5 h<\/th><th scope="col">Sem\.<\/th><th scope="col">Màj auto<\/th>/,
   );
-  const [claude, codex] = rowsOf(markup).filter((row) => /<th scope="row"/.test(row));
-  assert.match(claude, /<th scope="row" class="usage-name">claude<\/th>/);
-  // The state: the version and « à jour », the reset of the week, the week of a model that has no column.
-  assert.match(claude, /v2\.1\.356<\/span><span class="update-ok"[^>]*>à jour/);
-  assert.match(claude, /réinit\. dans/);
-  assert.match(claude, /Semaine Fable <b class="gauge-value ok">61 %<\/b>/);
+  const [claude, codex] = accountsOf(markup);
+  assert.match(claude, /<th scope="row" class="usage-name"><span class="agent-label" title="claude">/);
+  assert.match(claude, labelOf('claude'));
+  // The state is one line, the version and « à jour »; the reset of the week and the week of a model that has no column
+  // are small grey lines under the row, the second one on a line of its own.
+  const state = /<td class="usage-state">(.*?)<\/td>/.exec(claude)[1];
+  assert.match(state, /v2\.1\.356<\/span><span class="update-ok"[^>]*>à jour/);
+  assert.doesNotMatch(state, /réinit|Semaine Fable/);
+  assert.match(
+    claude,
+    /<tr class="usage-detail"><td colSpan="5"><p class="usage-said"><span class="gauge-reset">réinit\. dans/,
+  );
+  assert.match(
+    claude,
+    /<p class="usage-extras"><span class="usage-other"[^>]*>Semaine Fable <b class="gauge-value ok">61 %<\/b>/,
+  );
   // The figures sit in their own columns.
   assert.match(claude, /<td class="usage-percent"><span class="gauge-value ok"[^>]*>4 %<\/span><\/td>/);
   assert.match(claude, /<td class="usage-percent"><span class="gauge-value ok"[^>]*>15 %<\/span><\/td>/);
   // The checkbox of the automatic update is the one of the CLI, named by its agent.
   assert.match(claude, /<input type="checkbox" aria-label="Mise à jour automatique : claude" checked=""\/>/);
-  assert.match(codex, /<th scope="row" class="usage-name">codex<\/th>/);
+  assert.match(codex, labelOf('codex'));
   // Codex only publishes its quotas while it runs: the row says how old the reading is, the others do not.
   assert.match(codex, /quotas relevés/);
   assert.doesNotMatch(claude, /quotas relevés/);
@@ -1094,7 +1111,7 @@ test('« Comptes LLM » : la colonne « Sem. » lit la semaine du compte, pas ce
     },
   ];
   const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(usage, []) }));
-  const [claude, gemini] = rowsOf(markup).filter((row) => /<th scope="row"/.test(row));
+  const [claude, gemini] = accountsOf(markup);
   assert.match(claude, /<td class="usage-percent"><span class="gauge-value warn"[^>]*>72 %<\/span><\/td>/);
   assert.match(claude, /<td class="usage-percent"><span class="gauge-value high"[^>]*>95 %<\/span><\/td>/);
   // The week of the account is in its column, the week of a model is read in the state, and only that one.
@@ -1116,7 +1133,10 @@ test('« Comptes LLM » : la version et la case de mise à jour sont sur la lign
   });
   const usage = [claude({ id: null, label: 'main@example.test' }), claude({ id: 'b', label: 'two@example.test' })];
   const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(usage) }));
-  const [main, extra] = rowsOf(markup).filter((row) => /<th scope="row"/.test(row));
+  const [main, extra] = accountsOf(markup);
+  // The second Claude account carries its rank, as in the status bar, and its identifier is small grey text under it.
+  assert.match(main, labelOf('claude', 'claude', 'claude · main@example\\.test'));
+  assert.match(extra, labelOf('claude', 'claude 2', 'claude · two@example\\.test'));
   assert.match(main, /<span class="usage-account" title="main@example\.test">main<\/span>/);
   assert.match(main, /update-version/);
   assert.match(main, /Mise à jour automatique/);
@@ -1146,7 +1166,7 @@ test('« Comptes LLM » : ce qui a échoué est une phrase sous le compte, une s
   assert.match(notes[0], /<p class="usage-error high"[^>]*>Non connecté<\/p>/);
   // The login that failed is told there, not in the state cell.
   assert.doesNotMatch(
-    rowsOf(markup).find((row) => /<th scope="row" class="usage-name">codex/.test(row)),
+    accountsOf(markup).find((row) => /class="agent-label" title="codex"/.test(row)),
     /auth-line/,
   );
 
