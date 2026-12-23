@@ -138,8 +138,9 @@ test('the machine settings default as the spec says and a patch refuses what can
     [{ ruleThread: 'yes' }, /ruleThread/],
     [{ createAlone: 1 }, /createAlone/],
     [{ suspended: true }, /invalides/],
-    [{ held: false }, /hold-launches/],
-    [{ held: true, batchMinutes: 5 }, /hold-launches/],
+    [{ held: 'yes' }, /held attend vrai ou faux/],
+    [{ held: null }, /held attend vrai ou faux/],
+    [{ held: true, batchMinutes: 0 }, /minutes/],
   ]) {
     const result = patchTopicMachineSettings(base, body);
     assert.ok('error' in result, JSON.stringify(body));

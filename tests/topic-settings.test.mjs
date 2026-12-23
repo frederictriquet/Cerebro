@@ -129,7 +129,7 @@ test('the batches are held when the file says so, when it cannot be read, and no
   assert.equal(topicsHeld(new TopicSettingsStore(wrong).read()), true);
 });
 
-test('saving the settings keeps the hold, and a request cannot lift it', () => {
+test('saving the settings keeps the hold, and a patch of held lifts it and puts it back', () => {
   const dir = directory();
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'topics.json'), JSON.stringify({ held: true, model: 'sonnet' }));
@@ -139,7 +139,41 @@ test('saving the settings keeps the hold, and a request cannot lift it', () => {
   assert.equal(saved.settings.held, true);
   assert.equal(JSON.parse(readFileSync(join(dir, 'topics.json'), 'utf8')).held, true, 'the file still says it');
   assert.equal(topicsHeld(store.read()), true);
-  const refused = store.update({ held: false });
-  assert.match(refused.error, /hold-launches/);
+  // The hold is a setting like the others: lifted, it leaves the rest of the file as it was.
+  const lifted = store.update({ held: false });
+  assert.equal(lifted.error, null);
+  assert.equal(lifted.settings.held, false);
+  const written = JSON.parse(readFileSync(join(dir, 'topics.json'), 'utf8'));
+  assert.deepEqual([written.held, written.batchMinutes, written.model], [false, 9, 'sonnet'], 'the other keys stay');
+  assert.equal(statSync(join(dir, 'topics.json')).mode & 0o777, 0o600);
+  assert.equal(topicsHeld(store.read()), false);
+  const held = store.update({ held: true });
+  assert.equal(held.settings.held, true);
   assert.equal(JSON.parse(readFileSync(join(dir, 'topics.json'), 'utf8')).held, true);
+  assert.equal(topicsHeld(new TopicSettingsStore(dir).read()), true, 'another reader of the file sees it');
+  // Only a boolean says it, and a refused patch writes nothing.
+  const before = readFileSync(join(dir, 'topics.json'), 'utf8');
+  assert.match(store.update({ held: 'false' }).error, /held attend vrai ou faux/);
+  assert.equal(readFileSync(join(dir, 'topics.json'), 'utf8'), before);
+});
+
+test('the hold is not lifted in a file that cannot be read: the write is refused with the cause, the file is left as it is', () => {
+  const dir = directory();
+  mkdirSync(dir, { recursive: true });
+  const broken = '{ "held": true,';
+  writeFileSync(join(dir, 'topics.json'), broken);
+  const store = new TopicSettingsStore(dir);
+  const refused = store.update({ held: false });
+  assert.match(refused.error, /topics\.json est illisible/);
+  assert.equal(readFileSync(join(dir, 'topics.json'), 'utf8'), broken, 'nothing was written');
+  assert.equal(topicsHeld(store.read()), true, 'the batches stay held');
+});
+
+test('a hold put back in a folder without a file creates it with the other settings at their defaults', () => {
+  const dir = directory();
+  const store = new TopicSettingsStore(dir);
+  assert.equal(store.update({ held: true }).settings.held, true);
+  const written = JSON.parse(readFileSync(join(dir, 'topics.json'), 'utf8'));
+  assert.deepEqual(written, { ...DEFAULT_TOPIC_MACHINE_SETTINGS, held: true });
+  assert.equal(statSync(join(dir, 'topics.json')).mode & 0o777, 0o600);
 });

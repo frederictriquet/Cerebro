@@ -213,7 +213,7 @@ Ajoutés à l'alignement sur les maquettes (22/12/2026), écran par écran ; la 
 Ajoutés au lot 7 (22/12/2026), détaillés dans [SPEC-TP-12] :
 
 - Surveillance de topic dans le lecteur Slack existant, un seul budget ; prompts composés par Cerebro non collectés ([SPEC-TP-2]).
-- Retenue des lots et des synthèses par la clé `held` de `topics.json` ; fichier illisible = retenue ([SPEC-TP-8]).
+- Retenue des lots et des synthèses par la clé `held` de `topics.json` ; fichier illisible = retenue ([SPEC-TP-8]). Demande du 23/12 : Réglages › Machine › Topics de la machine la lève et la repose par l'interrupteur « Lots retenus » (`PATCH /api/topic-settings` écrit `held`, sans confirmation ; un fichier illisible refuse l'écriture) ; `scripts/hold-launches.mjs` ne change pas et l'édition du fichier reste possible.
 - Contribution non lue par colonne ; passage du minuteur : sans agent d'abord, puis un lot, puis cinq synthèses au plus ([SPEC-TP-4]).
 - S'abonner ne tape rien ; bloc de nouveautés par le hook (8 000 caractères) pour Claude, par le prochain texte tapé (3 000 caractères) pour les autres ([SPEC-TP-5]).
 - Forme JSON de la réponse du hook acceptée par Claude Code 2.1.355, pour un prompt en argument et pour un prompt tapé : pas de repli en texte brut ([SPEC-TP-5], essai du 22/12/2026).

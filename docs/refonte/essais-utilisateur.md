@@ -393,7 +393,7 @@ Le bas de l'éditeur (le refus et les boutons) reste collé en bas de la fenêtr
 
 Les lots de classement et les synthèses de l'instance de test sont retenus : `~/.cerebro-refonte/topics.json` vaut `{"held": true}` (posé par `scripts/hold-launches.mjs`, vérifié par `--check` : « lots de topics : retenus »). Tant qu'il tient, rien n'est envoyé à un agent, quel que soit le nombre d'éléments en attente. La collecte, les règles de rattachement, la rétention et l'archivage continuent : aucun ne lance d'agent. La base de test ne crée aucun topic (`scripts/refonte-test-base.mjs` n'en parle pas) : l'écran Topics est vide au départ.
 
-Les sections « Premier lot réel », « Synthèse réelle » et « Session abonnée » consomment du quota. Les autres ne lancent rien. Après ces essais, reposer la retenue : `cd ~/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check`.
+Les sections « Premier lot réel », « Synthèse réelle » et « Session abonnée » consomment du quota. Les autres ne lancent rien. Après ces essais, reposer la retenue : cocher « Lots retenus » dans Réglages › Machine › Topics de la machine, ou lancer `cd ~/Code/Cerebro-refonte && node --disable-warning=ExperimentalWarning scripts/hold-launches.mjs`, puis la même commande avec `--check` (« lots de topics : retenus »).
 
 Rien de ce qui suit n'a été essayé par une personne : les captures ont été faites dans Chrome sans interface, sur une instance jetable (port 4320) remplie de données inventées, sans Slack.
 
@@ -420,9 +420,9 @@ Non vérifié, même avec les captures ; à essayer avant de compter dessus :
 ### Premier lot réel
 
 1. Réglages › Machine › Topics de la machine. Attendu : la ligne « Lots retenus sur cette machine » dit la cause (clé `held`) et le nombre d'éléments en attente.
-2. Laisser s'accumuler quelques éléments (prompts de sessions, fil Slack surveillé) puis lever la retenue : retirer la clé `held` de `~/.cerebro-refonte/topics.json` (ou la mettre à `false`), une fois que l'utilisateur l'a décidé. Attendu : la ligne devient « Lots actifs sur cette machine » ; au passage suivant (2 minutes) un lot part, sa ligne dans « Collecte et classement » dit « N éléments : n par règle, m classés » avec l'heure ; un élément sous le seuil reste « À classer » avec le topic le plus proche et son score.
+2. Laisser s'accumuler quelques éléments (prompts de sessions, fil Slack surveillé) puis lever la retenue, une fois que l'utilisateur l'a décidé : décocher « Lots retenus » sur cette ligne (aucune confirmation ; le fichier `~/.cerebro-refonte/topics.json` passe à `held: false` et garde ses autres clés). Retirer la clé `held` du fichier ou la mettre à `false` reste possible et donne le même résultat. Attendu : la ligne devient « Lots actifs sur cette machine » ; au passage suivant (2 minutes) un lot part, sa ligne dans « Collecte et classement » dit « N éléments : n par règle, m classés » avec l'heure ; un élément sous le seuil reste « À classer » avec le topic le plus proche et son score.
 3. Relever le quota du compte du modèle avant et après : un lot de quelques éléments avec Haiku 5.5 doit coûter peu. Au-delà de 90 % de quota, le lot attend et l'écran le dit.
-4. Reposer la retenue.
+4. Reposer la retenue : cocher « Lots retenus » (ou `scripts/hold-launches.mjs`). Attendu : la ligne redevient « Lots retenus sur cette machine » avec sa cause ; le fichier dit `held: true`.
 
 ### Synthèse réelle
 

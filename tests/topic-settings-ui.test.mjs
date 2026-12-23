@@ -21,6 +21,7 @@ const calls = [];
 const autosave = { saves: [], errors: [], draft: null };
 const store = { agents: [{ agent: 'claude' }], connected: true, topicsVersion: 0 };
 const machine = { view: null, missing: false, failure: null, reload: () => calls.push(['reload']) };
+const refusal = { message: null, plain: false };
 const LlmStub = (props) => h('div', { 'data-llm': JSON.stringify(props.value) });
 const api = { settings: null, fail: null, saved: [] };
 const stubs = {
@@ -49,6 +50,7 @@ const stubs = {
       ...machine,
       save: async (patch) => {
         calls.push(['save', patch]);
+        if (refusal.message !== null) throw refusal.plain ? refusal.message : new ApiError(400, refusal.message);
         return machine.view;
       },
     }),
@@ -102,6 +104,8 @@ const reset = () => {
   machine.view = view();
   machine.missing = false;
   machine.failure = null;
+  refusal.message = null;
+  refusal.plain = false;
 };
 const markup = async (name, props) => {
   const tree = await createTree(stubs).load('settings/TopicsCards.tsx');
@@ -114,6 +118,9 @@ const render = async (name, props, states = []) => {
 };
 const field = (tree, name) => findAll(tree, (node) => node.type === 'input' && node.props['data-field'] === name)[0];
 const boxes = (tree) => findAll(tree, (node) => node.type === 'input' && node.props.type === 'checkbox');
+// The switch of the hold comes first among the boxes of the card; the others are the rules.
+const holdBox = (tree) => boxes(tree)[0];
+const holdFree = (list) => list.slice(1);
 const radio = (tree, label) =>
   findAll(tree, (node) => node.type === 'button' && node.props.role === 'radio' && textOf(node) === label)[0];
 
@@ -389,7 +396,11 @@ test('the machine card opens with the line of the batches: active, held by the f
   assert.match(active, /data-held="false"/);
   assert.match(active, /Lots actifs sur cette machine/);
   assert.match(active, /aucun élément en attente/);
-  assert.doesNotMatch(active, /Lots retenus/);
+  assert.doesNotMatch(
+    active,
+    /Lots retenus sur cette machine/,
+    'the line says active, the switch is the one place that says « retenus »',
+  );
   machine.view = view({ held: true, pending: 7 });
   const held = await markup('TopicsMachineCard', {});
   assert.match(held, /data-held="true"/);
@@ -403,6 +414,80 @@ test('the machine card opens with the line of the batches: active, held by the f
   const broken = await markup('TopicsMachineCard', {});
   assert.match(broken, /class="form-error" role="alert">topics\.json : Unexpected token \} : les lots restent retenus/);
   assert.match(broken, /1 élément en attente/);
+});
+
+test('the line of the batches carries the switch « Lots retenus », ticked when they are held, with the cause and what waits', async () => {
+  reset();
+  const open = await markup('TopicsMachineCard', {});
+  const row = (page) => page.match(/<div class="setting topics-hold"[\s\S]*?<\/div><\/div>/)[0];
+  assert.match(row(open), /<input type="checkbox"[^>]*\/>Lots retenus<\/label>/);
+  assert.match(row(open), /title="Retenir les lots et les synthèses : rien n’est envoyé à un agent/);
+  assert.doesNotMatch(row(open), /checked=""/, 'the batches are active: the switch is off');
+  machine.view = view({ held: true, pending: 7 });
+  const held = row(await markup('TopicsMachineCard', {}));
+  assert.match(held, /<input type="checkbox" checked=""[^>]*\/>Lots retenus<\/label>/);
+  assert.match(held, /clé held de topics\.json/, 'the cause stays');
+  assert.match(held, /7 éléments en attente/, 'what waits stays');
+  machine.view = view({ held: true, error: 'topics.json : Unexpected token }', pending: 1 });
+  const broken = row(await markup('TopicsMachineCard', {}));
+  assert.match(broken, /<input type="checkbox" checked=""[^>]*\/>Lots retenus/);
+  assert.match(broken, /topics\.json : Unexpected token \} : les lots restent retenus/);
+  assert.match(broken, /1 élément en attente/);
+  assert.doesNotMatch(open, /<select/);
+});
+
+test('the switch lifts the hold and puts it back at the click, with no confirmation and no other setting', async () => {
+  reset();
+  machine.view = view({ held: true, pending: 4 });
+  const { tree } = await render('TopicsMachineCard', {});
+  assert.equal(holdBox(tree).props.checked, true);
+  holdBox(tree).props.onChange({ target: { checked: false } });
+  await settle();
+  assert.deepEqual(calls, [['save', { held: false }]], 'one request, the hold alone, nothing asked first');
+  calls.length = 0;
+  machine.view = view({ held: false });
+  const lifted = await render('TopicsMachineCard', {});
+  assert.equal(holdBox(lifted.tree).props.checked, false);
+  holdBox(lifted.tree).props.onChange({ target: { checked: true } });
+  await settle();
+  assert.deepEqual(calls, [['save', { held: true }]]);
+});
+
+test('the switch is off while its save runs, and a refused write is told under the line', async () => {
+  reset();
+  machine.view = view({ held: true, error: 'topics.json : Unexpected token }', pending: 2 });
+  const idle = await render('TopicsMachineCard', {});
+  assert.ok(!holdBox(idle.tree).props.disabled);
+  const busy = await render('TopicsMachineCard', {}, [true]);
+  assert.equal(holdBox(busy.tree).props.disabled, true);
+  // The file cannot be read: the write is refused with its message, which shows under the cause and the count.
+  const message = 'Le fichier topics.json est illisible (Unexpected token) : corrige-le ou supprime-le';
+  refusal.message = message;
+  const fake = fakeReact();
+  const loaded = await createTree(stubs, fake.react).load('settings/TopicsCards.tsx');
+  const refused = expand(loaded.TopicsMachineCard({}), [LlmStub]);
+  holdBox(refused).props.onChange({ target: { checked: false } });
+  await settle();
+  assert.deepEqual(
+    fake.updates.filter((update) => update.value === message).map((update) => update.index),
+    [1],
+    'the message is the error of the switch, not of another control',
+  );
+  // A failure that carries no message says that the save did not happen.
+  refusal.plain = true;
+  const bare = fakeReact();
+  const bareTree = await createTree(stubs, bare.react).load('settings/TopicsCards.tsx');
+  holdBox(expand(bareTree.TopicsMachineCard({}), [LlmStub])).props.onChange({ target: { checked: false } });
+  await settle();
+  assert.deepEqual(
+    bare.updates.filter((update) => update.value === 'Enregistrement impossible').map((update) => update.index),
+    [1],
+  );
+  const shown = await render('TopicsMachineCard', {}, [false, message]);
+  const text = textOf(shown.tree);
+  assert.ok(text.indexOf(message) > text.indexOf('2 éléments en attente'), 'it comes after the count, under the line');
+  assert.ok(text.indexOf(message) < text.indexOf('Collecte'), 'and before the next setting');
+  assert.equal(text.split(message).length, 2, 'once');
 });
 
 test('the machine card shows the rules, the rhythm, the creation and the archiving of the machine', async () => {
@@ -429,10 +514,10 @@ test('the machine card shows the rules, the rhythm, the creation and the archivi
   assert.match(alone, /data-field="createScore"[^>]*value="0,85"/);
 });
 
-test('a click or a field of the machine card sends that setting and nothing else, and never the hold', async () => {
+test('a click or a field of the machine card sends that setting and nothing else, the hold apart', async () => {
   reset();
   const { tree } = await render('TopicsMachineCard', {});
-  const all = boxes(tree);
+  const all = holdFree(boxes(tree));
   all[0].props.onChange({ target: { checked: false } });
   all[1].props.onChange({ target: { checked: false } });
   radio(tree, 'créer seule').props.onClick();
@@ -454,9 +539,9 @@ test('a click or a field of the machine card sends that setting and nothing else
 
 test('the creation choice is off while its save runs', async () => {
   reset();
-  // The states of the tree in the order its components run: two boxes, the lots field, the agent, then the choice.
-  const busy = Array.from({ length: 12 }, () => false);
-  busy[8] = true;
+  // The states of the tree in the order its components run: the hold, two boxes, the lots field, the agent, then the choice.
+  const busy = Array.from({ length: 14 }, () => false);
+  busy[10] = true;
   const { tree } = await render('TopicsMachineCard', {}, busy);
   assert.equal(radio(tree, 'créer seule').props.disabled, true);
   assert.equal(radio(tree, 'proposer').props.disabled, true);
@@ -515,7 +600,7 @@ test('a refused save is told under the control that asked for it', async () => {
   const fake = fakeReact();
   const tree = await createTree(failing, fake.react).load('settings/TopicsCards.tsx');
   const expanded = expand(tree.TopicsMachineCard({}), [LlmStub]);
-  boxes(expanded)[0].props.onChange({ target: { checked: false } });
+  holdFree(boxes(expanded))[0].props.onChange({ target: { checked: false } });
   await settle();
   assert.ok(
     fake.updates.some((update) => update.value === 'Les lots sont espacés d’un nombre entier de minutes, de 1 à 60'),

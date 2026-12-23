@@ -2,10 +2,10 @@ import { apiParsed } from '../api.ts';
 import type { TopicMachineSettings } from '../../../shared/topic-settings.ts';
 import { parseTopicLots, parseTopicSettingsView, type TopicSettingsView } from '../../../shared/topic-views.ts';
 
-// [SPEC-TP-8] [SPEC-TP-9] `GET` and `PATCH /api/topic-settings`: the settings of the machine the interface looks at.
-// `held` is not sent: it is written in `topics.json`, never by a request.
+// [SPEC-TP-8] [SPEC-TP-9] `GET` and `PATCH /api/topic-settings`: the settings of the machine the interface looks at,
+// `held` (the batches are held) included.
 
-type MachinePatch = Partial<Omit<TopicMachineSettings, 'held'>>;
+type MachinePatch = Partial<TopicMachineSettings>;
 
 export const loadTopicSettings = (): Promise<TopicSettingsView> =>
   apiParsed('/api/topic-settings', parseTopicSettingsView);

@@ -28,7 +28,8 @@ export interface TopicMachineSettings {
   archiveDays: number;
   /**
    * The batches and the syntheses are held: nothing is sent to an agent, whatever is waiting. Written by
-   * `scripts/hold-launches.mjs` and by hand in the file, never through a request; kept when the settings are saved.
+   * `scripts/hold-launches.mjs`, by the switch « Lots retenus » of the settings (a patch of this key) or by hand in the
+   * file; kept when the other settings are saved.
    */
   held: boolean;
 }
@@ -81,15 +82,10 @@ export function patchTopicMachineSettings(
   previous: TopicMachineSettings,
   raw: unknown,
 ): TopicMachineSettings | { error: string } {
-  // The hold is what the file says; a request does not change it.
-  if (isRecord(raw) && 'held' in raw)
-    return {
-      error: 'Les lots ne se retiennent pas par une requête : scripts/hold-launches.mjs, ou la clé held du fichier',
-    };
   if (!isRecord(raw) || Object.keys(raw).some((key) => !KEYS.includes(key)))
     return { error: 'Réglages des topics de la machine invalides' };
   const merged = { ...previous };
-  for (const key of ['ruleThread', 'ruleBranch', 'createAlone'] as const) {
+  for (const key of ['ruleThread', 'ruleBranch', 'createAlone', 'held'] as const) {
     if (!(key in raw)) continue;
     if (typeof raw[key] !== 'boolean') return { error: `${key} attend vrai ou faux` };
     merged[key] = raw[key];

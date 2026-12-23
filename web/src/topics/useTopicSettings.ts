@@ -13,7 +13,7 @@ export interface TopicSettingsState {
   /** Why the settings could not be read; null when they were. */
   failure: string | null;
   reload: () => void;
-  save: (patch: Partial<Omit<TopicMachineSettings, 'held'>>) => Promise<TopicSettingsView>;
+  save: (patch: Partial<TopicMachineSettings>) => Promise<TopicSettingsView>;
 }
 
 /**

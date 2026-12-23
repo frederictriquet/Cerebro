@@ -225,34 +225,61 @@ function MachineLlm({ view, save }: { view: NonNullable<TopicSettingsState['view
   );
 }
 
+/**
+ * [SPEC-TP-8] The line of the batches: the switch « Lots retenus » (lifting or putting back the hold is written in
+ * `topics.json` at the click and asks nothing), then why they are held and what waits. A write that is refused, as
+ * for a file that cannot be read, is told under the line.
+ */
+function HoldRow({ state, view }: { state: TopicSettingsState; view: NonNullable<TopicSettingsState['view']> }) {
+  const line = holdLine(view);
+  const { run, busy, error } = useAsyncAction((held: boolean) => state.save({ held }), {
+    fallback: 'Enregistrement impossible',
+  });
+  return (
+    <div className="setting topics-hold" data-held={line.held ? 'true' : 'false'}>
+      <span className="field-label">{line.label}</span>
+      <div className="setting-control">
+        <label
+          className="slack-toggle"
+          title="Retenir les lots et les synthèses : rien n’est envoyé à un agent, la collecte et les règles continuent"
+        >
+          <input
+            type="checkbox"
+            checked={view.held}
+            disabled={busy}
+            onChange={(event) => void run(event.target.checked)}
+          />
+          Lots retenus
+        </label>
+        {line.cause === null ? null : (
+          <p
+            className={view.error === null ? 'settings-warning' : 'form-error'}
+            role={view.error === null ? undefined : 'alert'}
+          >
+            {line.cause}
+          </p>
+        )}
+        <p className="hint">{line.pending}</p>
+        {state.failure === null ? null : (
+          <p className="form-error" role="alert">
+            {state.failure} : les valeurs affichées sont celles de la dernière lecture.
+          </p>
+        )}
+        <SaveError message={error} />
+      </div>
+    </div>
+  );
+}
+
 export function TopicsMachineCard() {
   const state = useTopicSettings();
   const { view, save } = state;
   if (state.missing || view === null) return <NotReady state={state} reading="Lecture des réglages des topics…" />;
-  const line = holdLine(view);
   const patch = (change: MachinePatch) => save(change);
   const { settings } = view;
   return (
     <>
-      <div className="setting topics-hold" data-held={line.held ? 'true' : 'false'}>
-        <span className="field-label">{line.label}</span>
-        <div className="setting-control">
-          {line.cause === null ? null : (
-            <p
-              className={view.error === null ? 'settings-warning' : 'form-error'}
-              role={view.error === null ? undefined : 'alert'}
-            >
-              {line.cause}
-            </p>
-          )}
-          <p className="hint">{line.pending}</p>
-          {state.failure === null ? null : (
-            <p className="form-error" role="alert">
-              {state.failure} : les valeurs affichées sont celles de la dernière lecture.
-            </p>
-          )}
-        </div>
-      </div>
+      <HoldRow state={state} view={view} />
       <Setting label="Collecte" error={null}>
         <span className="unit">
           Slack au rythme de la carte Slack, pipelines suivis toutes les 30 s, prompts et fins de tour dès qu’ils

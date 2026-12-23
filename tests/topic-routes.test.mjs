@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -693,7 +693,7 @@ test('the clients are told of each change that was made, and of none that was re
   }
 });
 
-test('the machine settings are read with the hold and what waits, saved by a patch that cannot lift the hold', async () => {
+test('the machine settings are read with the hold and what waits, saved by a patch that may lift the hold or put it back', async () => {
   const file = join(process.env.CEREBRO_DATA_DIR, 'topics.json');
   const view = async () => (await call('GET', '/api/topic-settings')).body;
   try {
@@ -708,16 +708,31 @@ test('the machine settings are read with the hold and what waits, saved by a pat
     assert.equal((await view()).held, true);
     const saved = await call('PATCH', '/api/topic-settings', { batchMinutes: 7 });
     assert.deepEqual([saved.status, saved.body.settings.batchMinutes, saved.body.held], [200, 7, true]);
-    const lifted = await call('PATCH', '/api/topic-settings', { held: false });
-    assert.equal(lifted.status, 400);
-    assert.match(lifted.body.error, /hold-launches/);
     assert.equal((await call('PATCH', '/api/topic-settings', { batchMinutes: 0 })).status, 400);
-    assert.equal((await view()).held, true);
+    assert.equal((await call('PATCH', '/api/topic-settings', { held: 'no' })).status, 400, 'only a boolean says it');
+    assert.equal((await view()).held, true, 'a refused patch changes nothing');
+    // The switch of the settings: the hold is lifted, the other keys of the file stay, the count of what waits is still read.
+    const lifted = await call('PATCH', '/api/topic-settings', { held: false });
+    assert.deepEqual(
+      [lifted.status, lifted.body.held, lifted.body.settings.batchMinutes, lifted.body.pending],
+      [200, false, 7, 2],
+    );
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).held, false);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).batchMinutes, 7);
+    assert.equal((await view()).held, false, 'the next reading says it too');
+    const back = await call('PATCH', '/api/topic-settings', { held: true });
+    assert.deepEqual([back.status, back.body.held, back.body.settings.batchMinutes], [200, true, 7]);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).held, true);
     writeFileSync(file, '{ not json');
     const broken = await view();
     assert.equal(broken.held, true, 'a file that cannot be read holds');
     assert.match(broken.error, /topics\.json/);
     assert.equal((await call('PATCH', '/api/topic-settings', { batchMinutes: 5 })).status, 400);
+    const refused = await call('PATCH', '/api/topic-settings', { held: false });
+    assert.equal(refused.status, 400, 'the hold is not lifted in a file nobody can read');
+    assert.match(refused.body.error, /topics\.json est illisible/);
+    assert.equal(readFileSync(file, 'utf8'), '{ not json', 'the file is left as it is');
+    assert.equal((await view()).held, true);
   } finally {
     rmSync(file, { force: true });
     db.connection.prepare('DELETE FROM topic_items').run();
