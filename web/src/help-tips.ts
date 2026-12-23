@@ -89,8 +89,14 @@ export function installHelpTips(doc: Document = document): () => void {
     event.stopPropagation();
     close();
   };
-  // The tip is placed once: it would drift from its label if the page moved under it.
-  const onScroll = (): void => close();
+  // The pointer left the label that moved from under it: its tip closes. A label that has the keyboard focus can scroll
+  // into view after its tip opened (the focus does it): the tip follows it.
+  const onScroll = (): void => {
+    if (current === null) return;
+    const tip = tipOf(current);
+    if (tip !== null && current.matches(':focus-within')) place(current, tip);
+    else close();
+  };
 
   doc.addEventListener('mouseover', onOver);
   doc.addEventListener('mouseout', onOut);

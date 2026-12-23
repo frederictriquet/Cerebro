@@ -137,6 +137,8 @@ test('the tip of the last row of a column that scrolls is not clipped, and sits 
   );
   await browser.evaluate(`document.getElementById('col').scrollTop = 99999`);
   await browser.evaluate(`document.querySelector('.help').focus()`);
+  // The scroll event of the column arrives a frame after the focus: the tip is read once it has settled.
+  await browser.evaluate(wait(150));
   const got = await browser.evaluate(`(() => {
     const tip = document.querySelector('.help-tip');
     const col = document.getElementById('col').getBoundingClientRect();
@@ -252,6 +254,46 @@ test(
     await browser.evaluate(`document.getElementById('col').scrollTop = 40`);
     await browser.evaluate(wait(100));
     assert.equal(await browser.evaluate(open(1)), false, 'le défilement ferme la bulle : le libellé a bougé');
+  },
+);
+
+test(
+  'a label that the keyboard focus scrolls into view keeps its tip, and the tip follows the label when the column scrolls again',
+  { skip },
+  async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => `<p style="margin:0 0 14px">Ligne ${i}</p>`).join('');
+    await browser.show(
+      page(
+        `<div id="col" style="height:160px;overflow-y:auto;width:200px;margin-left:700px">${rows}<p style="margin:0">${help('Dernier réglage')}</p></div>`,
+      ),
+    );
+    const read = `(() => {
+      const tip = document.querySelector('.help-tip');
+      const label = document.querySelector('.help').getBoundingClientRect();
+      const r = tip.getBoundingClientRect();
+      return {
+        open: tip.matches(':popover-open'),
+        scrolled: document.getElementById('col').scrollTop,
+        // Against the label: 6 px under it, or 6 px above it when the bottom of the window is too close.
+        against: Math.abs(r.top - (label.bottom + 6)) <= 3 || Math.abs(label.top - 6 - r.bottom) <= 3,
+        inWindow: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      };
+    })()`;
+    // The focus scrolls the column to the label; the scroll event of the column comes a frame later.
+    await browser.evaluate(`document.querySelector('.help').focus()`);
+    await browser.evaluate(wait(150));
+    const focused = await browser.evaluate(read);
+    assert.ok(focused.scrolled > 0, 'le focus a fait défiler la colonne jusqu’au libellé');
+    assert.equal(focused.open, true, 'la bulle de ce libellé reste ouverte après le défilement du focus');
+    assert.equal(focused.against, true, 'elle est contre le libellé là où il est maintenant');
+    assert.equal(focused.inWindow, true);
+    // The column scrolls back: the label moves, its tip goes with it.
+    await browser.evaluate(`document.getElementById('col').scrollTop = 0`);
+    await browser.evaluate(wait(150));
+    const moved = await browser.evaluate(read);
+    assert.equal(moved.open, true, 'un libellé qui garde le focus garde sa bulle quand la colonne défile');
+    assert.equal(moved.against, true, 'et la bulle suit le libellé');
+    assert.equal(moved.inWindow, true);
   },
 );
 
