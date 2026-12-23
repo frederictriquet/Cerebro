@@ -37,7 +37,7 @@ const TRIAGE_TITLE: Record<TriageKey, string> = {
   prerequisite: 'Elles attendent la fin d’une autre tâche',
 };
 
-// [SPEC-UI-6] [SPEC-DP-3] The two bars over the Liste, as the mockup has them. The first: the views, the statuses, the
+// [SPEC-UI-6] [SPEC-DP-3] The two bars of the Liste, at the root of the space above its panels like those of the Pipeline and the Carte. The first: the views, the statuses, the
 // grouping and the « Filtrer… » field (then what the head of the space adds, such as deleting the finished tasks). The
 // second: the verdicts of the analysis with their counts, the epic, and the state of the automatic launch.
 export function ListToolbar({
@@ -66,7 +66,7 @@ export function ListToolbar({
   children?: ReactNode;
 }) {
   return (
-    <>
+    <div className="tasks-bars">
       <div className="list-toolbar">
         <TasksViewToggle view={tasksView} onChange={onTasksView} />
         {withFilters ? (
@@ -157,6 +157,6 @@ export function ListToolbar({
           </div>
         </div>
       ) : null}
-    </>
+    </div>
   );
 }

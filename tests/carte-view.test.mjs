@@ -57,6 +57,7 @@ const { DEFAULT_MAP_OPTIONS, ZOOM_LEVELS, zoomLabel, zoomStep } = await tree.loa
 const { levelLabel, criticalPathLabel, shortDue, cardLine, laneNote } = await tree.load('backlog/carte-labels.ts');
 const { triageCell } = await tree.load('backlog/triage-cell.ts');
 const { CarteView } = await tree.load('backlog/CarteView.tsx');
+const { CarteBars } = await tree.load('backlog/CarteBars.tsx');
 
 const task = (id, over = {}) => ({
   id,
@@ -136,6 +137,8 @@ function props(shown, over = {}) {
   };
 }
 const markup = (given) => renderToStaticMarkup(h(CarteView, given));
+// The bars are at the root of the space, above the panel of the map: their own component.
+const barsMarkup = (given) => renderToStaticMarkup(h(CarteBars, given));
 
 // The component as a tree of host elements, to read its handlers: the components below it have no state, so they run as
 // functions; the strip keeps its flag in the stub of the storage.
@@ -151,6 +154,10 @@ async function plain(given, { root = null } = {}) {
   const react = root === null ? fake.react : { ...fake.react, useRef: () => ({ current: root }) };
   const loaded = await createTree(stubs, react).load('backlog/CarteView.tsx');
   return expand(loaded.CarteView(given));
+}
+async function plainBars(given) {
+  const loaded = await createTree(stubs, fakeReact().react).load('backlog/CarteBars.tsx');
+  return expand(loaded.CarteBars(given));
 }
 // The component as the page runs it, one render after the other: its refs live on from one render to the next, and its
 // effects wait for the test to run them once a render is drawn (the page runs them after drawing, for the values that
@@ -206,7 +213,7 @@ test('the map is a section « Carte des dépendances » with one card per task o
 
 test('« Afficher » has the three buttons of the project, pressed as the options say, with the counts of the graph', () => {
   const shown = setup();
-  const html = markup(props(shown));
+  const html = barsMarkup(props(shown));
   assert.match(html, /<div class="choice-group compact" role="group" aria-label="Afficher">/);
   assert.match(html, /aria-pressed="true" class="choice checked" title="Mettre en évidence[^"]*">Chemin critique</);
   assert.match(
@@ -217,7 +224,7 @@ test('« Afficher » has the three buttons of the project, pressed as the option
     html,
     /aria-pressed="true" class="choice checked" title="Montrer les prérequis[^"]*">Autres projets \(1\)</,
   );
-  const off = markup(
+  const off = barsMarkup(
     props(setup({ options: { ...DEFAULT_MAP_OPTIONS, critical: false, hideDone: false, showOthers: false } })),
   );
   assert.equal([...off.matchAll(/aria-pressed="false" class="choice"/g)].length, 3);
@@ -225,7 +232,7 @@ test('« Afficher » has the three buttons of the project, pressed as the option
 
 test('the scope « Tous » has no button for the other projects, since it shows them all', () => {
   const shown = setup({ projectId: null });
-  const html = markup(props(shown, { allProjects: true }));
+  const html = barsMarkup(props(shown, { allProjects: true }));
   assert.ok(!html.includes('Autres projets'));
   assert.match(html, />Chemin critique</);
   assert.match(html, />Terminées masquées \(1\)</);
@@ -233,7 +240,7 @@ test('the scope « Tous » has no button for the other projects, since it shows 
 
 test('a button of « Afficher » flips its own option and keeps the others', async () => {
   const given = props(setup());
-  const rendered = await plain(given);
+  const rendered = await plainBars(given);
   buttonOf(rendered, 'Chemin critique').props.onClick();
   buttonOf(rendered, 'Terminées masquées (1)').props.onClick();
   buttonOf(rendered, 'Autres projets (1)').props.onClick();
@@ -243,24 +250,24 @@ test('a button of « Afficher » flips its own option and keeps the others', asy
     { ...DEFAULT_MAP_OPTIONS, showOthers: false },
   ]);
   const zoomed = props(setup({ options: { ...DEFAULT_MAP_OPTIONS, zoom: 1.25, critical: false } }));
-  buttonOf(await plain(zoomed), 'Chemin critique').props.onClick();
+  buttonOf(await plainBars(zoomed), 'Chemin critique').props.onClick();
   assert.deepEqual(zoomed.changes, [{ ...DEFAULT_MAP_OPTIONS, zoom: 1.25, critical: true }]);
 });
 
 test('the zoom has « Zoom arrière », the scale that goes back to 100 %, and « Zoom avant », disabled at the ends of the scale', async () => {
-  const html = markup(props(setup()));
+  const html = barsMarkup(props(setup()));
   assert.match(html, /<div class="carte-zoom" role="group" aria-label="Zoom">/);
   assert.match(html, /<button type="button" class="btn" aria-label="Zoom arrière">−<\/button>/);
   assert.match(html, /<button type="button" class="btn carte-zoom-value" title="Revenir à 100 %">100 %<\/button>/);
   assert.match(html, /<button type="button" class="btn" aria-label="Zoom avant">\+<\/button>/);
-  const least = markup(props(setup({ options: { ...DEFAULT_MAP_OPTIONS, zoom: ZOOM_LEVELS[0] } })));
+  const least = barsMarkup(props(setup({ options: { ...DEFAULT_MAP_OPTIONS, zoom: ZOOM_LEVELS[0] } })));
   assert.match(least, /class="btn" aria-label="Zoom arrière" disabled=""/);
   assert.match(least, /class="btn" aria-label="Zoom avant"/);
-  const most = markup(props(setup({ options: { ...DEFAULT_MAP_OPTIONS, zoom: ZOOM_LEVELS.at(-1) } })));
+  const most = barsMarkup(props(setup({ options: { ...DEFAULT_MAP_OPTIONS, zoom: ZOOM_LEVELS.at(-1) } })));
   assert.match(most, /class="btn" aria-label="Zoom avant" disabled=""/);
   assert.match(most, /class="btn" aria-label="Zoom arrière"/);
   const given = props(setup({ options: { ...DEFAULT_MAP_OPTIONS, zoom: 1.1 } }));
-  const rendered = await plain(given);
+  const rendered = await plainBars(given);
   findAll(rendered, (node) => node.props?.['aria-label'] === 'Zoom arrière')[0].props.onClick();
   findAll(rendered, (node) => node.props?.['aria-label'] === 'Zoom avant')[0].props.onClick();
   buttonOf(rendered, zoomLabel(1.1)).props.onClick();
@@ -622,7 +629,7 @@ test('the counts of « Afficher » are the finished tasks the map hides and the 
     ],
     epics: [epic('e')],
   };
-  const html = markup(props(setup({ scenario })));
+  const html = barsMarkup(props(setup({ scenario })));
   assert.match(html, />Terminées masquées \(3\)</);
   assert.match(html, />Autres projets \(1\)</);
 });
@@ -1010,7 +1017,8 @@ test('a task whose analysis is under way raises an alert only when it holds othe
 test('the first bar holds the choice of the view, what the map lays out, the « Epic » filter and the zoom', async () => {
   const shown = setup();
   const head = h('span', { id: 'vues' }, 'Vue');
-  const html = markup(props(shown, { head, projectId: 'p' }));
+  const html = barsMarkup(props(shown, { head, projectId: 'p' }));
+  assert.match(html, /^<div class="tasks-bars">/, 'the two bars are one block at the root of the space');
   assert.match(
     html,
     /<div class="list-toolbar"><span id="vues">Vue<\/span><span class="list-vsep" aria-hidden="true"><\/span>/,
@@ -1023,14 +1031,15 @@ test('the first bar holds the choice of the view, what the map lays out, the « 
   );
   assert.ok(!/<button[^>]*>Couloirs/.test(html) && !/<button[^>]*>Colonnes/.test(html));
   // The zoom ends the bar, after the filter; the second bar starts with « Afficher » and ends with the launch pill.
-  const bars = html.match(/<div class="list-toolbar">.*?(?=<div class="list-toolbar">|<div class="carte-scroll")/gs);
+  const bars = html.match(/<div class="list-toolbar">.*?(?=<div class="list-toolbar">|$)/gs);
   assert.equal(bars.length, 2);
   assert.match(bars[0], /Colonnes : niveaux<\/span>.*Epic<\/span>.*role="group" aria-label="Zoom"/s);
   assert.match(
     bars[1],
-    /^<div class="list-toolbar"><span class="meta">Afficher<\/span>.*<span data-launch="p"><\/span><\/div><\/div>$/s,
+    /^<div class="list-toolbar"><span class="meta">Afficher<\/span>.*<span data-launch="p"><\/span><\/div><\/div><\/div>$/s,
   );
-  assert.ok(!markup(props(shown, { head: undefined })).includes('list-vsep'), 'without head, no separator');
+  assert.ok(!barsMarkup(props(shown, { head: undefined })).includes('list-vsep'), 'without head, no separator');
+  assert.ok(!markup(props(shown)).includes('list-toolbar'), 'the panel of the map holds no bar');
 });
 
 test('« Epic » lists the epics of the project with « Toutes » and « Sans epic », and chooses one through the options', async () => {
@@ -1042,7 +1051,7 @@ test('« Epic » lists the epics of the project with « Toutes » and « Sans ep
   ];
   const shown = setup({ scenario });
   const given = props(shown, { projectId: 'p' });
-  const html = markup(given);
+  const html = barsMarkup(given);
   const group = html.match(/<div class="choice-group compact" role="radiogroup" aria-label="Epic">.*?<\/div>/s)[0];
   assert.deepEqual(
     [...group.matchAll(/<button[^>]*aria-checked="(true|false)"[^>]*>([^<]*)<\/button>/g)].map(([, on, label]) => [
@@ -1057,18 +1066,18 @@ test('« Epic » lists the epics of the project with « Toutes » and « Sans ep
     ],
     'the epics of this project only',
   );
-  const rendered = await plain(given);
+  const rendered = await plainBars(given);
   buttonOf(rendered, 'Livraison').props.onClick();
   assert.deepEqual(given.changes, [{ ...DEFAULT_MAP_OPTIONS, epic: 'f' }]);
   // The epic chosen is the one checked; one that is gone is not, « Toutes » is.
-  const chosen = markup(props(shown, { projectId: 'p', options: { ...DEFAULT_MAP_OPTIONS, epic: 'f' } }));
+  const chosen = barsMarkup(props(shown, { projectId: 'p', options: { ...DEFAULT_MAP_OPTIONS, epic: 'f' } }));
   assert.match(chosen, /aria-checked="true"[^>]*>Livraison</);
-  const gone = markup(props(shown, { projectId: 'p', options: { ...DEFAULT_MAP_OPTIONS, epic: 'gone' } }));
+  const gone = barsMarkup(props(shown, { projectId: 'p', options: { ...DEFAULT_MAP_OPTIONS, epic: 'gone' } }));
   assert.match(gone, /aria-checked="true"[^>]*>Toutes</);
   // « Tous » has an epic per project: no filter there, nor a launch pill (that of a project).
-  const all = markup(props(setup({ projectId: null, scenario }), { allProjects: true }));
+  const all = barsMarkup(props(setup({ projectId: null, scenario }), { allProjects: true }));
   assert.ok(!all.includes('aria-label="Epic"') && !all.includes('data-launch'));
-  assert.ok(!markup(props(setup())).includes('aria-label="Epic"'), 'a project without epic has no filter');
+  assert.ok(!barsMarkup(props(setup())).includes('aria-label="Epic"'), 'a project without epic has no filter');
 });
 
 test('the map is a panel that fills the height in a project and a block of the page in « Tous »', () => {

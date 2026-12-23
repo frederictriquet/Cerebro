@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { useEpicRuns } from '../epic-runs.ts';
 import { consumeFocus, usePendingFocus } from '../focus-request.ts';
-import { errorMessage, plural } from '../format.ts';
+import { errorMessage } from '../format.ts';
 import { useStore } from '../store.tsx';
+import { CarteBars } from './CarteBars.tsx';
 import { CarteView } from './CarteView.tsx';
 import { useCarteState } from './carte-state.ts';
 import { BacklogContext } from './context.ts';
@@ -120,25 +121,25 @@ export function Backlog({ projectId }: { projectId: string }) {
     return (
       <BacklogContext.Provider value={scope}>
         <section className="backlog-space list-space" aria-label="Tâches">
+          <ListToolbar
+            projectId={projectId}
+            tasksView={tasksView}
+            onTasksView={setTasksView}
+            view={view}
+            counts={list.byStatus}
+            triageCounts={list.byTriage}
+            epics={ownEpics}
+            onChange={setView}
+            withFilters={projectTasks.length > 0}
+          >
+            {deletesWhatShows ? (
+              <DelayedActionButton onAction={deleteDone}>Supprimer toutes les terminées</DelayedActionButton>
+            ) : null}
+          </ListToolbar>
+          {error}
           <div className={withInspector ? 'list-split' : 'list-split no-inspector'}>
             <section className="list-panel" aria-label="Liste des tâches">
-              <ListToolbar
-                projectId={projectId}
-                tasksView={tasksView}
-                onTasksView={setTasksView}
-                view={view}
-                counts={list.byStatus}
-                triageCounts={list.byTriage}
-                epics={ownEpics}
-                onChange={setView}
-                withFilters={projectTasks.length > 0}
-              >
-                {deletesWhatShows ? (
-                  <DelayedActionButton onAction={deleteDone}>Supprimer toutes les terminées</DelayedActionButton>
-                ) : null}
-              </ListToolbar>
               <TaskComposer key={projectId} />
-              {error}
               <div className="list-scroll">
                 {empty && projectTasks.length === 0 ? (
                   <p className="empty-hint">
@@ -195,18 +196,23 @@ export function Backlog({ projectId }: { projectId: string }) {
     return (
       <BacklogContext.Provider value={scope}>
         <section className="backlog-space list-space" aria-label="Tâches">
+          <CarteBars
+            graph={carte.graph}
+            options={carte.options}
+            onOptions={carte.setOptions}
+            allProjects={false}
+            projectId={projectId}
+            head={<TasksViewToggle view={tasksView} onChange={setTasksView} />}
+          />
           {error}
           <div className={mapPick === null ? 'list-split no-inspector' : 'list-split'}>
             <CarteView
               graph={carte.graph}
               layout={carte.layout}
               options={carte.options}
-              onOptions={carte.setOptions}
               pick={mapPick}
               onPick={onMapPick}
               allProjects={false}
-              projectId={projectId}
-              head={<TasksViewToggle view={tasksView} onChange={setTasksView} />}
             />
             {mapPick ? (
               <aside className="space-inspector" aria-label={mapPick.selection.kind === 'epic' ? 'Epic' : 'Tâche'}>
@@ -224,12 +230,12 @@ export function Backlog({ projectId }: { projectId: string }) {
     );
   return (
     <BacklogContext.Provider value={scope}>
-      <section className="backlog-space" aria-label="Tâches">
-        <header className="space-head">
-          <h1>Tâches</h1>
-          <span className="space-count">{plural(list.open, 'tâche ouverte', 'tâches ouvertes')}</span>
-          <TasksViewToggle view={tasksView} onChange={setTasksView} />
-        </header>
+      <section className="backlog-space list-space" aria-label="Tâches">
+        <div className="tasks-bars">
+          <div className="list-toolbar">
+            <TasksViewToggle view={tasksView} onChange={setTasksView} />
+          </div>
+        </div>
         {error}
         {projectTasks.length === 0 ? (
           <p className="empty-hint">

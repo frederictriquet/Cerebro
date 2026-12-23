@@ -110,19 +110,20 @@ const stubs = {
   },
   'backlog/CarteView.tsx': {
     CarteView: (props) =>
+      h('div', {
+        'data-fn': 'carte',
+        'data-pick':
+          props.pick === null ? '' : `${props.pick.projectId}:${props.pick.selection.kind}:${props.pick.selection.id}`,
+        'data-all': String(props.allProjects),
+        'data-cards': props.layout.cards.size,
+      }),
+  },
+  // The bars of the map are at the root of the space: the first one holds the choice of the view.
+  'backlog/CarteBars.tsx': {
+    CarteBars: (props) =>
       h(
         'div',
-        {
-          'data-fn': 'carte',
-          'data-pick':
-            props.pick === null
-              ? ''
-              : `${props.pick.projectId}:${props.pick.selection.kind}:${props.pick.selection.id}`,
-          'data-all': String(props.allProjects),
-          'data-project': props.projectId ?? '',
-          'data-cards': props.layout.cards.size,
-        },
-        // The first bar of the map holds the choice of the view.
+        { 'data-fn': 'carte-bars', 'data-all': String(props.allProjects), 'data-project': props.projectId ?? '' },
         props.head,
       ),
   },
@@ -1870,7 +1871,8 @@ test('on the map the choice of the view moves into the bar of the map, and the e
   assert.ok(!html.includes('<h1>'), 'the map is one panel: it has no head of its own');
   assert.match(
     html,
-    /<div class="list-split"><div data-fn="carte"[^>]*data-all="false" data-project="p"[^>]*>.*aria-label="Vue"/s,
+    /data-fn="carte-bars" data-all="false" data-project="p"[^>]*>.*aria-label="Vue".*<div class="list-split"><div data-fn="carte"/s,
+    'the bars are at the root, above the panel of the map',
   );
   assert.match(html, /data-all="false"/, 'the map of a project, not the scope « Tous »');
   assert.ok(!html.includes('<table'), 'no table: the list is not drawn');
@@ -1880,9 +1882,10 @@ test('on the map the choice of the view moves into the bar of the map, and the e
   assert.match(empty, /Aucune tâche\. Sélectionnez du texte/, 'a project without task says so in either view');
   assert.match(
     empty,
-    /<h1>Tâches<\/h1>.*aria-label="Vue"/s,
-    'and keeps its head, the only place that offers the other views',
+    /<div class="tasks-bars"><div class="list-toolbar">.*aria-label="Vue"/s,
+    'and keeps the bar of the views, the only place that offers the other ones',
   );
+  assert.ok(!empty.includes('<h1>'));
 });
 
 test('the × of the inspector of the map closes it, and the card picked next opens it again [SPEC-DP-4]', async () => {

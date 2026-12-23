@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Session, Task } from '../../../shared/types.ts';
-import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { useStoredFlag } from '../storage.ts';
 import { useStore } from '../store.tsx';
-import { ToggleGroup } from '../ToggleGroup.tsx';
 import {
   cardLine,
   criticalPathLabel,
@@ -13,10 +11,9 @@ import {
   unlockLabel,
   unlockNote,
 } from './carte-labels.ts';
-import { zoomLabel, zoomStep, ZOOM_LEVELS, type MapOptions } from './carte-state.ts';
+import type { MapOptions } from './carte-state.ts';
 import { CartePanels, revealCard } from './CartePanels.tsx';
 import { todayIso } from './due.ts';
-import { epicChoices } from './epic-choices.ts';
 import type { GraphLane, GraphLink, GraphNode, MapPick, TaskGraph } from './graph.ts';
 import {
   CARD,
@@ -27,8 +24,6 @@ import {
   type PlacedLane,
   type PlacedLink,
 } from './graph-layout.ts';
-import { LaunchPill } from './LaunchPill.tsx';
-import { epicFilter } from './list-model.ts';
 import { openBlockers, taskCode, taskPill, taskTitle } from './tasks.ts';
 import { projectThreshold, triageCell } from './triage-cell.ts';
 import { TriageMark } from './TriageMark.tsx';
@@ -40,39 +35,29 @@ const STRIP_KEY = 'cerebro.mapStrip';
 /** Distance from the top of a card to the top of the lane name whose first line is level with the title of that card (measured: centers within 0.5 px). */
 const CARD_FIRST_LINE = 7;
 
-type MapToggle = 'critical' | 'done' | 'others';
-
 // [SPEC-DP-4] The Carte of the Tâches space: a lane per epic, a column per level, a card per task, and the links between
-// them under the cards, in one panel as the mockup draws it: two bars (the views, the layout, the epic, the zoom; then what
-// to show and the state of the automatic launch), the map filling the height, the panels and the legend under it. Each
-// card is a button; the inspector of what is picked is the space's.
+// them under the cards, in one panel: the map filling the height, the panels and the legend under it. Its bars
+// (`CarteBars`) are at the root of the space, above the panel. Each card is a button; the inspector of what is picked is
+// the space's.
 export function CarteView({
   graph,
   layout,
   options,
-  onOptions,
   pick,
   onPick,
   allProjects,
-  projectId,
-  head,
 }: {
   graph: TaskGraph;
   /** The layout at its narrowest; the map widens its columns when the frame has more room. */
   layout: MapLayout;
   options: MapOptions;
-  onOptions: (options: MapOptions) => void;
   /** What the inspector shows, picked out on the map. */
   pick: MapPick | null;
   onPick: (pick: MapPick) => void;
-  /** The scope « Tous »: the lanes carry their project, there is no « Autres projets ». */
+  /** The scope « Tous »: the lanes carry their project. */
   allProjects: boolean;
-  /** The project of the map (none for « Tous »): its epics fill the « Epic » filter, its queue the launch pill. */
-  projectId?: string;
-  /** The first thing of the first bar: the choice of the view, when the space does not hold it elsewhere. */
-  head?: ReactNode;
 }) {
-  const { sessions, projects, epics, tasks } = useStore();
+  const { sessions, projects, tasks } = useStore();
   const sessionById = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [sessions]);
   const projectName = useMemo(() => new Map(projects.map((project) => [project.id, project.name])), [projects]);
   const [stripOpen, setStripOpen] = useStoredFlag(STRIP_KEY, false, ['open', 'closed']);
@@ -96,106 +81,10 @@ export function CarteView({
     choose({ projectId: task.projectId, selection: { kind: 'task', id: task.id } });
   };
 
-  const pressed = new Set<MapToggle>();
-  if (options.critical) pressed.add('critical');
-  if (options.hideDone) pressed.add('done');
-  if (options.showOthers) pressed.add('others');
-  const toggles: { value: MapToggle; label: string; title: string }[] = [
-    {
-      value: 'critical',
-      label: 'Chemin critique',
-      title: 'Mettre en évidence la plus longue chaîne de tâches ouvertes',
-    },
-    { value: 'done', label: `Terminées masquées (${graph.done})`, title: 'Masquer les tâches terminées' },
-  ];
-  if (!allProjects) {
-    toggles.push({
-      value: 'others',
-      label: `Autres projets (${graph.others})`,
-      title: 'Montrer les prérequis et les délégations d’autres projets',
-    });
-  }
-  const toggle = (value: MapToggle): void => {
-    if (value === 'critical') onOptions({ ...options, critical: !options.critical });
-    else if (value === 'done') onOptions({ ...options, hideDone: !options.hideDone });
-    else onOptions({ ...options, showOthers: !options.showOthers });
-  };
-  // [SPEC-DP-4] « Epic »: the lanes of one epic only. A project's map only: « Tous » has an epic per project.
-  const ownEpics = projectId === undefined ? [] : epics.filter((candidate) => candidate.projectId === projectId);
-
   const empty = layout.cards.size === 0;
   const summary = criticalPathLabel(graph);
   return (
     <section className={`carte${allProjects ? '' : ' fill'}`} aria-label="Carte des dépendances" ref={root}>
-      <div className="list-toolbar">
-        {head === undefined ? null : (
-          <>
-            {head}
-            <span className="list-vsep" aria-hidden="true" />
-          </>
-        )}
-        <div className="list-chips">
-          <span className="list-chip on static" title="Une ligne par epic">
-            Couloirs : epics
-          </span>
-          <span className="list-chip on static" title="Une colonne par niveau de dépendances">
-            Colonnes : niveaux
-          </span>
-          {ownEpics.length > 0 ? (
-            <>
-              <span className="meta list-epic-label">Epic</span>
-              <ChoiceGroup<string>
-                label="Epic"
-                compact
-                value={epicFilter({ epic: options.epic }, ownEpics)}
-                options={epicChoices(ownEpics)}
-                onChange={(next) => onOptions({ ...options, epic: next })}
-              />
-            </>
-          ) : null}
-        </div>
-        <div className="list-end">
-          <div className="carte-zoom" role="group" aria-label="Zoom">
-            <button
-              type="button"
-              className="btn"
-              aria-label="Zoom arrière"
-              disabled={options.zoom <= (ZOOM_LEVELS[0] ?? 1)}
-              onClick={() => onOptions({ ...options, zoom: zoomStep(options.zoom, -1) })}
-            >
-              −
-            </button>
-            <button
-              type="button"
-              className="btn carte-zoom-value"
-              title="Revenir à 100 %"
-              onClick={() => onOptions({ ...options, zoom: 1 })}
-            >
-              {zoomLabel(options.zoom)}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              aria-label="Zoom avant"
-              disabled={options.zoom >= (ZOOM_LEVELS[ZOOM_LEVELS.length - 1] ?? 1)}
-              onClick={() => onOptions({ ...options, zoom: zoomStep(options.zoom, 1) })}
-            >
-              +
-            </button>
-          </div>
-        </div>
-      </div>
-      <div className="list-toolbar">
-        <span className="meta">Afficher</span>
-        <div className="list-chips">
-          <ToggleGroup<MapToggle> label="Afficher" compact pressed={pressed} options={toggles} onToggle={toggle} />
-        </div>
-        {projectId === undefined ? null : (
-          <div className="list-end">
-            <LaunchPill projectId={projectId} />
-          </div>
-        )}
-      </div>
       {empty ? (
         <p className="empty-hint">
           Aucune tâche liée à afficher sur la carte.

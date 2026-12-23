@@ -161,7 +161,7 @@ Ajoutés à la relecture des specs (20/12/2026), marqués de même dans leur blo
 - Fenêtre Advisor de la barre d'état : un clic hors de la fenêtre enregistre le texte, Échap l'abandonne ; un clic sur un modèle l'emporte sur un texte non enregistré ([SPEC-UI-9]).
 - Palette ⌘K : ⌘1 à ⌘9 lus sur la position de la touche (⌘& sur un clavier AZERTY) ; tâches du backlog global cherchées ; filtre Topics au lot 7, « G puis C » au lot 3, « Planifier une tâche récurrente… » au lot 6 ([SPEC-UI-11]).
 - Écarts de mise en page du lot 2 avec les maquettes, acceptés : cases à cocher au lieu d'interrupteurs et textes d'aide non repris dans la fenêtre « Nouvelle session » ; dans Tâches, onglets « Avec agent » et « Commande » avant le champ, « ⌘+Entrée pour ajouter », saisie réduite en « Tous » ; Council et Stats, sans maquette, suivent le schéma des autres espaces ([SPEC-UI-5], [SPEC-UI-6], [SPEC-UI-9], [SPEC-UI-10], [SPEC-UI-12]).
-- Espace Tâches en « Tous » : backlog global en tête, puis les tâches de tous les projets de la machine ([SPEC-UI-6]) ; en vue Pipeline, le tableau seul, comme les maquettes ([SPEC-PL-10]).
+- Espace Tâches en « Tous » : backlog global en tête, puis les tâches de tous les projets de la machine ([SPEC-UI-6]) ; en vue Pipeline, le tableau seul, comme les maquettes ([SPEC-PL-10]). Écart avec les maquettes, voulu par l'utilisateur le 23/12 : la Liste et la Carte reprennent la structure du Pipeline (bascule et barres à la racine, puis les panneaux, aucun panneau dans un panneau) au lieu d'un panneau unique ([SPEC-UI-6]).
 - Défaut hérité de `master` corrigé dans la branche : lancement en copie isolée refusé au hasard, commit 857dcdb, reprenable seul sur `master`.
 
 Ajoutés au lot 4 (21/12/2026), détaillés dans [SPEC-PL-17] :

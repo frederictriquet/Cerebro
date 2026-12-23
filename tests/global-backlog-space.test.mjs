@@ -89,6 +89,12 @@ const stubs = {
       });
     },
   },
+  // The bars of the map are at the root of the space, above the panels.
+  'backlog/CarteBars.tsx': {
+    CarteBars: function CarteBars(props) {
+      return h('div', { 'data-fn': 'carte-bars', 'data-all': String(props.allProjects) }, props.head);
+    },
+  },
   'backlog/ProjectSections.tsx': {
     ProjectSections: function ProjectSections() {
       return h('div', { 'data-fn': 'project-sections' });
@@ -929,7 +935,7 @@ test('the list has the epics by due date with their tasks, « Sans epic », then
   assert.equal(findAll(onlyEpics.tree, byComponent('GlobalEpicGroup')).length, 1);
   assert.equal(findAll(onlyEpics.tree, byClass('backlog-loose')).length, 0, 'no empty block for the loose tasks');
   assert.equal(findAll(loaded.tree, byClass('backlog-loose')).length, 1);
-  assert.equal(findAll(loaded.tree, byClass('space-split')).length, 1, 'the list and its inspector share the width');
+  assert.equal(findAll(loaded.tree, byClass('list-split')).length, 1, 'the list and its inspector share the width');
   assert.equal(
     findAll(onlyEpics.tree, byClass('empty-hint')).length,
     0,
@@ -1039,10 +1045,10 @@ const machine = () => [
   mtask('4', 'c'),
 ];
 
-test('the tasks of the projects come after the global list, under « Projets » with their filters and the counts of the machine', async () => {
+test('the filters of the projects are in the bar at the root, with the counts of the machine, and their sections come after the panel of the ideas', async () => {
   reset({ data: backlog(), machineTasks: machine() });
   const loaded = await space({ data: backlog() });
-  assert.deepEqual(findAll(loaded.tree, (node) => node.type === 'h2').map(textOf), ['Sans epic', 'Projets']);
+  assert.deepEqual(findAll(loaded.tree, (node) => node.type === 'h2').map(textOf), ['Sans epic']);
   const [filters] = findAll(loaded.tree, byComponent('ListFilters'));
   assert.deepEqual(filters.props.counts, { todo: 2, started: 1, done: 1 });
   assert.deepEqual(filters.props.epics, [], 'an epic belongs to one project: no filter on it here');
@@ -1077,25 +1083,28 @@ test('the tasks of the projects come after the global list, under « Projets » 
     names(loaded.updates, SSTATES).map(([name, value]) => [name, [...value.statuses], value.grouping]),
     [['view', ['todo', 'started'], 'epic']],
   );
-  // The order of the page: the global list, then the zone of the projects.
+  // The order of the page: the bars at the root, then the panel of the ideas and the sections of the projects in one
+  // column, then the inspector; no panel holds another one [SPEC-UI-6].
+  const [root] = findAll(loaded.tree, (node) => node.props?.['aria-label'] === 'Backlog global');
+  const classes = [root.props.children]
+    .flat()
+    .filter((node) => node?.props?.className)
+    .map((node) => node.props.className);
+  assert.deepEqual(classes, ['tasks-bars', 'list-split']);
+  const [bars] = findAll(loaded.tree, byClass('tasks-bars'));
+  assert.equal(findAll(bars, byComponent('ListFilters')).length, 1, 'the filters are in the bar');
+  const [split] = findAll(loaded.tree, byClass('list-split'));
+  assert.equal(findAll(split, byClass('tasks-bars')).length, 0, 'no bar in the panels');
   const [lists] = findAll(loaded.tree, byClass('all-lists'));
-  const [globalList, zone] = lists.props.children;
-  assert.equal(globalList.props.className, 'backlog-list');
-  // The head of the zone, then the lists (one fragment: the map replaces it as a whole).
-  const [head, body] = zone.props.children;
-  assert.equal(head.type, 'div');
-  assert.deepEqual(
-    body.props.children.map((node) => node.type.name),
-    ['ListFilters', 'ProjectSections'],
-  );
-  // The head of the zone: its title, and the choice between the list and the map of the machine.
-  assert.equal(head.props.className, 'zone-head');
-  assert.deepEqual(
-    head.props.children.map((node) => (typeof node.type === 'string' ? node.type : node.type.name)),
-    ['h2', 'TasksViewToggle'],
-  );
-  assert.equal(head.props.children[1].props.view, 'list');
-  head.props.children[1].props.onChange('map');
+  const [ideas, sectionsNode] = lists.props.children;
+  assert.equal(ideas.props.className, 'list-panel ideas-panel');
+  assert.equal(sectionsNode.type.name, 'ProjectSections');
+  assert.equal(findAll(ideas, byClass('list-panel')).length, 1, 'the panel of the ideas holds no other panel');
+  assert.equal(findAll(loaded.tree, byClass('zone-head')).length, 0, 'no zone head: the views are in the bar');
+  // The choice of the views is the first thing of the bar, as in a project.
+  const [toggle] = findAll(bars, byComponent('TasksViewToggle'));
+  assert.equal(toggle.props.view, 'list');
+  toggle.props.onChange('map');
   assert.deepEqual(
     world.calls.filter(([name]) => name === 'tasksView'),
     [['tasksView', 'map']],
@@ -1114,6 +1123,12 @@ test('the zone of the projects shows the map of the machine instead of the lists
   assert.deepEqual(world.carteAsked, [[null, true]], 'the map of every project, asked once');
   assert.equal(findAll(loaded.tree, byComponent('ListFilters')).length, 0, 'the filters are the list’s');
   assert.equal(findAll(loaded.tree, byComponent('ProjectSections')).length, 0);
+  // The bars of the map are at the root, with the choice of the views first; the map is a panel under them.
+  const [bars] = findAll(loaded.tree, byComponent('CarteBars'));
+  assert.equal(bars.props.allProjects, true);
+  assert.equal(bars.props.head.type.name, 'TasksViewToggle');
+  assert.equal(findAll(loaded.tree, byClass('list-split'))[0].props.children[0].props.className, 'all-lists');
+  assert.equal(findAll(findAll(loaded.tree, byClass('list-split'))[0], byComponent('CarteBars')).length, 0);
   const [carte] = findAll(loaded.tree, byComponent('CarteView'));
   assert.equal(carte.props.allProjects, true);
   assert.deepEqual(carte.props.options, MAP_OPTIONS);
@@ -1172,22 +1187,22 @@ test('a pick that the map does not show is not marked on it, and the inspector k
 test('the list and the map of the projects take the whole width while nothing is picked, and share it with the inspector once something is', async () => {
   const nothing = { epics: [], tasks: [] };
   const machineTasks = [mtask('1', 'a'), mtask('2', 'a', { dependsOn: ['1'] })];
-  const split = (rendered) => findAll(rendered.tree, byClass('space-split'))[0];
+  const split = (rendered) => findAll(rendered.tree, byClass('list-split'))[0];
   const asides = (rendered) => findAll(rendered.tree, (node) => node.type === 'aside').length;
   for (const view of ['list', 'map']) {
     // No idea to dispatch and no line or card of a project picked: no inspector, so no column left empty for it.
     reset({ data: nothing, machineTasks, tasksView: view });
     const idle = await space({ data: nothing });
-    assert.equal(split(idle).props.className, 'space-split no-inspector', view);
+    assert.equal(split(idle).props.className, 'list-split no-inspector', view);
     assert.equal(asides(idle), 0, view);
     // A line or a card of a project picked: its inspector, at the right of the view.
     const pick = { projectId: 'a', selection: { kind: 'task', id: '1' } };
     const picked = await space({ data: nothing, projectPick: pick });
-    assert.equal(split(picked).props.className, 'space-split', view);
+    assert.equal(split(picked).props.className, 'list-split', view);
     assert.equal(asides(picked), 1, view);
     // The first idea of the global list is picked by itself: its inspector is there too.
     const ideas = await space({ data: backlog() });
-    assert.equal(split(ideas).props.className, 'space-split', view);
+    assert.equal(split(ideas).props.className, 'list-split', view);
     assert.equal(asides(ideas), 1, view);
   }
 });
@@ -1198,6 +1213,9 @@ test('no task in any project: no zone for the projects, and the global list keep
   assert.equal(findAll(empty.tree, byComponent('ListFilters')).length, 0);
   assert.equal(findAll(empty.tree, byComponent('ProjectSections')).length, 0);
   assert.equal(findAll(empty.tree, (node) => node.type === 'h2').length, 0);
+  // The choice of the views stays, so that the Pipeline can be reached again from a machine without task.
+  const [bar] = findAll(empty.tree, byClass('tasks-bars'));
+  assert.equal(findAll(bar, byComponent('TasksViewToggle')).length, 1);
   reset({ data: { epics: [], tasks: [] }, machineTasks: machine() });
   const both = await space({ data: { epics: [], tasks: [] } });
   assert.equal(findAll(both.tree, byClass('empty-hint')).length, 1, 'no idea waiting, and the projects still show');

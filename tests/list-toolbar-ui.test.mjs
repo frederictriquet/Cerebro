@@ -62,6 +62,17 @@ test('the first bar holds the views, the statuses with their counts, the groupin
   );
 });
 
+test('the two bars are one block, a bar of the space: the panels come after it, not around it', () => {
+  const html = renderToStaticMarkup(h(ListToolbar, props()));
+  assert.match(
+    html,
+    /^<div class="tasks-bars"><div class="list-toolbar">.*<div class="list-toolbar">.*<\/div><\/div>$/s,
+  );
+  assert.equal([...html.matchAll(/<div class="list-toolbar">/g)].length, 2);
+  const bare = renderToStaticMarkup(h(ListToolbar, props({ withFilters: false })));
+  assert.equal([...bare.matchAll(/<div class="list-toolbar">/g)].length, 1, 'a project without task: the views only');
+});
+
 test('the second bar has one button per verdict with its count, the epics, and the launch pill', () => {
   const seen = [];
   const bar = ListToolbar(props({ onChange: (view) => seen.push(view) }));
@@ -220,7 +231,7 @@ test('[SPEC-PL-1] the Triage cell says where the task stands, and the verdict wh
   assert.deepEqual([command.text, command.tone], ['Commande', 'command']);
 });
 
-test('the stylesheet lays the Liste out as one panel that fills the height, with the bars, the table and the legend', () => {
+test('the stylesheet lays the Liste out as bars at the root, then a panel that fills the height with the table and the legend', () => {
   const rule = (selector) => {
     const found = css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()*+?^$|\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`));
     assert.ok(found, `${selector} has a rule`);
@@ -233,7 +244,17 @@ test('the stylesheet lays the Liste out as one panel that fills the height, with
   assert.equal(rule('.list-panel').overflow, 'hidden');
   assert.equal(rule('.list-scroll').overflow, 'auto');
   assert.equal(rule('.list-scroll .task-table thead th').position, 'sticky', 'the head stays while the rows scroll');
-  assert.equal(rule('.list-toolbar')['min-height'], '36px');
+  assert.equal(
+    rule('.list-toolbar')['min-height'],
+    '30px',
+    'the row of the Pipeline: the views stay at the same height',
+  );
+  assert.deepEqual(
+    Object.keys(rule('.list-toolbar')).filter((key) => /^(border|padding)/.test(key)),
+    [],
+    'a bar at the root has no frame nor margin of its own',
+  );
+  assert.equal(rule('.tasks-bars')['flex-direction'], 'column');
   assert.equal(rule('.list-search').width, '170px');
   assert.match(
     css,

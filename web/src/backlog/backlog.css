@@ -164,34 +164,12 @@ li.task-line.selected {
   min-width: 0;
 }
 
-/* [SPEC-UI-6] The scope « Tous »: the global list, then a section per project under the filters. */
+/* [SPEC-UI-6] The scope « Tous »: the panel of the ideas, then a section per project (or the map), in one column. */
 .all-lists {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-}
-
-.zone-title {
-  margin: 8px 0 0;
-  color: var(--faint);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-/* The title of a zone and, at its right, the choice of the view of what it holds. */
-.zone-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-top: 8px;
-}
-
-.zone-head .zone-title {
-  margin: 0;
 }
 
 .project-sections {
@@ -1084,9 +1062,11 @@ li.task-line.selected {
 }
 
 /*
- * [SPEC-UI-6] The Liste as the mockup lays it out: one panel with two bars, the entry of a task, the table and its legend,
- * and the inspector of the selected line in a panel at its right. The space fills the height; the table and the
- * inspector scroll by themselves.
+ * [SPEC-UI-6] The structure of the Pipeline holds for the three views of the Tâches space: the choice of the view and
+ * the tools of the view are bars at the root of the space (30 px high, the choice of the view always at the same
+ * place), then the panels under them. The Liste: the panel of the table (entry of a task, table, legend) and the panel
+ * of the inspector of the selected line. The space fills the height; the table and the inspector scroll by themselves.
+ * No panel holds another one.
  */
 .pane.padded:has(.list-space) {
   padding: 8px;
@@ -1102,8 +1082,45 @@ li.task-line.selected {
 
 .backlog-space.list-space {
   flex: 1;
-  gap: 0;
+  gap: 8px;
   min-height: 0;
+}
+
+.tasks-bars {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.list-space > .list-split {
+  flex: 1;
+  height: auto;
+}
+
+/* « Tous »: the panel of the ideas, then a section per project or the map, scroll together in the column. */
+.list-split > .all-lists {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.all-lists > * {
+  flex: none;
+}
+
+.ideas-panel > .space-head {
+  padding: 8px 12px;
+}
+
+.ideas-panel > .backlog-list {
+  padding: 4px 12px 12px;
+}
+
+.ideas-panel > .empty-hint {
+  margin: 0;
+  padding: 8px 12px 12px;
 }
 
 .list-split {
@@ -1180,10 +1197,8 @@ li.task-line.selected {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  min-height: 36px;
-  padding: 0 8px;
+  min-height: 30px;
   overflow: hidden;
-  border-bottom: 1px solid var(--line);
 }
 
 .list-toolbar > .meta {

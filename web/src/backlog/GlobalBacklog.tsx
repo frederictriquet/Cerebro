@@ -8,6 +8,7 @@ import { PickerField } from '../PickerField.tsx';
 import { usePolling } from '../polling.tsx';
 import { readStored, writeStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
+import { CarteBars } from './CarteBars.tsx';
 import { CarteView } from './CarteView.tsx';
 import { useCarteState } from './carte-state.ts';
 import { GlobalBacklogContext, type GlobalScope } from './global-context.ts';
@@ -121,26 +122,29 @@ export function GlobalBacklog() {
     );
   return (
     <GlobalBacklogContext.Provider value={scope}>
-      <section className="backlog-space" aria-label="Backlog global">
-        <header className="space-head">
-          <h1>Tâches</h1>
-          {data !== null ? (
-            <span className="space-count">
-              {plural(list.total, 'tâche en attente de dispatch', 'tâches en attente de dispatch')}
-            </span>
-          ) : null}
-          <PickerField
-            label="Projet cible"
-            value={projects.find((project) => project.id === target)?.name ?? 'Choisir un projet…'}
-            items={projectPickerItems([...activeProjects, ...pausedProjects])}
-            placeholder="Rechercher un projet…"
-            onPick={(item) => {
-              setStoredTarget(item.id);
-              writeStored(TARGET_KEY, item.id);
-            }}
+      <section className="backlog-space list-space" aria-label="Backlog global">
+        {/* [SPEC-UI-6] The views and their tools are at the root of the space, above the panels, as in a project. */}
+        {tasksView === 'map' && carte.graph !== null ? (
+          <CarteBars
+            graph={carte.graph}
+            options={carte.options}
+            onOptions={carte.setOptions}
+            allProjects
+            head={<TasksViewToggle view={tasksView} onChange={setTasksView} />}
           />
-        </header>
-        <GlobalComposer />
+        ) : (
+          <div className="tasks-bars">
+            <div className="list-toolbar">
+              <TasksViewToggle view={tasksView} onChange={setTasksView} />
+              {tasksView === 'list' && machineTasks.length > 0 ? (
+                <>
+                  <span className="list-vsep" aria-hidden="true" />
+                  <ListFilters view={view} counts={counts} epics={[]} onChange={setView} />
+                </>
+              ) : null}
+            </div>
+          </div>
+        )}
         {error ? (
           <p className="form-error space-error" role="alert">
             {error}
@@ -151,67 +155,78 @@ export function GlobalBacklog() {
             {launch.error}
           </p>
         ) : null}
-        <div className={inspected ? 'space-split' : 'space-split no-inspector'}>
+        <div className={inspected ? 'list-split' : 'list-split no-inspector'}>
           <div className="all-lists">
-            {data !== null && list.groups.length === 0 && list.loose.length === 0 ? (
-              <p className="empty-hint">
-                Aucune idée en attente. Notez-les ici, puis dispatchez-les dans le projet qui doit les traiter.
-              </p>
-            ) : (
-              <ul className="backlog-list">
-                {list.groups.map((group) => (
-                  <GlobalEpicGroup key={group.epic.id} group={group} selection={selection} onSelect={pickGlobal} />
-                ))}
-                {list.groups.length > 0 && list.loose.length > 0 ? (
-                  <li className="backlog-loose-head">
-                    <h2>Sans epic</h2>
-                  </li>
+            <section className="list-panel ideas-panel" aria-label="Idées en attente de dispatch">
+              <header className="space-head">
+                <h1>Tâches</h1>
+                {data !== null ? (
+                  <span className="space-count">
+                    {plural(list.total, 'tâche en attente de dispatch', 'tâches en attente de dispatch')}
+                  </span>
                 ) : null}
-                {list.loose.length > 0 ? (
-                  <li className="backlog-loose">
-                    <ul className="task-lines">
-                      {list.loose.map((task) => (
-                        <GlobalTaskLine
-                          key={task.id}
-                          task={task}
-                          selected={selection?.kind === 'task' && selection.id === task.id}
-                          onSelect={() => pickGlobal({ kind: 'task', id: task.id })}
-                        />
-                      ))}
-                    </ul>
-                  </li>
-                ) : null}
-              </ul>
-            )}
+                <PickerField
+                  label="Projet cible"
+                  value={projects.find((project) => project.id === target)?.name ?? 'Choisir un projet…'}
+                  items={projectPickerItems([...activeProjects, ...pausedProjects])}
+                  placeholder="Rechercher un projet…"
+                  onPick={(item) => {
+                    setStoredTarget(item.id);
+                    writeStored(TARGET_KEY, item.id);
+                  }}
+                />
+              </header>
+              <GlobalComposer />
+              {data !== null && list.groups.length === 0 && list.loose.length === 0 ? (
+                <p className="empty-hint">
+                  Aucune idée en attente. Notez-les ici, puis dispatchez-les dans le projet qui doit les traiter.
+                </p>
+              ) : (
+                <ul className="backlog-list">
+                  {list.groups.map((group) => (
+                    <GlobalEpicGroup key={group.epic.id} group={group} selection={selection} onSelect={pickGlobal} />
+                  ))}
+                  {list.groups.length > 0 && list.loose.length > 0 ? (
+                    <li className="backlog-loose-head">
+                      <h2>Sans epic</h2>
+                    </li>
+                  ) : null}
+                  {list.loose.length > 0 ? (
+                    <li className="backlog-loose">
+                      <ul className="task-lines">
+                        {list.loose.map((task) => (
+                          <GlobalTaskLine
+                            key={task.id}
+                            task={task}
+                            selected={selection?.kind === 'task' && selection.id === task.id}
+                            onSelect={() => pickGlobal({ kind: 'task', id: task.id })}
+                          />
+                        ))}
+                      </ul>
+                    </li>
+                  ) : null}
+                </ul>
+              )}
+            </section>
             {machineTasks.length > 0 ? (
-              <>
-                <div className="zone-head">
-                  <h2 className="zone-title">Projets</h2>
-                  <TasksViewToggle view={tasksView} onChange={setTasksView} />
-                </div>
-                {tasksView === 'list' ? (
-                  <>
-                    <ListFilters view={view} counts={counts} epics={[]} onChange={setView} />
-                    <ProjectSections
-                      view={view}
-                      scopeFor={launch.scopeFor}
-                      picked={projectPick}
-                      onPick={pickInProject}
-                      onReset={() => setView(OPEN_VIEW)}
-                    />
-                  </>
-                ) : carte.graph !== null && carte.layout !== null ? (
-                  <CarteView
-                    graph={carte.graph}
-                    layout={carte.layout}
-                    options={carte.options}
-                    onOptions={carte.setOptions}
-                    pick={shownPick(carte.graph, projectPick)}
-                    onPick={pickInProject}
-                    allProjects
-                  />
-                ) : null}
-              </>
+              tasksView === 'list' ? (
+                <ProjectSections
+                  view={view}
+                  scopeFor={launch.scopeFor}
+                  picked={projectPick}
+                  onPick={pickInProject}
+                  onReset={() => setView(OPEN_VIEW)}
+                />
+              ) : carte.graph !== null && carte.layout !== null ? (
+                <CarteView
+                  graph={carte.graph}
+                  layout={carte.layout}
+                  options={carte.options}
+                  pick={shownPick(carte.graph, projectPick)}
+                  onPick={pickInProject}
+                  allProjects
+                />
+              ) : null
             ) : null}
           </div>
           {inspected ? (
