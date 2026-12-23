@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react';
-import { CodeEditor, projectEditor } from '../CodeEditor.tsx';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { useMachineSettings } from '../frame/MachineSettings.tsx';
 import { useMachineInfo } from '../MachineSwitcher.tsx';
@@ -35,19 +34,11 @@ import { TopicsMachineCard, TopicsProjectCard } from './TopicsCards.tsx';
 import type { Project } from '../../../shared/types.ts';
 import './settings.css';
 
-function ProjectCardBody({
-  card,
-  project,
-  onOpenCode,
-}: {
-  card: SettingsCard;
-  project: Project;
-  onOpenCode: () => void;
-}) {
+function ProjectCardBody({ card, project }: { card: SettingsCard; project: Project }) {
   const { sessions } = useStore();
   switch (card.id) {
     case 'general':
-      return <GeneralCard project={project} onOpenCode={onOpenCode} />;
+      return <GeneralCard project={project} />;
     case 'sessions':
       return <SessionsCard project={project} />;
     case 'commit':
@@ -180,15 +171,10 @@ export function SettingsSpace({ project }: { project: Project | null }) {
   const { usage } = useMachineSettings();
   const machine = useMachineInfo()?.local.name ?? 'cette machine';
   const [query, setQuery] = useState('');
-  const [codeOpen, setCodeOpen] = useState(false);
   // The card the menu opened last; the first one shown until then, and again once the search leaves it out.
   const [opened, setOpened] = useState<string | null>(null);
   const projectCards = project === null ? [] : matchingCards(PROJECT_CARDS, query);
   const machineCards = matchingCards(MACHINE_CARDS, query);
-
-  if (project !== null && codeOpen) {
-    return <CodeEditor target={projectEditor(project)} onClose={() => setCodeOpen(false)} />;
-  }
 
   const shown = [...projectCards, ...machineCards].map(cardDomId);
   const current = opened !== null && shown.includes(opened) ? opened : (shown[0] ?? null);
@@ -290,7 +276,7 @@ export function SettingsSpace({ project }: { project: Project | null }) {
               <div className="settings-masonry">
                 {projectCards.map((card) => (
                   <Card key={`${project.id}-${card.id}`} card={card} resetKey={project.id}>
-                    <ProjectCardBody card={card} project={project} onOpenCode={() => setCodeOpen(true)} />
+                    <ProjectCardBody card={card} project={project} />
                   </Card>
                 ))}
               </div>

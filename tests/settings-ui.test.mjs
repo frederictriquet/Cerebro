@@ -589,7 +589,7 @@ test('le mode par défaut s’affiche « auto » quand le projet garde « defaul
 
 test('« Général » montre le projet tel que le serveur le garde, et ne déplace rien sans le bouton « Enregistrer »', async () => {
   autosave.reset();
-  const render = (overrides) => html(h(cards.GeneralCard, { project: project(overrides), onOpenCode() {} }));
+  const render = (overrides) => html(h(cards.GeneralCard, { project: project(overrides) }));
   const green = render({});
   assert.match(green, /<input required="" value="Fournil"\/>/);
   assert.match(green, /data-stub="path" data-value="\/work\/fournil"/);
@@ -605,17 +605,17 @@ test('« Général » montre le projet tel que le serveur le garde, et ne dépla
     disabled: false,
   });
   assert.deepEqual(checkbox(render({ paused: true }), 'en pause'), { checked: true, disabled: false });
-  assert.match(green, /<button type="button" class="btn" title="Ouvrir le projet dans VS Code">VS Code<\/button>/);
+  // A setting, not an action: opening the folder in VS Code is done from Git › Dépôts [SPEC-UI-9].
+  assert.doesNotMatch(green, /VS Code/);
+  assert.doesNotMatch(green, /<button type="button" class="btn"/, 'the card holds no one-off button');
   // The two switches share the line « Onglet », with the help under it, as in the mockup.
   assert.match(
     green,
     /<span class="field-label">Onglet<\/span><div class="setting-control"><label[^>]*><input type="checkbox"[^>]*\/>épinglé<\/label><label[^>]*><input type="checkbox"[^>]*\/>en pause<\/label><\/div><p class="hint">Épinglé : projet ouvert/,
   );
-  assert.match(green, /<div class="row-actions indent"><button type="button" class="btn"[^>]*>VS Code/);
 
   // A swatch saves at the click, « Aucune couleur » clears the colour, the custom field saves when it is left.
-  const opened = [];
-  const tree = expand(direct.GeneralCard({ project: project({ id: 'pg' }), onOpenCode: () => opened.push(true) }));
+  const tree = expand(direct.GeneralCard({ project: project({ id: 'pg' }) }));
   const swatch = (label) => find(tree, (node) => node.type === 'button' && node.props['aria-label'] === label)[0];
   swatch('Couleur #e5484d').props.onClick();
   swatch('Aucune couleur').props.onClick();
@@ -627,8 +627,6 @@ test('« Général » montre le projet tel que le serveur le garde, et ne dépla
   autosave.draft = '#123456';
   find(tree, (node) => node.type === 'input' && node.props.type === 'color')[0].props.onBlur();
   assert.deepEqual(autosave.saves, [['pg', { color: '#123456' }]]);
-  byText(tree, 'button', 'VS Code').props.onClick();
-  assert.deepEqual(opened, [true]);
 
   // The pin and the pause go through the store; pausing brings back to the home.
   autosave.reset();
@@ -637,7 +635,7 @@ test('« Général » montre le projet tel que le serveur le garde, et ne dépla
   store.setProjectPaused = async (...args) => calls.push(['pause', ...args]);
   navigations.length = 0;
   // The card reads the store functions when it is built: build it after they are replaced.
-  const stored = expand(direct.GeneralCard({ project: project({ id: 'pg' }), onOpenCode() {} }));
+  const stored = expand(direct.GeneralCard({ project: project({ id: 'pg' }) }));
   const [pin, pause] = inputs(stored).filter((box) => box.props.type === 'checkbox');
   pin.props.onChange({ target: { checked: true } });
   pause.props.onChange({ target: { checked: true } });
@@ -659,7 +657,7 @@ test('le nom et le dossier ne s’enregistrent qu’au bouton : taper ou parcour
   autosave.reset();
   const identity = (values, overrides = {}) => {
     formState.values = values;
-    return expand(direct.GeneralCard({ project: project({ id: 'pi', ...overrides }), onOpenCode() {} }));
+    return expand(direct.GeneralCard({ project: project({ id: 'pi', ...overrides }) }));
   };
   const form = (tree) => find(tree, (node) => node.type === 'form')[0];
   // Typing in a field only changes the form, and a submit with nothing changed sends nothing.
@@ -684,7 +682,7 @@ test('le nom et le dossier ne s’enregistrent qu’au bouton : taper ou parcour
   assert.deepEqual(autosave.errors, ['Le nom et le dossier sont requis']);
 
   // « Enregistrer » is on as soon as something differs, off while a save runs.
-  const enabled = html(h(cards.GeneralCard, { project: project(), onOpenCode() {} }));
+  const enabled = html(h(cards.GeneralCard, { project: project() }));
   assert.match(enabled, /disabled="">Enregistrer/);
   formState.values = [];
 });
@@ -1399,7 +1397,6 @@ const space = await (
     ],
   },
   'react/jsx-runtime': jsx,
-  '../CodeEditor.tsx': { CodeEditor: marker('code'), projectEditor: (item) => ({ key: item.id }) },
   '../ErrorBoundary.tsx': { ErrorBoundary: ({ children }) => children },
   '../MachineSwitcher.tsx': { useMachineInfo: () => ({ local: { name: 'atelier' } }) },
   '../frame/MachineSettings.tsx': { useMachineSettings: () => ({ usage: { usage: spaceState.usage } }) },

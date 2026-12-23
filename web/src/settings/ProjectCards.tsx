@@ -159,7 +159,7 @@ function PauseSetting({ project }: { project: Project }) {
   );
 }
 
-export function GeneralCard({ project, onOpenCode }: { project: Project; onOpenCode: () => void }) {
+export function GeneralCard({ project }: { project: Project }) {
   return (
     <>
       <ProjectIdentity project={project} />
@@ -172,11 +172,6 @@ export function GeneralCard({ project, onOpenCode }: { project: Project; onOpenC
         <PinSetting project={project} />
         <PauseSetting project={project} />
       </Setting>
-      <div className="row-actions indent">
-        <button type="button" className="btn" onClick={onOpenCode} title="Ouvrir le projet dans VS Code">
-          VS Code
-        </button>
-      </div>
     </>
   );
 }
