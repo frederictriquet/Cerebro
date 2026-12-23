@@ -4,6 +4,7 @@ import type { Task } from '../../../shared/types.ts';
 import { api, apiParsed, markOperationSeen } from '../api.ts';
 import { usePolling } from '../polling.tsx';
 import { useRunEvents, useStore } from '../store.tsx';
+import { Help } from '../Help.tsx';
 
 // Runs of a command task, latest first. The status follows the command-run events (without the output), or is read
 // every runPollMs on a machine that does not broadcast them; the output is read again only while the detail is open,
@@ -67,7 +68,10 @@ export function CommandRunView({ task }: { task: Task }) {
       }}
     >
       <summary>
-        Commande — {run?.status ?? 'non exécutée'}
+        <Help text="Un code de sortie nul décrit l’exécution. La clôture du travail reste une validation explicite.">
+          Commande
+        </Help>{' '}
+        — {run?.status ?? 'non exécutée'}
         {run?.status === 'succeeded' && task.status !== 'done' ? ' ; travail à valider' : ''}
       </summary>
       {run ? (
@@ -88,9 +92,6 @@ export function CommandRunView({ task }: { task: Task }) {
           ) : null}
         </>
       ) : null}
-      <p className="hint">
-        Un code de sortie nul décrit l’exécution. La clôture du travail reste une validation explicite.
-      </p>
     </details>
   );
 }

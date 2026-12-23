@@ -89,7 +89,12 @@ test('short machine name: nothing is cut', { skip }, async () => {
 });
 
 test('the headings of the settings carry the whole title as a tooltip', () => {
-  for (const heading of ['<h2 title={`Machine · ${machine}`}>', '<h2 title={projectTitle}>', '<h3 title={title}>']) {
+  // The columns open their help with the whole title first; the menu keeps the title as a `title`.
+  for (const heading of [
+    '<strong>{`Machine · ${machine}`}</strong>',
+    '<strong>{projectTitle}</strong>',
+    '<h3 title={title}>',
+  ]) {
     assert.ok(settingsSpace.includes(heading), `${heading} is missing`);
   }
 });

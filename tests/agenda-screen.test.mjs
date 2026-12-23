@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 process.env.TZ = 'Europe/Paris';
 
 import { createTree, expand, fakeReact, findAll, settle, textOf } from './fixtures/component-harness.mjs';
+import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
 
 // [SPEC-AG-6] The Agenda screen: the bar (period, display, reminders), the grid of the week or of the day, and the
 // inspector. No DOM: the components run as functions or render to markup, and the hooks are the stubs below.
@@ -1601,20 +1602,24 @@ test('the inspector of a to-do item and of a session says what they are, and ope
   const model = await createTree({}).load('agenda/grid-model.ts');
   const chore = await inspect(model.todoItem(todoOf(), now));
   assert.match(
-    chore,
+    foldHelp(chore),
     /<aside class="space-inspector" aria-label="Tâche à faire"><div class="space-inspector-head"><strong>Appeler le fournisseur<\/strong><span class="pill status idle">À faire<\/span><\/div>/,
   );
   assert.match(
     chore,
     /<dt>Jour<\/dt><dd>Aujourd’hui<\/dd><dt>Horaire<\/dt><dd>14:00–14:30<\/dd><dt>Durée<\/dt><dd>30 min<\/dd>/,
   );
-  assert.match(chore, /Élément de la todo-list de cette machine/);
+  // What the item is opens from its title, not under the facts.
+  assert.deepEqual(helpsOf(chore), [
+    { label: 'Appeler le fournisseur', text: 'Élément de la todo-list de cette machine, placé dans la grille.' },
+  ]);
+  assert.doesNotMatch(chore, /class="hint"/);
   const done = await inspect(model.todoItem(todoOf({ done: true }), now));
   assert.match(done, /<span class="pill task-status done">Fait<\/span>/);
 
   const live = await inspect(model.sessionItem(sessionOf(), 'Fournil'));
   assert.match(
-    live,
+    foldHelp(live),
     /<aside class="space-inspector" aria-label="Session"><div class="space-inspector-head"><strong>Corriger le bug<\/strong><span class="pill status idle">Inactif<\/span><\/div>/,
   );
   assert.match(
@@ -1624,7 +1629,8 @@ test('the inspector of a to-do item and of a session says what they are, and ope
   assert.match(live, /<dt>Dernière activité<\/dt><dd>Aujourd’hui 11:00<\/dd><dt>Durée<\/dt><dd>2 h 00<\/dd>/);
   assert.match(live, /<a href="#\/s\/s9" title="Ouvrir cette session">Ouvrir la session<\/a>/);
   assert.doesNotMatch(live, /Modèle|Epic/);
-  assert.match(live, /Session qu’aucun élément planifié n’a lancée/);
+  assert.equal(helpsOf(live)[0].label, 'Corriger le bug');
+  assert.match(helpsOf(live)[0].text, /^Session qu’aucun élément planifié n’a lancée/);
   const full = await inspect(
     model.sessionItem(sessionOf({ model: 'sonnet', epic: { id: 'e1', title: 'Refonte du four' } }), null),
   );

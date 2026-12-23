@@ -9,6 +9,8 @@ import * as sharedTypes from '../shared/types.ts';
 import * as accountChoices from '../web/src/claude-account-choices.ts';
 import * as format from '../web/src/format.ts';
 import * as autosave from '../web/src/settings/autosave.ts';
+import { HelpStub } from './fixtures/component-harness.mjs';
+const helpModule = { Help: HelpStub };
 
 // [SPEC-UI-10] The « Nouvelle session » window: the choice of the Claude account with its load, the form that saves
 // its choices through the queue of the project (shared with Réglages) and waits for it before it launches, and the
@@ -278,6 +280,7 @@ const { ExtensionLaunchPicker } = await (
 )({
   'react/jsx-runtime': jsx,
   './ExtensionsDialog.tsx': { extensionTargetSummary: (ext) => `résumé ${ext.name}` },
+  './Help.tsx': helpModule,
   './store.tsx': { useStore: () => ({ extensions: catalog }) },
 });
 
@@ -371,6 +374,7 @@ const { NewSessionForm } = await (
   './format.ts': format,
   './ModeIcon.tsx': { ModeText: ({ text }) => text },
   './settings/autosave.ts': autosave,
+  './Help.tsx': helpModule,
   './store.tsx': { useStore: () => store },
   '../../shared/types.ts': sharedTypes,
   './keys.ts': { isSubmitShortcut: () => false, SUBMIT_HINT: 'Ctrl+Entrée' },
@@ -624,6 +628,7 @@ const { SessionsSpace } = await (
   '../ErrorBoundary.tsx': { ErrorBoundary: ({ children }) => children },
   '../format.ts': format,
   '../polling.tsx': { useNow: () => 0 },
+  '../Help.tsx': helpModule,
   '../store.tsx': {
     useStore: () => ({
       sessions: [

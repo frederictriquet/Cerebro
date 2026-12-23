@@ -33,6 +33,7 @@ import {
   type SessionLaunchSpec,
 } from '../../shared/types.ts';
 import { isSubmitShortcut, SUBMIT_HINT } from './keys.ts';
+import { Help } from './Help.tsx';
 
 type LlmDefaults = Pick<SessionDefaults, 'agent' | 'model' | 'effort'> & { mode: ModeChoice };
 
@@ -305,7 +306,7 @@ export function NewSessionForm({
   return (
     <form className={`card new-session ${className}`.trim()} onSubmit={onSubmit}>
       {project?.workspaceMode === 'shared' ? (
-        <p className="hint new-session-note">Travail dans le dossier du projet, sur sa branche courante.</p>
+        <p className="state-note new-session-note">Travail dans le dossier du projet, sur sa branche courante.</p>
       ) : null}
       <LlmSelector
         agents={agents}
@@ -347,7 +348,7 @@ export function NewSessionForm({
             <div className="tuning">
               <span className="field-label">Claude</span>
               <div className="claude-launch-options" role="group" aria-label="Options Claude pour cette session">
-                <label title="Mode code expérimental de Claude Code (outils REPL et Poll)">
+                <label>
                   <input
                     type="checkbox"
                     checked={codeMode}
@@ -357,9 +358,9 @@ export function NewSessionForm({
                       if (e.target.checked) setChrome(false);
                     }}
                   />
-                  Mode code
+                  <Help text="Mode code expérimental de Claude Code (outils REPL et Poll).">Mode code</Help>
                 </label>
-                <label title="Claude in Chrome : indisponible en mode code, qui est alors décoché">
+                <label>
                   <input
                     type="checkbox"
                     checked={chrome}
@@ -369,7 +370,7 @@ export function NewSessionForm({
                       if (e.target.checked) setCodeMode(false);
                     }}
                   />
-                  Claude in Chrome
+                  <Help text="Indisponible en mode code, qui est alors décoché.">Claude in Chrome</Help>
                 </label>
               </div>
             </div>

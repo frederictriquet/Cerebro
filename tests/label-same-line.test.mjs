@@ -172,7 +172,8 @@ const AUDIT = `(() => {
     // The labels have a column of 100 px at most: a label that takes the whole line is not a wider column.
     const column = Math.min(labelBox.width, 100) + parseFloat(style.columnGap || 8);
     rows.push({
-      label: label.textContent.trim(),
+      // The text as drawn: the closed tip of a label that carries help is not part of its name.
+      label: label.innerText.trim(),
       below: first.top >= labelBox.bottom - 2,
       fits: natural <= inner - column,
       left: Math.round(first.left),
@@ -255,7 +256,7 @@ test(
     await browser.show(page(card(335, ...settings)));
     const boxes = await browser.evaluate(`(() => {
     const lines = [...document.querySelectorAll('.setting')];
-    const of = (name) => lines.find((l) => l.querySelector('.field-label').textContent === name);
+    const of = (name) => lines.find((l) => l.querySelector('.field-label').innerText.trim() === name);
     return ['Analyse', 'Échec', 'Onglet'].map((name) => {
       const label = of(name).querySelector('.field-label').getBoundingClientRect();
       const toggles = [...of(name).querySelectorAll('.slack-toggle')].map((t) => t.getBoundingClientRect());

@@ -20,6 +20,7 @@ import { go } from './route.ts';
 import { readJson, writeJson } from './storage.ts';
 import { accessWarning } from '../../shared/council.ts';
 import { MAX_ADVISORS, MIN_ADVISORS, type CouncilSettings, type Llm, type Persona } from '../../shared/types.ts';
+import { Help } from './Help.tsx';
 import './council.css';
 
 // Brouillon d'un council non lancé, par périmètre (projet ou accueil), comme les brouillons de prompt.
@@ -336,11 +337,11 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, o
               onChange={(event) => setReadProject(event.target.checked)}
             />
             <span>
-              Laisser les conseillers lire le projet<span className="hint"> : accès en lecture seule au dépôt.</span>
+              <Help text="Accès en lecture seule au dépôt.">Laisser les conseillers lire le projet</Help>
             </span>
           </label>
         ) : (
-          <p className="hint">Hors projet : les conseillers répondent sans accès aux fichiers.</p>
+          <p className="state-note">Hors projet : les conseillers répondent sans accès aux fichiers.</p>
         )}
         <label className="council-read-project">
           <input
@@ -350,7 +351,7 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, o
             onChange={(event) => setWebAccess(event.target.checked)}
           />
           <span>
-            Donner accès au web<span className="hint"> : recherche et lecture de pages pendant les réponses.</span>
+            <Help text="Recherche et lecture de pages pendant les réponses.">Donner accès au web</Help>
           </span>
         </label>
         {needsWarning ? (
@@ -428,7 +429,7 @@ function CouncilLaunchForm({ projectId, draftKey: ownDraftKey, initialContext, o
         ) : null}
         <div className="council-launch-foot">
           {ready ? (
-            <span className={countError ? 'form-error' : 'hint'} role={countError ? 'alert' : undefined}>
+            <span className={countError ? 'form-error' : 'state-note'} role={countError ? 'alert' : undefined}>
               {countError ?? `${count} conseillers · ${2 * count + 1} appels LLM`}
             </span>
           ) : null}

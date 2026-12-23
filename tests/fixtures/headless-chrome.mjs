@@ -98,6 +98,8 @@ export async function openPage({ width, height }) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+    // The page has the focus whatever the other windows do: `focus()` then fires its events under load too.
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);
     const evaluate = async (expression) => {
       const answer = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
       if (answer.exceptionDetails)

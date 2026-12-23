@@ -1171,3 +1171,23 @@
   display: block;
   color: var(--muted);
 }
+
+/* [SPEC-UI-1] The phone has no hover: the help of a label stays written under it. */
+.m-app .help {
+  text-decoration: none;
+  cursor: auto;
+}
+
+.m-app .help-tip {
+  display: block;
+  position: static;
+  width: auto;
+  max-width: none;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 11px;
+}

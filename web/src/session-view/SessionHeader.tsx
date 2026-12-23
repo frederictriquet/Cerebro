@@ -91,7 +91,7 @@ function ProvenancePanel({ data, error, refresh }: ProvenanceState) {
           ) : (
             <>
               <p>{data.workspace.reason}</p>
-              <p className="hint">{data.warning}</p>
+              <p className="state-note">{data.warning}</p>
             </>
           )}
           <p>Changements initiaux exclus de l’attribution : {data.workspace.initialDirty.join(', ') || 'aucun'}</p>

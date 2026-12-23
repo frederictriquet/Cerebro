@@ -288,7 +288,8 @@
   flex: 1 1 100%;
 }
 
-.settings-card .hint {
+.settings-card .hint,
+.settings-card .state-note {
   flex: 1 1 100%;
   margin: 0;
   padding: 2px 0 4px;

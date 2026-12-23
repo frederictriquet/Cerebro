@@ -100,6 +100,7 @@ async function fixture({
     react: hooks,
     'react/jsx-runtime': jsx,
     './ActivityStatus.tsx': { ActivityStatus() {} },
+    './Help.tsx': { Help() {} },
     './NewSessionForm.tsx': { NewSessionForm() {} },
     './picker.ts': await import('../web/src/picker.ts'),
     './PickerField.tsx': { PickerField },

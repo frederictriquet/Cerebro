@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { currentOpener, returnFocus } from './focus-return.ts';
+import { Help } from './Help.tsx';
 import { useLatest } from './use-latest.ts';
 import { NewSessionForm } from './NewSessionForm.tsx';
 import { projectPickerItems } from './picker.ts';
@@ -32,6 +33,7 @@ export function Modal({
   className,
   hideTitle = false,
   head,
+  help,
   children,
 }: {
   title: string;
@@ -39,11 +41,14 @@ export function Modal({
   className?: string;
   hideTitle?: boolean;
   head?: ReactNode;
+  /** What the window explains, opened from its title ([SPEC-UI-1]); not written in the body. */
+  help?: ReactNode;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const onCloseRef = useLatest(onClose);
+  const heading = help === undefined || hideTitle ? title : <Help text={help}>{title}</Help>;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -81,11 +86,11 @@ export function Modal({
       <div className="modal-body">
         {head === undefined ? (
           <h2 id={titleId} className={hideTitle ? 'sr-only' : undefined}>
-            {title}
+            {heading}
           </h2>
         ) : (
           <div className="modal-head">
-            <h2 id={titleId}>{title}</h2>
+            <h2 id={titleId}>{heading}</h2>
             {head}
           </div>
         )}

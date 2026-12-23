@@ -1,4 +1,5 @@
 import { AgentLabel, AgentLogo } from './AgentLabel.tsx';
+import { Help } from './Help.tsx';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, getUpdates, getUsage, setAutoUpdate, startUpdate } from './api.ts';
 import { AGENT_LABEL, errorMessage, formatDateTime, formatDuration, relativeTime } from './format.ts';
@@ -649,7 +650,11 @@ export function UsageTable({ state }: { state: UsageState }) {
             <th scope="col">État</th>
             <th scope="col">5 h</th>
             <th scope="col">Sem.</th>
-            <th scope="col">Màj auto</th>
+            <th scope="col">
+              <Help text="« Màj auto » installe les nouvelles versions du CLI (vérification toutes les heures) ; les sessions ouvertes gardent leur version jusqu’à relance.">
+                Màj auto
+              </Help>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -666,10 +671,6 @@ export function UsageTable({ state }: { state: UsageState }) {
           ))}
         </tbody>
       </table>
-      <p className="hint">
-        « Màj auto » installe les nouvelles versions du CLI (vérification toutes les heures) ; les sessions ouvertes
-        gardent leur version jusqu’à relance.
-      </p>
     </>
   );
 }

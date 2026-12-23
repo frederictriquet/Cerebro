@@ -220,10 +220,6 @@ export function SessionsCard({ project }: { project: Project }) {
       <Setting label="Dossier" error={null}>
         <WorkspaceModeControl project={project} />
       </Setting>
-      <p className="hint">
-        Le formulaire « Nouvelle session » enregistre ses choix ici à chaque clic : les deux écrans partagent ces
-        valeurs.
-      </p>
     </>
   );
 }
@@ -257,7 +253,6 @@ export function CommitCard({ project }: { project: Project }) {
         checked={project.autoPush}
         toPatch={(autoPush) => ({ autoPush })}
       />
-      <p className="hint">Ces réglages sont propres à ce projet et indépendants de ceux des sessions.</p>
     </>
   );
 }
@@ -300,7 +295,11 @@ export function AutomationCard({ project }: { project: Project }) {
   const settings = project.automationSettings;
   return (
     <>
-      <Setting label="Analyse" hint="Quand une tâche est analysée et découpée en sous-tâches." error={null}>
+      <Setting
+        label="Analyse"
+        hint="Quand une tâche est analysée et découpée en sous-tâches. Les tâches existantes ne sont analysées que sur votre demande, une à la fois : bouton « Analyser » de la colonne Analyse du Pipeline."
+        error={null}
+      >
         <ProjectToggle
           projectId={project.id}
           label="à la création"
@@ -331,6 +330,7 @@ export function AutomationCard({ project }: { project: Project }) {
       <ProjectChoice
         projectId={project.id}
         label="Lancement"
+        hint="Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche. Les questions sont toutes posées dès l’analyse."
         value={settings.launch}
         options={[
           { value: 'auto', label: 'automatique', title: 'Une tâche sûre part sans vous' },
@@ -342,14 +342,6 @@ export function AutomationCard({ project }: { project: Project }) {
         ]}
         toPatch={(launch) => ({ automationSettings: { launch } })}
       />
-      <p className="hint">
-        Les tâches existantes ne sont analysées que sur votre demande, une à la fois : bouton « Analyser » de la colonne
-        Analyse du Pipeline.
-      </p>
-      <p className="hint">
-        Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche. Les questions sont toutes
-        posées dès l’analyse.
-      </p>
     </>
   );
 }
@@ -375,10 +367,6 @@ export function ResolutionCard({ project }: { project: Project }) {
           En mode plan, la session ne peut pas modifier les fichiers : elle proposera seulement la résolution.
         </p>
       ) : null}
-      <p className="hint">
-        Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre
-        avec l’IA » dans les copies de travail (séparation du contenu de départ et conflits de copie).
-      </p>
     </>
   );
 }
@@ -438,7 +426,6 @@ export function DeleteCard({ project, hasProtectedSessions }: { project: Project
   );
   return (
     <>
-      <p className="hint">Supprime le projet et ses conversations ; les worktrees restent dans l’inventaire global.</p>
       <div className="row-actions indent">
         <DelayedActionButton
           onAction={() => void run()}
@@ -452,7 +439,7 @@ export function DeleteCard({ project, hasProtectedSessions }: { project: Project
           Supprimer
         </DelayedActionButton>
         {hasProtectedSessions ? (
-          <span className="hint">Décochez la protection des sessions de ce projet avant de le supprimer.</span>
+          <span className="state-note">Décochez la protection des sessions de ce projet avant de le supprimer.</span>
         ) : null}
       </div>
       <SaveError message={error} />

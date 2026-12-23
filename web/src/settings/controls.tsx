@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useAsyncAction } from '../async-action.ts';
 import { ChoiceGroup, type Choice } from '../ChoiceGroup.tsx';
+import { Help } from '../Help.tsx';
 import { LlmSelector, type LlmSelection } from '../LlmSelector.tsx';
 import { useStore, type ProjectPatch } from '../store.tsx';
 import { useDraft, useProjectSave } from './use-autosave.ts';
@@ -22,8 +23,9 @@ export function SaveError({ message }: { message: string | null }) {
 /**
  * One setting of a card, on one line as in the mockup ([SPEC-UI-6]): its label in a narrow column, its control or
  * controls at the right (switches that go together share the line, a number comes with its unit), what it does in
- * small gray under the line, and why a save was refused. The control goes under the label only when it does not fit in
- * the width that is left: the style decides, from the width of the control.
+ * and why a save was refused. What it does ([SPEC-UI-1]: `hint`) opens from its label, hovered or focused, and is not
+ * written under the line. The control goes under the label only when it does not fit in the width that is left: the
+ * style decides, from the width of the control.
  */
 export function Setting({
   label,
@@ -40,12 +42,11 @@ export function Setting({
 }) {
   return (
     <div className="setting">
-      <span className="field-label">{label}</span>
+      <span className="field-label">{hint ? <Help text={hint}>{label}</Help> : label}</span>
       <div className="setting-control">
         {children}
         {unit === undefined ? null : <span className="unit">{unit}</span>}
       </div>
-      {hint ? <p className="hint">{hint}</p> : null}
       <SaveError message={error} />
     </div>
   );
@@ -194,7 +195,7 @@ export function ProjectLlm({
   const { agent, model, effort } = value;
   return (
     <div className="setting-group">
-      {label ? <h4 className="settings-sub">{label}</h4> : null}
+      {label ? <h4 className="settings-sub">{hint ? <Help text={hint}>{label}</Help> : label}</h4> : null}
       <LlmSelector
         agents={agents}
         value={{ agent, model, effort }}
@@ -203,7 +204,6 @@ export function ProjectLlm({
       >
         {children}
       </LlmSelector>
-      {hint ? <p className="hint">{hint}</p> : null}
       <SaveError message={error} />
     </div>
   );

@@ -16,6 +16,9 @@ import * as picker from '../web/src/picker.ts';
 import * as routeModule from '../web/src/route.ts';
 import * as inventoryCache from '../web/src/worktrees/inventory-cache.ts';
 import { view as copyView } from './fixtures/worktree-view.mjs';
+import { HelpStub } from './fixtures/component-harness.mjs';
+import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
+const helpModule = { Help: HelpStub };
 
 // [SPEC-UI-1] [SPEC-UI-15] Frame of the desktop interface. Components are rendered in memory with the Vite transformer:
 // no DOM, no server.
@@ -141,6 +144,7 @@ const { Rail } = await (
   '../format.ts': format,
   '../route.ts': { href: (path) => path },
   '../backlog/decision-signal.ts': decisionSignal,
+  '../Help.tsx': helpModule,
   '../store.tsx': { useStore: () => ({ sessions, questions: [] }) },
   '../worktrees/CopiesToIntegrate.tsx': {
     useCopiesToIntegrate: (projectId) => {
@@ -319,8 +323,13 @@ const { NewSessionWindow } = await (
   react,
   'react/jsx-runtime': jsx,
   '../Dialog.tsx': {
-    Modal: ({ title, head, children }) =>
-      h('section', { 'data-title': title }, head === undefined ? null : h('header', null, head), children),
+    Modal: ({ title, head, help, children }) =>
+      h(
+        'section',
+        { 'data-title': title, 'data-help': help },
+        head === undefined ? null : h('header', null, head),
+        children,
+      ),
   },
   '../MachineSwitcher.tsx': { useMachineName: () => 'Atelier' },
   '../NewSessionForm.tsx': {
@@ -332,6 +341,7 @@ const { NewSessionWindow } = await (
   '../SearchPicker.tsx': {
     SearchPicker: ({ items, label }) => h('div', { 'data-picker': label, 'data-count': items.length }),
   },
+  '../Help.tsx': helpModule,
   '../store.tsx': { useStore: () => ({ projects, createSession: async () => ({ id: 'new' }) }) },
   '../WorkspaceModeControl.tsx': { WorkspaceModeControl: part('workspace') },
 });
@@ -339,6 +349,11 @@ const { NewSessionWindow } = await (
 test('« + Session » ouvre le formulaire du projet de la portée, ou d’abord la recherche d’un projet', () => {
   const scoped = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'A', onClose() {} }));
   assert.match(scoped, /data-title="Nouvelle session"/);
+  // What the choices do opens from the title; with a project to save them in only.
+  assert.match(
+    scoped,
+    /data-help="Agent, modèle, effort, mode et dossier sont enregistrés pour ce projet à chaque clic/,
+  );
   // The bar of the window says the project (with its color when it has one), the machine and the key that closes it.
   assert.match(
     scoped,
@@ -357,6 +372,7 @@ test('« + Session » ouvre le formulaire du projet de la portée, ou d’abord 
   const everyProject = renderToStaticMarkup(h(NewSessionWindow, { projectId: null, onClose() {} }));
   assert.match(everyProject, /data-title="Nouvelle session"/);
   assert.doesNotMatch(everyProject, /<header>/, 'sans projet, pas de barre : le titre seul');
+  assert.doesNotMatch(everyProject, /data-help/, 'et rien à expliquer avant le choix du projet');
   assert.match(everyProject, /<div data-picker="Projet de la session" data-count="2">/);
   assert.doesNotMatch(everyProject, /<form/);
 
@@ -418,6 +434,7 @@ const homeModules = (state) => ({
   },
   './NewProjectForm.tsx': { NewProjectForm: ({ heading }) => h('form', { 'data-part': 'first-project' }, heading) },
   './polling.tsx': { useNow: () => 0 },
+  './Help.tsx': helpModule,
   './store.tsx': { useStore: () => state },
   './ErrorBoundary.tsx': { ErrorBoundary: ({ zone, children }) => h('div', { 'data-zone': zone }, children) },
   // The indicators and panels of the home are tested with their own components ([SPEC-UI-4]).
@@ -578,6 +595,7 @@ async function statusBar(state, trust = { enabled: true, setEnabled() {} }) {
     '../ExtensionsDialog.tsx': { ExtensionsDialog: part('extensions-dialog') },
     '../format.ts': format,
     '../MachineSwitcher.tsx': { AppVersion: () => h('p', { className: 'app-version' }, 'Cerebro v1.0.0') },
+    '../Help.tsx': helpModule,
     '../store.tsx': { useStore: () => state },
     '../TrustFoldersSettings.tsx': { TrustFoldersPanel: part('trust-panel') },
     '../UsageGauges.tsx': { UsageDetail: part('usage-detail'), UsageSummary: part('usage-summary') },
@@ -735,6 +753,7 @@ const { UsageSummary, UsageDetail, UsageTable } = await (
   './frame/usage-summary.ts': usageSummaryModule,
   './polling.tsx': { useNow: () => Date.parse('2026-12-20T12:00:00Z'), usePolling() {} },
   './settings/scheduler-api.ts': { loadScheduler: async () => ({ quotaPercent: 90 }) },
+  './Help.tsx': helpModule,
   './store.tsx': { useStore: () => ({ pipelineVersion: 0, connected: true }) },
 });
 
@@ -1067,9 +1086,17 @@ test('« Comptes LLM » : une ligne par compte, avec son état, ses 5 h, sa sema
   withCodexReading[1].updatedAt = '2026-12-20T11:55:00Z';
   const markup = renderToStaticMarkup(h(UsageTable, { state: tableState(withCodexReading) }));
   assert.match(
-    markup,
+    foldHelp(markup),
     /<th scope="col">Compte<\/th><th scope="col">État<\/th><th scope="col">5 h<\/th><th scope="col">Sem\.<\/th><th scope="col">Màj auto<\/th>/,
   );
+  // What « Màj auto » does opens from its header, not under the table.
+  assert.deepEqual(helpsOf(markup), [
+    {
+      label: 'Màj auto',
+      text: '« Màj auto » installe les nouvelles versions du CLI (vérification toutes les heures) ; les sessions ouvertes gardent leur version jusqu’à relance.',
+    },
+  ]);
+  assert.doesNotMatch(markup, /class="hint"/);
   const [claude, codex] = accountsOf(markup);
   assert.match(claude, /<th scope="row" class="usage-name"><span class="agent-label" title="claude">/);
   assert.match(claude, labelOf('claude'));

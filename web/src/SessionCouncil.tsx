@@ -30,15 +30,25 @@ export function SessionCouncilButton({ session, onError }: { session: Session; o
         <CouncilIcon />
       </button>
       {transcript !== null ? (
-        <Modal title="Soumettre la session à un council" onClose={() => setTranscript(null)}>
-          <p className="hint">
-            {transcript.complete
+        <Modal
+          title="Soumettre la session à un council"
+          help={
+            transcript.complete
               ? 'Le contexte reprend la conversation : demandes de l’utilisateur et réponses de l’agent, sans les appels d’outils.'
-              : 'Transcript introuvable : le contexte ne reprend que la demande initiale de la session.'}
-            {transcript.truncated
-              ? ' Trop longue, elle est abrégée : la demande initiale et les derniers échanges sont gardés.'
-              : ''}
-          </p>
+              : undefined
+          }
+          onClose={() => setTranscript(null)}
+        >
+          {transcript.complete && !transcript.truncated ? null : (
+            <p className="state-note">
+              {transcript.complete
+                ? ''
+                : 'Transcript introuvable : le contexte ne reprend que la demande initiale de la session.'}
+              {transcript.truncated
+                ? ' Trop longue, elle est abrégée : la demande initiale et les derniers échanges sont gardés.'
+                : ''}
+            </p>
+          )}
           <CouncilLaunch
             projectId={session.projectId}
             draftKey={`session-${session.id}`}

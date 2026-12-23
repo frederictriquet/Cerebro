@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getTrustFolders, setTrustFolders } from './api.ts';
 import { errorMessage } from './format.ts';
+import { Help } from './Help.tsx';
 import { useStore } from './store.tsx';
 
 // Réglage global d'approbation automatique des dossiers de session : lu au chargement, modifié dans le panneau.
@@ -48,12 +49,10 @@ export function TrustFoldersPanel({ enabled, onChange }: { enabled: boolean; onC
     <div className="slack-panel">
       <label className="slack-toggle">
         <input type="checkbox" checked={enabled} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
-        Approuver automatiquement le dossier des sessions
+        <Help text="Évite la demande « Trust this folder » au lancement ou à la reprise pour Claude, Codex, Grok et Gemini, et active les hooks et réglages locaux du projet. Les sessions déjà en cours ne changent pas.">
+          Approuver automatiquement le dossier des sessions
+        </Help>
       </label>
-      <p className="meta">
-        Évite la demande « Trust this folder » au lancement ou à la reprise pour Claude, Codex, Grok et Gemini, et
-        active les hooks et réglages locaux du projet. Les sessions déjà en cours ne changent pas.
-      </p>
       {error ? <p className="form-error">{error}</p> : null}
     </div>
   );

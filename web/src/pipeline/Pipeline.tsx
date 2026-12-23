@@ -3,6 +3,7 @@ import { type PipelineCard, type PipelineView } from '../../../shared/pipeline.t
 import { TasksViewToggle } from '../backlog/TasksViewToggle.tsx';
 import { useTasksView } from '../backlog/tasks-view.ts';
 import { errorMessage } from '../format.ts';
+import { Help } from '../Help.tsx';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { go, href, taskHash } from '../route.ts';
@@ -251,9 +252,12 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
           </div>
           <section className="pl-panel pl-trancher" aria-label="À trancher">
             <header className="pl-ph">
-              <h3>À trancher</h3>
+              <h3>
+                <Help text="Triées par nombre de sous-tâches bloquées, posées dès l’analyse. Notifiées dans Cerebro, sur mobile et par message direct Slack ; réponse dans Cerebro, sur ordinateur ou mobile.">
+                  À trancher
+                </Help>
+              </h3>
               <span className={view.decisions.length > 0 ? 'pl-cnt w' : 'pl-cnt'}>{view.decisions.length}</span>
-              <span className="pl-sub2">triées par nombre de sous-tâches bloquées · posées dès l’analyse</span>
             </header>
             <div className="pl-pb">
               {view.decisions.length === 0 ? (
@@ -272,10 +276,6 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
                   ))}
                 </ul>
               )}
-              <p className="pl-note pl-foot">
-                Notifiées dans Cerebro, sur mobile et par message direct Slack · réponse dans Cerebro, sur ordinateur ou
-                mobile
-              </p>
             </div>
           </section>
           <SplitPanel taskId={pickedTask} onClose={() => setPickedTask(null)} />

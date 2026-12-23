@@ -12,6 +12,8 @@ export interface SettingsCard {
   title: string;
   /** Words of the controls inside the card: « modèle » or « couleur » find it too. */
   keywords: string;
+  /** What the card does as a whole, opened from its title ([SPEC-UI-1]); what concerns one setting is its own help. */
+  help?: string;
 }
 
 export const PROJECT_CARDS: readonly SettingsCard[] = [
@@ -26,18 +28,21 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
     column: 'project',
     title: 'Sessions par défaut',
     keywords: 'agent modèle effort mode prompt dossier worktree travail des conversations',
+    help: 'Le formulaire « Nouvelle session » enregistre ses choix ici à chaque clic : les deux écrans partagent ces valeurs.',
   },
   {
     id: 'commit',
     column: 'project',
     title: 'Commit et push',
     keywords: 'découpage un seul commit par intention message agent modèle effort push auto',
+    help: 'Ces réglages sont propres à ce projet et indépendants de ceux des sessions.',
   },
   {
     id: 'resolution',
     column: 'project',
     title: 'Résolution des conflits',
     keywords: 'fichiers à examiner agent modèle effort mode résoudre avec l’ia',
+    help: 'Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre avec l’IA » dans les copies de travail (séparation du contenu de départ et conflits de copie).',
   },
   {
     id: 'copies',
@@ -51,6 +56,7 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
     title: 'Planification',
     keywords:
       'fenêtre horaire heures parallèle sessions en même temps échec notifier quota nouvelle session planificateur',
+    help: 'Les plafonds de la machine s’appliquent en plus : voir la carte Planificateur.',
   },
   {
     id: 'topics',
@@ -77,9 +83,22 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
     column: 'project',
     title: 'Slack du projet',
     keywords: 'envoi alertes fils surveillés injecter message direct prise de main',
+    help: 'Réglages généraux : le projet suit les réglages Slack de la machine (carte « Slack », colonne Machine). Aucun envoi : ni alerte, ni message d’agent (cerebro-notify est refusé), ni résultat d’opération ; les messages des fils surveillés sont seulement tapés dans la session, et ignorés une fois celle-ci terminée ; la fin de tour qui suit une réponse tapée dans le fil d’une session y revient toujours. Personnalisé : le délai avant alerte et la lecture des fils (intervalle, durée de vie, mes messages, surveillance après un post) restent ceux de la carte « Slack » de la machine.',
   },
-  { id: 'extensions', column: 'project', title: 'Extensions', keywords: 'mcp skills catalogue fonctionnalités' },
-  { id: 'delete', column: 'project', title: 'Supprimer le projet', keywords: 'suppression supprimer' },
+  {
+    id: 'extensions',
+    column: 'project',
+    title: 'Extensions',
+    keywords: 'mcp skills catalogue fonctionnalités',
+    help: 'Serveurs MCP et dossiers de skills activés par défaut dans ce projet ; modifiables ponctuellement au lancement d’une session.',
+  },
+  {
+    id: 'delete',
+    column: 'project',
+    title: 'Supprimer le projet',
+    keywords: 'suppression supprimer',
+    help: 'Supprime le projet et ses conversations ; les worktrees restent dans l’inventaire global.',
+  },
 ];
 
 export const MACHINE_CARDS: readonly SettingsCard[] = [
@@ -121,6 +140,7 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     title: 'Topics de la machine',
     keywords:
       'lots retenus classement collecte règles rattachement fil branche minutes agent modèle haiku création proposer créer seule score éléments sources archivage jours topics.json',
+    help: 'Collecte : Slack au rythme de la carte Slack, pipelines suivis toutes les 30 s, prompts et fins de tour dès qu’ils arrivent.',
   },
   { id: 'machines', column: 'machine', title: 'Machines', keywords: 'version cerebro compatibilité pairs' },
 ];

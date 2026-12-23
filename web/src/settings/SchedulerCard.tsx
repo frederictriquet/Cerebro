@@ -61,7 +61,7 @@ export function SchedulerCard() {
   if (view === null)
     return (
       <>
-        <p className={failure === null ? 'hint' : 'form-error'} role={failure === null ? undefined : 'alert'}>
+        <p className={failure === null ? 'state-note' : 'form-error'} role={failure === null ? undefined : 'alert'}>
           {failure ?? 'Lecture du planificateur…'}
         </p>
         {failure === null ? null : (

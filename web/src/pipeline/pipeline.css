@@ -217,18 +217,6 @@
   white-space: nowrap;
 }
 
-.pl-rule {
-  flex: none;
-  margin: 0;
-  padding: 4px 10px;
-  overflow: hidden;
-  border-bottom: 1px solid var(--line-soft);
-  color: var(--faint);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pl-pb {
   display: flex;
   flex: 1;
@@ -673,10 +661,6 @@
   background: var(--bg);
   color: var(--text);
   font-size: 11px;
-}
-
-.pl-foot {
-  padding: 6px 10px;
 }
 
 /* « Découpage ». */

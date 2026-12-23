@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useAsyncAction } from '../async-action.ts';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
+import { Help } from '../Help.tsx';
 import { LlmSelector } from '../LlmSelector.tsx';
 import { useStore } from '../store.tsx';
 import { useTopicSettings, type TopicSettingsState } from '../topics/useTopicSettings.ts';
@@ -26,10 +27,13 @@ const UNAVAILABLE = 'Les topics ne sont pas disponibles sur cette machine : sa v
 
 /** The settings of the machine are being read, could not be read, or the machine has no topics. */
 function NotReady({ state, reading }: { state: TopicSettingsState; reading: string }): ReactNode {
-  if (state.missing) return <p className="hint">{UNAVAILABLE}</p>;
+  if (state.missing) return <p className="state-note">{UNAVAILABLE}</p>;
   return (
     <>
-      <p className={state.failure === null ? 'hint' : 'form-error'} role={state.failure === null ? undefined : 'alert'}>
+      <p
+        className={state.failure === null ? 'state-note' : 'form-error'}
+        role={state.failure === null ? undefined : 'alert'}
+      >
         {state.failure ?? reading}
       </p>
       {state.failure === null ? null : (
@@ -94,7 +98,7 @@ function ProjectNumber({
 
 export function TopicsProjectCard({ project }: { project: Project }) {
   const machine = useTopicSettings();
-  if (machine.missing) return <p className="hint">{UNAVAILABLE}</p>;
+  if (machine.missing) return <p className="state-note">{UNAVAILABLE}</p>;
   const settings = project.topicSettings;
   return (
     <>
@@ -210,16 +214,17 @@ function MachineLlm({ view, save }: { view: NonNullable<TopicSettingsState['view
   const { agent, model, effort } = view.settings;
   return (
     <div className="setting-group">
-      <h4 className="settings-sub">Agent et modèle</h4>
+      <h4 className="settings-sub">
+        <Help text="Un lot ou une synthèse n’a ni outil ni mémoire : l’agent reçoit les éléments et les topics, rien d’autre.">
+          Agent et modèle
+        </Help>
+      </h4>
       <LlmSelector
         agents={agents}
         value={{ agent, model, effort }}
         disabled={busy}
         onChange={(selection) => void run({ agent: selection.agent, model: selection.model, effort: selection.effort })}
       />
-      <p className="hint">
-        Un lot ou une synthèse n’a ni outil ni mémoire : l’agent reçoit les éléments et les topics, rien d’autre.
-      </p>
       <SaveError message={error} />
     </div>
   );
@@ -259,7 +264,7 @@ function HoldRow({ state, view }: { state: TopicSettingsState; view: NonNullable
             {line.cause}
           </p>
         )}
-        <p className="hint">{line.pending}</p>
+        <p className="state-note">{line.pending}</p>
         {state.failure === null ? null : (
           <p className="form-error" role="alert">
             {state.failure} : les valeurs affichées sont celles de la dernière lecture.
@@ -280,12 +285,6 @@ export function TopicsMachineCard() {
   return (
     <>
       <HoldRow state={state} view={view} />
-      <Setting label="Collecte" error={null}>
-        <span className="unit">
-          Slack au rythme de la carte Slack, pipelines suivis toutes les 30 s, prompts et fins de tour dès qu’ils
-          arrivent.
-        </span>
-      </Setting>
       <Setting label="Par règle" hint="Rattacher au topic sans passer par un lot." error={null}>
         <MachineToggle
           label="réponse dans un fil rattaché"

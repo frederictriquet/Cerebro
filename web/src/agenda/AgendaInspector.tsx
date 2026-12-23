@@ -6,6 +6,7 @@ import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { href } from '../route.ts';
 import { runFacts, sessionFacts, todoFacts, type FoldedGroup, type GridItem, type GridTone } from './grid-model.ts';
 import { meetingFacts } from './model.ts';
+import { Help } from '../Help.tsx';
 
 // [SPEC-AG-6] The inspector of the Agenda screen: what the picked entry says. A meeting is read from the calendar of the
 // machine, so it is read-only; a run says when it is due and how it went, and offers to change its item, to start it
@@ -77,7 +78,7 @@ function MeetingDetail({ item, now, leadMs }: { item: GridItem; now: number; lea
           ['Rappel', facts.reminder],
         ]}
       />
-      <p className="hint">Réunion lue dans l’agenda Outlook de la machine : lecture seule.</p>
+      <p className="state-note">Réunion lue dans l’agenda Outlook de la machine : lecture seule.</p>
     </aside>
   );
 }
@@ -237,7 +238,9 @@ function TodoDetail({ item, now, actions }: { item: GridItem; now: number; actio
   return (
     <aside className="space-inspector" aria-label="Tâche à faire">
       <div className="space-inspector-head">
-        <strong>{facts.text}</strong>
+        <strong>
+          <Help text="Élément de la todo-list de cette machine, placé dans la grille.">{facts.text}</Help>
+        </strong>
         <span className={`pill ${item.source.todo.done ? 'task-status done' : PILL.todo}`}>{facts.state}</span>
       </div>
       <Facts
@@ -248,7 +251,6 @@ function TodoDetail({ item, now, actions }: { item: GridItem; now: number; actio
         ]}
       />
       <TodoActions todoId={item.source.todo.id} minutes={item.source.todo.plannedMinutes} actions={actions} />
-      <p className="hint">Élément de la todo-list de cette machine, placé dans la grille.</p>
     </aside>
   );
 }
@@ -259,7 +261,11 @@ function SessionDetail({ item, now }: { item: GridItem; now: number }) {
   return (
     <aside className="space-inspector" aria-label="Session">
       <div className="space-inspector-head">
-        <strong>{facts.title}</strong>
+        <strong>
+          <Help text="Session qu’aucun élément planifié n’a lancée (la file, un epic ou un lancement à la main) : elle est dessinée de son démarrage à sa dernière activité.">
+            {facts.title}
+          </Help>
+        </strong>
         <span className={`pill ${PILL.session}`}>{facts.state}</span>
       </div>
       <Facts
@@ -279,10 +285,6 @@ function SessionDetail({ item, now }: { item: GridItem; now: number }) {
           ],
         ]}
       />
-      <p className="hint">
-        Session qu’aucun élément planifié n’a lancée (la file, un epic ou un lancement à la main) : elle est dessinée de
-        son démarrage à sa dernière activité.
-      </p>
     </aside>
   );
 }

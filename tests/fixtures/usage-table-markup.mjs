@@ -8,6 +8,7 @@ import * as format from '../../web/src/format.ts';
 import * as quotaCeiling from '../../web/src/frame/quota-ceiling.ts';
 import * as rowOverflow from '../../web/src/frame/row-overflow.ts';
 import * as usageSummaryModule from '../../web/src/frame/usage-summary.ts';
+import { createTree } from './component-harness.mjs';
 
 // The table « Comptes LLM » of the settings rendered in memory from the real component, for the tests that measure it
 // in a browser. The accounts are invented, with the shape of real ones: two Claude accounts (the second with a longer
@@ -15,6 +16,7 @@ import * as usageSummaryModule from '../../web/src/frame/usage-summary.ts';
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const h = react.createElement;
+const helpModule = await createTree().load('Help.tsx');
 
 async function compile(name) {
   const url = new URL(`../../web/src/${name}.tsx`, import.meta.url);
@@ -42,6 +44,7 @@ async function compile(name) {
           startUpdate: async () => ({}),
         },
         './format.ts': format,
+        './Help.tsx': helpModule,
         './frame/quota-ceiling.ts': quotaCeiling,
         './frame/row-overflow.ts': rowOverflow,
         './frame/usage-summary.ts': usageSummaryModule,

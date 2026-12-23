@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createTree, fakeReact, findAll, textOf } from './fixtures/component-harness.mjs';
+import { createTree, expand, fakeReact, findAll, textOf } from './fixtures/component-harness.mjs';
 
 // [SPEC-UI-6] A running command hides the « Traiter » button of its task, whichever task the inspector is on: the
 // list mounts a tracker for every command task, which reads the runs like the details of the inspector do.
@@ -125,7 +125,11 @@ test('the details show the command, its status and its output, and stop a runnin
   };
   const view = await load([false, [running]]);
   const shown = view.CommandRunView({ task });
-  const text = textOf(shown);
+  // What the exit code means opens from the word « Commande »; it is not written under the details.
+  const tip = 'Un code de sortie nul décrit l’exécution. La clôture du travail reste une validation explicite.';
+  const plain = (node) => textOf(expand(node)).replace(tip, '');
+  assert.ok(textOf(expand(shown)).includes(tip));
+  const text = plain(shown);
   assert.match(text, /Commande — running/);
   assert.match(text, /make \["all"\] — \/work/);
   assert.match(text, /Code : — ; durée : \d+ s/);
@@ -136,12 +140,12 @@ test('the details show the command, its status and its output, and stop a runnin
   assert.deepEqual(requests, [['/api/command-runs/r1/stop', 'POST']]);
   const done = await load([false, [{ ...running, status: 'succeeded', exitCode: 0, finishedAt: 5000 }]]);
   const finished = done.CommandRunView({ task });
-  assert.match(textOf(finished), /Commande — succeeded ; travail à valider/);
-  assert.match(textOf(finished), /Code : 0 ; durée : 4 s/);
+  assert.match(plain(finished), /Commande — succeeded ; travail à valider/);
+  assert.match(plain(finished), /Code : 0 ; durée : 4 s/);
   assert.equal(findAll(finished, (node) => node.type === 'button').length, 0, 'nothing to stop');
   const doneTask = await load([false, [{ ...running, status: 'succeeded', exitCode: 0, finishedAt: 5000 }]]);
   assert.doesNotMatch(
-    textOf(doneTask.CommandRunView({ task: { ...task, status: 'done' } })),
+    plain(doneTask.CommandRunView({ task: { ...task, status: 'done' } })),
     /travail à valider/,
     'the work is already validated',
   );
@@ -154,5 +158,5 @@ test('the details show the command, its status and its output, and stop a runnin
   details.props.onToggle({ currentTarget: { open: true } });
   assert.deepEqual([refreshed.length, marked, done.updates.at(-1)], [1, ['r1'], { index: 0, value: true }]);
   const never = await load([false, []]);
-  assert.match(textOf(never.CommandRunView({ task })), /Commande — non exécutée/);
+  assert.match(plain(never.CommandRunView({ task })), /Commande — non exécutée/);
 });

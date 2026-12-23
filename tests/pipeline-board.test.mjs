@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTree, expand, fakeReact, findAll, h, settle, textOf } from './fixtures/component-harness.mjs';
+import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
 
 // [SPEC-PL-10] The board of the Pipeline screen as the mockup draws it: six columns of the same width, compact cards,
 // what each column explains under its cards, the strip above, and the two panels under the columns.
@@ -104,15 +105,16 @@ const columnsIn = (markup) =>
   [...markup.matchAll(/<section class="pl-col" data-column="([a-z]+)"[^>]*>(.*?)<\/section>/gs)].map(
     ([, column, body]) => ({
       column,
-      heading: /<h3>(.*?)<\/h3>/s.exec(body)?.[1] ?? null,
+      heading: foldHelp(/<h3>(.*?)<\/h3>/s.exec(body)?.[1] ?? ''),
       count: /<span class="pl-cnt[^"]*">(.*?)<\/span>/s.exec(body)?.[1] ?? null,
-      rule: /<p class="pl-rule"[^>]*>(.*?)<\/p>/s.exec(body)?.[1] ?? null,
+      // What the column explains opens from its title: the rule that brings a card in, then what happens to it.
+      help: helpsOf(body).find((help) => help.label === /<h3>(.*?)<\/h3>/s.exec(foldHelp(body))?.[1])?.text ?? null,
       cards: [...body.matchAll(/<li class="pl-card/g)].length,
       body,
     }),
   );
 
-test('the board has six columns of the same width, each with its rule, whether it holds cards or not', async () => {
+test('the board has six columns of the same width, each with its rule in the help of its title, whether it holds cards or not', async () => {
   const markup = await html({ answer: ['a', 'b'], running: ['r'], validate: ['c'], done: ['d'] });
   const columns = columnsIn(markup);
   assert.deepEqual(
@@ -129,17 +131,18 @@ test('the board has six columns of the same width, each with its rule, whether i
     ['0', '2', '0', '0', '1/4', '1'],
     'En cours counts the sessions against the places of the machine',
   );
-  assert.deepEqual(
-    columns.map((column) => column.rule),
-    [
-      'dès la création de la tâche',
-      'toute la chaîne, posée d’un coup',
-      'part quand l’amont se termine',
-      'place, quota ou heure posée',
-      'sessions · à la main comprises',
-      'relecture demandée par la tâche',
-    ],
+  const rules = [
+    'Dès la création de la tâche.',
+    'Toute la chaîne, posée d’un coup.',
+    'Part quand l’amont se termine.',
+    'Place, quota ou heure posée.',
+    'Sessions · à la main comprises.',
+    'Relecture demandée par la tâche.',
+  ];
+  columns.forEach((column, index) =>
+    assert.ok(column.help?.startsWith(rules[index]), `${column.column}: ${column.help}`),
   );
+  assert.doesNotMatch(markup, /class="pl-rule"/, 'no rule is written under a title');
   assert.doesNotMatch(markup, /pipeline-column|class="pl-col [^"]*"/, 'no column collapses into a band');
   assert.match(
     columns[1].body,
@@ -220,7 +223,7 @@ test('the cards of « À valider » always have their buttons, and a finished ca
   );
 });
 
-test('a column says what it does under its cards, and the running one counts the places', async () => {
+test('a column says what it does in the help of its title, and the running one counts the places', async () => {
   const markup = await html(
     {},
     {},
@@ -237,15 +240,21 @@ test('a column says what it does under its cards, and the running one counts the
   );
   const columns = columnsIn(markup);
   assert.match(columns[0].body, /<input aria-label="Nouvelle tâche" placeholder="Nouvelle tâche…"/);
-  assert.match(columns[0].body, /Chaque tâche créée est analysée aussitôt/);
-  assert.match(columns[1].body, /Chaque réponse débloque aussitôt sa sous-tâche/);
-  assert.match(columns[3].body, /Glisser une carte pour passer devant\./);
+  assert.match(columns[0].help, /Chaque tâche créée est analysée aussitôt/);
+  assert.match(columns[1].help, /Chaque réponse débloque aussitôt sa sous-tâche/);
+  assert.match(columns[3].help, /Glisser une carte pour passer devant\./);
+  assert.match(columns[5].help, /La session d’une sous-tâche se ferme à la fin de son travail/);
+  for (const column of columns) assert.doesNotMatch(foldHelp(column.body), /class="pl-note">(Chaque|Une heure)/);
   const running = columns[4].body;
   assert.match(running, /<div class="pl-sec">Places occupées<\/div>/);
   assert.match(running, /<span>machine<\/span>.*?<i style="width:50%"><\/i>.*?<span class="[^"]*pl-num">2\/4<\/span>/s);
   assert.match(running, /<span class="pl-proj" style="--c:#e25c6a">Alpha<\/span>.*?<i style="width:67%"><\/i>/s);
   assert.match(running, /Prochaine place : fin de 9a77·3\./);
-  assert.match(running, /machine 4 · Alpha 3 · Beta 2 · quota 90 % · sessions ouvertes à la main comprises/);
+  assert.match(running, /machine 4 · Alpha 3 · Beta 2 · quota 90 %<\/p>/);
+  assert.match(
+    helpsOf(running).find((help) => help.label === 'Plafonds').text,
+    /^Sessions ouvertes à la main comprises/,
+  );
 });
 
 test('the analyses and the answers of the day are listed under their column, newest first as the server sent them', async () => {
@@ -318,10 +327,12 @@ test('the questions to settle are listed by the number of sub-tasks they block, 
   });
   const markup = await html({}, {}, { decisions: [ask('q1', 't1', 1), ask('q2', 't2', 3)] });
   assert.ok(markup.indexOf('Texte q2') < markup.indexOf('Texte q1'), 'the question that blocks the most comes first');
-  assert.match(markup, /<h3>À trancher<\/h3><span class="pl-cnt w">2<\/span>/);
-  assert.match(markup, /triées par nombre de sous-tâches bloquées · posées dès l’analyse/);
+  assert.match(foldHelp(markup), /<h3>À trancher<\/h3><span class="pl-cnt w">2<\/span>/);
+  const decide = helpsOf(markup).find((help) => help.label === 'À trancher');
+  assert.match(decide.text, /^Triées par nombre de sous-tâches bloquées, posées dès l’analyse\./);
   assert.match(markup, /data-split="t2"/, 'without a pick, the splitting is the one of the first question');
-  assert.match(markup, /Notifiées dans Cerebro, sur mobile et par message direct Slack/);
+  assert.match(decide.text, /Notifiées dans Cerebro, sur mobile et par message direct Slack/);
+  assert.doesNotMatch(foldHelp(markup), /pl-foot|pl-sub2/);
   const none = await html({}, {}, {});
   assert.match(none, /Rien à trancher\./);
   assert.match(none, /data-split="null"/);
@@ -462,14 +473,14 @@ async function analysisColumn(projectId, cells = []) {
   return { tree: expand(column.type({ ...column.props, pickedTask: null })), updates };
 }
 
-test('the line of the tasks never analyzed sits under the rule of the column, above the cards, with its count', async () => {
+test('the line of the tasks never analyzed sits under the header of the column, above the cards, with its count', async () => {
   const markup = await withTasks(
     [llmTask('t1'), llmTask('t2'), llmTask('t3', { status: 'done' }), llmTask('t4', { triage: { verdict: 'human' } })],
     'p1',
   );
   const column = columnsIn(markup)[0].body;
   assert.match(unseenLine(markup), /<span>2 tâches ouvertes jamais analysées<\/span><button[^>]*>Analyser<\/button>/);
-  assert.ok(column.indexOf('pl-rule') < column.indexOf('pl-unseen'), 'under the rule');
+  assert.ok(column.indexOf('pl-ph') < column.indexOf('pl-unseen'), 'under the header');
   assert.ok(column.indexOf('pl-unseen') < column.indexOf('pl-cards'), 'above the cards');
   assert.match(unseenLine(await withTasks([llmTask('t1')], 'p1')), /1 tâche ouverte jamais analysée/);
 });

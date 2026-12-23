@@ -94,6 +94,7 @@ export function fakeReact(states = [], { effects = false } = {}) {
   };
   const updates = [];
   let used = 0;
+  let ids = 0;
   const fake = {
     ...react,
     useState(initial) {
@@ -115,6 +116,7 @@ export function fakeReact(states = [], { effects = false } = {}) {
     useLayoutEffect: runEffect,
     useInsertionEffect: runEffect,
     useContext: (context) => (provided.has(context) ? provided.get(context) : context._currentValue),
+    useId: () => `id-${++ids}`,
   };
   return { react: fake, updates };
 }
@@ -148,6 +150,27 @@ export function expand(node, keep = []) {
   if (Array.isArray(node)) return node.map((child) => expand(child, keep));
   if (typeof node.type === 'function' && !keep.includes(node.type)) return expand(node.type(node.props), keep);
   return { ...node, props: { ...node.props, children: expand(node.props?.children, keep) } };
+}
+
+let helpIds = 0;
+
+/**
+ * `Help` for the components run as plain functions under `fakeReact` or another hook stub: the markup of the real one,
+ * with an id from a counter in place of `useId` (tests/help.test.mjs checks that the two draw the same markup).
+ */
+export function HelpStub({ text, children, className }) {
+  const id = `help-${++helpIds}`;
+  return h(
+    'span',
+    {
+      className: className === undefined ? 'help' : `help ${className}`,
+      'data-help': true,
+      tabIndex: 0,
+      'aria-describedby': id,
+    },
+    children,
+    h('span', { id, className: 'help-tip', role: 'tooltip', popover: 'manual' }, text),
+  );
 }
 
 /** Lets the promises a handler started settle before the test reads what it did. */

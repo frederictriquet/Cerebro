@@ -1,6 +1,7 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { WorkspaceMode } from '../../../shared/types.ts';
+import { Help } from '../Help.tsx';
 import {
   parsePreparedWorktreeOperation,
   type StartingContentDiscard,
@@ -34,6 +35,13 @@ import { useWorktreeInventory } from './useWorktreeInventory.ts';
 /** The inspector goes to the column that the Git space keeps for it, or stays beside the table when there is none. */
 export const placeInspector = (inspector: ReactElement, host: HTMLElement | null): ReactNode =>
   host === null ? inspector : createPortal(inspector, host);
+
+/** What the section explains, opened from its title; a project that works in its own folder says so before it. */
+function copiesHelp(mode: WorkspaceMode | undefined): string {
+  return mode === 'shared'
+    ? 'Ses anciennes copies isolées restent accessibles ici.'
+    : 'Chaque conversation travaille dans sa copie, sur sa propre branche. Pour récupérer son travail : l’enregistrer (commit) dans la copie, régler les conflits éventuels avec la branche du projet, l’intégrer, puis le publier avec « Push ». Une copie sans rien à conserver est nettoyée automatiquement à la fin de sa conversation.';
+}
 
 /**
  * [SPEC-UI-8] The working copies of the scope: the table of the copies in progress and the inspector of the one
@@ -223,7 +231,9 @@ function WorktreesPanel({
       {!historyOnly ? (
         <>
           <div className="git-section-head">
-            <h2>Copies de travail</h2>
+            <h2>
+              {showHistory ? 'Copies de travail' : <Help text={copiesHelp(workspaceMode)}>Copies de travail</Help>}
+            </h2>
             <span className="git-section-actions">
               <ChoiceGroup
                 label="Copies à afficher"
@@ -256,12 +266,8 @@ function WorktreesPanel({
               </button>
             </span>
           </div>
-          {!showHistory ? (
-            <p className="worktrees-explanation">
-              {workspaceMode === 'shared'
-                ? 'Ce projet utilise directement son dossier. Ses anciennes copies isolées restent accessibles ici.'
-                : 'Chaque conversation travaille dans sa copie, sur sa propre branche. Pour récupérer son travail : l’enregistrer (commit) dans la copie, régler les conflits éventuels avec la branche du projet, l’intégrer, puis le publier avec « Push ». Une copie sans rien à conserver est nettoyée automatiquement à la fin de sa conversation.'}
-            </p>
+          {!showHistory && workspaceMode === 'shared' ? (
+            <p className="state-note worktrees-explanation">Ce projet utilise directement son dossier.</p>
           ) : null}
         </>
       ) : null}

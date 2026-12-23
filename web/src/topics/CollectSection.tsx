@@ -67,7 +67,7 @@ function FollowThread({ topics }: { topics: readonly TopicListEntry[] }) {
           {pickError}
         </p>
       )}
-      {done === null ? null : <p className="hint">{done}</p>}
+      {done === null ? null : <p className="state-note">{done}</p>}
     </form>
   );
 }

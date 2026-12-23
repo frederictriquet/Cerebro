@@ -508,7 +508,7 @@ export function AgendaEditor({
           </p>
         )}
         {notice === null ? null : (
-          <p className="hint" role="status">
+          <p className="state-note" role="status">
             {notice}
           </p>
         )}

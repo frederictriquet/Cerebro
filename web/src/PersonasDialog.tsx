@@ -222,12 +222,12 @@ export function PersonasDialog({ onClose, onChange }: { onClose: () => void; onC
   const lastOnes = personas !== null && personas.length <= MIN_PERSONAS;
 
   return (
-    <Modal title="Personas du council" onClose={onClose}>
+    <Modal
+      title="Personas du council"
+      help="Chaque conseiller d’un council joue une persona : un angle de réflexion, indépendant de l’agent choisi pour l’incarner. Les personas fournies se modifient et se suppriment comme les autres."
+      onClose={onClose}
+    >
       <div className="personas">
-        <p className="hint">
-          Chaque conseiller d’un council joue une persona : un angle de réflexion, indépendant de l’agent choisi pour
-          l’incarner. Les personas fournies se modifient et se suppriment comme les autres.
-        </p>
         {loadError ? (
           <p className="form-error" role="alert">
             Chargement impossible : {loadError}

@@ -32,6 +32,11 @@ export function NewSessionWindow({
   return (
     <Modal
       title="Nouvelle session"
+      help={
+        project === undefined
+          ? undefined
+          : 'Agent, modèle, effort, mode et dossier sont enregistrés pour ce projet à chaque clic : Réglages › Sessions par défaut montre les mêmes valeurs.'
+      }
       onClose={onClose}
       head={
         project === undefined ? undefined : (

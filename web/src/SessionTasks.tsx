@@ -427,7 +427,7 @@ export function SessionTasksPanel({
         </p>
       ) : null}
       {!loaded && !error ? <p>Chargement…</p> : null}
-      {loaded && !tasks.length && !formOpen ? <p className="hint">Aucun sous-objectif enregistré.</p> : null}
+      {loaded && !tasks.length && !formOpen ? <p className="state-note">Aucun sous-objectif enregistré.</p> : null}
       {formOpen ? (
         <form
           className="session-task-form"

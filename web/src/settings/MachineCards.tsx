@@ -104,7 +104,7 @@ export function MachinesCard() {
           </li>
         ))}
       </ul>
-      {info.remotes.length === 0 ? <p className="hint">Aucune autre machine n’est reliée à celle-ci.</p> : null}
+      {info.remotes.length === 0 ? <p className="state-note">Aucune autre machine n’est reliée à celle-ci.</p> : null}
     </>
   );
 }

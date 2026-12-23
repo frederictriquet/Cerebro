@@ -51,22 +51,13 @@ export function ProjectSlackCard({ project }: { project: Project }) {
         onChange={(next) => change({ kind: 'choice', choice: next })}
       />
       {choice === 'machine' ? (
-        <>
-          <p className="hint">Le projet suit les réglages Slack de la machine (carte « Slack », colonne Machine).</p>
-          {slack === null && slackFailure !== null ? (
-            <p className="meta">
-              Statut Slack de la machine indisponible ({slackFailure}) : un réglage personnalisé partira des valeurs par
-              défaut.
-            </p>
-          ) : null}
-        </>
-      ) : choice === 'off' ? (
-        <p className="hint">
-          Ni alerte, ni message d’agent (<code>cerebro-notify</code> est refusé), ni résultat d’opération. Les messages
-          des fils surveillés sont seulement tapés dans la session, et ignorés une fois celle-ci terminée. La fin de
-          tour qui suit une réponse tapée dans le fil d’une session y revient toujours.
-        </p>
-      ) : own !== null ? (
+        slack === null && slackFailure !== null ? (
+          <p className="state-note">
+            Statut Slack de la machine indisponible ({slackFailure}) : un réglage personnalisé partira des valeurs par
+            défaut.
+          </p>
+        ) : null
+      ) : choice === 'off' ? null : own !== null ? (
         <>
           <fieldset className="slack-deliveries">
             <legend>Alertes et messages</legend>
@@ -114,10 +105,6 @@ export function ProjectSlackCard({ project }: { project: Project }) {
             ))}
             {own.watchDeliveryEnded.length === 0 ? <p className="meta">Aucun : les messages sont ignorés.</p> : null}
           </fieldset>
-          <p className="hint">
-            Le délai avant alerte et la lecture des fils (intervalle, durée de vie, mes messages, surveillance après un
-            post) restent ceux de la carte « Slack » de la machine.
-          </p>
         </>
       ) : null}
       <SaveError message={error} />

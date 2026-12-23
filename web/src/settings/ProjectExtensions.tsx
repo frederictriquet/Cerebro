@@ -32,10 +32,6 @@ export function ProjectExtensions({ project }: { project: Project }) {
 
   return (
     <div className="project-extensions">
-      <p className="hint">
-        Serveurs MCP et dossiers de skills activés par défaut dans ce projet ; modifiables ponctuellement au lancement
-        d’une session.
-      </p>
       {extensions.length === 0 ? (
         <p className="empty-hint">
           Aucune fonctionnalité supplémentaire (serveur MCP ou skills) n’est configurée sur cette machine.

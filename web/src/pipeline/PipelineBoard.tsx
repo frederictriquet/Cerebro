@@ -8,6 +8,7 @@ import {
 import type { PendingQuestion } from '../../../shared/analysis.ts';
 import { TARGET_KEY } from '../backlog/target-project.ts';
 import { errorMessage } from '../format.ts';
+import { Help } from '../Help.tsx';
 import { readStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import {
@@ -39,7 +40,17 @@ const NOTES: Partial<Record<BoardColumn, string>> = {
     'Chaque réponse débloque aussitôt sa sous-tâche : elle part à la première place libre, ou à l’heure posée de sa tâche, à son tour si une session est imposée.',
   queue:
     'Une heure posée part à son heure si une place est libre, sinon en tête de file. Une session imposée prend les tâches de son epic dans l’ordre, sous-tâche par sous-tâche. Glisser une carte pour passer devant.',
+  validate:
+    'Une sous-tâche terminée libère aussitôt la suite ; la relecture ne bloque que si la tâche la demande, comme une étape d’epic. La session d’une sous-tâche se ferme à la fin de son travail : son résumé passe à la sous-tâche suivante, son journal reste dans l’historique de la tâche. Les sessions ouvertes à la main n’apparaissent pas ici.',
 };
+
+/** What a column explains, opened from its title: the rule that brings a card in, then what happens to it. */
+function columnHelp(column: BoardColumn): string {
+  const rule = COLUMN_RULES[column];
+  const note = NOTES[column];
+  const first = `${rule.charAt(0).toUpperCase()}${rule.slice(1)}.`;
+  return note === undefined ? first : `${first} ${note}`;
+}
 
 function Card({
   card,
@@ -281,11 +292,10 @@ function Ceilings({ view }: { view: PipelineView }) {
   const caps = [`machine ${view.places.machine.max}`, ...view.places.projects.map((p) => `${p.name} ${p.max}`)];
   return (
     <>
-      <div className="pl-sec">Plafonds</div>
-      <p className="pl-note">
-        {caps.join(' · ')} · quota 90 % · sessions ouvertes à la main comprises (Réglages : Planificateur,
-        Planification)
-      </p>
+      <div className="pl-sec">
+        <Help text="Sessions ouvertes à la main comprises (Réglages : Planificateur, Planification).">Plafonds</Help>
+      </div>
+      <p className="pl-note">{caps.join(' · ')} · quota 90 %</p>
     </>
   );
 }
@@ -317,7 +327,6 @@ export function Column({
   const queue = view.columns.queue;
   const label = PIPELINE_COLUMN_LABELS[column];
   const count = column === 'running' ? `${cards.length}/${view.places.machine.max}` : String(cards.length);
-  const note = NOTES[column];
   const done = column === 'validate' ? view.columns.done : [];
   return (
     <section
@@ -335,12 +344,11 @@ export function Column({
       }
     >
       <header className="pl-ph">
-        <h3>{label}</h3>
+        <h3>
+          <Help text={columnHelp(column)}>{label}</Help>
+        </h3>
         <span className={column === 'answer' && cards.length > 0 ? 'pl-cnt w' : 'pl-cnt'}>{count}</span>
       </header>
-      <p className="pl-rule" title={COLUMN_RULES[column]}>
-        {COLUMN_RULES[column]}
-      </p>
       <div className="pl-pb">
         {column === 'analysis' ? <UnanalyzedLine projectId={projectId} /> : null}
         {cards.length === 0 ? null : (
@@ -362,7 +370,6 @@ export function Column({
           </ul>
         )}
         {column === 'analysis' ? <NewTaskLine projectId={projectId} /> : null}
-        {note === undefined ? null : <p className="pl-note">{note}</p>}
         {column === 'analysis' ? (
           <History title="Dernières analyses" lines={view.recentAnalyses ?? []} now={now} />
         ) : null}
@@ -388,14 +395,6 @@ export function Column({
               now={now}
               aside={<span className="pl-end">{done.length}</span>}
             />
-            <p className="pl-note">
-              Une sous-tâche terminée libère aussitôt la suite ; la relecture ne bloque que si la tâche la demande,
-              comme une étape d’epic.
-            </p>
-            <p className="pl-note">
-              La session d’une sous-tâche se ferme à la fin de son travail : son résumé passe à la sous-tâche suivante,
-              son journal reste dans l’historique de la tâche. Les sessions ouvertes à la main n’apparaissent pas ici.
-            </p>
           </>
         ) : null}
       </div>

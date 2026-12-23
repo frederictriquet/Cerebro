@@ -255,7 +255,7 @@ export function FindingsPanel({
                 ) : null}
               </div>
               {sourceEpic && targetEpic?.id === sourceEpic.id ? (
-                <p className="hint">
+                <p className="state-note">
                   Les nouvelles tâches attendront les étapes déjà présentes. Traitez ensuite l’epic pour poursuivre dans
                   son worktree ; une exécution en cours les intègre automatiquement.
                 </p>

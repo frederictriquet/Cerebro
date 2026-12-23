@@ -19,7 +19,7 @@ export function AgendaCard() {
   if (view === null)
     return (
       <>
-        <p className={failure === null ? 'hint' : 'form-error'} role={failure === null ? undefined : 'alert'}>
+        <p className={failure === null ? 'state-note' : 'form-error'} role={failure === null ? undefined : 'alert'}>
           {failure ?? 'Lecture des rappels…'}
         </p>
         {failure === null ? null : (
@@ -34,7 +34,7 @@ export function AgendaCard() {
   return (
     <>
       {calendar.status !== null && !calendar.status.enabled ? (
-        <p className="hint">Cette machine ne lit aucun agenda Outlook : ces rappels n’ont rien à annoncer.</p>
+        <p className="state-note">Cette machine ne lit aucun agenda Outlook : ces rappels n’ont rien à annoncer.</p>
       ) : null}
       {view.fileError === null ? null : (
         <p className="form-error" role="alert">

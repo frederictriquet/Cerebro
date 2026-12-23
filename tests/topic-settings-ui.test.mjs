@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTree, expand, fakeReact, findAll, h, settle, textOf } from './fixtures/component-harness.mjs';
+import { foldHelp } from './fixtures/help-markup.mjs';
 import { parseTopicLots, parseTopicSettingsView } from '../shared/topic-views.ts';
 import { DEFAULT_TOPIC_MACHINE_SETTINGS } from '../shared/topic-settings.ts';
 import { DEFAULT_TOPIC_PROJECT_SETTINGS } from '../shared/topics.ts';
@@ -285,10 +286,11 @@ test('the project card shows what a new topic of the project starts with', async
   assert.match(page, /Sources d’un nouveau topic/);
   // The five sources share the line « Sources »; the numbers come with their unit.
   assert.match(
-    page,
+    foldHelp(page),
     /<span class="field-label">Sources<\/span><div class="setting-control">(<label[^>]*><input type="checkbox"[^>]*\/>[^<]*<\/label>){5}<\/div>/,
   );
-  assert.match(page, /<span class="field-label">Injection<\/span><div class="setting-control"><label/);
+  assert.match(foldHelp(page), /<span class="field-label">Injection<\/span><div class="setting-control"><label/);
+  assert.doesNotMatch(page, /class="hint"/, 'what each setting does is the help of its label');
   assert.match(page, /data-field="threshold"[^>]*\/><span class="unit">de 0 à 1<\/span>/);
   assert.match(page, /data-field="keepUnclassifiedDays"[^>]*\/><span class="unit">j<\/span>/);
   assert.doesNotMatch(page, /<select/);
@@ -486,7 +488,7 @@ test('the switch is off while its save runs, and a refused write is told under t
   const shown = await render('TopicsMachineCard', {}, [false, message]);
   const text = textOf(shown.tree);
   assert.ok(text.indexOf(message) > text.indexOf('2 éléments en attente'), 'it comes after the count, under the line');
-  assert.ok(text.indexOf(message) < text.indexOf('Collecte'), 'and before the next setting');
+  assert.ok(text.indexOf(message) < text.indexOf('réponse dans un fil rattaché'), 'and before the next setting');
   assert.equal(text.split(message).length, 2, 'once');
 });
 
@@ -500,7 +502,7 @@ test('the machine card shows the rules, the rhythm, the creation and the archivi
   assert.match(page, /data-field="proposeItems"[^>]*value="4"/);
   assert.match(page, /data-field="proposeSources"[^>]*value="3"/);
   assert.match(page, /data-field="archiveDays"[^>]*value="60"/);
-  assert.match(page, /pipelines suivis toutes les 30 s/);
+  assert.doesNotMatch(page, /Collecte/, 'the rhythm of the collection is the help of the card, not a line of it');
   assert.match(page, /aria-checked="true"[^>]*>proposer/);
   assert.doesNotMatch(page, /data-field="createScore"/, 'no score to set while topics are only proposed');
   assert.match(

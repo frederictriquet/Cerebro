@@ -9,6 +9,7 @@ import { useNow, usePolling } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import type { CouncilRun } from '../../../shared/types.ts';
 import { councilRowMeta, councilSelection, NEW_COUNCIL, type CouncilPick } from './council-list.ts';
+import { Help } from '../Help.tsx';
 import '../frame/space.css';
 import './council-space.css';
 
@@ -140,10 +141,11 @@ export function CouncilSpace({ projectId, councilId }: { projectId?: string; cou
           <ErrorBoundary zone="Council" resetKey={selection.kind === 'new' ? 'new' : selection.id}>
             {selection.kind === 'new' ? (
               <>
-                <h2>Nouveau council</h2>
-                <p className="hint">
-                  Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.
-                </p>
+                <h2>
+                  <Help text="Soumettez une question à plusieurs conseillers, relus anonymement puis synthétisés.">
+                    Nouveau council
+                  </Help>
+                </h2>
                 <CouncilLaunch
                   projectId={projectId}
                   onOpened={(id) => {

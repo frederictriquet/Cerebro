@@ -149,8 +149,12 @@ test('the form comes first in the list and is open when nothing else is picked',
     'the councils follow in the order the server gave',
   );
   const detail = detailOf(tree);
-  assert.deepEqual(findAll(detail, (node) => node.type === 'h2').map(textOf), ['Nouveau council']);
-  assert.match(textOf(findAll(detail, byClass('hint'))[0]), /^Soumettez une question à plusieurs conseillers/);
+  // The title carries what the form does as its help; no paragraph is written under it.
+  const [title] = findAll(detail, (node) => node.type === 'h2');
+  const [help] = findAll(title, (node) => typeof node.type === 'function' && node.type.name === 'Help');
+  assert.equal(textOf(help.props.children), 'Nouveau council');
+  assert.match(help.props.text, /^Soumettez une question à plusieurs conseillers/);
+  assert.equal(findAll(detail, byClass('hint')).length, 0);
   assert.equal(findAll(detail, byComponent('CouncilRunView')).length, 0);
   const [launch] = findAll(detail, byComponent('CouncilLaunch'));
   assert.equal(launch.props.projectId, undefined, 'the scope « Tous » convenes outside any project');

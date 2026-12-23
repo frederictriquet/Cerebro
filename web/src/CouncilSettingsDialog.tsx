@@ -18,6 +18,7 @@ import {
   type Persona,
 } from '../../shared/types.ts';
 import { errorMessage, plural } from './format.ts';
+import { Help } from './Help.tsx';
 import './council.css';
 
 // global : réglages de l'accueil ; projectId : surcharge propre au projet.
@@ -128,7 +129,7 @@ function CouncilCompositions({
                 );
               })}
             </div>
-            <p className={error ? 'form-error' : 'hint'} role={error ? 'alert' : undefined}>
+            <p className={error ? 'form-error' : 'state-note'} role={error ? 'alert' : undefined}>
               {error ?? `${plural(count, 'persona')} · ${2 * count + 1} appels LLM`}
             </p>
           </li>
@@ -266,6 +267,11 @@ export function CouncilSettingsDialog({
     <>
       <Modal
         title={project === null ? 'Réglages du council' : `Réglages du council · ${project.name}`}
+        help={
+          project === null
+            ? 'Réglages par défaut des councils lancés depuis l’accueil, Slack et les projets sans réglages propres.'
+            : undefined
+        }
         onClose={onClose}
       >
         <form
@@ -275,11 +281,7 @@ export function CouncilSettingsDialog({
             void save();
           }}
         >
-          {projectId === null ? (
-            <p className="hint">
-              Réglages par défaut des councils lancés depuis l’accueil, Slack et les projets sans réglages propres.
-            </p>
-          ) : (
+          {projectId === null ? null : (
             <p className={`council-scope${inherits ? '' : ' own'}`} role="status">
               {inherits
                 ? 'Ce projet suit les réglages globaux du council. Enregistrer crée des réglages propres à ce projet.'
@@ -298,15 +300,15 @@ export function CouncilSettingsDialog({
             <>
               <section className="council-settings-section">
                 <div className="council-settings-head">
-                  <h3>Conseillers</h3>
+                  <h3>
+                    <Help text="Les personas cochées participent par défaut ; chacune est jouée par l’agent choisi ici, modifiable au lancement.">
+                      Conseillers
+                    </Help>
+                  </h3>
                   <button type="button" className="btn" disabled={disabled} onClick={() => setPersonasOpen(true)}>
                     Gérer les personas
                   </button>
                 </div>
-                <p className="hint">
-                  Les personas cochées participent par défaut ; chacune est jouée par l’agent choisi ici, modifiable au
-                  lancement.
-                </p>
                 <CouncilAdvisorList
                   personas={personas}
                   checkedIds={settings.defaultPersonaIds}
@@ -317,13 +319,19 @@ export function CouncilSettingsDialog({
                   onToggle={toggle}
                   onAssign={assign}
                 />
-                <p className={countError ? 'form-error' : 'hint'} role={countError ? 'alert' : undefined}>
+                <p className={countError ? 'form-error' : 'state-note'} role={countError ? 'alert' : undefined}>
                   {countError ?? `${plural(selected, 'participant')} par défaut.`}
                 </p>
               </section>
               <section className="council-settings-section">
                 <div className="council-settings-head">
-                  <h3>Compositions</h3>
+                  <h3>
+                    <Help
+                      text={`Proposées au lancement selon le type de question : en choisir une coche ses personas, que l’on ajuste ensuite. Chacune compte de ${MIN_ADVISORS} à ${MAX_ADVISORS} personas.`}
+                    >
+                      Compositions
+                    </Help>
+                  </h3>
                   <button
                     type="button"
                     className="btn"
@@ -338,10 +346,6 @@ export function CouncilSettingsDialog({
                     Nouvelle composition
                   </button>
                 </div>
-                <p className="hint">
-                  Proposées au lancement selon le type de question : en choisir une coche ses personas, que l’on ajuste
-                  ensuite. Chacune compte de {MIN_ADVISORS} à {MAX_ADVISORS} personas.
-                </p>
                 <CouncilCompositions
                   personas={personas}
                   compositions={normalized?.compositions ?? []}
@@ -351,8 +355,9 @@ export function CouncilSettingsDialog({
                 />
               </section>
               <section className="council-settings-section">
-                <h3>Chairman</h3>
-                <p className="hint">Rédige la synthèse à partir des avis et des relectures croisées.</p>
+                <h3>
+                  <Help text="Rédige la synthèse à partir des avis et des relectures croisées.">Chairman</Help>
+                </h3>
                 <LlmSelector
                   agents={agents}
                   value={settings.chairman}
@@ -369,11 +374,9 @@ export function CouncilSettingsDialog({
                   onChange={(event) => setSettings({ ...settings, readProject: event.target.checked })}
                 />
                 <span>
-                  Lire le projet par défaut
-                  <span className="hint">
-                    {' '}
-                    : les conseillers d’un council lancé depuis un projet peuvent consulter son dépôt en lecture seule.
-                  </span>
+                  <Help text="Les conseillers d’un council lancé depuis un projet peuvent consulter son dépôt en lecture seule.">
+                    Lire le projet par défaut
+                  </Help>
                 </span>
               </label>
             </>

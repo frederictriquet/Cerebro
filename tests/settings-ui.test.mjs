@@ -12,6 +12,9 @@ import * as format from '../web/src/format.ts';
 import * as catalog from '../web/src/settings/catalog.ts';
 import * as general from '../web/src/settings/general.ts';
 import * as slackSettings from '../web/src/settings/slack-settings.ts';
+import { HelpStub } from './fixtures/component-harness.mjs';
+import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
+const helpModule = { Help: HelpStub };
 
 // [SPEC-UI-9] The Settings space rendered in memory with the Vite transformer: no DOM, no server. The stubs stand for
 // what reads the server (store, machine settings, saves) or opens a window; what is checked is what each card shows
@@ -236,6 +239,7 @@ const controls = await (
   '../async-action.ts': asyncAction,
   '../ChoiceGroup.tsx': { ChoiceGroup },
   '../LlmSelector.tsx': { LlmSelector },
+  '../Help.tsx': helpModule,
   '../store.tsx': { useStore },
   './use-autosave.ts': autosave,
 });
@@ -271,6 +275,7 @@ const projectCardModules = (reactModule) => ({
   '../PathInput.tsx': { PathInput: ({ value }) => h('div', { 'data-stub': 'path', 'data-value': value }) },
   '../PersonasDialog.tsx': { PersonasDialog: marker('personas') },
   '../route.ts': { go: (target) => navigations.push(target) },
+  '../Help.tsx': helpModule,
   '../store.tsx': { useStore },
   '../WorkspaceModeControl.tsx': {
     WorkspaceModeControl: ({ project }) => h('div', { 'data-stub': 'workspace', 'data-project': project.id }),
@@ -347,10 +352,10 @@ test('un choix, une case et un texte montrent la valeur du serveur, et l’éche
   const refused = withState({ error: 'Paramètres de commits invalides' }, choice);
   assert.deepEqual(checkedText(refused, 'Découpage'), ['Un commit par intention']);
   assert.deepEqual(alerts(refused), ['Paramètres de commits invalides']);
-  assert.match(
-    refused,
-    /<p class="hint">Appliqué par « Commit… »\.<\/p><p class="form-error setting-error" role="alert">/,
-  );
+  // What the setting does opens from its label: nothing is written under the line, the error is right under the control.
+  assert.deepEqual(helpsOf(refused), [{ label: 'Découpage', text: 'Appliqué par « Commit… ».' }]);
+  assert.doesNotMatch(refused, /class="hint"/);
+  assert.match(refused, /<\/div><p class="form-error setting-error" role="alert">/);
 
   // While a save runs, the control is off.
   assert.equal([...withState({ busy: true }, choice).matchAll(/disabled=""/g)].length, 2);
@@ -397,16 +402,17 @@ test('un choix, une case et un texte montrent la valeur du serveur, et l’éche
   assert.deepEqual(alerts(text), ['Chemins invalides']);
 });
 
-test('un réglage tient sur une ligne : libellé, contrôles avec leur unité, aide en petit dessous, puis l’erreur', () => {
+test('un réglage tient sur une ligne : libellé portant son aide, contrôles avec leur unité, puis l’erreur', () => {
   const line = html(
     h(controls.Setting, { label: 'Délai', unit: 's avant alerte', hint: 'Aide', error: 'Refusé' }, h('input')),
   );
   assert.equal(
-    line,
+    foldHelp(line),
     '<div class="setting"><span class="field-label">Délai</span><div class="setting-control"><input/>' +
-      '<span class="unit">s avant alerte</span></div><p class="hint">Aide</p>' +
+      '<span class="unit">s avant alerte</span></div>' +
       '<p class="form-error setting-error" role="alert">Refusé</p></div>',
   );
+  assert.deepEqual(helpsOf(line), [{ label: 'Délai', text: 'Aide' }]);
   // Without a unit there is no empty span. Where the control goes is the style's: tests/label-same-line.test.mjs.
   const bare = html(h(controls.Setting, { label: 'Agent', error: null }, h('input')));
   assert.equal(
@@ -426,8 +432,12 @@ test('un réglage tient sur une ligne : libellé, contrôles avec leur unité, a
       }),
     ),
   );
-  assert.match(lone, /^<div class="setting"><span class="field-label">Push<\/span><div class="setting-control"><label/);
-  assert.match(lone, /<p class="hint">Aide du push<\/p><\/div>$/);
+  assert.match(
+    foldHelp(lone),
+    /^<div class="setting"><span class="field-label">Push<\/span><div class="setting-control"><label/,
+  );
+  assert.deepEqual(helpsOf(lone), [{ label: 'Push', text: 'Aide du push' }]);
+  assert.doesNotMatch(lone, /class="hint"/);
   assert.deepEqual(checkbox(lone, 'dès qu’un commit arrive'), { checked: true, disabled: false });
   // Without it the switch is bare, to sit with the others of a `Setting`.
   const bareToggle = withState({}, () =>
@@ -451,10 +461,8 @@ test('un nombre court dit son unité à côté du champ', () => {
       }),
     ),
   );
-  assert.match(
-    number,
-    /data-field="batchMinutes"[^>]*value="2"\/><span class="unit">min<\/span><\/div><p class="hint">Minutes entre deux lots\./,
-  );
+  assert.match(number, /data-field="batchMinutes"[^>]*value="2"\/><span class="unit">min<\/span><\/div><\/div>$/);
+  assert.deepEqual(helpsOf(number), [{ label: 'Lots', text: 'Minutes entre deux lots.' }]);
 });
 
 test('les groupes d’un agent, d’un modèle et d’un effort ont un sous-titre, pas un libellé de ligne', () => {
@@ -469,8 +477,8 @@ test('les groupes d’un agent, d’un modèle et d’un effort ont un sous-titr
       }),
     ),
   );
-  assert.match(group, /^<div class="setting-group"><h4 class="settings-sub">Message<\/h4>/);
-  assert.match(group, /<p class="hint">Aide du message<\/p>/);
+  assert.match(foldHelp(group), /^<div class="setting-group"><h4 class="settings-sub">Message<\/h4>/);
+  assert.deepEqual(helpsOf(group), [{ label: 'Message', text: 'Aide du message' }]);
   const none = withState({}, () =>
     html(
       h(controls.ProjectLlm, {
@@ -608,9 +616,11 @@ test('« Général » montre le projet tel que le serveur le garde, et ne dépla
   assert.doesNotMatch(green, /<button type="button" class="btn"/, 'the card holds no one-off button');
   // The two switches share the line « Onglet », with the help under it, as in the mockup.
   assert.match(
-    green,
-    /<span class="field-label">Onglet<\/span><div class="setting-control"><label[^>]*><input type="checkbox"[^>]*\/>épinglé<\/label><label[^>]*><input type="checkbox"[^>]*\/>en pause<\/label><\/div><p class="hint">Épinglé : projet ouvert/,
+    foldHelp(green),
+    /<span class="field-label">Onglet<\/span><div class="setting-control"><label[^>]*><input type="checkbox"[^>]*\/>épinglé<\/label><label[^>]*><input type="checkbox"[^>]*\/>en pause<\/label><\/div><\/div>$/,
   );
+  assert.match(helpsOf(green)[0].text, /^Épinglé : projet ouvert/);
+  assert.doesNotMatch(green, /class="hint"/);
 
   // A swatch saves at the click, « Aucune couleur » clears the colour, the custom field saves when it is left.
   const tree = expand(direct.GeneralCard({ project: project({ id: 'pg' }) }));
@@ -694,8 +704,9 @@ test('« Sessions par défaut » reprend les valeurs du projet, et le prompt n�
   assert.match(markup, /<textarea[^>]*>Relire le diff<\/textarea>/);
   assert.match(markup, /data-stub="workspace" data-project="p\d+"/);
   assert.match(markup, /<div class="setting"><span class="field-label">Dossier<\/span>/);
-  assert.match(markup, /<span class="field-label">Prompt<\/span><div class="setting-control"><textarea/);
-  assert.match(markup, /les deux écrans partagent ces valeurs/);
+  assert.match(foldHelp(markup), /<span class="field-label">Prompt<\/span><div class="setting-control"><textarea/);
+  assert.deepEqual(helpsOf(markup), [{ label: 'Prompt', text: 'Texte proposé au départ dans « Nouvelle session ».' }]);
+  assert.doesNotMatch(markup, /class="hint"/);
   assert.match(
     sessions({ sessionDefaults: { agent: 'codex', model: 'gpt', effort: 'low', mode: 'plan', prompt: '' } }),
     /data-value="plan"/,
@@ -722,7 +733,11 @@ test('« Commit et push » : découpage, message et push auto viennent du projet
   // The selector gets the agent, the model and the effort of the commit settings, not the split.
   assert.deepEqual(llmValues(single), [{ agent: 'claude', model: 'sonnet', effort: 'medium' }]);
   assert.match(single, /<span class="field-label">Push<\/span><div class="setting-control"><label/);
-  assert.match(single, /<h4 class="settings-sub">Message<\/h4>/);
+  assert.match(foldHelp(single), /<h4 class="settings-sub">Message<\/h4>/);
+  assert.deepEqual(
+    helpsOf(single).map((help) => help.label),
+    ['Découpage', 'Message'],
+  );
   assert.deepEqual(checkbox(single, 'dès qu’un commit arrive sur la branche du dossier du projet'), {
     checked: false,
     disabled: false,
@@ -753,8 +768,14 @@ test('« Automatisation » : déclencheurs, découpage, seuil et lancement vienn
   assert.deepEqual(checkedText(defaults, 'Lancement'), ['automatique']);
   assert.deepEqual(llmValues(defaults), [{ agent: 'claude', model: 'sonnet', effort: 'high' }]);
   assert.match(defaults, /value="0,90"/);
-  assert.match(defaults, /Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche/);
-  assert.match(defaults, /Les questions sont toutes posées dès l’analyse/);
+  const launch = helpsOf(defaults).find((help) => help.label === 'Lancement');
+  assert.match(launch.text, /Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche/);
+  assert.match(launch.text, /Les questions sont toutes posées dès l’analyse/);
+  assert.match(
+    helpsOf(defaults).find((help) => help.label === 'Analyse').text,
+    /bouton « Analyser » de la colonne Analyse du Pipeline/,
+  );
+  assert.doesNotMatch(defaults, /class="hint"/);
   assert.equal(selects(defaults), 0, 'aucune liste déroulante');
 
   const own = card({
@@ -767,12 +788,13 @@ test('« Automatisation » : déclencheurs, découpage, seuil et lancement vienn
   });
   // Three switches on the line « Analyse », the launch as a group of buttons with its label above.
   assert.match(
-    own,
-    /<span class="field-label">Analyse<\/span><div class="setting-control">(<label[^>]*><input type="checkbox"[^>]*\/>[^<]*<\/label>){3}<\/div><p class="hint">Quand une tâche est analysée/,
+    foldHelp(own),
+    /<span class="field-label">Analyse<\/span><div class="setting-control">(<label[^>]*><input type="checkbox"[^>]*\/>[^<]*<\/label>){3}<\/div><\/div>/,
   );
-  assert.match(own, /<div class="setting"><span class="field-label">Lancement<\/span>/);
+  assert.match(helpsOf(own).find((help) => help.label === 'Analyse').text, /^Quand une tâche est analysée/);
+  assert.match(foldHelp(own), /<div class="setting"><span class="field-label">Lancement<\/span>/);
   assert.match(
-    own,
+    foldHelp(own),
     /<span class="field-label">Seuil<\/span><div class="setting-control"><input[^>]*\/><span class="unit">de 0 à 1<\/span>/,
   );
   assert.deepEqual(checkbox(own, 'à la création'), { checked: false, disabled: false });
@@ -903,7 +925,7 @@ test('« Supprimer le projet » est coupé avec sa raison tant qu’une session 
     guarded,
     /<button type="button" disabled="" title="Décochez la protection des sessions de ce projet avant de le supprimer\.">Supprimer<\/button>/,
   );
-  assert.match(guarded, /<span class="hint">Décochez la protection/);
+  assert.match(guarded, /<span class="state-note">Décochez la protection/);
   asyncAction.error = 'Suppression impossible';
   assert.deepEqual(alerts(remove(false)), ['Suppression impossible']);
   asyncAction.error = null;
@@ -931,13 +953,12 @@ test('« Slack du projet » : réglages de la machine, aucun envoi, ou réglages
   const render = (slack) => html(h(slackCard.ProjectSlackCard, { project: project({ slackSettings: slack }) }));
   const follow = render(null);
   assert.deepEqual(checkedText(follow, 'Envois Slack du projet'), ['Réglages généraux']);
-  assert.match(follow, /Le projet suit les réglages Slack de la machine/);
+  assert.doesNotMatch(follow, /class="hint"/, 'what each choice does is the help of the card, not a paragraph');
   assert.doesNotMatch(follow, /<fieldset/);
   assert.match(follow, /data-stub="lead"/);
 
   const off = render({ mode: 'off', ...posting() });
   assert.deepEqual(checkedText(off, 'Envois Slack du projet'), ['Aucun envoi']);
-  assert.match(off, /<code>cerebro-notify<\/code> est refusé/);
   assert.doesNotMatch(off, /<fieldset/);
 
   const own = render({
@@ -1022,6 +1043,7 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
       extensionTargetSummary: (ext) => ext.target,
     },
     '../format.ts': format,
+    '../Help.tsx': helpModule,
     '../store.tsx': { useStore },
     './controls.tsx': controls,
     './use-autosave.ts': autosave,
@@ -1093,6 +1115,7 @@ const machineCards = await (
     useMachineInfo: () => machineInfo.value,
     versionLabel: (version) => `v${version}`,
   },
+  '../Help.tsx': helpModule,
   '../store.tsx': { useStore },
   '../TrustFoldersSettings.tsx': {
     TrustFoldersPanel: ({ enabled }) => h('div', { 'data-stub': 'trust', 'data-enabled': String(enabled) }),
@@ -1119,13 +1142,17 @@ test('les cartes de la machine lisent les réglages que la barre d’état lit',
   const quiet = html(h(machineCards.NotificationsCard));
   // The browser's two boxes share the line « Navigateur », the silence has its own line.
   assert.match(
-    html(h(machineCards.NotificationsCard)),
+    foldHelp(html(h(machineCards.NotificationsCard))),
     /<span class="field-label">Navigateur<\/span><div class="setting-control"><label[^>]*><input type="checkbox"[^>]*\/>notifications<\/label><label[^>]*><input type="checkbox"[^>]*\/>son<\/label><\/div>/,
   );
-  assert.match(html(h(machineCards.NotificationsCard)), /<span class="field-label">Silence<\/span>/);
+  assert.match(foldHelp(html(h(machineCards.NotificationsCard))), /<span class="field-label">Silence<\/span>/);
   assert.deepEqual(checkbox(quiet, 'son'), { checked: false, disabled: false });
   assert.deepEqual(checkbox(quiet, 'notifications'), { checked: false, disabled: false });
-  assert.match(quiet, /valent pour ce navigateur/);
+  assert.deepEqual(
+    helpsOf(quiet).map((help) => help.label),
+    ['Navigateur', 'Silence'],
+  );
+  assert.match(helpsOf(quiet)[0].text, /valent pour ce navigateur/);
   assert.deepEqual(checkbox(quiet, 'pendant les réunions Outlook'), { checked: false, disabled: false });
   meetingState.on = true;
   assert.equal(checkbox(html(h(machineCards.NotificationsCard)), 'pendant les réunions Outlook').checked, true);
@@ -1186,6 +1213,7 @@ const space = await (
   '../MachineSwitcher.tsx': { useMachineInfo: () => ({ local: { name: 'atelier' } }) },
   '../frame/MachineSettings.tsx': { useMachineSettings: () => ({ usage: { usage: spaceState.usage } }) },
   '../route.ts': { href: (path) => path },
+  '../Help.tsx': helpModule,
   '../store.tsx': {
     useStore: () => ({
       projects: spaceState.projects,
@@ -1227,7 +1255,9 @@ const space = await (
   './settings.css': {},
 });
 const cardsOf = (markup) =>
-  [...markup.matchAll(/<h3 id="settings-(project|machine)-[a-z]+-title">([^<]*)<\/h3>/g)].map((m) => `${m[1]}:${m[2]}`);
+  [...foldHelp(markup).matchAll(/<h3 id="settings-(project|machine)-[a-z]+-title">([^<]*)<\/h3>/g)].map(
+    (m) => `${m[1]}:${m[2]}`,
+  );
 
 test('l’espace Réglages pose le projet et la machine côte à côte, sans les cartes d’un lot suivant', () => {
   spaceState.query = '';
@@ -1266,8 +1296,13 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /data-card="trust"/, 'the card of the trust is the one of its body');
   assert.match(markup, /<h1 class="sr-only">Réglages<\/h1>/);
   assert.match(markup, /placeholder="Chercher un réglage…"/);
-  assert.match(markup, /<h2 title="Projet · Fournil">Projet · Fournil<\/h2>/);
-  assert.match(markup, /<h2 title="Machine · atelier">Machine · atelier<\/h2>/);
+  assert.match(foldHelp(markup), /<h2>Projet · Fournil<\/h2>/);
+  assert.match(foldHelp(markup), /<h2>Machine · atelier<\/h2>/);
+  // The whole title opens first in the help of the heading, which keeps what the column covers.
+  assert.match(
+    helpsOf(markup).find((tip) => tip.label === 'Projet · Fournil').text,
+    /^<strong>Projet · Fournil<\/strong>S’applique aux sessions de ce projet/,
+  );
   assert.equal([...markup.matchAll(/enregistré automatiquement/g)].length, 2);
   assert.match(markup, /data-card="delete" data-protected="false"/);
   const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
@@ -1295,7 +1330,7 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
   ]);
   assert.match(all, /Choisissez un projet dans la barre du haut pour régler ses sessions par défaut/);
   assert.match(all, /<p class="meta">Choisissez un projet dans la barre du haut\.<\/p>/);
-  assert.match(all, /<h2 title="Projet">Projet<\/h2>/);
+  assert.match(foldHelp(all), /<h2>Projet<\/h2>/);
   assert.equal([...all.matchAll(/enregistré automatiquement/g)].length, 1, 'only the machine column saves by itself');
 
   spaceState.projects = [];
@@ -1418,7 +1453,10 @@ test('la feuille de style range les cartes en colonnes de 300 px, « Comptes LLM
   // help under the line, small and gray.
   assert.match(css, /\.settings-card \.setting \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
   assert.match(css, /\.settings-card \.setting > \.field-label \{[^}]*flex: 0 0 82px;/);
-  assert.match(css, /\.settings-card \.hint \{[^}]*flex: 1 1 100%;[^}]*font-size: 11px;/);
+  assert.match(
+    css,
+    /\.settings-card \.hint,\s*\.settings-card \.state-note \{[^}]*flex: 1 1 100%;[^}]*font-size: 11px;/,
+  );
   assert.match(css, /\.setting-control \{[^}]*flex-wrap: wrap;/);
   assert.match(css, /\.settings-card \.threshold-field \{[^}]*width: 56px;/);
   // The boxes of the cards are drawn as switches: 26 by 15 pixels, the knob at the right once checked.
@@ -1462,6 +1500,7 @@ const provided = await (
   'react/jsx-runtime': jsx,
   '../api.ts': { getSlackStatus: async () => ({ enabled: true }) },
   '../format.ts': format,
+  '../Help.tsx': helpModule,
   '../store.tsx': { useStore: () => ({ connected: true }) },
   '../TrustFoldersSettings.tsx': { useTrustFolders: () => sharedSettings.trustFolders },
   '../UsageGauges.tsx': { useUsage: () => sharedSettings.usage },
@@ -1482,4 +1521,36 @@ test('le cadre fournit une seule fois l’état de la machine aux cartes et à l
   const markup = html(h(provided.MachineSettingsProvider, null, h(Reader)));
   assert.match(markup, /data-same="true,true" data-slack="null" data-failure="null"/);
   assert.throws(() => html(h(Reader)), /hors du MachineSettingsProvider/);
+});
+
+test('the cards that explain themselves do it in the help of their title, and the phrases are not written in the cards', () => {
+  const helped = Object.fromEntries(
+    [...catalog.PROJECT_CARDS, ...catalog.MACHINE_CARDS].map((card) => [`${card.column}:${card.id}`, card.help]),
+  );
+  assert.match(helped['project:sessions'], /Le formulaire « Nouvelle session » enregistre ses choix ici/);
+  assert.match(helped['project:commit'], /indépendants de ceux des sessions/);
+  assert.match(helped['project:resolution'], /Résoudre avec l’IA/);
+  assert.match(helped['project:planning'], /carte Planificateur/);
+  assert.match(helped['project:slack'], /cerebro-notify/);
+  assert.match(helped['project:extensions'], /Serveurs MCP et dossiers de skills/);
+  assert.match(helped['project:delete'], /les worktrees restent dans l’inventaire global/);
+  assert.match(helped['machine:topics'], /pipelines suivis toutes les 30 s/);
+  // The space draws that help on the title of the card, and writes no paragraph for it.
+  spaceState.query = '';
+  spaceState.projects = [{ id: 'p1' }];
+  const markup = html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }));
+  const tips = helpsOf(markup);
+  assert.deepEqual(
+    tips.find((tip) => tip.label === 'Sessions par défaut'),
+    {
+      label: 'Sessions par défaut',
+      text: helped['project:sessions'],
+    },
+  );
+  assert.deepEqual(tips.find((tip) => tip.label === 'Topics de la machine')?.text, helped['machine:topics']);
+  assert.equal(
+    tips.find((tip) => tip.label === 'Général'),
+    undefined,
+    'a card with nothing to explain has a plain title',
+  );
 });

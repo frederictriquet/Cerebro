@@ -4,6 +4,7 @@ import { taskTitle } from '../backlog/tasks.ts';
 import { latestResult, splitView, TRIGGER_LABELS } from '../backlog/decision-model.ts';
 import { useTaskDecision } from '../backlog/useTaskDecision.ts';
 import { formatDateTime, plural, relativeTime } from '../format.ts';
+import { Help } from '../Help.tsx';
 import { useNow } from '../polling.tsx';
 import { elapsed } from './pipeline-model.ts';
 import { isEditable, SubtasksEditor } from './SubtasksEditor.tsx';
@@ -171,16 +172,16 @@ function Split({ taskId, onClose }: { taskId: string; onClose: () => void }) {
                 <p className="pl-plan">
                   <b>Plan</b> {split.plan}
                 </p>
-                <div className="pl-sec pl-secpad">Prérequis repérés à l’analyse</div>
+                <div className="pl-sec pl-secpad">
+                  <Help text="Statuts repris des sous-tâches de session : À faire, En cours, Bloquée, Terminée, Annulée. « Bloquée » nomme son prérequis.">
+                    Prérequis repérés à l’analyse
+                  </Help>
+                </div>
                 <div className="pl-legend" aria-label="Légende des prérequis">
                   <span className="pl-pill warn">ta réponse ou ton action</span>
                   <span className="pl-pill info">une autre tâche ou sous-tâche</span>
                   <span className="pl-pill">place, quota ou heure posée</span>
                 </div>
-                <p className="pl-note">
-                  Statuts repris des sous-tâches de session : À faire, En cours, Bloquée, Terminée, Annulée. « Bloquée »
-                  nomme son prérequis.
-                </p>
               </>
             )}
           </>

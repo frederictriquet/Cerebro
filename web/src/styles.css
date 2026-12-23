@@ -1112,7 +1112,8 @@ label.block {
   margin-bottom: 10px;
 }
 
-.hint {
+.hint,
+.state-note {
   color: var(--faint);
   font-size: 12px;
 }
@@ -3152,4 +3153,63 @@ a.btn:hover {
     background: transparent;
     box-shadow: none;
   }
+}
+
+/* [SPEC-UI-1] The help of a label: dotted underline and help cursor on the label, the text in a tip in the top layer. */
+.help {
+  text-decoration: underline dotted var(--faint);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+.help:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+.help-tip {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  margin: 0;
+  padding: 6px 8px;
+  overflow: visible;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  cursor: default;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.45;
+  text-align: left;
+  text-decoration: none;
+  text-transform: none;
+  white-space: normal;
+}
+
+.help-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-list dt {
+  font-weight: 600;
+}
+
+.help-list dd {
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+
+.help-tip strong {
+  display: block;
+  margin-bottom: 2px;
 }

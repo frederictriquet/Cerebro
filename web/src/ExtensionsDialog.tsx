@@ -545,13 +545,18 @@ export function ExtensionsDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal title="Catalogue des fonctionnalités supplémentaires" onClose={onClose}>
-      <div className="extensions-dialog">
-        <p className="hint">
+    <Modal
+      title="Catalogue des fonctionnalités supplémentaires"
+      help={
+        <>
           Serveurs MCP (HTTP ou <code>stdio</code>) et dossiers locaux de skills déclarés une fois pour toutes, montés
           uniquement dans les sessions des projets où ils sont activés (Claude, Codex, Gemini, Grok) sans toucher aux
           dépôts Git.
-        </p>
+        </>
+      }
+      onClose={onClose}
+    >
+      <div className="extensions-dialog">
         {deleteError ? (
           <p className="form-error" role="alert">
             {deleteError}

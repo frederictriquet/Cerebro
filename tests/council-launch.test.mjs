@@ -220,6 +220,7 @@ async function fixture(t, projectId, setup = () => {}) {
     './format.ts': format,
     './DelayedActionButton.tsx': { DelayedActionButton() {} },
     './ChoiceGroup.tsx': { ChoiceGroup },
+    './Help.tsx': { Help() {} },
     './LlmSelector.tsx': { LlmSelector },
     './PersonasDialog.tsx': { PersonasDialog },
     './Dialog.tsx': { Modal },

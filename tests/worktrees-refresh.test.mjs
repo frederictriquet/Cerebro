@@ -7,6 +7,8 @@ import * as shared from '../shared/worktrees.ts';
 import * as format from '../web/src/format.ts';
 import * as model from '../web/src/worktrees/model.ts';
 import { view } from './fixtures/worktree-view.mjs';
+import { HelpStub } from './fixtures/component-harness.mjs';
+const helpModule = { Help: HelpStub };
 
 // [SPEC-UI-8] [SPEC-UI-4] The copies of the Git space and the copies counted by the rail, the home strip and its panel
 // come from two readings: the panel of the Git space refreshes both, so the numbers follow what is done to a copy.
@@ -58,6 +60,7 @@ const { Worktrees, placeInspector } = await (
   '../format.ts': format,
   '../git/CopiesTable.tsx': { CopiesTable },
   '../git/CopyInspector.tsx': { CopyInspector: stub('inspector') },
+  '../Help.tsx': helpModule,
   '../store.tsx': { useStore: () => ({ projects: [], updateProject() {} }) },
   '../worktrees.css': {},
   './CleanedHistory.tsx': { CleanedHistory: stub('history') },

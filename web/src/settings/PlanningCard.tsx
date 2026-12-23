@@ -111,7 +111,6 @@ export function PlanningCard({ project }: { project: Project }) {
           toPatch={(proposeSessionOnQuota) => ({ planningSettings: { proposeSessionOnQuota } })}
         />
       </Setting>
-      <p className="hint">Les plafonds de la machine s’appliquent en plus : voir la carte Planificateur.</p>
     </>
   );
 }

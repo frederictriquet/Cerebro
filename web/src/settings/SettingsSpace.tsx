@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { useMachineSettings } from '../frame/MachineSettings.tsx';
+import { Help } from '../Help.tsx';
 import { useMachineInfo } from '../MachineSwitcher.tsx';
 import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
@@ -103,7 +104,7 @@ function Card({ card, resetKey, children }: { card: SettingsCard; resetKey?: str
       aria-labelledby={`${domId}-title`}
       tabIndex={-1}
     >
-      <h3 id={`${domId}-title`}>{card.title}</h3>
+      <h3 id={`${domId}-title`}>{card.help === undefined ? card.title : <Help text={card.help}>{card.title}</Help>}</h3>
       <ErrorBoundary zone={card.title} resetKey={resetKey}>
         {children}
       </ErrorBoundary>
@@ -222,25 +223,39 @@ export function SettingsSpace({ project }: { project: Project | null }) {
             </nav>
             <div className="settings-boxes">
               <section className="settings-box" aria-label="Portée">
-                <h3>Portée</h3>
-                <dl>
-                  {SCOPE_LEVELS.map(({ level, rule }) => (
-                    <div key={level}>
-                      <dt>{level}</dt>
-                      <dd>{rule}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <h3>
+                  <Help
+                    text={
+                      <dl className="help-list">
+                        {SCOPE_LEVELS.map(({ level, rule }) => (
+                          <div key={level}>
+                            <dt>{level}</dt>
+                            <dd>{rule}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    }
+                  >
+                    Portée
+                  </Help>
+                </h3>
               </section>
               <section className="settings-box" aria-label="Rassemble ici">
-                <h3>Rassemble ici</h3>
-                <ul>
-                  {GATHERED.map(({ was, now }) => (
-                    <li key={was}>
-                      {was} <span aria-hidden="true">→</span> {now.join(' · ')}
-                    </li>
-                  ))}
-                </ul>
+                <h3>
+                  <Help
+                    text={
+                      <ul className="help-list">
+                        {GATHERED.map(({ was, now }) => (
+                          <li key={was}>
+                            {was} <span aria-hidden="true">→</span> {now.join(' · ')}
+                          </li>
+                        ))}
+                      </ul>
+                    }
+                  >
+                    Rassemble ici
+                  </Help>
+                </h3>
               </section>
             </div>
           </div>
@@ -248,12 +263,22 @@ export function SettingsSpace({ project }: { project: Project | null }) {
 
         <section className="settings-column" aria-label="Réglages du projet">
           <header className="settings-column-head">
-            <h2 title={projectTitle}>{projectTitle}</h2>
-            {project === null ? null : (
-              <p className="meta" title="S’applique aux sessions de ce projet ; change avec l’onglet de projet.">
-                S’applique aux sessions de ce projet ; change avec l’onglet de projet.
-              </p>
-            )}
+            <h2>
+              {project === null ? (
+                projectTitle
+              ) : (
+                <Help
+                  text={
+                    <>
+                      <strong>{projectTitle}</strong>
+                      S’applique aux sessions de ce projet ; change avec l’onglet de projet.
+                    </>
+                  }
+                >
+                  {projectTitle}
+                </Help>
+              )}
+            </h2>
             {project === null ? null : (
               <AutosavePill title="Un choix s’enregistre au clic, un texte à la sortie du champ. Le nom et le dossier ont leur bouton « Enregistrer »." />
             )}
@@ -286,10 +311,18 @@ export function SettingsSpace({ project }: { project: Project | null }) {
 
         <section className="settings-column" aria-label="Réglages de la machine">
           <header className="settings-column-head">
-            <h2 title={`Machine · ${machine}`}>{`Machine · ${machine}`}</h2>
-            <p className="meta" title="S’applique à toutes les sessions de cette machine, quel que soit le projet.">
-              S’applique à toutes les sessions de cette machine, quel que soit le projet.
-            </p>
+            <h2>
+              <Help
+                text={
+                  <>
+                    <strong>{`Machine · ${machine}`}</strong>
+                    S’applique à toutes les sessions de cette machine, quel que soit le projet.
+                  </>
+                }
+              >
+                {`Machine · ${machine}`}
+              </Help>
+            </h2>
             <AutosavePill title="Un choix s’enregistre au clic, un texte à la sortie du champ." />
           </header>
           <div className="settings-column-body">
