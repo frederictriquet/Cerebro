@@ -363,7 +363,7 @@ li.task-line.selected {
 .task-table .epic-line-body {
   display: flex;
   flex-wrap: nowrap;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   padding: 3px 10px 3px 4px;
 }
@@ -716,7 +716,7 @@ li.task-line.selected {
 
 .task-link {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 4px 8px;
   min-width: 0;
   padding: 1px 0;

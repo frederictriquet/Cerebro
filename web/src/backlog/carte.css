@@ -188,10 +188,11 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  /* [SPEC-UI-1] The name of a lane meets the first line of its first card, not the middle of the lane (`--lead`). */
+  justify-content: flex-start;
   gap: 2px;
   box-sizing: border-box;
-  padding: 4px 10px;
+  padding: var(--lead, 4px) 10px 4px;
   overflow: hidden;
   border: 0;
   background: transparent;
@@ -468,7 +469,7 @@ button.carte-lane-head:hover {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 4px 12px;
   min-height: 28px;
   padding: 3px 10px;

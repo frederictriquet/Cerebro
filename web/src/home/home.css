@@ -755,7 +755,7 @@
 
 .home-mini {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   min-height: 30px;
   padding: 3px 10px;
@@ -766,7 +766,7 @@
 .home-mini-main {
   display: flex;
   flex: 1 1 auto;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
   color: var(--text);

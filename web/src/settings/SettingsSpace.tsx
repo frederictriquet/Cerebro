@@ -145,7 +145,7 @@ function MenuSection({
 }) {
   return (
     <div className="settings-menu-section">
-      <h3>{title}</h3>
+      <h3 title={title}>{title}</h3>
       {cards.length === 0 && empty !== undefined ? <p className="meta">{empty}</p> : null}
       <ul>
         {cards.map((card) => {
@@ -262,7 +262,7 @@ export function SettingsSpace({ project }: { project: Project | null }) {
 
         <section className="settings-column" aria-label="Réglages du projet">
           <header className="settings-column-head">
-            <h2>{projectTitle}</h2>
+            <h2 title={projectTitle}>{projectTitle}</h2>
             {project === null ? null : (
               <p className="meta" title="S’applique aux sessions de ce projet ; change avec l’onglet de projet.">
                 S’applique aux sessions de ce projet ; change avec l’onglet de projet.
@@ -300,7 +300,7 @@ export function SettingsSpace({ project }: { project: Project | null }) {
 
         <section className="settings-column" aria-label="Réglages de la machine">
           <header className="settings-column-head">
-            <h2>{`Machine · ${machine}`}</h2>
+            <h2 title={`Machine · ${machine}`}>{`Machine · ${machine}`}</h2>
             <p className="meta" title="S’applique à toutes les sessions de cette machine, quel que soit le projet.">
               S’applique à toutes les sessions de cette machine, quel que soit le projet.
             </p>

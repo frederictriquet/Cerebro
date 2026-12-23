@@ -142,7 +142,7 @@
 .topic-list-head,
 .topic-section-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
 }
@@ -403,7 +403,7 @@
 
 .topic-detail-sec {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   margin-top: 4px;

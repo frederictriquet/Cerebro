@@ -411,6 +411,28 @@ test('every card and every button is a real button of the page: Tab reaches it, 
   );
 });
 
+test('[SPEC-UI-1] the name of a lane starts at the first line of its first card, not centered on the lane', () => {
+  const html = markup(props(setup()));
+  const heads = [
+    ...html.matchAll(/class="carte-lane-head"[^>]*style="top:([\d.]+)px;[^"]*height:([\d.]+)px;--lead:([\d.]+)px"/g),
+  ];
+  assert.ok(heads.length >= 3, 'every lane has a head with its lead');
+  const cards = [
+    ...html.matchAll(/style="left:[\d.]+px;top:([\d.]+)px;width:[\d.]+px;height:[\d.]+px" data-card=/g),
+  ].map(([, y]) => Number(y));
+  // 7 px: the distance from the top of a card to the top of a lane name whose first line is level with the card title.
+  const CARD_FIRST_LINE = 7;
+  for (const [, top, height, lead] of heads) {
+    const inside = cards.filter((y) => y >= Number(top) - 1 && y < Number(top) + Number(height));
+    if (inside.length === 0) assert.equal(Number(lead), 4, 'an empty lane keeps the minimum');
+    else assert.equal(Number(lead), Math.max(4, Math.min(...inside) - Number(top) + CARD_FIRST_LINE), `lane at ${top}`);
+  }
+  assert.ok(
+    heads.every(([, , , lead]) => Number(lead) > 4),
+    'the lead follows the first card: more than the minimum when the band has room above it',
+  );
+});
+
 test('the lanes are groups named by their project and title; the head of an epic is a button that picks the epic', async () => {
   const given = props(setup(), { pick: { projectId: 'p', selection: { kind: 'epic', id: 'e' } } });
   const html = markup(given);

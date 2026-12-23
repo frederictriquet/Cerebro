@@ -1517,8 +1517,8 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /data-card="agenda"/, 'the card of the agenda is the one of its body');
   assert.match(markup, /<h1 class="sr-only">Réglages<\/h1>/);
   assert.match(markup, /placeholder="Chercher un réglage…"/);
-  assert.match(markup, /<h2>Projet · Fournil<\/h2>/);
-  assert.match(markup, /<h2>Machine · atelier<\/h2>/);
+  assert.match(markup, /<h2 title="Projet · Fournil">Projet · Fournil<\/h2>/);
+  assert.match(markup, /<h2 title="Machine · atelier">Machine · atelier<\/h2>/);
   assert.equal([...markup.matchAll(/enregistré automatiquement/g)].length, 2);
   assert.match(markup, /data-card="delete" data-protected="false"/);
   const guarded = html(h(space.SettingsSpace, { project: project({ id: 'p-guarded' }) }));
@@ -1546,7 +1546,7 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
   ]);
   assert.match(all, /Choisissez un projet dans la barre du haut pour régler ses sessions par défaut/);
   assert.match(all, /<p class="meta">Choisissez un projet dans la barre du haut\.<\/p>/);
-  assert.match(all, /<h2>Projet<\/h2>/);
+  assert.match(all, /<h2 title="Projet">Projet<\/h2>/);
   assert.equal([...all.matchAll(/enregistré automatiquement/g)].length, 1, 'only the machine column saves by itself');
 
   spaceState.projects = [];

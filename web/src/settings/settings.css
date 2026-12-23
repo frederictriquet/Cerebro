@@ -66,6 +66,9 @@
 .settings-menu-section h3,
 .settings-box h3 {
   margin: 0 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -159,10 +162,14 @@
 }
 
 .settings-column-head h2 {
+  max-width: 100%;
   margin: 0;
+  overflow: hidden;
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .settings-column-head p {
@@ -232,7 +239,9 @@
 .settings-card .setting {
   display: grid;
   grid-template-columns: 82px minmax(0, 1fr);
-  align-items: center;
+  /* The label meets the first line of its controls, whatever their height; a short row stays centered in its minimum. */
+  align-items: baseline;
+  align-content: center;
   gap: 0 8px;
   min-width: 0;
   min-height: 28px;
@@ -258,7 +267,7 @@
 .setting-control {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 4px 12px;
   min-width: 0;
 }
@@ -315,7 +324,8 @@
 .settings-card .slack-field {
   display: grid;
   grid-template-columns: 82px minmax(0, 1fr);
-  align-items: center;
+  align-items: baseline;
+  align-content: center;
   gap: 0 8px;
   min-height: 28px;
 }
@@ -335,7 +345,8 @@
 .settings-card .slack-delay {
   display: grid;
   grid-template-columns: 82px 56px auto;
-  align-items: center;
+  align-items: baseline;
+  align-content: center;
   gap: 0 8px;
   min-height: 28px;
   color: var(--muted);
@@ -397,7 +408,8 @@
 .settings-card .edit-project label {
   display: grid;
   grid-template-columns: 82px minmax(0, 1fr);
-  align-items: center;
+  align-items: baseline;
+  align-content: center;
   gap: 0 8px;
   min-height: 30px;
   color: var(--muted);
@@ -444,6 +456,7 @@
 
 /* Switches, as in the mockup: the box keeps its keyboard and screen reader behaviour, only its look changes. */
 .settings-card input[type='checkbox'] {
+  --mark-h: 15px;
   appearance: none;
   position: relative;
   flex: none;
@@ -580,7 +593,7 @@
 
 .usage-table .usage-state .usage-state-line {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
 }
 
@@ -734,13 +747,14 @@
     border-bottom: 1px solid var(--line);
   }
 
+  /* The name of the machine is cut with « … » (the whole name is in the tooltip); the mention gives its room first and the pill stays whole. */
   .settings-column-head h2 {
-    flex: none;
+    flex: 0 1 auto;
     font-size: 13px;
   }
 
   .settings-column-head p {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     order: 0;
     overflow: hidden;
@@ -771,13 +785,13 @@
 .window-hours {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 8px 14px;
   padding: 2px 0 2px 90px;
 }
 
 .window-hour {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
 }

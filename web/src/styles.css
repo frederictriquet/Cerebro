@@ -466,11 +466,17 @@ textarea {
   margin: 0 0 4px;
 }
 
+/* [SPEC-UI-1] The cells of a row meet on the first line of their text; a table of one-line rows says otherwise (`middle`). */
+td,
+th {
+  vertical-align: baseline;
+}
+
 .slack-toggle,
 .slack-delay {
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   color: var(--text);
   cursor: pointer;
@@ -479,6 +485,13 @@ textarea {
 .slack-toggle input {
   width: auto;
   margin: 0;
+  /*
+   * [SPEC-UI-1] A box or a switch before a text that can wrap sits on its first line: the row is aligned on the
+   * baseline, which a box has at its bottom edge, so it goes down by half its height less the middle of the text.
+   */
+  position: relative;
+  top: calc(var(--mark-h, 13px) / 2 - 0.33em);
+  font-size: inherit;
 }
 
 .slack-delay {
@@ -1813,7 +1826,7 @@ a.btn:hover {
 .tuning-row {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
+  align-items: baseline;
   gap: 6px 10px;
   margin-bottom: 10px;
 }

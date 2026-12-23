@@ -248,7 +248,7 @@
 
 .m-card-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   min-width: 0;
 }
@@ -460,18 +460,22 @@
 
 .m-check {
   flex-direction: row;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
   min-height: 44px;
   color: var(--text);
   font-size: 15px;
   cursor: pointer;
+  padding-block: 11px;
 }
 
 .m-check input {
   width: 20px;
   height: 20px;
   margin: 0;
+  position: relative;
+  top: calc(10px - 0.33em);
+  font-size: inherit;
 }
 
 /* Dialogues de commit et de push du desktop, ouverts depuis la vue mobile : boutons à la taille du doigt. */
@@ -636,9 +640,21 @@
   font-size: 13px;
 }
 
+.m-session-status .dot,
+.m-card-head .dot {
+  position: relative;
+  top: calc(4px - 0.33em);
+}
+
+/* The pastille of a question carries a « ? » of its own size: its baseline is the one of that text. */
+.m-session-status .ask-mark,
+.m-card-head .ask-mark {
+  top: -1.7px;
+}
+
 .m-session-status {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   color: var(--text);
 }

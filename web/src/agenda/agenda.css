@@ -712,7 +712,7 @@
 
 .as-title {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   margin: 0 0 4px;
   color: var(--faint);
@@ -788,12 +788,14 @@
 
 .as-feed {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
 }
 
 .as-swatch {
   flex: none;
+  position: relative;
+  top: calc(4px - 0.33em);
   width: 8px;
   height: 8px;
   border-radius: 2px;

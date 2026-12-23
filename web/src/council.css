@@ -221,14 +221,16 @@
 .council-read-project {
   display: flex;
   flex-direction: row;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 8px;
   cursor: pointer;
 }
 .council-read-project input {
   width: auto;
   flex: none;
-  margin-top: 0.2rem;
+  position: relative;
+  top: calc(var(--mark-h, 13px) / 2 - 0.33em);
+  font-size: inherit;
 }
 .council-access-warning {
   color: var(--waiting);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Session, Task } from '../../../shared/types.ts';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { useStoredFlag } from '../storage.ts';
@@ -37,6 +37,8 @@ import './carte.css';
 
 /** Where this browser keeps whether the strip « Hors graphe » is open: by machine, since the origin is the machine's. */
 const STRIP_KEY = 'cerebro.mapStrip';
+/** Distance from the top of a card to the top of the lane name whose first line is level with the title of that card (measured: centers within 0.5 px). */
+const CARD_FIRST_LINE = 7;
 
 type MapToggle = 'critical' | 'done' | 'others';
 
@@ -498,7 +500,13 @@ function Lane({
       ) : null}
     </>
   );
-  const box = { top: placed?.y ?? 0, left: 0, width: GRID.head, height: placed?.height ?? 0 };
+  const top = placed?.y ?? 0;
+  // The name of the lane starts at the first line of its first card.
+  const firstCard = Math.min(
+    ...lane.nodes.map((node) => layout.cards.get(node.task.id)?.y ?? Number.POSITIVE_INFINITY),
+  );
+  const lead = Number.isFinite(firstCard) ? Math.max(4, firstCard - top + CARD_FIRST_LINE) : 4;
+  const box = { top, left: 0, width: GRID.head, height: placed?.height ?? 0, '--lead': `${lead}px` } as CSSProperties;
   return (
     <div
       role="group"
