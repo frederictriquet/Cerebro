@@ -2612,6 +2612,18 @@ a.btn:hover {
   flex-shrink: 0;
 }
 
+/* [SPEC-UI-9] VS Code takes the place of a space: it fills all the room under its bar, in the frame of the space and
+   without its padding, at any window size (its iframe has no height of its own). */
+.pane.padded:has(> .view-tab-panel > .code-editor) {
+  padding: 0;
+}
+
+.view-tab-panel:has(> .code-editor) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
 .code-editor {
   min-width: 0;
 }

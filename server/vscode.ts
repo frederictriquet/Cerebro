@@ -35,6 +35,8 @@ const LISTENING = /Web UI available at https?:\/\/[^\s/?]+:(\d+)/;
 // Conservé entre redémarrages : une iframe rechargée garde son cookie valide.
 const TOKEN_FILE = join(SERVER_DATA_DIR, 'token');
 const LOOPBACK = '127.0.0.1';
+// Cookie par lequel VS Code retient la langue d'affichage choisie dans son interface.
+const VSCODE_LOCALE_COOKIE = 'vscode.nls.locale';
 // Le premier lancement télécharge le serveur VS Code (~100 Mo).
 const READY_TIMEOUT_MS = 180_000;
 // Au-delà, l'API répond « pas prêt » et le client réessaie (la passerelle coupe à 10 s).
@@ -223,9 +225,13 @@ export class VscodeServer {
 }
 
 // Le jeton Cerebro reste ici. Un x-forwarded-prefix posé par la passerelle d'une autre machine est conservé.
+// [SPEC-VS-1] VS Code s'affiche toujours en anglais : pour une autre langue, le navigateur charge les traductions du
+// CDN de Microsoft, publiées pour la dernière version seulement. Avec le serveur que `code serve-web` a téléchargé plus
+// tôt, elles ne tombent plus en face des textes (« Welcome » devient « Exécuter le fichier actif dans le terminal
+// actif ») ; seul l'anglais est livré avec le serveur. Le cookie de langue est retiré pour la même raison.
 function relayHeaders(request: FastifyRequest, base: OutgoingHttpHeaders): OutgoingHttpHeaders {
-  const headers = { ...base };
-  const cookie = withoutCookie(request.headers.cookie, 'cerebro_token');
+  const headers: OutgoingHttpHeaders = { ...base, 'accept-language': 'en' };
+  const cookie = withoutCookie(withoutCookie(request.headers.cookie, 'cerebro_token'), VSCODE_LOCALE_COOKIE);
   if (cookie === undefined) delete headers.cookie;
   else headers.cookie = cookie;
   headers['x-forwarded-host'] ??= request.headers.host;
