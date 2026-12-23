@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as analysis from '../shared/analysis.ts';
-import * as epicReview from '../shared/epic-review.ts';
 import * as machineTypes from '../shared/machine.ts';
 import * as sharedTypes from '../shared/types.ts';
 import * as format from '../web/src/format.ts';
@@ -195,11 +194,6 @@ const store = {
   setProjectPaused: async () => {},
   deleteProject: async () => {},
   tasks: [],
-  analyzeOpenCalls: [],
-  analyzeOpenTasks: async (projectId) => {
-    store.analyzeOpenCalls.push(projectId);
-    return 2;
-  },
 };
 const useStore = () => store;
 const posting = (overrides = {}) => ({
@@ -830,56 +824,28 @@ test('« Automatisation » : le seuil s’enregistre à la sortie du champ, et u
   }
 });
 
-test('« Automatisation » propose d’analyser les tâches ouvertes jamais analysées, avec leur nombre, et dit l’échec', async () => {
-  const llmTask = (id, overrides = {}) => ({
-    id,
+test('« Automatisation » ne lance pas d’analyse : elle renvoie à la colonne Analyse du Pipeline', () => {
+  const before = store.tasks;
+  // Open tasks that never were analyzed: the button for them is in the Pipeline, not in the settings ([SPEC-PL-2]).
+  store.tasks = [1, 2].map((n) => ({
+    id: `t${n}`,
     projectId: 'pn',
-    text: `Tâche ${id}`,
+    text: `Tâche ${n}`,
     status: 'todo',
     execution: { type: 'llm' },
     triage: null,
     originTaskId: null,
-    ...overrides,
-  });
-  const analyzed = { verdict: 'autonomous', confidence: 0.95 };
-  const before = store.tasks;
-  store.tasks = [
-    llmTask('t1'),
-    llmTask('t2'),
-    llmTask('t3', { triage: analyzed }),
-    llmTask('t4', { status: 'done' }),
-    llmTask('t5', { execution: { type: 'command' } }),
-    llmTask('t6', { text: epicReview.REVIEW_TASK_TITLE }),
-    llmTask('t7', { projectId: 'other' }),
-    llmTask('t8', { originTaskId: 't1' }),
-  ];
+  }));
   try {
-    const waiting = html(h(cards.AutomationCard, { project: project({ id: 'pn' }) }));
-    assert.match(waiting, /Analyser les 2 tâches ouvertes jamais analysées/);
-    store.tasks = [llmTask('t1')];
+    const markup = html(h(cards.AutomationCard, { project: project({ id: 'pn' }) }));
+    assert.doesNotMatch(markup, /<button[^>]*>[^<]*Analyser/);
+    assert.doesNotMatch(markup, /jamais analysée/);
     assert.match(
-      html(h(cards.AutomationCard, { project: project({ id: 'pn' }) })),
-      /Analyser la tâche ouverte jamais analysée/,
-    );
-    store.tasks = [llmTask('t3', { triage: analyzed })];
-    assert.doesNotMatch(html(h(cards.AutomationCard, { project: project({ id: 'pn' }) })), /jamais analysée/);
-
-    store.tasks = [llmTask('t1')];
-    autosave.reset();
-    store.analyzeOpenCalls.length = 0;
-    const tree = expand(direct.AutomationCard({ project: project({ id: 'pn' }) }));
-    byText(tree, 'button', 'Analyser la tâche ouverte jamais analysée').props.onClick();
-    await tick();
-    assert.deepEqual(store.analyzeOpenCalls, ['pn']);
-    autosave.reset();
-    autosave.error = 'Analyse impossible';
-    assert.deepEqual(
-      alerts(html(h(cards.AutomationCard, { project: project({ id: 'pn' }) }))).includes('Analyse impossible'),
-      true,
+      markup,
+      /Les tâches existantes ne sont analysées que sur votre demande, une à la fois : bouton « Analyser » de la colonne Analyse du Pipeline\./,
     );
   } finally {
     store.tasks = before;
-    autosave.reset();
   }
 });
 

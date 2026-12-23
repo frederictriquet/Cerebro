@@ -19,7 +19,6 @@ import {
   regenerablePathsText,
 } from './general.ts';
 import { useDraft, useProjectAction, useProjectSave } from './use-autosave.ts';
-import { neverAnalyzedOpenTasks } from '../../../shared/analysis.ts';
 import { normalizeMode, type Mode, type ModeChoice, type Project } from '../../../shared/types.ts';
 
 // [SPEC-UI-9] The cards of the project column. Each control saves by itself, except the name and the folder.
@@ -302,27 +301,6 @@ function ThresholdSetting({ project }: { project: Project }) {
   );
 }
 
-/** « Analyser les N tâches ouvertes jamais analysées » ([SPEC-PL-2]): nothing is analyzed back in time on its own. */
-function AnalyzeOpenTasks({ project }: { project: Project }) {
-  const { tasks, analyzeOpenTasks } = useStore();
-  const waiting = neverAnalyzedOpenTasks(tasks, project.id).length;
-  const { run, busy, error } = useProjectAction(project.id, () => analyzeOpenTasks(project.id), 'Analyse impossible');
-  if (waiting === 0) return null;
-  return (
-    <div className="setting-group">
-      <div className="row-actions indent">
-        <button type="button" className="btn" disabled={busy} onClick={() => void run()}>
-          {waiting === 1
-            ? 'Analyser la tâche ouverte jamais analysée'
-            : `Analyser les ${waiting} tâches ouvertes jamais analysées`}
-        </button>
-      </div>
-      <p className="hint">Les tâches existantes ne sont analysées que sur votre demande, une à la fois.</p>
-      <SaveError message={error} />
-    </div>
-  );
-}
-
 export function AutomationCard({ project }: { project: Project }) {
   const settings = project.automationSettings;
   return (
@@ -370,7 +348,10 @@ export function AutomationCard({ project }: { project: Project }) {
         ]}
         toPatch={(launch) => ({ automationSettings: { launch } })}
       />
-      <AnalyzeOpenTasks project={project} />
+      <p className="hint">
+        Les tâches existantes ne sont analysées que sur votre demande, une à la fois : bouton « Analyser » de la colonne
+        Analyse du Pipeline.
+      </p>
       <p className="hint">
         Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche. Les questions sont toutes
         posées dès l’analyse.

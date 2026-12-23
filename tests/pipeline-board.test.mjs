@@ -12,6 +12,10 @@ let stored = null;
 const moves = [];
 const created = [];
 const setViews = [];
+// The tasks the interface holds, the projects whose analysis was asked for, and the reasons for which a project refuses.
+let heldTasks = [];
+const analyzed = [];
+const refusals = new Map();
 // Three hours after the cards were last touched (`at` is 0).
 const NOW = 3 * 3_600_000;
 const PROJECTS = [
@@ -23,12 +27,17 @@ const stubs = {
   'backlog/decision-api.ts': { analyzeTask: nothing, answerQuestion: nothing },
   'store.tsx': {
     useStore: () => ({
-      tasks: [],
+      tasks: heldTasks,
       projects: PROJECTS,
       pipelineVersion: 0,
       connected: true,
       createTask: async (projectId, text) => {
         created.push([projectId, text]);
+      },
+      analyzeOpenTasks: async (projectId) => {
+        analyzed.push(projectId);
+        if (refusals.has(projectId)) throw new Error(refusals.get(projectId));
+        return 1;
       },
     }),
   },
@@ -393,8 +402,9 @@ test('« Nouvelle tâche… » creates the task in the project of the scope and 
   created.length = 0;
   const submit = async (projectId, typed, target = null) => {
     stored = target;
-    // The first three cells are the ones of the screen (pick, error, confirmation); the line comes after.
-    const { react, updates } = fakeReact([undefined, undefined, undefined, typed]);
+    // The first three cells are the ones of the screen (pick, error, confirmation), then the two of the line of tasks
+    // never analyzed (busy, error); the line « Nouvelle tâche… » comes after.
+    const { react, updates } = fakeReact([undefined, undefined, undefined, undefined, undefined, typed]);
     const { Pipeline } = await createTree(stubs, react).load('pipeline/Pipeline.tsx');
     state = { view: view({}), error: null, missing: false, retry() {} };
     const board = Pipeline({ projectId });
@@ -421,4 +431,123 @@ test('« Nouvelle tâche… » creates the task in the project of the scope and 
     'the reason is shown, nothing is dropped silently',
   );
   assert.equal(inAll.length > 0, true);
+});
+
+// [SPEC-PL-2] [SPEC-PL-10] « N tâches ouvertes jamais analysées · Analyser »: under the rule of the column Analyse, only
+// while some wait.
+const llmTask = (id, over = {}) => ({
+  id,
+  projectId: 'p1',
+  text: `Tâche ${id}`,
+  status: 'todo',
+  execution: { type: 'llm' },
+  triage: null,
+  originTaskId: null,
+  ...over,
+});
+const withTasks = async (tasks, projectId) => {
+  heldTasks = tasks;
+  analyzed.length = 0;
+  refusals.clear();
+  return html({ analysis: ['a1'] }, {}, {}, projectId);
+};
+const unseenLine = (markup) => /<div class="pl-unseen">(.*?)<\/div>/s.exec(columnsIn(markup)[0].body)?.[1] ?? null;
+
+/** The tree of the column Analyse with its line expanded; `cells` are the states of the screen and of the line. */
+async function analysisColumn(projectId, cells = []) {
+  const { react, updates } = fakeReact([undefined, undefined, undefined, ...cells]);
+  const { Pipeline } = await createTree(stubs, react).load('pipeline/Pipeline.tsx');
+  state = { view: view({}), error: null, missing: false, retry() {} };
+  const column = findAll(Pipeline({ projectId }), (node) => node.props.column === 'analysis')[0];
+  return { tree: expand(column.type({ ...column.props, pickedTask: null })), updates };
+}
+
+test('the line of the tasks never analyzed sits under the rule of the column, above the cards, with its count', async () => {
+  const markup = await withTasks(
+    [llmTask('t1'), llmTask('t2'), llmTask('t3', { status: 'done' }), llmTask('t4', { triage: { verdict: 'human' } })],
+    'p1',
+  );
+  const column = columnsIn(markup)[0].body;
+  assert.match(unseenLine(markup), /<span>2 tâches ouvertes jamais analysées<\/span><button[^>]*>Analyser<\/button>/);
+  assert.ok(column.indexOf('pl-rule') < column.indexOf('pl-unseen'), 'under the rule');
+  assert.ok(column.indexOf('pl-unseen') < column.indexOf('pl-cards'), 'above the cards');
+  assert.match(unseenLine(await withTasks([llmTask('t1')], 'p1')), /1 tâche ouverte jamais analysée/);
+});
+
+test('without a task never analyzed, in the scope, the column has no such line', async () => {
+  assert.equal(unseenLine(await withTasks([], 'p1')), null);
+  assert.equal(
+    unseenLine(
+      await withTasks([llmTask('t1', { triage: { verdict: 'autonomous' } }), llmTask('t2', { projectId: 'p2' })], 'p1'),
+    ),
+    null,
+    'a task of another project does not count in the scope of a project',
+  );
+  assert.equal(unseenLine(await withTasks([llmTask('t1', { execution: { type: 'command' } })], null)), null);
+});
+
+test('the button analyzes the project of the scope; the line does not appear in the other columns', async () => {
+  heldTasks = [llmTask('t1'), llmTask('t2', { projectId: 'p2' })];
+  analyzed.length = 0;
+  refusals.clear();
+  const { tree } = await analysisColumn('p1');
+  const [button] = findAll(tree, (node) => node.type === 'button' && textOf(node) === 'Analyser');
+  button.props.onClick();
+  await settle();
+  assert.deepEqual(analyzed, ['p1']);
+  const markup = await withTasks([llmTask('t1')], 'p1');
+  assert.equal(columnsIn(markup).filter((column) => column.body.includes('pl-unseen')).length, 1);
+});
+
+test('in « Tous », a project with nothing to analyze is not asked', async () => {
+  heldTasks = [llmTask('t1', { projectId: 'p2' })];
+  analyzed.length = 0;
+  refusals.clear();
+  const { tree } = await analysisColumn(null);
+  findAll(tree, (node) => node.type === 'button' && textOf(node) === 'Analyser')[0].props.onClick();
+  await settle();
+  assert.deepEqual(analyzed, ['p2']);
+});
+
+test('in « Tous », one line counts every project and one button asks for each project that has some', async () => {
+  const markup = await withTasks(
+    [llmTask('t1'), llmTask('t2', { projectId: 'p2' }), llmTask('t3', { projectId: 'p2' })],
+    null,
+  );
+  assert.match(unseenLine(markup), /<span title="Alpha 1 · Beta 2">3 tâches ouvertes jamais analysées<\/span>/);
+  const { tree } = await analysisColumn(null);
+  findAll(tree, (node) => node.type === 'button' && textOf(node) === 'Analyser')[0].props.onClick();
+  await settle();
+  assert.deepEqual(analyzed, ['p1', 'p2']);
+});
+
+test('a project that refuses is named under the line, the others are still analyzed; the failure is shown', async () => {
+  heldTasks = [llmTask('t1'), llmTask('t2', { projectId: 'p2' })];
+  analyzed.length = 0;
+  refusals.clear();
+  refusals.set('p1', 'Projet en pause');
+  const { tree, updates } = await analysisColumn(null);
+  findAll(tree, (node) => node.type === 'button' && textOf(node) === 'Analyser')[0].props.onClick();
+  await settle();
+  assert.deepEqual(analyzed, ['p1', 'p2'], 'the second project is asked even though the first refused');
+  assert.ok(updates.some((update) => update.value === 'Alpha : Projet en pause'));
+  // In the scope of one project the reason alone is shown, without the name.
+  refusals.set('p1', 'Projet en pause');
+  heldTasks = [llmTask('t1')];
+  const single = await analysisColumn('p1');
+  findAll(single.tree, (node) => node.type === 'button' && textOf(node) === 'Analyser')[0].props.onClick();
+  await settle();
+  assert.ok(single.updates.some((update) => update.value === 'Projet en pause'));
+  // The button waits while a request runs.
+  const running = await analysisColumn('p1', [true]);
+  assert.equal(
+    findAll(running.tree, (node) => node.type === 'button' && textOf(node) === 'Analyser')[0].props.disabled,
+    true,
+  );
+  // The message is under the line, as an alert.
+  const shown = await analysisColumn('p1', [false, 'Projet en pause']);
+  assert.deepEqual(findAll(shown.tree, (node) => node.type === 'p' && node.props.role === 'alert').map(textOf), [
+    'Projet en pause',
+  ]);
+  heldTasks = [];
 });

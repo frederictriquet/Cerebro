@@ -23,6 +23,7 @@ import {
   type CardAction,
 } from './pipeline-model.ts';
 import { OtherMachines } from './OtherMachines.tsx';
+import { UnanalyzedLine } from './UnanalyzedLine.tsx';
 
 // [SPEC-PL-10] The columns of the Pipeline screen as the mockup draws them: a title and a count, the rule that brings a
 // card in, compact cards (project, name, what the card waits for), and under the cards what the column explains.
@@ -341,6 +342,7 @@ export function Column({
         {COLUMN_RULES[column]}
       </p>
       <div className="pl-pb">
+        {column === 'analysis' ? <UnanalyzedLine projectId={projectId} /> : null}
         {cards.length === 0 ? null : (
           <ul className="pl-cards">
             {cards.map((card) => (

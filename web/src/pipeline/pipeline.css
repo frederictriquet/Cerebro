@@ -439,6 +439,27 @@
   color: var(--text);
 }
 
+.pl-unseen {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.pl-unseen span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pl-unseen p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .pl-new {
   display: flex;
   flex: none;
