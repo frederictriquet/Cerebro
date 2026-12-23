@@ -200,6 +200,8 @@ Ajoutés au lot 5 (21/12/2026), détaillés dans [SPEC-PL-18] :
 
 Ajoutés à l'alignement sur les maquettes (22/12/2026), écran par écran ; la maquette fait foi, seuls ces écarts restent :
 
+- Libellé et contrôle sur la même ligne, partout (demande de l'utilisateur, 23/12/2026) : les cartes de Réglages de la maquette mettent le libellé d'un groupe de boutons au-dessus (agent, modèle, effort, mode : classe `st`) ; le code les met à droite du libellé tant qu'ils tiennent ([SPEC-UI-1]).
+
 - Accueil : « Rendez-vous » au lieu de « Outlook » dans la légende d'Aujourd'hui (le flux est un ICS quelconque), pas de source ni de lieu des réunions ; nom de la machine absent de l'en-tête de Sessions (arrive avec les onglets de machine) ; Todo perso garde sa ligne d'ajout, sans échéances (la todo n'en a pas) ; « Répondre » ouvre la tâche dans l'espace Tâches au lieu de répondre dans le panneau ([SPEC-UI-4], [SPEC-PL-10])
 - Bandeau et barre d'état : puce de réunion avec une icône de calendrier au lieu d'une caméra (le flux ICS ne dit pas si la réunion est en ligne) ; version écrite « Cerebro 1.0.0+… » ; pas d'élément Advisor : le réglage `claude --advisor` est retiré de Cerebro à la demande de l'utilisateur (23/12/2026) ; une jauge par compte lue de `GET /api/usage` ([SPEC-UI-1])
 - Pipeline : bascule des vues sans icônes ; champ « Précision » absent des questions de « À trancher » ; boutons « Monter » et « Descendre » gardés avec le glisser-déposer ; gestes d'une carte montrés quand elle est choisie, sauf dans « À valider » ; « Sur une autre machine » lu par `GET /api/pipeline` des machines de `remotes.json`, donc sans la dépendance entre machines des maquettes ([SPEC-PL-10], [SPEC-DP-5]).

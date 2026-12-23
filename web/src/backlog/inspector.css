@@ -552,6 +552,12 @@
   margin-bottom: 4px;
 }
 
+/* The labels are one word: a narrow column leaves the width to the groups of buttons. */
+.insp-edit .tuning {
+  --label-column: 60px;
+  column-gap: 6px;
+}
+
 .insp-edit .choice-group.compact {
   flex-wrap: wrap;
   overflow: visible;

@@ -918,22 +918,41 @@ button.as-row:focus-visible {
   overflow: visible;
 }
 
-/* One line per field, as the mockup draws it: the caption in a narrow column at the left, the control at its right and its
-   hint under it. The fields that share a line (« Jour », « Heure », « Durée max. ») keep their caption above. */
+/* [SPEC-UI-6] One line per field, as the mockup draws it: the caption in a narrow column at the left, the control at its
+   right, its hint under the line. The control goes under its caption only when it does not fit in the width that is
+   left; what follows the control in its block (a second control, a list) holds no width of its own, so that the block
+   is as wide as the control. The fields that share a line (« Jour », « Heure », « Durée max. ») keep their caption above. */
 .ae-field {
-  display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   gap: 3px 8px;
   min-width: 0;
 }
 
 .ae-field > .field-label {
-  padding-top: 4px;
+  flex: 0 0 74px;
 }
 
-.ae-field > :not(.field-label) {
-  grid-column: 2;
+.ae-control {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ae-control > :not(:first-child) {
+  contain: inline-size;
+}
+
+/* Boxes have a text that wraps: their block takes the width that is left. */
+.ae-control:has(> .ae-guards) {
+  flex-basis: 0;
+}
+
+.ae-field > .ae-hint {
+  flex: 1 1 100%;
 }
 
 .ae-row {
@@ -944,13 +963,14 @@ button.as-row:focus-visible {
 }
 
 .ae-row > .ae-field {
-  display: flex;
   flex: 1 1 6rem;
   flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
 }
 
 .ae-row > .ae-field > .field-label {
-  padding-top: 0;
+  flex: none;
 }
 
 /* The date field shows « 21/12/2026 » and its icon whole. */

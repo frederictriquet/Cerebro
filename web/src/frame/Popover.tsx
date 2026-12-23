@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { FOCUSABLE, returnFocus } from '../focus-return.ts';
-import { CloseGuardContext, settleThenClose, type Settle } from './close-guard.ts';
 
 /**
  * Trigger and floating panel of the frame ([SPEC-UI-1]). The panel is mounted only while open, closes on Escape, on a
- * click outside and on a second click on its trigger, and opens above its trigger in the status bar. A panel that has
- * something under way (`useSettleBeforeClose`) is asked first, and stays when it cannot close yet. The panel marks that
+ * click outside and on a second click on its trigger, and opens above its trigger in the status bar. The panel marks that
  * it closes itself on Escape: a drawer under it leaves the key to it. When it closes by Escape, by its trigger or from
  * inside, the focus goes back to the trigger (the main content when the page has lost it): the panel held it, and its
  * removal would leave it on the body.
@@ -28,9 +26,8 @@ export function Popover({
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
-  const settle = useRef<Settle | null>(null);
   const panelId = useId();
-  const requestClose = useCallback((): void => settleThenClose(settle.current, () => setOpen(false)), []);
+  const requestClose = useCallback((): void => setOpen(false), []);
   const giveFocusBack = useRef(false);
   useEffect(() => {
     if (open) {
@@ -85,12 +82,10 @@ export function Popover({
           aria-label={label}
           data-closes-on-escape=""
         >
-          <CloseGuardContext value={settle}>
-            {children(() => {
-              giveFocusBack.current = true;
-              setOpen(false);
-            })}
-          </CloseGuardContext>
+          {children(() => {
+            giveFocusBack.current = true;
+            setOpen(false);
+          })}
         </div>
       ) : null}
     </div>

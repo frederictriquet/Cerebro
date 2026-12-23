@@ -234,39 +234,31 @@
 }
 
 /*
- * One setting on one line, as the mockup draws it: the label in a narrow column, the controls at the right, the help
- * in small gray under the line. A group of buttons that needs the whole width puts its label above (`stacked`).
+ * [SPEC-UI-6] One setting on one line, as the mockup draws it: the label in a narrow column, the control at its right,
+ * the help in small gray under the line. The control goes under its label only when it does not fit in the width that
+ * is left: the row wraps, and the control block keeps its natural width.
  */
 .settings-card .setting {
-  display: grid;
-  grid-template-columns: 82px minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   /* The label meets the first line of its controls, whatever their height; a short row stays centered in its minimum. */
   align-items: baseline;
   align-content: center;
-  gap: 0 8px;
+  gap: 2px 8px;
   min-width: 0;
   min-height: 28px;
   padding: 2px 0;
 }
 
-.settings-card .setting.stacked {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  min-height: 0;
-  padding: 3px 0 2px;
-}
-
-.settings-card .setting .field-label {
+.settings-card .setting > .field-label {
+  flex: 0 0 82px;
   color: var(--muted);
   font-size: 12px;
 }
 
-.settings-card .setting.stacked .field-label {
-  font-size: 11px;
-}
-
 .setting-control {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 12px;
@@ -297,7 +289,7 @@
 }
 
 .settings-card .hint {
-  grid-column: 1 / -1;
+  flex: 1 1 100%;
   margin: 0;
   padding: 2px 0 4px;
   font-size: 11px;
@@ -317,30 +309,73 @@
 }
 
 .setting-error {
-  grid-column: 1 / -1;
+  flex: 1 1 100%;
   margin: 0;
 }
 
 /* The panel of the Slack item of the status bar, as lines of the card: label, then controls. */
 .settings-card .slack-field {
-  display: grid;
-  grid-template-columns: 82px minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   align-content: center;
-  gap: 0 8px;
+  gap: 2px 8px;
   min-height: 28px;
 }
 
 .settings-card .slack-field-label {
-  display: inline;
+  display: block;
+  flex: 0 0 82px;
   color: var(--muted);
   font-size: 12px;
 }
 
 .settings-card .slack-field-body {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   gap: 4px 12px;
+  min-width: 0;
+}
+
+/* The groups of delivery modes of the watched threads are lines of the card too: the label, then the switches. */
+.settings-card .slack-deliveries {
+  align-items: baseline;
+  align-content: center;
+  gap: 2px 8px;
+  min-height: 28px;
+}
+
+.settings-card .slack-deliveries-label {
+  flex: 0 0 82px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.settings-card .slack-deliveries-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+/*
+ * Switches that go together are listed one under the other, the first on the line of the label. A switch has a text
+ * that wraps, so its block takes the width that is left, whatever the length of the text.
+ */
+.settings-card .slack-field-body,
+.setting-control:has(> .slack-toggle ~ .slack-toggle) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.settings-card .slack-field-body,
+.setting-control:has(> .slack-toggle),
+.settings-card .slack-deliveries-body {
+  flex-basis: 0;
 }
 
 .settings-card .slack-delay {
@@ -444,15 +479,22 @@
 }
 
 .settings-card .tuning-row {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 0;
   margin: 0;
 }
 
-.settings-card .tuning-row .field-label {
-  margin-top: 3px;
+/* A choice of the selector is a line of the card, as a `.setting` is. */
+.settings-card .tuning {
+  --label-column: 82px;
+  align-content: center;
+  gap: 2px 8px;
+  min-height: 28px;
+  padding: 2px 0;
+}
+
+.settings-card .tuning > .field-label {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* Switches, as in the mockup: the box keeps its keyboard and screen reader behaviour, only its look changes. */

@@ -20,28 +20,26 @@ export function SaveError({ message }: { message: string | null }) {
 }
 
 /**
- * One setting of a card, on one line as in the mockup: its label in a narrow column, its control or controls at the
- * right (switches that go together share the line, a number comes with its unit), what it does in small gray under
- * the line, and why a save was refused. `stacked` puts the label above the control, for the groups of buttons that
- * need the whole width.
+ * One setting of a card, on one line as in the mockup ([SPEC-UI-6]): its label in a narrow column, its control or
+ * controls at the right (switches that go together share the line, a number comes with its unit), what it does in
+ * small gray under the line, and why a save was refused. The control goes under the label only when it does not fit in
+ * the width that is left: the style decides, from the width of the control.
  */
 export function Setting({
   label,
   hint,
   error,
   unit,
-  stacked = false,
   children,
 }: {
   label: string;
   hint?: ReactNode;
   error: string | null;
   unit?: string;
-  stacked?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className={stacked ? 'setting stacked' : 'setting'}>
+    <div className="setting">
       <span className="field-label">{label}</span>
       <div className="setting-control">
         {children}
@@ -106,7 +104,6 @@ export function ProjectChoice<T extends string>({
   projectId,
   label,
   hint,
-  stacked,
   value,
   options,
   toPatch,
@@ -114,14 +111,13 @@ export function ProjectChoice<T extends string>({
   projectId: string;
   label: string;
   hint?: ReactNode;
-  stacked?: boolean;
   value: T;
   options: Choice<T>[];
   toPatch: (value: T) => ProjectPatch;
 }) {
   const { run, busy, error } = useProjectSave(projectId);
   return (
-    <Setting label={label} hint={hint} stacked={stacked} error={error}>
+    <Setting label={label} hint={hint} error={error}>
       <ChoiceGroup
         compact
         label={label}

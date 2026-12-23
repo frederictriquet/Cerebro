@@ -66,7 +66,7 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
   return (
     <div className="ae-field">
       <span className="field-label">{label}</span>
-      {children}
+      <div className="ae-control">{children}</div>
       {hint === undefined ? null : <span className="meta ae-hint">{hint}</span>}
     </div>
   );

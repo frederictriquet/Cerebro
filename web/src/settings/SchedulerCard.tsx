@@ -132,7 +132,6 @@ export function SchedulerCard() {
       <Setting
         label="Session imposée"
         hint="Un epic confié à une session ne démarre qu’après la fin du précédent."
-        stacked
         error={oneRun.error}
       >
         <ChoiceGroup

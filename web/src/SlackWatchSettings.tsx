@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   WATCH_DELIVERIES,
   WATCH_ENDED_DELIVERIES,
@@ -122,6 +122,7 @@ export function SlackWatchSettings({
   save: (patch: Partial<SlackSettings>) => void;
   onError: (message: string) => void;
 }) {
+  const id = useId();
   const live = status.watchDeliveryLive;
   const ended = status.watchDeliveryEnded;
   const botHint = status.enabled ? '' : ' (jeton du bot requis)';
@@ -135,41 +136,51 @@ export function SlackWatchSettings({
           redémarrez Cerebro. Ces réglages s'appliqueront alors.
         </p>
       )}
-      <fieldset className="slack-deliveries">
-        <legend>Session active</legend>
-        {WATCH_DELIVERIES.map((mode) => (
-          <label key={mode} className="slack-toggle" title={DELIVERY_LABELS[mode].hint}>
-            <input
-              type="checkbox"
-              checked={live.includes(mode)}
-              // Au moins un mode tant que la session tourne.
-              disabled={live.length === 1 && live[0] === mode}
-              onChange={(e) => save({ watchDeliveryLive: toggled(WATCH_DELIVERIES, live, mode, e.target.checked) })}
-            />
-            {DELIVERY_LABELS[mode].label}
-            {mode === 'inject' ? '' : botHint}
-          </label>
-        ))}
-      </fieldset>
-      <fieldset className="slack-deliveries">
-        <legend title="Plus rien ne peut être tapé dans la session ; sans mode coché, le message est ignoré">
+      <div className="slack-deliveries" role="group" aria-labelledby={`${id}-live`}>
+        <span id={`${id}-live`} className="slack-deliveries-label">
+          Session active
+        </span>
+        <div className="slack-deliveries-body">
+          {WATCH_DELIVERIES.map((mode) => (
+            <label key={mode} className="slack-toggle" title={DELIVERY_LABELS[mode].hint}>
+              <input
+                type="checkbox"
+                checked={live.includes(mode)}
+                // Au moins un mode tant que la session tourne.
+                disabled={live.length === 1 && live[0] === mode}
+                onChange={(e) => save({ watchDeliveryLive: toggled(WATCH_DELIVERIES, live, mode, e.target.checked) })}
+              />
+              {DELIVERY_LABELS[mode].label}
+              {mode === 'inject' ? '' : botHint}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="slack-deliveries" role="group" aria-labelledby={`${id}-ended`}>
+        <span
+          id={`${id}-ended`}
+          className="slack-deliveries-label"
+          title="Plus rien ne peut être tapé dans la session ; sans mode coché, le message est ignoré"
+        >
           Session terminée
-        </legend>
-        {WATCH_ENDED_DELIVERIES.map((mode) => (
-          <label key={mode} className="slack-toggle" title={DELIVERY_LABELS[mode].hint}>
-            <input
-              type="checkbox"
-              checked={ended.includes(mode)}
-              onChange={(e) =>
-                save({ watchDeliveryEnded: toggled(WATCH_ENDED_DELIVERIES, ended, mode, e.target.checked) })
-              }
-            />
-            {DELIVERY_LABELS[mode].label}
-            {botHint}
-          </label>
-        ))}
-        {ended.length === 0 ? <p className="meta">Aucun : les messages sont ignorés.</p> : null}
-      </fieldset>
+        </span>
+        <div className="slack-deliveries-body">
+          {WATCH_ENDED_DELIVERIES.map((mode) => (
+            <label key={mode} className="slack-toggle" title={DELIVERY_LABELS[mode].hint}>
+              <input
+                type="checkbox"
+                checked={ended.includes(mode)}
+                onChange={(e) =>
+                  save({ watchDeliveryEnded: toggled(WATCH_ENDED_DELIVERIES, ended, mode, e.target.checked) })
+                }
+              />
+              {DELIVERY_LABELS[mode].label}
+              {botHint}
+            </label>
+          ))}
+          {ended.length === 0 ? <p className="meta">Aucun : les messages sont ignorés.</p> : null}
+        </div>
+      </div>
       <NumberSetting
         key={`interval-${status.watchIntervalSec}`}
         label="Relecture"

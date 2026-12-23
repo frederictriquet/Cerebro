@@ -2226,7 +2226,7 @@ test('the inspector of a to-do item gives it another length or takes it off the 
   const html = await inspect(placed);
   assert.match(
     html,
-    /<span class="field-label">Changer la durée<\/span><div class="choice-group compact" role="radiogroup" aria-label="Durée de la tâche">/,
+    /<span class="field-label">Changer la durée<\/span><div class="ae-control"><div class="choice-group compact" role="radiogroup" aria-label="Durée de la tâche">/,
   );
   assert.deepEqual(
     [...html.matchAll(/aria-checked="(true|false)" class="choice[^"]*">(\d+ min)</g)].map((m) => [m[2], m[1]]),

@@ -200,14 +200,16 @@ function TodoActions({
     <>
       <div className="ae-field">
         <span className="field-label">Changer la durée</span>
-        <ChoiceGroup
-          compact
-          label="Durée de la tâche"
-          value={String(minutes ?? DEFAULT_PLANNED_MINUTES)}
-          disabled={act.busy}
-          options={TODO_LENGTHS.map((length) => ({ value: String(length), label: `${length} min` }))}
-          onChange={(value) => void act.run(() => actions.resize(todoId, Number(value)))}
-        />
+        <div className="ae-control">
+          <ChoiceGroup
+            compact
+            label="Durée de la tâche"
+            value={String(minutes ?? DEFAULT_PLANNED_MINUTES)}
+            disabled={act.busy}
+            options={TODO_LENGTHS.map((length) => ({ value: String(length), label: `${length} min` }))}
+            onChange={(value) => void act.run(() => actions.resize(todoId, Number(value)))}
+          />
+        </div>
       </div>
       <div className="ae-actions">
         <button

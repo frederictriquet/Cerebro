@@ -75,7 +75,7 @@ export function AgendaCard() {
           notification système
         </label>
       </Setting>
-      <Setting label="Message direct Slack" hint={slackHint(view)} stacked error={slack.error ?? slackFailure(view)}>
+      <Setting label="Message direct Slack" hint={slackHint(view)} error={slack.error ?? slackFailure(view)}>
         <ChoiceGroup
           compact
           label="Message direct Slack"

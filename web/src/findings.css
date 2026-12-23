@@ -73,9 +73,9 @@
 }
 .finding-destination {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
 }
 .finding-report-routing p {
   margin: 0;

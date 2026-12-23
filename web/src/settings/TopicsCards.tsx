@@ -189,7 +189,7 @@ function MachineChoice({
 }) {
   const { run, busy, error } = useAsyncAction(save, { fallback: 'Enregistrement impossible' });
   return (
-    <Setting label={label} hint={hint} stacked error={error}>
+    <Setting label={label} hint={hint} error={error}>
       <ChoiceGroup
         compact
         label={label}

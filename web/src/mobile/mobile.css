@@ -797,9 +797,26 @@
 }
 
 /* Lancement mobile : les choix du bureau, repliés sur plusieurs lignes, en cibles tactiles de 36 px. */
+/* The phone keeps one column of labels, then one of controls, which wrap on several lines. */
 .m-launch .tuning-row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
   margin-bottom: 0;
   gap: 6px 8px;
+}
+
+.m-launch .tuning {
+  display: contents;
+}
+
+.m-launch .tuning-error {
+  grid-column: 2;
+}
+
+.m-launch .tuning-row .choice-group.compact {
+  justify-self: start;
+  max-width: 100%;
 }
 
 .m-launch .field-label {

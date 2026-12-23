@@ -217,7 +217,7 @@ export function SessionsCard({ project }: { project: Project }) {
         hint="Texte proposé au départ dans « Nouvelle session »."
         toPatch={(prompt) => ({ sessionDefaults: { prompt } })}
       />
-      <Setting label="Dossier" stacked error={null}>
+      <Setting label="Dossier" error={null}>
         <WorkspaceModeControl project={project} />
       </Setting>
       <p className="hint">
@@ -331,7 +331,6 @@ export function AutomationCard({ project }: { project: Project }) {
       <ProjectChoice
         projectId={project.id}
         label="Lancement"
-        stacked
         value={settings.launch}
         options={[
           { value: 'auto', label: 'automatique', title: 'Une tâche sûre part sans vous' },

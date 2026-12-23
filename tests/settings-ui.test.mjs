@@ -407,11 +407,11 @@ test('un réglage tient sur une ligne : libellé, contrôles avec leur unité, a
       '<span class="unit">s avant alerte</span></div><p class="hint">Aide</p>' +
       '<p class="form-error setting-error" role="alert">Refusé</p></div>',
   );
-  // Without a unit there is no empty span; a group of buttons that needs the whole width puts its label above.
-  const bare = html(h(controls.Setting, { label: 'Agent', stacked: true, error: null }, h('input')));
+  // Without a unit there is no empty span. Where the control goes is the style's: tests/label-same-line.test.mjs.
+  const bare = html(h(controls.Setting, { label: 'Agent', error: null }, h('input')));
   assert.equal(
     bare,
-    '<div class="setting stacked"><span class="field-label">Agent</span><div class="setting-control"><input/></div></div>',
+    '<div class="setting"><span class="field-label">Agent</span><div class="setting-control"><input/></div></div>',
   );
   // A switch with a `field` takes a line of its own, the label of the line says what it sets.
   const lone = withState({}, () =>
@@ -496,8 +496,8 @@ test('le panneau Slack met ses cases dans un champ à libellé, que la barre d�
   assert.match(css, /\.slack-field,\s*\.slack-field-body \{\s*display: contents;/);
   assert.match(css, /\.slack-field-label \{\s*display: none;/);
   const card = await readFile(new URL('../web/src/settings/settings.css', import.meta.url), 'utf8');
-  assert.match(card, /\.settings-card \.slack-field \{\s*display: grid;\s*grid-template-columns: 82px/);
-  assert.match(card, /\.settings-card \.slack-field-label \{\s*display: inline;/);
+  assert.match(card, /\.settings-card \.slack-field \{\s*display: flex;\s*flex-wrap: wrap;/);
+  assert.match(card, /\.settings-card \.slack-field-label \{\s*display: block;\s*flex: 0 0 82px;/);
 });
 
 test('un clic enregistre la valeur choisie, sauf si elle est déjà celle du serveur', () => {
@@ -693,8 +693,7 @@ test('« Sessions par défaut » reprend les valeurs du projet, et le prompt n�
   assert.match(markup, /data-stub="mode" data-label="Mode des sessions" data-value="auto"/);
   assert.match(markup, /<textarea[^>]*>Relire le diff<\/textarea>/);
   assert.match(markup, /data-stub="workspace" data-project="p\d+"/);
-  // The folder choice is a group of buttons that needs the width: its label sits above.
-  assert.match(markup, /<div class="setting stacked"><span class="field-label">Dossier<\/span>/);
+  assert.match(markup, /<div class="setting"><span class="field-label">Dossier<\/span>/);
   assert.match(markup, /<span class="field-label">Prompt<\/span><div class="setting-control"><textarea/);
   assert.match(markup, /les deux écrans partagent ces valeurs/);
   assert.match(
@@ -771,7 +770,7 @@ test('« Automatisation » : déclencheurs, découpage, seuil et lancement vienn
     own,
     /<span class="field-label">Analyse<\/span><div class="setting-control">(<label[^>]*><input type="checkbox"[^>]*\/>[^<]*<\/label>){3}<\/div><p class="hint">Quand une tâche est analysée/,
   );
-  assert.match(own, /<div class="setting stacked"><span class="field-label">Lancement<\/span>/);
+  assert.match(own, /<div class="setting"><span class="field-label">Lancement<\/span>/);
   assert.match(
     own,
     /<span class="field-label">Seuil<\/span><div class="setting-control"><input[^>]*\/><span class="unit">de 0 à 1<\/span>/,
@@ -1415,10 +1414,11 @@ test('la feuille de style range les cartes en colonnes de 300 px, « Comptes LLM
     css,
     /@container settings \(min-width: 1180px\) \{[\s\S]*grid-template-columns: clamp\(190px, 13vw, 230px\) minmax\(0, 1\.55fr\) minmax\(0, 1fr\);/,
   );
-  // One setting per line: label column, then the controls ; the help under the line, small and gray.
-  assert.match(css, /\.settings-card \.setting \{[^}]*grid-template-columns: 82px minmax\(0, 1fr\);/);
-  assert.match(css, /\.settings-card \.setting\.stacked \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
-  assert.match(css, /\.settings-card \.hint \{[^}]*grid-column: 1 \/ -1;[^}]*font-size: 11px;/);
+  // One setting per line: the label in its column, then the controls, which wrap under it when they do not fit; the
+  // help under the line, small and gray.
+  assert.match(css, /\.settings-card \.setting \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
+  assert.match(css, /\.settings-card \.setting > \.field-label \{[^}]*flex: 0 0 82px;/);
+  assert.match(css, /\.settings-card \.hint \{[^}]*flex: 1 1 100%;[^}]*font-size: 11px;/);
   assert.match(css, /\.setting-control \{[^}]*flex-wrap: wrap;/);
   assert.match(css, /\.settings-card \.threshold-field \{[^}]*width: 56px;/);
   // The boxes of the cards are drawn as switches: 26 by 15 pixels, the knob at the right once checked.

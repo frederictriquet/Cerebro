@@ -174,7 +174,10 @@ test('a stored model also says the runs to come, how the last ones went, and off
     html,
     /<ul class="ae-next" aria-label="Prochaines exécutions"><li>Dem\. 09:00<\/li><li>Mer\. 23 09:00<span class="meta"> · en attente de confirmation<\/span><\/li><\/ul>/,
   );
-  assert.match(html, /<span class="field-label">Historique<\/span><span class="ae-value">3 sur 4 réussies<\/span>/);
+  assert.match(
+    html,
+    /<span class="field-label">Historique<\/span><div class="ae-control"><span class="ae-value">3 sur 4 réussies<\/span><\/div>/,
+  );
   const buttons = [...html.matchAll(/<button type="button" class="btn[^"]*"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
   // What changes the item or starts it comes with the form; what saves it stays in the footer.
   assert.deepEqual(buttons.slice(-5), ['Lancer maintenant', 'Dupliquer', 'Supprimer', 'Enregistrer', 'Annuler']);
