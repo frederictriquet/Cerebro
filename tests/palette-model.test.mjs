@@ -96,9 +96,9 @@ test('une session se présente par son titre, son projet et son agent, et dit si
   assert.deepEqual(
     entries.map(({ title, meta, tail, attention }) => ({ title, meta, tail, attention })),
     [
-      { title: 'Étape 2 · Récurrence', meta: 'Fournil · claude', tail: 'À traiter', attention: true },
-      { title: 'Pétrin', meta: 'Potager · codex', tail: 'En cours', attention: false },
-      { title: 'Étape de l’epic « Saison prochaine »', meta: 'Fournil · claude', tail: 'Terminé', attention: false },
+      { title: 'Étape 2 · Récurrence', meta: 'Fournil · claude', tail: 'à traiter', attention: true },
+      { title: 'Pétrin', meta: 'Potager · codex', tail: 'en cours', attention: false },
+      { title: 'Étape de l’epic « Saison prochaine »', meta: 'Fournil · claude', tail: 'terminé', attention: false },
     ],
   );
   assert.deepEqual(entries[0].target, { kind: 'session', sessionId: 'a' });
@@ -113,8 +113,8 @@ test('une tâche se présente par sa première ligne, son projet, son epic et so
   assert.deepEqual(
     entries.map(({ title, meta, tail }) => ({ title, meta, tail })),
     [
-      { title: 'Revoir la cuisson', meta: 'Fournil · Saison prochaine', tail: 'En cours' },
-      { title: 'Passer la commande de farine', meta: 'Potager · sans epic', tail: 'Terminée' },
+      { title: 'Revoir la cuisson', meta: 't1 · Fournil · Saison prochaine', tail: 'en cours' },
+      { title: 'Passer la commande de farine', meta: 't2 · Potager · sans epic', tail: 'terminée' },
     ],
   );
   assert.deepEqual(entries[1].target, { kind: 'task', projectId: 'potager', taskId: 't2' });
@@ -133,12 +133,22 @@ test('une tâche du backlog global se présente par sa première ligne, « Backl
     [
       {
         title: 'Imaginer une tournée du dimanche',
-        meta: 'Backlog global · Tournées de livraison',
+        meta: 'g1 · Backlog global · Tournées de livraison',
         tail: 'à dispatcher',
         group: 'tasks',
       },
-      { title: 'Racheter des bannetons', meta: 'Backlog global · sans epic', tail: 'à dispatcher', group: 'tasks' },
-      { title: 'Idée d’un epic disparu', meta: 'Backlog global · sans epic', tail: 'à dispatcher', group: 'tasks' },
+      {
+        title: 'Racheter des bannetons',
+        meta: 'g2 · Backlog global · sans epic',
+        tail: 'à dispatcher',
+        group: 'tasks',
+      },
+      {
+        title: 'Idée d’un epic disparu',
+        meta: 'g3 · Backlog global · sans epic',
+        tail: 'à dispatcher',
+        group: 'tasks',
+      },
     ],
   );
   assert.deepEqual(entries[0].target, { kind: 'global-task', taskId: 'g1' });
@@ -334,12 +344,14 @@ test('les actions prennent le texte tapé et le disent : une seule ouvre une fen
   const scope = { projectId: 'fournil', projectName: 'Fournil' };
   const [newSession, planRecurring, addTask] = actionEntries('  récurrence des tâches  ', scope);
   assert.equal(newSession.title, 'Nouvelle session avec ce texte…');
-  assert.match(newSession.meta, /rien n’est lancé/);
+  assert.equal(newSession.meta, 'ouvre « Nouvelle session », prompt prérempli');
+  assert.match(newSession.help, /rien n’est lancé/);
   assert.equal(newSession.submitKey, true);
   assert.deepEqual(newSession.target, { kind: 'new-session', prompt: 'récurrence des tâches' });
   assert.equal(planRecurring.title, 'Planifier une tâche récurrente…');
-  assert.match(planRecurring.meta, /éditeur de l’Agenda, « récurrence des tâches » comme consigne/);
-  assert.match(planRecurring.meta, /rien n’est planifié/);
+  assert.equal(planRecurring.meta, 'ouvre l’éditeur de l’Agenda');
+  assert.match(planRecurring.help, /éditeur avec « récurrence des tâches » comme consigne/);
+  assert.match(planRecurring.help, /rien n’est planifié/);
   assert.equal(planRecurring.submitKey, false, 'Entrée atteint toujours « Nouvelle session… » en premier');
   assert.deepEqual(planRecurring.target, { kind: 'plan-recurring', text: 'récurrence des tâches' });
   assert.equal(addTask.title, 'Ajouter au backlog : « récurrence des tâches »');
@@ -360,7 +372,7 @@ test('« Ajouter au backlog » vise le backlog global avec la portée « Tous »
       { kind: 'plan-recurring', text: long },
       'le texte entier part dans la cible',
     );
-    assert.ok(planRecurring.meta.length < long.length, 'la ligne dit le début seulement');
+    assert.ok(!planRecurring.help.includes(long), 'l’infobulle dit le début seulement');
     assert.equal(addTask.meta, 'Backlog global · tâche sans epic');
     assert.deepEqual(addTask.target, { kind: 'add-task', projectId: null, text: long });
     assert.ok(addTask.title.length < long.length, 'le titre est coupé');
@@ -412,6 +424,8 @@ const topic = (id, title, overrides = {}) => ({
   projectId: 'fournil',
   followed: true,
   unseen: 0,
+  items: 4,
+  synthesis: null,
   lastContributionAt: now - 3_600_000,
   updatedAt: now - 7_200_000,
   ...overrides,
@@ -441,7 +455,7 @@ test('un topic se présente par son titre, son projet et sa dernière contributi
         group: 'topics',
         title: 'Achats groupés',
         meta: 'sans projet · aucune contribution',
-        tail: 'aller à',
+        tail: '4 contributions',
         attention: false,
       },
       {
@@ -449,7 +463,7 @@ test('un topic se présente par son titre, son projet et sa dernière contributi
         group: 'topics',
         title: 'Ancien chantier',
         meta: 'Potager · il y a 1 h',
-        tail: 'Archivé',
+        tail: 'archivé',
         attention: false,
       },
       {
@@ -457,7 +471,7 @@ test('un topic se présente par son titre, son projet et sa dernière contributi
         group: 'topics',
         title: 'Veille météo',
         meta: 'Fournil · il y a 1 h',
-        tail: 'aller à',
+        tail: '4 contributions',
         attention: false,
       },
     ],
@@ -557,4 +571,95 @@ test('highlight marque les mots trouvés sans tenir compte des accents ni de la 
   // Overlapping and repeated words give one marked run each.
   assert.equal(marks('abcabc', 'ab bc'), '[abcabc]');
   assert.equal(marks('Cre\u0301me', 'creme'), '[Cre\u0301me]', 'un accent décomposé reste avec sa lettre');
+});
+
+const synthesis = (decisions) => JSON.stringify({ text: 'Résumé', decisions, questions: [], facts: [], actions: [] });
+
+test('l’état d’une session ou d’une tâche est une pastille de la couleur de son état ; un compte ou « aller à » reste un texte', () => {
+  const { sessions, tasks, topics } = paletteEntries(
+    data({
+      sessions: [
+        session('a', { status: 'waiting' }),
+        session('b', { status: 'running' }),
+        session('c', { status: 'idle', pendingFindings: 2 }),
+        session('d', { status: 'idle', updatedAt: now - 30 * 24 * 3_600_000 }),
+      ],
+      tasks: [
+        task('t1', 'À faire'),
+        task('t2', 'En cours', { status: 'started' }),
+        task('t3', 'Fini', { status: 'done' }),
+      ],
+      topics: [topic('x', 'Compté', { items: 1 }), topic('y', 'Neuf', { unseen: 2 })],
+    }),
+  );
+  assert.deepEqual(
+    sessions.map(({ tail, tailStyle, tone }) => [tail, tailStyle, tone]),
+    [
+      ['à traiter', 'pill', 'status waiting'],
+      ['en cours', 'pill', 'status running'],
+      ['à traiter', 'pill', 'status waiting'],
+      ['en sommeil', 'pill', 'status dormant'],
+    ],
+    'des findings à traiter prennent la couleur de l’attente',
+  );
+  assert.deepEqual(
+    tasks.map(({ tail, tailStyle, tone }) => [tail, tailStyle, tone]),
+    [
+      ['à faire', 'pill', 'task-status todo'],
+      ['en cours', 'pill', 'task-status started'],
+      ['terminée', 'pill', 'task-status done'],
+    ],
+  );
+  assert.deepEqual(
+    topics.map(({ tail, tailStyle, tone }) => [tail, tailStyle, tone]),
+    [
+      ['1 contribution', 'text', ''],
+      ['+2', 'pill', 'accent'],
+    ],
+  );
+});
+
+test('la seconde ligne d’une session ou d’une tâche dit ses étapes, celle d’un topic sa dernière décision', () => {
+  const { sessions, tasks, topics } = paletteEntries(
+    data({
+      sessions: [
+        session('a', { subtasks: { done: 2, total: 4 } }),
+        session('b', { subtasks: { done: 0, total: 0 } }),
+        session('c'),
+      ],
+      tasks: [
+        task('abcd1234', 'Découpée', { triage: { subtasksDone: 1, subtasksTotal: 1 } }),
+        task('wxyz9999', 'Découpée en cinq', { triage: { subtasksDone: 2, subtasksTotal: 5 } }),
+        task('qrst0000', 'Pas analysée', { triage: null }),
+      ],
+      topics: [
+        topic('a', 'Avec décisions', {
+          synthesis: synthesis([
+            { id: 'D1', date: '2026-12-01', statement: 'Première', itemIds: [] },
+            { id: 'D2', date: '2026-12-02', statement: 'Le créneau est choisi avant le paiement', itemIds: [] },
+          ]),
+        }),
+        topic('b', 'Sans décision', { synthesis: synthesis([]) }),
+        topic('c', 'Synthèse illisible', { synthesis: '{pas du json' }),
+      ],
+    }),
+  );
+  assert.deepEqual(
+    sessions.map((entry) => entry.meta),
+    ['Fournil · claude · 2 sur 4 étapes', 'Fournil · claude', 'Fournil · claude'],
+  );
+  assert.deepEqual(
+    tasks.map((entry) => entry.meta),
+    [
+      'abcd · Fournil · sans epic · 1 sur 1 étape',
+      'wxyz · Fournil · sans epic · 2 sur 5 étapes',
+      'qrst · Fournil · sans epic',
+    ],
+    'le code de quatre caractères ouvre la ligne, « étape » s’accorde',
+  );
+  assert.deepEqual(
+    topics.map((entry) => entry.meta),
+    ['Fournil · décision D2 : Le créneau est choisi avant le paiement', 'Fournil · il y a 1 h', 'Fournil · il y a 1 h'],
+    'sans décision lisible, la ligne dit la dernière contribution',
+  );
 });

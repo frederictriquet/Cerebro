@@ -318,7 +318,11 @@ const { NewSessionWindow } = await (
 )({
   react,
   'react/jsx-runtime': jsx,
-  '../Dialog.tsx': { Modal: ({ title, children }) => h('section', { 'data-title': title }, children) },
+  '../Dialog.tsx': {
+    Modal: ({ title, head, children }) =>
+      h('section', { 'data-title': title }, head === undefined ? null : h('header', null, head), children),
+  },
+  '../MachineSwitcher.tsx': { useMachineName: () => 'Atelier' },
   '../NewSessionForm.tsx': {
     NewSessionForm: ({ projectId, draftKey, initialPrompt, extraChoices }) =>
       h('form', { 'data-project': projectId, 'data-draft': draftKey, 'data-prompt': initialPrompt }, extraChoices),
@@ -334,7 +338,14 @@ const { NewSessionWindow } = await (
 
 test('« + Session » ouvre le formulaire du projet de la portée, ou d’abord la recherche d’un projet', () => {
   const scoped = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'A', onClose() {} }));
-  assert.match(scoped, /data-title="Nouvelle session · Alpha"/);
+  assert.match(scoped, /data-title="Nouvelle session"/);
+  // The bar of the window says the project (with its color when it has one), the machine and the key that closes it.
+  assert.match(
+    scoped,
+    /<header><span class="window-head-project"><span class="window-head-swatch" style="background:#3b82f6" aria-hidden="true"><\/span>Alpha<\/span><span class="window-head-machine">Atelier<\/span><kbd class="window-head-key">Échap<\/kbd><\/header>/,
+  );
+  const uncolored = renderToStaticMarkup(h(NewSessionWindow, { projectId: 'B', onClose() {} }));
+  assert.match(uncolored, /<span class="window-head-project">Beta<\/span>/, 'sans couleur, le nom seul');
   assert.match(scoped, /<form data-project="A" data-draft="project\.A">/);
   // The folder of the sessions is a labelled row of the form.
   assert.match(
@@ -345,6 +356,7 @@ test('« + Session » ouvre le formulaire du projet de la portée, ou d’abord 
 
   const everyProject = renderToStaticMarkup(h(NewSessionWindow, { projectId: null, onClose() {} }));
   assert.match(everyProject, /data-title="Nouvelle session"/);
+  assert.doesNotMatch(everyProject, /<header>/, 'sans projet, pas de barre : le titre seul');
   assert.match(everyProject, /<div data-picker="Projet de la session" data-count="2">/);
   assert.doesNotMatch(everyProject, /<form/);
 

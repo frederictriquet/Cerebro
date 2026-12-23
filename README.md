@@ -1224,7 +1224,8 @@ Elle cherche dans tous les projets les sessions (titre et début du prompt), les
 Les tâches du backlog global sont parcourues avec les autres : leur ligne dit « Backlog global », leur epic et « à dispatcher ».
 Tous les mots tapés doivent s'y trouver, sans tenir compte des accents ni des majuscules.
 Un groupe de boutons filtre les résultats : Tout, Sessions, Tâches, Agenda, Actions. Tab passe au filtre suivant, Maj+Tab au précédent.
-« Tout » montre cinq résultats par section, avec « N sur M » quand elle est coupée ; un filtre en montre jusqu'à cinquante.
+« Tout » montre cinq résultats par section, avec « N sur M » quand elle est coupée ; un filtre en montre jusqu'à cinquante, et « Tout » porte toujours le nombre de résultats.
+L'état d'une session ou d'une tâche est une pastille de sa couleur ; la seconde ligne dit le projet, l'agent, les étapes faites, le code de la tâche ou la dernière décision d'un topic.
 ↑ et ↓ choisissent une ligne et s'arrêtent aux extrémités, Entrée l'ouvre, Échap ferme la fenêtre, ⌘K aussi.
 Ouvrir une session va à son écran.
 Ouvrir une tâche va aux Tâches de son projet et la choisit ; une tâche terminée fait passer l'affichage sur « Avec les terminées ».

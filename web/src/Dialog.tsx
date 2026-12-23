@@ -24,18 +24,21 @@ import { errorMessage } from './format.ts';
 import { parseOptionalWorkspaceContext } from '../../shared/git.ts';
 
 // Modale native : Échap et un clic hors du contenu la ferment. `className` ajoute une classe à la fenêtre, `hideTitle`
-// garde le titre pour les lecteurs d'écran seulement (la palette n'en montre pas).
+// garde le titre pour les lecteurs d'écran seulement (la palette n'en montre pas), `head` ajoute au titre, dans une
+// barre qui a sa ligne de séparation, ce que la fenêtre dit d'elle-même (projet, machine, touche de fermeture).
 export function Modal({
   title,
   onClose,
   className,
   hideTitle = false,
+  head,
   children,
 }: {
   title: string;
   onClose: () => void;
   className?: string;
   hideTitle?: boolean;
+  head?: ReactNode;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -76,9 +79,16 @@ export function Modal({
       }}
     >
       <div className="modal-body">
-        <h2 id={titleId} className={hideTitle ? 'sr-only' : undefined}>
-          {title}
-        </h2>
+        {head === undefined ? (
+          <h2 id={titleId} className={hideTitle ? 'sr-only' : undefined}>
+            {title}
+          </h2>
+        ) : (
+          <div className="modal-head">
+            <h2 id={titleId}>{title}</h2>
+            {head}
+          </div>
+        )}
         {children}
       </div>
     </dialog>

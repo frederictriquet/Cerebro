@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Modal } from '../Dialog.tsx';
+import { useMachineName } from '../MachineSwitcher.tsx';
 import { NewSessionForm } from '../NewSessionForm.tsx';
 import { go } from '../route.ts';
 import { projectPickerItems } from '../picker.ts';
@@ -26,9 +27,27 @@ export function NewSessionWindow({
   const [chosen, setChosen] = useState(projectId);
   const project = projects.find((candidate) => candidate.id === chosen);
   const items = useMemo(() => projectPickerItems(projects), [projects]);
+  const machineName = useMachineName();
 
   return (
-    <Modal title={project === undefined ? 'Nouvelle session' : `Nouvelle session · ${project.name}`} onClose={onClose}>
+    <Modal
+      title="Nouvelle session"
+      onClose={onClose}
+      head={
+        project === undefined ? undefined : (
+          <>
+            <span className="window-head-project">
+              {project.color === null ? null : (
+                <span className="window-head-swatch" style={{ background: project.color }} aria-hidden="true" />
+              )}
+              {project.name}
+            </span>
+            <span className="window-head-machine">{machineName}</span>
+            <kbd className="window-head-key">Échap</kbd>
+          </>
+        )
+      }
+    >
       {project === undefined ? (
         <SearchPicker
           items={items}

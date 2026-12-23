@@ -1,6 +1,6 @@
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
-import { SUBMIT_HINT } from '../keys.ts';
+import { PALETTE_HINT, SUBMIT_HINT } from '../keys.ts';
 import {
   FILTERS,
   highlight,
@@ -79,7 +79,8 @@ export interface PaletteViewProps {
 
 function Tail({ entry }: { entry: PaletteEntry }) {
   if (entry.submitKey) return <kbd className="palette-key">{SUBMIT_HINT}</kbd>;
-  return <span className={`palette-tail${entry.attention ? ' attention' : ''}`}>{entry.tail}</span>;
+  if (entry.tailStyle === 'pill') return <span className={`palette-tail pill ${entry.tone}`.trim()}>{entry.tail}</span>;
+  return <span className="palette-tail">{entry.tail}</span>;
 }
 
 export function PaletteView({
@@ -104,6 +105,12 @@ export function PaletteView({
   let index = 0;
   return (
     <>
+      {/* The title of the window is read by the screen readers (hidden title of the dialog): this one only draws it. */}
+      <div className="palette-head" aria-hidden="true">
+        <span className="palette-head-title">Palette</span>
+        <kbd className="palette-key">{PALETTE_HINT}</kbd>
+        <span className="palette-head-note">ouverte depuis n’importe quel écran</span>
+      </div>
       <div className="palette-search">
         <svg
           width="15"
@@ -147,7 +154,7 @@ export function PaletteView({
           options={FILTERS.map((item) => ({
             value: item.id,
             label:
-              item.id === 'all' && query.trim() !== '' ? (
+              item.id === 'all' ? (
                 <>
                   {item.label} <span className="palette-count">{allTotal}</span>
                 </>
@@ -186,7 +193,7 @@ export function PaletteView({
                   aria-selected={position === active}
                   aria-disabled={busy ? true : undefined}
                   className={`palette-row${position === active ? ' on' : ''}${entry.group === 'actions' ? ' action' : ''}`}
-                  title={entry.group === 'actions' ? `${entry.title}\n${entry.meta}` : undefined}
+                  title={entry.help === '' ? undefined : `${entry.title}\n${entry.help}`}
                   onMouseMove={() => {
                     if (position !== active) onHover(position);
                   }}

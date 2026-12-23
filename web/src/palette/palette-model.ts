@@ -1,9 +1,10 @@
 import type { GlobalEpic, GlobalTask } from '../../../shared/backlog.ts';
 import type { CalendarEvent } from '../../../shared/machine.ts';
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
+import { parseSynthesis } from '../../../shared/topic-synthesis.ts';
 import type { Epic, Project, Session, Task } from '../../../shared/types.ts';
 import { dayName, meetingDays } from '../agenda/model.ts';
-import { taskTitle } from '../backlog/tasks.ts';
+import { taskCode, taskTitle } from '../backlog/tasks.ts';
 import { alertKey, clock } from '../calendar.ts';
 import { lastContribution } from '../topics/topic-list-model.ts';
 import {
@@ -68,10 +69,15 @@ export interface PaletteEntry {
   id: string;
   group: PaletteGroup;
   title: string;
-  /** Second line: project, epic, hours, or what the action does. */
+  /** Second line: project, agent, code, epic, steps, a decision, hours, or what the action does. */
   meta: string;
-  /** End of the row: a status, or « aller à ». */
+  /** What the action does and what it leaves alone, for the hover; empty for the rows that need no more than `meta`. */
+  help: string;
+  /** End of the row: a status, a count, or « aller à ». */
   tail: string;
+  /** `pill`: the tail is drawn as a pill, in the color of `tone` (the classes of `.pill`: `status waiting`…). */
+  tailStyle: 'pill' | 'text';
+  tone: string;
   /** The tail asks for the attention of the user. */
   attention: boolean;
   /** The tail is the shortcut that runs the entry (the window names it, it depends on the platform). */
@@ -98,17 +104,34 @@ export function queryTokens(query: string): string[] {
 }
 
 function entry(
-  fields: Omit<PaletteEntry, 'foldedTitle' | 'foldedExtra' | 'attention' | 'submitKey'> & {
+  fields: Omit<
+    PaletteEntry,
+    'foldedTitle' | 'foldedExtra' | 'attention' | 'submitKey' | 'help' | 'tailStyle' | 'tone'
+  > & {
     extra?: string;
     attention?: boolean;
     submitKey?: boolean;
+    help?: string;
+    tailStyle?: PaletteEntry['tailStyle'];
+    tone?: string;
   },
 ): PaletteEntry {
-  const { extra = '', attention = false, submitKey = false, ...rest } = fields;
+  const {
+    extra = '',
+    attention = false,
+    submitKey = false,
+    help = '',
+    tailStyle = 'text',
+    tone = '',
+    ...rest
+  } = fields;
   return {
     ...rest,
     attention,
     submitKey,
+    help,
+    tailStyle,
+    tone,
     foldedTitle: fold(rest.title),
     foldedExtra: fold(`${rest.meta} ${extra}`),
   };
@@ -133,12 +156,27 @@ export interface PaletteData {
     | 'projectId'
     | 'followed'
     | 'unseen'
+    | 'items'
+    | 'synthesis'
     | 'lastContributionAt'
     | 'updatedAt'
   >[];
   /** The meetings read from the calendar of the machine; none when it is not configured. */
   events: readonly CalendarEvent[];
   now: number;
+}
+
+/** « 2 sur 4 étapes » (« 0 sur 1 étape ») for a session or a task split into steps; nothing when it has none. */
+function stepsText(done: number | undefined, total: number | undefined): string {
+  return done === undefined || total === undefined || total <= 0
+    ? ''
+    : `${done} sur ${total} ${total > 1 ? 'étapes' : 'étape'}`;
+}
+
+/** The latest decision of the synthesis of a topic, « décision D6 : … », cut for a line of the palette. */
+function lastDecision(synthesis: string | null): string {
+  const decision = parseSynthesis(synthesis)?.decisions.at(-1);
+  return decision === undefined ? '' : `décision ${decision.id} : ${truncate(decision.statement, 90)}`;
 }
 
 /** The entries to search, by group. Actions come apart: they depend on the text typed. */
@@ -156,8 +194,16 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
       id: `session:${session.id}`,
       group: 'sessions',
       title: sessionTitle(session.title),
-      meta: [projectName(session.projectId), AGENT_LABEL[session.agent]].filter((part) => part !== '').join(' · '),
-      tail: attention ? 'À traiter' : STATUS_LABEL[displayStatus(session, data.now)],
+      meta: [
+        projectName(session.projectId),
+        AGENT_LABEL[session.agent],
+        stepsText(session.subtasks?.done, session.subtasks?.total),
+      ]
+        .filter((part) => part !== '')
+        .join(' · '),
+      tail: (attention ? 'À traiter' : STATUS_LABEL[displayStatus(session, data.now)]).toLocaleLowerCase('fr'),
+      tailStyle: 'pill',
+      tone: `status ${attention ? 'waiting' : displayStatus(session, data.now)}`,
       attention,
       priority: attention ? 1 : 0,
       rank: session.updatedAt,
@@ -171,10 +217,17 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
       id: `task:${task.id}`,
       group: 'tasks',
       title: taskTitle(task.text),
-      meta: [projectName(task.projectId), epicTitle(task.epicId) ?? 'sans epic']
+      meta: [
+        taskCode(task),
+        projectName(task.projectId),
+        epicTitle(task.epicId) ?? 'sans epic',
+        stepsText(task.triage?.subtasksDone, task.triage?.subtasksTotal),
+      ]
         .filter((part) => part !== '')
         .join(' · '),
-      tail: TASK_STATUS_LABEL[task.status],
+      tail: TASK_STATUS_LABEL[task.status].toLocaleLowerCase('fr'),
+      tailStyle: 'pill',
+      tone: `task-status ${task.status}`,
       priority: task.status === 'done' ? 0 : 1,
       rank: task.updatedAt,
       target: { kind: 'task', projectId: task.projectId, taskId: task.id },
@@ -188,8 +241,9 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
       id: `global-task:${task.id}`,
       group: 'tasks',
       title: taskTitle(task.text),
-      meta: `${GLOBAL_BACKLOG_LABEL} · ${globalEpicTitle(task.epicId) ?? 'sans epic'}`,
+      meta: `${taskCode(task)} · ${GLOBAL_BACKLOG_LABEL} · ${globalEpicTitle(task.epicId) ?? 'sans epic'}`,
       tail: 'à dispatcher',
+      tailStyle: 'pill',
       priority: 1,
       rank: task.updatedAt,
       target: { kind: 'global-task', taskId: task.id },
@@ -197,17 +251,29 @@ export function paletteEntries(data: PaletteData): Record<Exclude<PaletteGroup, 
     }),
   );
 
-  // A topic with news for the user says how many; an archived one says so and comes after the active ones.
+  // A topic with news for the user says how many; an archived one says so and comes after the active ones; the others
+  // count their contributions. Its line gives its latest decision, or when it last received a contribution.
   const topics = data.topics.map((topic) => {
     const news = topic.status === 'active' && topic.followed ? topic.unseen : 0;
+    const decision = lastDecision(topic.synthesis);
     return entry({
       id: `topic:${topic.id}`,
       group: 'topics',
       title: topic.title,
-      meta: [topic.projectId === null ? 'sans projet' : projectName(topic.projectId), lastContribution(topic, data.now)]
+      meta: [
+        topic.projectId === null ? 'sans projet' : projectName(topic.projectId),
+        decision !== '' ? decision : lastContribution(topic, data.now),
+      ]
         .filter((part) => part !== '')
         .join(' · '),
-      tail: news > 0 ? `+${news}` : topic.status === 'archived' ? 'Archivé' : 'aller à',
+      tail:
+        news > 0
+          ? `+${news}`
+          : topic.status === 'archived'
+            ? 'archivé'
+            : `${topic.items} ${topic.items > 1 ? 'contributions' : 'contribution'}`,
+      tailStyle: news > 0 || topic.status === 'archived' ? 'pill' : 'text',
+      tone: news > 0 ? 'accent' : '',
       priority: topic.status === 'active' ? 1 : 0,
       rank: topic.lastContributionAt ?? topic.updatedAt,
       target: { kind: 'topic', projectId: topic.projectId, topicId: topic.id },
@@ -255,7 +321,8 @@ export function actionEntries(query: string, scope: PaletteScope): PaletteEntry[
       id: 'action:new-session',
       group: 'actions',
       title: 'Nouvelle session avec ce texte…',
-      meta: 'ouvre « Nouvelle session », prompt prérempli ; rien n’est lancé',
+      meta: 'ouvre « Nouvelle session », prompt prérempli',
+      help: 'Ouvre la fenêtre avec le texte dans le prompt ; rien n’est lancé avant votre clic.',
       tail: '',
       submitKey: true,
       priority: 0,
@@ -266,7 +333,8 @@ export function actionEntries(query: string, scope: PaletteScope): PaletteEntry[
       id: 'action:plan-recurring',
       group: 'actions',
       title: 'Planifier une tâche récurrente…',
-      meta: `ouvre l’éditeur de l’Agenda, « ${truncate(text, 60)} » comme consigne ; rien n’est planifié`,
+      meta: 'ouvre l’éditeur de l’Agenda',
+      help: `Ouvre l’éditeur avec « ${truncate(text, 60)} » comme consigne d’un nouveau modèle ; rien n’est planifié avant l’enregistrement.`,
       tail: '',
       priority: 0,
       rank: 0,
@@ -278,6 +346,7 @@ export function actionEntries(query: string, scope: PaletteScope): PaletteEntry[
       title: `Ajouter au backlog : « ${truncate(text, 80)} »`,
       meta: `${project?.projectName ?? GLOBAL_BACKLOG_LABEL} · tâche sans epic`,
       tail: 'action',
+      tailStyle: 'pill',
       priority: 0,
       rank: 0,
       target: { kind: 'add-task', projectId: project?.projectId ?? null, text },

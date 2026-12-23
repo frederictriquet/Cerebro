@@ -1424,9 +1424,12 @@ test('la feuille de style range les cartes en colonnes de 300 px, « Comptes LLM
   // The boxes of the cards are drawn as switches: 26 by 15 pixels, the knob at the right once checked.
   assert.match(
     css,
-    /\.settings-card input\[type='checkbox'\] \{[^}]*appearance: none;[^}]*width: 26px;[^}]*height: 15px;/,
+    /\.settings-card input\[type='checkbox'\],\s*\.claude-launch-options input\[type='checkbox'\] \{[^}]*appearance: none;[^}]*width: 26px;[^}]*height: 15px;/,
   );
-  assert.match(css, /\.settings-card input\[type='checkbox'\]:checked::after \{[^}]*left: 13px;/);
+  assert.match(
+    css,
+    /\.settings-card input\[type='checkbox'\]:checked::after,\s*\.claude-launch-options input\[type='checkbox'\]:checked::after \{[^}]*left: 13px;/,
+  );
   // The card wins over the global `.card` (16px of padding, 24px under it).
   assert.match(css, /\.card\.settings-card \{[^}]*padding: 2px 10px 8px;/);
   // The three panels fill the height of the pane, and each one scrolls on its own.

@@ -13,6 +13,7 @@ import { getMachines, wsUrl } from './api.ts';
 import { playAlert, readMuted, showAlertNotification, showFindingsNotification } from './notify.ts';
 import { attentionCounts, plural } from './format.ts';
 import { openReconnectingSocket } from './reconnectingSocket.ts';
+import { machineNameOf } from './machine-name.ts';
 import { goMachine, useMachine } from './route.ts';
 import { usePolling } from './polling.tsx';
 import { applyEventsMessage, lastKnownData, rememberData, type MachineData } from './machine-data.ts';
@@ -69,6 +70,11 @@ const COMPAT_MARK: Record<Compatibility, string | null> = {
 /** Version de cette instance et, si la machine affichée est une machine distante, son statut. */
 export function useMachineInfo(): MachinesInfo | null {
   return useContext(MachineWatchContext).info;
+}
+
+/** Name of the machine the screens show: the remote one chosen in the bar, this machine otherwise. */
+export function useMachineName(): string {
+  return machineNameOf(useMachine(), useMachineInfo());
 }
 
 function hiddenTargets(remoteIds: string[], current: string | null): WatchTarget[] {

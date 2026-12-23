@@ -1091,6 +1091,11 @@ main:focus {
   min-width: 0;
 }
 
+/* The field of the prompt of the window is 112 px high, as the mockup draws it. */
+.modal .new-session textarea {
+  min-height: 112px;
+}
+
 .new-session-note {
   margin: 0 0 12px;
 }
@@ -1862,21 +1867,24 @@ a.btn:hover {
 /* Cases Claude du formulaire de lancement : mode code et Chrome. */
 .claude-launch-options {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .claude-launch-options label {
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   white-space: nowrap;
   cursor: pointer;
 }
 
+/* [SPEC-UI-1] The switch sits on the line of its text, which is the line the label of the row meets. */
 .claude-launch-options input {
+  position: relative;
+  top: calc(var(--mark-h, 13px) / 2 - 0.33em);
   width: auto;
   margin: 0;
 }
@@ -1965,13 +1973,61 @@ a.btn:hover {
   padding: 16px;
 }
 
-.modal-body > h2 {
+.modal-body > h2,
+.modal-head > h2 {
   margin: 0 0 12px;
   font-size: 14px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A window that says what it is for beside its title: the bar spans the window and keeps its own line. */
+.modal-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: -16px -16px 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.modal-head > h2 {
+  flex: none;
+  margin: 0;
+}
+
+.window-head-project,
+.window-head-machine {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+}
+
+.window-head-swatch {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+.window-head-key {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 15px;
 }
 
 .card.bare {

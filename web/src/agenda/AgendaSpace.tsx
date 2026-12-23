@@ -8,8 +8,9 @@ import { consumeFocus, PLAN_RECURRING, planEpicId, planTaskId, usePendingFocus }
 import { errorMessage, plural } from '../format.ts';
 import { startOfDay } from '../home/model.ts';
 import { useMachineInfo } from '../MachineSwitcher.tsx';
-import { useNow } from '../polling.tsx';
+import { machineNameOf } from '../machine-name.ts';
 import { useMachine } from '../route.ts';
+import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { useTodos } from '../todos-state.tsx';
 import { updateTodo } from '../todos.ts';
@@ -326,12 +327,7 @@ export function AgendaSpace() {
   const now = useNow();
   const { projects, sessions, epics, tasks } = useStore();
   const todos = useTodos();
-  const machine = useMachine();
-  const machineInfo = useMachineInfo();
-  const machineName =
-    machine === null
-      ? (machineInfo?.local.name ?? 'Cette machine')
-      : (machineInfo?.remotes.find((remote) => remote.id === machine)?.name ?? machine);
+  const machineName = machineNameOf(useMachine(), useMachineInfo());
   const [mode, setMode] = useState<AgendaMode>('week');
   const [anchor, setAnchor] = useState(() => startOfDay(Date.now()));
   const [selected, setSelected] = useState<string | null>(null);

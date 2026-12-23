@@ -369,7 +369,7 @@ export function NewSessionForm({
                       if (e.target.checked) setCodeMode(false);
                     }}
                   />
-                  Chrome
+                  Claude in Chrome
                 </label>
               </div>
             </div>

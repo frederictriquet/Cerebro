@@ -68,6 +68,8 @@ const topic = (id, title, overrides = {}) => ({
   projectId: 'fournil',
   followed: true,
   unseen: 0,
+  items: 4,
+  synthesis: null,
   lastContributionAt: now - 3_600_000,
   updatedAt: now - 7_200_000,
   ...overrides,
@@ -383,16 +385,17 @@ test('les résultats se rangent par section avec leur nombre, et la frappe y est
   assert.match(html, /<mark>Récu<\/mark>rrence : règles quotidiennes/);
   assert.match(html, /Exécutions <mark>récu<\/mark>rrentes/);
   assert.match(html, /<span class="palette-meta">Fournil · claude<\/span>/);
-  assert.match(html, /<span class="palette-tail attention">À traiter<\/span>/);
-  assert.match(html, /<span class="palette-tail">aller à<\/span>/);
+  assert.match(html, /<span class="palette-tail pill status waiting">à traiter<\/span>/);
+  assert.match(html, /<span class="palette-tail">aller à<\/span>/, 'aller à reste un texte');
 });
 
 test('les actions disent ce qu’elles font avant d’être choisies : l’une ouvre une fenêtre, l’autre écrit', () => {
   const html = view({ query: 'recu', data: inputData(), scope: { projectId: 'fournil', projectName: 'Fournil' } });
   assert.match(html, /Nouvelle session avec ce texte…/);
-  assert.match(html, /ouvre « Nouvelle session », prompt prérempli ; rien n’est lancé/);
+  assert.match(html, /ouvre « Nouvelle session », prompt prérempli</);
   assert.match(html, /Planifier une tâche récurrente…/);
-  assert.match(html, /ouvre l’éditeur de l’Agenda, « recu » comme consigne ; rien n’est planifié/);
+  assert.match(html, /<span class="palette-meta">ouvre l’éditeur de l’Agenda<\/span>/);
+  assert.match(html, /<span class="palette-tail pill">action<\/span>/, 'l’ajout au backlog écrit : « action »');
   assert.match(html, /Ajouter au backlog : « recu »/);
   assert.match(html, /Fournil · tâche sans epic/);
   assert.match(html, /<kbd class="palette-key">(⌘\+Entrée|Ctrl\+Entrée)<\/kbd>/, 'le raccourci de la première');
@@ -402,24 +405,23 @@ test('les actions disent ce qu’elles font avant d’être choisies : l’une o
   assert.match(everywhere, /Backlog global · tâche sans epic/);
 });
 
-test('une action donne sa ligne entière en infobulle, que l’ellipse peut couper ; le champ refuse la saisie semi-automatique', () => {
+test('une action dit en infobulle ce qu’elle laisse intact ; le champ refuse la saisie semi-automatique', () => {
   const html = view({ query: 'recu', data: inputData(), scope: { projectId: 'fournil', projectName: 'Fournil' } });
   const rows = [...html.matchAll(/<div id="p-\d+" role="option"[^>]*>/g)].map((match) => match[0]);
   assert.equal(rows.length, 6);
   assert.deepEqual(
     rows.map((row) => row.includes(' title="')),
-    [false, false, false, true, true, true],
-    'seules les actions portent une infobulle',
+    [false, false, false, true, true, false],
+    'seules les actions qui ont à rassurer portent une infobulle',
   );
   assert.match(
     rows[3],
-    /title="Nouvelle session avec ce texte…\nouvre « Nouvelle session », prompt prérempli ; rien n’est lancé"/,
+    /title="Nouvelle session avec ce texte…\nOuvre la fenêtre avec le texte dans le prompt ; rien n’est lancé avant votre clic\."/,
   );
   assert.match(
     rows[4],
-    /title="Planifier une tâche récurrente…\nouvre l’éditeur de l’Agenda, « recu » comme consigne ; rien n’est planifié"/,
+    /title="Planifier une tâche récurrente…\nOuvre l’éditeur avec « recu » comme consigne d’un nouveau modèle ; rien n’est planifié avant l’enregistrement\."/,
   );
-  assert.match(rows[5], /title="Ajouter au backlog : « recu »\nFournil · tâche sans epic"/);
   // The browser would list the earlier entries of the field under it: a drop-down list.
   assert.match(html, /<input[^>]*autoComplete="off"/);
 });
@@ -450,7 +452,8 @@ test('les filtres sont un groupe de boutons à cinq choix, sans Topics, et « To
   ]);
   const empty =
     /role="radiogroup" aria-label="Filtrer les résultats">(.*?)<\/div>/s.exec(view({ data: inputData() }))?.[1] ?? '';
-  assert.doesNotMatch(empty, /palette-count/, 'sans texte, « Tout » n’a pas de nombre');
+  assert.match(empty, /Tout <span class="palette-count">/, 'sans texte aussi, « Tout » porte son nombre');
+  assert.equal((empty.match(/palette-count/g) ?? []).length, 1, 'et lui seul');
 });
 
 test('un topic se lit comme les autres résultats : son titre, son projet et sa dernière contribution, ses nouveautés en fin de ligne', () => {
@@ -464,9 +467,9 @@ test('un topic se lit comme les autres résultats : son titre, son projet et sa 
   assert.match(html, /<div class="palette-section"[^>]*>Topics<span class="palette-count">2<\/span>/);
   assert.match(html, /<mark>Levain<\/mark> et hydratation/);
   assert.match(html, /<span class="palette-meta">Fournil · il y a 1 h<\/span>/);
-  assert.match(html, /<span class="palette-tail">\+2<\/span>/);
+  assert.match(html, /<span class="palette-tail pill accent">\+2<\/span>/);
   assert.match(html, /<span class="palette-meta">sans projet · aucune contribution<\/span>/);
-  assert.match(html, /<span class="palette-tail">Archivé<\/span>/);
+  assert.match(html, /<span class="palette-tail pill">archivé<\/span>/);
   assert.match(
     html,
     /<path d="M9\.5 4 8 20M16 4l-1\.5 16M4\.5 9h16M3\.5 15h16"><\/path>/,
@@ -567,8 +570,8 @@ test('une tâche du backlog global se lit comme les autres : son titre, « Backl
     }),
   });
   assert.match(html, /<mark>Idée<\/mark> de tournée/);
-  assert.match(html, /<span class="palette-meta">Backlog global · Saison prochaine<\/span>/);
-  assert.match(html, /<span class="palette-tail">à dispatcher<\/span>/);
+  assert.match(html, /<span class="palette-meta">g1 · Backlog global · Saison prochaine<\/span>/);
+  assert.match(html, /<span class="palette-tail pill">à dispatcher<\/span>/);
 });
 
 test('la fenêtre rappelle les touches : ↑ ↓ choisir, Entrée ouvrir, Tab filtrer, Échap fermer', () => {
@@ -657,6 +660,20 @@ test('[SPEC-UI-11] la fenêtre prend une classe de plus, et son titre peut être
   assert.match(palette, /<h2 id="([^"]+)" class="sr-only">Palette de commandes<\/h2>/);
   assert.equal(palette.match(/aria-labelledby="([^"]+)"/)?.[1], palette.match(/<h2 id="([^"]+)"/)?.[1]);
   assert.match(palette, /<p>corps<\/p>/);
+  // [SPEC-UI-10] A window with a `head` keeps its title, labelled for the dialog, and adds the bar around it.
+  const headed = renderToStaticMarkup(
+    h(
+      Modal,
+      { title: 'Nouvelle session', head: h('span', { className: 'x' }, 'Fournil'), onClose() {} },
+      h('p', null, 'corps'),
+    ),
+  );
+  assert.match(
+    headed,
+    /<div class="modal-body"><div class="modal-head"><h2 id="([^"]+)">Nouvelle session<\/h2><span class="x">Fournil<\/span><\/div><p>corps<\/p>/,
+  );
+  assert.equal(headed.match(/aria-labelledby="([^"]+)"/)?.[1], headed.match(/<h2 id="([^"]+)"/)?.[1]);
+  assert.doesNotMatch(plain, /modal-head/, 'sans head, la fenêtre reste ce qu’elle était');
 });
 
 // ---- The request that a space takes
@@ -747,4 +764,13 @@ test('une demande plus récente remplace la précédente, et une demande périm�
   } finally {
     Object.assign(globalThis, real);
   }
+});
+
+test('la fenêtre s’ouvre sur son en-tête « Palette » avec le raccourci, avant le champ', () => {
+  const html = view({});
+  const head = /<div class="palette-head" aria-hidden="true">(.*?)<\/div>/s.exec(html)?.[1] ?? '';
+  assert.match(head, /<span class="palette-head-title">Palette<\/span>/);
+  assert.match(head, /<kbd class="palette-key">(⌘K|Ctrl\+K)<\/kbd>/);
+  assert.match(head, /ouverte depuis n’importe quel écran/);
+  assert.ok(html.indexOf('palette-head') < html.indexOf('palette-search'), 'l’en-tête vient avant le champ');
 });

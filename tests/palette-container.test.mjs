@@ -520,7 +520,7 @@ test('les tâches du backlog global se cherchent avec les autres, et Entrée ouv
   const [tasks] = view.sections.filter((section) => section.group === 'tasks');
   assert.deepEqual(
     tasks.entries.map((entry) => [entry.title, entry.meta]),
-    [['Imaginer une tournée', 'Backlog global · Tournées de livraison']],
+    [['Imaginer une tournée', 'g1 · Backlog global · Tournées de livraison']],
   );
   view.onKeyDown(press('Enter'));
   await settle();

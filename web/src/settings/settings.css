@@ -497,8 +497,10 @@
   font-size: 12px;
 }
 
-/* Switches, as in the mockup: the box keeps its keyboard and screen reader behaviour, only its look changes. */
-.settings-card input[type='checkbox'] {
+/* Switches, as in the mockup (the cards of Réglages and the Claude options of « Nouvelle session »): the box keeps its
+   keyboard and screen reader behaviour, only its look changes. */
+.settings-card input[type='checkbox'],
+.claude-launch-options input[type='checkbox'] {
   --mark-h: 15px;
   appearance: none;
   position: relative;
@@ -511,7 +513,8 @@
   cursor: pointer;
 }
 
-.settings-card input[type='checkbox']::after {
+.settings-card input[type='checkbox']::after,
+.claude-launch-options input[type='checkbox']::after {
   content: '';
   position: absolute;
   top: 2px;
@@ -523,21 +526,25 @@
   transition: left 0.12s;
 }
 
-.settings-card input[type='checkbox']:checked {
+.settings-card input[type='checkbox']:checked,
+.claude-launch-options input[type='checkbox']:checked {
   background: var(--accent);
 }
 
-.settings-card input[type='checkbox']:checked::after {
+.settings-card input[type='checkbox']:checked::after,
+.claude-launch-options input[type='checkbox']:checked::after {
   left: 13px;
   background: #0b0d11;
 }
 
-.settings-card input[type='checkbox']:disabled {
+.settings-card input[type='checkbox']:disabled,
+.claude-launch-options input[type='checkbox']:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-.settings-card input[type='checkbox']:focus-visible {
+.settings-card input[type='checkbox']:focus-visible,
+.claude-launch-options input[type='checkbox']:focus-visible {
   outline: 2px solid var(--accent-ring);
   outline-offset: 2px;
 }

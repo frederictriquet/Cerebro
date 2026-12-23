@@ -1,8 +1,8 @@
 /* [SPEC-UI-11] Palette ⌘K: a window near the top of the screen, the field, the filters, the results by section. */
 
 .modal.palette {
-  width: min(640px, calc(100vw - 32px));
-  max-height: min(72vh, 600px);
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(72vh, 630px);
   margin: 12vh auto auto;
   overflow: hidden;
   box-shadow:
@@ -22,6 +22,30 @@
   gap: 3px;
   min-height: 0;
   padding: 8px 10px;
+}
+
+.palette-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: -8px -10px 5px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.palette-head-title {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.palette-head-note {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
 }
 
 .palette-search {
@@ -156,8 +180,18 @@
   white-space: nowrap;
 }
 
-.palette-tail.attention {
-  color: var(--waiting);
+/* A state or a count as the mockup draws it: a pill of the colors of `.pill`, in the font of the window. */
+.palette-tail.pill {
+  height: 18px;
+  padding: 0 6px;
+  font-family: inherit;
+  line-height: 16px;
+}
+
+.palette-tail.pill.accent {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .palette-key {
