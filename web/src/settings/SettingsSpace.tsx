@@ -15,7 +15,7 @@ import {
   type SettingsCard,
 } from './catalog.ts';
 import { AgendaCard } from './AgendaCard.tsx';
-import { AccountsCard, AdvisorTrustCard, MachinesCard, NotificationsCard, SlackMachineCard } from './MachineCards.tsx';
+import { AccountsCard, MachinesCard, NotificationsCard, SlackMachineCard, TrustCard } from './MachineCards.tsx';
 import {
   AutomationCard,
   CommitCard,
@@ -85,8 +85,8 @@ function MachineCardBody({ card }: { card: SettingsCard }) {
       return <NotificationsCard />;
     case 'agenda':
       return <AgendaCard />;
-    case 'advisor':
-      return <AdvisorTrustCard />;
+    case 'trust':
+      return <TrustCard />;
     case 'machines':
       return <MachinesCard />;
     default:

@@ -13,7 +13,7 @@ import { pipelineWatchInfo } from './pipeline-watches.ts';
 import { WatchError } from './slack.ts';
 import { deliveryModes, WATCH_LABEL_MAX, watchRequestFrom } from './slack-state.ts';
 import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
-import { normalizeAdvisorModel, WATCH_DELIVERIES, type AgentUsage } from '../shared/machine.ts';
+import { WATCH_DELIVERIES, type AgentUsage } from '../shared/machine.ts';
 import { registerTodoRoutes } from './todo-routes.ts';
 
 const { orError: watchOrError } = routeErrors(statusCodeOf(WatchError, 500));
@@ -197,15 +197,6 @@ export function registerSystemRoutes(ctx: RouteContext): void {
       return reply.send({ watch: result.value });
     },
   );
-
-  // Advisor global : s'applique aux sessions Claude lancées ou reprises ensuite, jamais à celles déjà en cours.
-  app.get('/api/advisor', async () => ({ model: db.getAdvisorModel() }));
-  app.put('/api/advisor', async (request, reply) => {
-    const model = normalizeAdvisorModel(asRecord(request.body)?.model);
-    if (model === undefined) return error(reply, 400, 'Modèle d’advisor invalide');
-    db.setAdvisorModel(model);
-    return reply.send({ model });
-  });
 
   // Approbation automatique des dossiers de session : vaut pour les lancements et reprises suivants, tous agents.
   app.get('/api/trust-folders', async () => ({ enabled: db.getTrustFolders() }));

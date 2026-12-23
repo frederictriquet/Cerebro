@@ -44,7 +44,6 @@ function formatValue(value: number | null, unit: Unit): string {
   if (value === null) return '—';
   if (unit === 'pct') return `${decimal1.format(value)} %`;
   if (unit === 'rate') return decimal2.format(value);
-  if (unit === 'seconds') return `${decimal1.format(value)} s`;
   return integer.format(value);
 }
 
@@ -552,7 +551,6 @@ const TRACKED = [
   INDICATORS.progressRequests,
   INDICATORS.compactions,
 ];
-const ADVISOR = [INDICATORS.advisorCalls, INDICATORS.advisorCost, INDICATORS.advisorLatency];
 const EXTERNAL = [
   INDICATORS.cerebroCli,
   INDICATORS.cerebroHelp,
@@ -734,19 +732,6 @@ export function WeeklyMetrics() {
           <div className="weekly-minis">
             {TRACKED.map((indicator) => (
               <IndicatorChart key={indicator.key} indicator={indicator} weeks={weeks} />
-            ))}
-          </div>
-
-          <h3 className="weekly-section-title">Advisor</h3>
-          <Synthesis text={comment('advisor')} />
-          <div className="weekly-minis">
-            {ADVISOR.map((indicator) => (
-              <IndicatorChart
-                key={indicator.key}
-                indicator={indicator}
-                weeks={weeks}
-                kind={indicator.unit === 'count' ? 'bar' : 'line'}
-              />
             ))}
           </div>
 

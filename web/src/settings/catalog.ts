@@ -107,7 +107,7 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     title: 'Agenda Outlook',
     keywords: 'rappel réunion minutes avant bip notification message direct slack calendrier rendez-vous',
   },
-  { id: 'advisor', column: 'machine', title: 'Advisor et Trust', keywords: 'advisor trust dossier approbation modèle' },
+  { id: 'trust', column: 'machine', title: 'Trust', keywords: 'trust dossier confiance approbation' },
   {
     id: 'scheduler',
     column: 'machine',
@@ -163,6 +163,6 @@ export const GATHERED: readonly { was: string; now: readonly string[] }[] = [
   { was: 'Réglages et personas du council', now: ['Council'] },
   { was: 'Catalogue des extensions', now: ['Extensions'] },
   { was: 'Slack de la barre latérale', now: ['Slack'] },
-  { was: 'Advisor et dossiers de confiance', now: ['Advisor et Trust'] },
+  { was: 'Dossiers de confiance', now: ['Trust'] },
   { was: 'Jauges de quota et mises à jour', now: ['Comptes LLM'] },
 ];

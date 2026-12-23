@@ -78,7 +78,6 @@ test('only interface routes are relayable, whatever their encoding', () => {
     'councils/c/images/1',
     'todos',
     'todos/t1',
-    'advisor',
     'trust-folders',
     'extensions',
     'extensions/e1',
@@ -105,6 +104,8 @@ test('only interface routes are relayable, whatever their encoding', () => {
     'pipelines/other',
     'pipelines/watchesx',
     'unknown/route',
+    // The setting it served was removed (23/12/2026): nothing of the interface calls it.
+    'advisor',
     '',
     '%68ook/s',
     'sessions/..%2Fhook/s',

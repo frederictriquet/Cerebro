@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useAdvisor } from '../AdvisorSettings.tsx';
 import { getSlackStatus } from '../api.ts';
 import { errorMessage } from '../format.ts';
 import { useStore } from '../store.tsx';
@@ -42,7 +41,6 @@ export interface MachineSettings {
   setSlack: (status: SlackStatus) => void;
   slackFailure: string | null;
   reloadSlack: () => void;
-  advisor: ReturnType<typeof useAdvisor>;
   trustFolders: ReturnType<typeof useTrustFolders>;
   usage: UsageState;
 }
@@ -56,12 +54,11 @@ const MachineSettingsContext = createContext<MachineSettings | null>(null);
 export function MachineSettingsProvider({ children }: { children: ReactNode }) {
   const { connected } = useStore();
   const { slack, setSlack, failure, reload } = useSlackStatus(connected);
-  const advisor = useAdvisor();
   const trustFolders = useTrustFolders();
   const usage = useUsage();
   return (
     <MachineSettingsContext.Provider
-      value={{ slack, setSlack, slackFailure: failure, reloadSlack: reload, advisor, trustFolders, usage }}
+      value={{ slack, setSlack, slackFailure: failure, reloadSlack: reload, trustFolders, usage }}
     >
       {children}
     </MachineSettingsContext.Provider>

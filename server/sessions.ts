@@ -531,19 +531,8 @@ export class SessionManager {
             options.claudeAccount !== undefined ? options.claudeAccount : await this.chooseClaudeAccount(),
           )
         : null;
-    const advisorModel = agent === 'claude' ? this.db.getAdvisorModel() : null;
     const peerName = agent === 'claude' ? claudePeerName(project.name, id) : null;
-    const command = buildAgentCommand(
-      agent,
-      mode,
-      prompt,
-      id,
-      resumeSessionId,
-      tuning,
-      advisorModel,
-      claudeOptions,
-      peerName,
-    );
+    const command = buildAgentCommand(agent, mode, prompt, id, resumeSessionId, tuning, claudeOptions, peerName);
     const token = this.db.getHookToken(id) ?? randomBytes(32).toString('hex');
     const resolvedExtensions = this.db.getStoredExtensionsByIds(extensionIds);
     assertValidSkillExtensions(resolvedExtensions.filter((ext): ext is StoredSkillExtension => ext.kind === 'skill'));

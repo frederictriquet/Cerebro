@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { AdvisorPanel } from '../AdvisorSettings.tsx';
 import { useMachineSettings } from '../frame/MachineSettings.tsx';
 import { readMeetingSilence, writeMeetingSilence } from '../meeting-state.ts';
 import { SlackPanel } from '../frame/SlackPanel.tsx';
@@ -77,24 +76,13 @@ export function NotificationsCard() {
   );
 }
 
-/** The advisor model, shared with the window of the status bar (`AdvisorPanel`). */
-function AdvisorSetting() {
-  const { advisor } = useMachineSettings();
-  if (advisor.model === undefined) return <p className="empty-hint">Chargement…</p>;
-  return <AdvisorPanel model={advisor.model} onChange={advisor.setModel} />;
-}
-
-export function AdvisorTrustCard() {
+/** Trust: the same panel as the window of the status bar (`TrustFoldersPanel`), over the same state. */
+export function TrustCard() {
   const { trustFolders } = useMachineSettings();
-  return (
-    <>
-      <AdvisorSetting />
-      {trustFolders.enabled === undefined ? (
-        <p className="empty-hint">Chargement…</p>
-      ) : (
-        <TrustFoldersPanel enabled={trustFolders.enabled} onChange={trustFolders.setEnabled} />
-      )}
-    </>
+  return trustFolders.enabled === undefined ? (
+    <p className="empty-hint">Chargement…</p>
+  ) : (
+    <TrustFoldersPanel enabled={trustFolders.enabled} onChange={trustFolders.setEnabled} />
   );
 }
 

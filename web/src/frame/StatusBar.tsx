@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { AdvisorPanel } from '../AdvisorSettings.tsx';
 import { ExtensionsDialog } from '../ExtensionsDialog.tsx';
 import { AppVersion } from '../MachineSwitcher.tsx';
 import { useStore } from '../store.tsx';
@@ -12,13 +11,13 @@ import { SlackPanel } from './SlackPanel.tsx';
 
 /**
  * [SPEC-UI-1] Status bar: connection (and, in red, the reason why the server cannot read the processes while `ps`
- * fails), Slack, sound, notifications, Advisor, Trust, extensions, the runs of the planner
+ * fails), Slack, sound, notifications, Trust, extensions, the runs of the planner
  * that remain today ([SPEC-AG-6]), quota gauges and version. A panel opens above its item; the Settings space shows the
  * same panels, over the same state (`MachineSettingsProvider`) ([SPEC-UI-2], [SPEC-UI-9]).
  */
 export function StatusBar() {
   const { extensions, connected, procFailure, muted, setMuted, desktopNotif, setDesktopNotif } = useStore();
-  const { slack, setSlack, slackFailure, reloadSlack, advisor, trustFolders, usage } = useMachineSettings();
+  const { slack, setSlack, slackFailure, reloadSlack, trustFolders, usage } = useMachineSettings();
   const [showExtensions, setShowExtensions] = useState(false);
   const slackOn = slack?.enabled === true || slack?.watchEnabled === true;
 
@@ -98,31 +97,6 @@ export function StatusBar() {
       >
         Notif
       </button>
-      <Popover
-        label="Advisor"
-        placement="top"
-        align="left"
-        trigger={({ open, toggle, panelId }) => (
-          <button
-            type="button"
-            className="status-item status-button"
-            aria-expanded={open}
-            aria-controls={open ? panelId : undefined}
-            title="Advisor Claude (expérimental) : modèle conseiller passé à claude --advisor, pour toutes les sessions"
-            onClick={toggle}
-          >
-            Advisor <b>{advisor.model === undefined ? '…' : (advisor.model ?? 'désactivé')}</b>
-          </button>
-        )}
-      >
-        {() =>
-          advisor.model === undefined ? (
-            <p className="empty-hint">Chargement…</p>
-          ) : (
-            <AdvisorPanel model={advisor.model} onChange={advisor.setModel} />
-          )
-        }
-      </Popover>
       <Popover
         label="Trust"
         placement="top"

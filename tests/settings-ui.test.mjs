@@ -157,7 +157,7 @@ const autosave = {
     };
   },
 };
-// What the cards that call `useAsyncAction` themselves (deletion, advisor) get from it.
+// What the cards that call `useAsyncAction` themselves (deletion) get from it.
 const asyncAction = {
   runs: [],
   busy: false,
@@ -204,7 +204,6 @@ const posting = (overrides = {}) => ({
   watchDeliveryEnded: ['dm'],
   ...overrides,
 });
-const advisorCalls = [];
 const machineSettings = {};
 function machine(overrides = {}) {
   for (const key of Object.keys(machineSettings)) delete machineSettings[key];
@@ -215,7 +214,6 @@ function machine(overrides = {}) {
       slackFailure: null,
       setSlack() {},
       reloadSlack() {},
-      advisor: { model: 'opus', setModel: (model) => advisorCalls.push(model) },
       trustFolders: { enabled: true, setEnabled() {} },
       usage: { usage: [], failed: false, updates: [], replaceUpdate() {} },
     },
@@ -1071,29 +1069,6 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
   autosave.reset();
 });
 
-// The advisor control is the one of the status bar too (`AdvisorPanel`): the card only reads the state of the machine.
-// The window of the status bar asks the panel before it closes: the panel registers its `settle` with the Popover.
-const closeGuard = {
-  registered: [],
-  useSettleBeforeClose(settle) {
-    closeGuard.registered.push(settle);
-  },
-};
-const advisorSettings = await (
-  await compile('AdvisorSettings')
-)({
-  // The panel is called as a plain function here: its ref is a plain object.
-  react: { ...react, useRef: (initial) => ({ current: initial }) },
-  'react/jsx-runtime': jsx,
-  './api.ts': { getAdvisor: async () => ({ model: null }), setAdvisor: async (model) => ({ model }) },
-  './async-action.ts': asyncAction,
-  './ChoiceGroup.tsx': { ChoiceGroup },
-  './frame/close-guard.ts': closeGuard,
-  './settings/controls.tsx': controls,
-  './settings/use-autosave.ts': autosave,
-  './store.tsx': { useStore },
-});
-
 // [SPEC-AG-4] « Silence pendant les réunions Outlook »: the browser keeps the box, the test says what it keeps.
 const meetingState = {
   on: false,
@@ -1108,7 +1083,6 @@ const machineCards = await (
 )({
   react,
   'react/jsx-runtime': jsx,
-  '../AdvisorSettings.tsx': advisorSettings,
   '../frame/MachineSettings.tsx': { useMachineSettings: () => machineSettings },
   '../meeting-state.ts': meetingState,
   './controls.tsx': controls,
@@ -1164,204 +1138,16 @@ test('les cartes de la machine lisent les réglages que la barre d’état lit',
   assert.deepEqual(checkbox(loud, 'notifications').checked, true);
 });
 
-test('« Advisor et Trust » : le modèle se choisit au clic ou se tape, sans liste déroulante', async () => {
-  autosave.reset();
-  asyncAction.error = null;
-  asyncAction.runs.length = 0;
-  advisorCalls.length = 0;
+test('« Trust » : la carte montre le panneau de la barre d’état, ou dit qu’elle charge', () => {
   machine();
-  const render = () => html(h(machineCards.AdvisorTrustCard));
-  const known = render();
-  assert.deepEqual(texts(known, 'Modèle de l’advisor'), ['Désactivé', 'Opus 5.5']);
-  assert.deepEqual(checkedText(known, 'Modèle de l’advisor'), ['Opus 5.5']);
-  assert.match(known, /aria-label="Autre modèle de l’advisor"[^>]*value="opus"/);
-  assert.match(known, /data-stub="trust" data-enabled="true"/);
-  assert.equal(selects(known), 0);
-  // The models stay on one line (a narrow window scrolls them), each with its description as a tooltip.
-  assert.match(known, /class="choice-group compact"/);
-  assert.equal(radio(expand(machineCards.AdvisorTrustCard()), 'Opus 5.5').props.title, 'Le plus capable');
-
-  // A model outside the catalog shows in the free field, with nothing checked among the models.
-  machine({ advisor: { model: 'modèle-maison', setModel() {} } });
-  const custom = render();
-  assert.deepEqual(checkedText(custom, 'Modèle de l’advisor'), []);
-  assert.match(custom, /value="modèle-maison"/);
-  machine({ advisor: { model: null, setModel() {} } });
-  assert.deepEqual(checkedText(render(), 'Modèle de l’advisor'), ['Désactivé']);
-  machine({ advisor: { model: undefined, setModel() {} } });
-  assert.match(render(), /Chargement…/);
-
-  // A refused save is told under the control.
+  assert.match(html(h(machineCards.TrustCard)), /data-stub="trust" data-enabled="true"/);
+  machine({ trustFolders: { enabled: false, setEnabled() {} } });
+  assert.match(html(h(machineCards.TrustCard)), /data-stub="trust" data-enabled="false"/);
+  machine({ trustFolders: { enabled: undefined, setEnabled() {} } });
+  const loading = html(h(machineCards.TrustCard));
+  assert.match(loading, /Chargement…/);
+  assert.doesNotMatch(loading, /data-stub="trust"/);
   machine();
-  asyncAction.error = 'Enregistrement impossible';
-  assert.deepEqual(alerts(render()), ['Enregistrement impossible']);
-  asyncAction.error = null;
-
-  // While a save runs, the models and the free field are frozen.
-  asyncAction.busy = true;
-  const busy = expand(machineCards.AdvisorTrustCard());
-  assert.equal(radio(busy, 'Opus 5.5').props.disabled, true);
-  assert.equal(radio(busy, 'Désactivé').props.disabled, true);
-  assert.equal(find(busy, (node) => node.type === 'input' && node.props.type === 'text')[0].props.disabled, true);
-  asyncAction.busy = false;
-  const idle = expand(machineCards.AdvisorTrustCard());
-  assert.ok(!radio(idle, 'Opus 5.5').props.disabled);
-  assert.equal(find(idle, (node) => node.type === 'input' && node.props.type === 'text')[0].props.disabled, false);
-
-  // The current model is not saved again; « Désactivé » saves the empty value; the free field saves a trimmed text.
-  const tree = expand(machineCards.AdvisorTrustCard());
-  radio(tree, 'Opus 5.5').props.onClick();
-  await tick();
-  assert.deepEqual(asyncAction.runs, []);
-  radio(tree, 'Désactivé').props.onClick();
-  await tick();
-  assert.deepEqual(asyncAction.runs, [['']]);
-  assert.deepEqual(advisorCalls, [null], 'an empty model disables the advisor');
-  autosave.draft = '  modèle-maison ';
-  const [field] = find(tree, (node) => node.type === 'input' && node.props.type === 'text');
-  field.props.onBlur();
-  await tick();
-  assert.deepEqual(advisorCalls, [null, 'modèle-maison']);
-  // Enter leaves the field, which saves it.
-  const blurredBy = [];
-  for (const key of ['Enter', 'a', 'Tab'])
-    field.props.onKeyDown({ key, currentTarget: { blur: () => blurredBy.push(key) } });
-  assert.deepEqual(blurredBy, ['Enter']);
-  autosave.reset();
-});
-
-// [SPEC-UI-9] The window of the status bar and the card share one control: a click on a model after a text that was
-// typed and not saved, a click outside the window (which asks the panel before it closes) and Escape.
-const textField = (tree) => find(tree, (node) => node.type === 'input' && node.props.type === 'text')[0];
-function resetAdvisor() {
-  autosave.reset();
-  asyncAction.runs.length = 0;
-  asyncAction.gate = Promise.resolve();
-  asyncAction.outcome = true;
-  asyncAction.busy = false;
-  asyncAction.error = null;
-  advisorCalls.length = 0;
-  closeGuard.registered.length = 0;
-  machine();
-}
-
-test('[SPEC-UI-9] « Advisor » : un clic sur un modèle l’emporte sur le texte non enregistré, une seule requête part', async () => {
-  resetAdvisor();
-  autosave.draft = 'modèle-maison'; // typed, not saved: the stored model is « opus »
-  radio(expand(machineCards.AdvisorTrustCard()), 'Désactivé').props.onClick();
-  await tick();
-  assert.deepEqual(asyncAction.runs, [['']], 'one request, the one of the model clicked, not the text');
-  assert.deepEqual(advisorCalls, [null]);
-  assert.deepEqual(autosave.setDrafts, ['opus'], 'the text is dropped: the field shows the stored model again');
-
-  // The model that is already stored: nothing is sent, and the text is dropped all the same.
-  resetAdvisor();
-  autosave.draft = 'modèle-maison';
-  radio(expand(machineCards.AdvisorTrustCard()), 'Opus 5.5').props.onClick();
-  await tick();
-  assert.deepEqual(asyncAction.runs, []);
-  assert.deepEqual(autosave.setDrafts, ['opus']);
-  resetAdvisor();
-});
-
-test('[SPEC-UI-9] « Advisor » : appuyer sur un modèle ne prend pas le focus du champ, qui serait quitté et enregistré avant le clic', () => {
-  resetAdvisor();
-  const tree = expand(machineCards.AdvisorTrustCard());
-  for (const name of ['Désactivé', 'Opus 5.5']) {
-    const prevented = [];
-    radio(tree, name).props.onMouseDown({ preventDefault: () => prevented.push(name) });
-    assert.deepEqual(prevented, [name]);
-  }
-  // The other groups of buttons keep the focus they take on a press.
-  const plain = expand(
-    h(ChoiceGroup, { label: 'Autre', value: 'a', options: [{ value: 'a', label: 'A' }], onChange() {} }),
-  );
-  assert.equal(radio(plain, 'A').props.onMouseDown, undefined);
-  resetAdvisor();
-});
-
-test('[SPEC-UI-9] « Advisor » : un clic hors de la fenêtre quitte le champ, une seule requête part, la fenêtre attend la fin', async () => {
-  resetAdvisor();
-  autosave.draft = 'modèle-maison';
-  let release;
-  asyncAction.gate = new Promise((resolve) => (release = resolve));
-  const tree = expand(machineCards.AdvisorTrustCard());
-  const settleBeforeClose = closeGuard.registered.at(-1);
-  assert.equal(typeof settleBeforeClose, 'function', 'the panel registered with the Popover that holds it');
-  const answer = settleBeforeClose(); // the click outside the window...
-  textField(tree).props.onBlur(); // ...and the blur of the field that follows it
-  await tick();
-  assert.deepEqual(asyncAction.runs, [['modèle-maison']], 'one request for the two events');
-  let answered = false;
-  void answer.then(() => (answered = true));
-  await tick();
-  assert.equal(answered, false, 'the window stays open while the save runs');
-  release();
-  assert.equal(await answer, true, 'saved: the window may close');
-  assert.deepEqual(advisorCalls, ['modèle-maison']);
-
-  // A refused save: the window is told to stay, the error is the one of the control.
-  resetAdvisor();
-  autosave.draft = 'modèle-maison';
-  asyncAction.outcome = false;
-  expand(machineCards.AdvisorTrustCard());
-  assert.equal(await closeGuard.registered.at(-1)(), false);
-  resetAdvisor();
-});
-
-test('[SPEC-UI-9] « Advisor » : sans texte à enregistrer la fenêtre se ferme aussitôt, et pendant un enregistrement elle attend son résultat', async () => {
-  resetAdvisor();
-  expand(machineCards.AdvisorTrustCard());
-  assert.equal(await closeGuard.registered.at(-1)(), true);
-  assert.deepEqual(asyncAction.runs, [], 'nothing typed: nothing sent');
-
-  // A model was just clicked and its save is under way: a click outside waits for that save, without sending another.
-  resetAdvisor();
-  let release;
-  asyncAction.gate = new Promise((resolve) => (release = resolve));
-  const tree = expand(machineCards.AdvisorTrustCard());
-  radio(tree, 'Désactivé').props.onClick();
-  const answer = closeGuard.registered.at(-1)();
-  let answered = false;
-  void answer.then(() => (answered = true));
-  await tick();
-  assert.deepEqual(asyncAction.runs, [['']]);
-  assert.equal(answered, false, 'the window waits for the save of the model, which is under way');
-  release();
-  assert.equal(await answer, true);
-  resetAdvisor();
-});
-
-test('[SPEC-UI-9] « Advisor » : Échap abandonne le texte tapé, sans rien envoyer', () => {
-  resetAdvisor();
-  autosave.draft = 'modèle-maison';
-  const tree = expand(machineCards.AdvisorTrustCard());
-  textField(tree).props.onKeyDown({
-    key: 'Escape',
-    currentTarget: { blur: () => assert.fail('Escape does not leave the field') },
-  });
-  assert.deepEqual(autosave.setDrafts, ['opus'], 'the field shows the stored model again');
-  assert.deepEqual(asyncAction.runs, []);
-  resetAdvisor();
-});
-
-test('le modèle de l’advisor a un seul contrôle : la fenêtre de la barre d’état et la carte le partagent', async () => {
-  const read = (name) => readFile(new URL(`../web/src/${name}`, import.meta.url), 'utf8');
-  const [bar, card, shared] = await Promise.all(
-    ['frame/StatusBar.tsx', 'settings/MachineCards.tsx', 'AdvisorSettings.tsx'].map(read),
-  );
-  assert.match(bar, /import \{ AdvisorPanel \} from '\.\.\/AdvisorSettings\.tsx'/);
-  assert.match(bar, /<AdvisorPanel model=\{advisor\.model\} onChange=\{advisor\.setModel\} \/>/);
-  assert.match(card, /import \{ AdvisorPanel \} from '\.\.\/AdvisorSettings\.tsx'/);
-  assert.match(card, /<AdvisorPanel model=\{advisor\.model\} onChange=\{advisor\.setModel\} \/>/);
-  // Neither draws a choice of its own, and the suggestions are no longer a list attached to a text field.
-  for (const [name, text] of [
-    ['la barre', bar],
-    ['la carte', card],
-  ])
-    assert.doesNotMatch(text, /ChoiceGroup|type="text"/, name);
-  assert.doesNotMatch(shared, /<datalist|\blist=/);
-  assert.match(shared, /<ChoiceGroup/);
 });
 
 test('« Machines » liste la machine et ses pairs avec leur version et leur compatibilité', () => {
@@ -1415,10 +1201,10 @@ const space = await (
   './catalog.ts': catalog,
   './MachineCards.tsx': {
     AccountsCard: cardMarker('accounts'),
-    AdvisorTrustCard: cardMarker('advisor'),
     MachinesCard: cardMarker('machines'),
     NotificationsCard: cardMarker('notifications'),
     SlackMachineCard: cardMarker('slack-machine'),
+    TrustCard: cardMarker('trust'),
   },
   './ProjectCards.tsx': {
     AutomationCard: cardMarker('automation'),
@@ -1465,7 +1251,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'machine:Slack',
     'machine:Notifications et son',
     'machine:Agenda Outlook',
-    'machine:Advisor et Trust',
+    'machine:Trust',
     'machine:Planificateur',
     'machine:Topics de la machine',
     'machine:Machines',
@@ -1478,6 +1264,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(markup, /data-card="topics-project"/);
   assert.match(markup, /data-card="topics-machine"/);
   assert.match(markup, /data-card="agenda"/, 'the card of the agenda is the one of its body');
+  assert.match(markup, /data-card="trust"/, 'the card of the trust is the one of its body');
   assert.match(markup, /<h1 class="sr-only">Réglages<\/h1>/);
   assert.match(markup, /placeholder="Chercher un réglage…"/);
   assert.match(markup, /<h2 title="Projet · Fournil">Projet · Fournil<\/h2>/);
@@ -1502,7 +1289,7 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
     'machine:Slack',
     'machine:Notifications et son',
     'machine:Agenda Outlook',
-    'machine:Advisor et Trust',
+    'machine:Trust',
     'machine:Planificateur',
     'machine:Topics de la machine',
     'machine:Machines',
@@ -1662,7 +1449,6 @@ test('le champ de recherche transmet ce qu’on tape, et Échap l’efface', () 
 
 // The provider of the machine settings: one state for the status bar and the cards.
 const sharedSettings = {
-  advisor: { model: 'opus', setModel() {} },
   trustFolders: { enabled: true, setEnabled() {} },
   usage: { usage: [], failed: false, updates: [], replaceUpdate() {} },
 };
@@ -1671,7 +1457,6 @@ const provided = await (
 )({
   react,
   'react/jsx-runtime': jsx,
-  '../AdvisorSettings.tsx': { useAdvisor: () => sharedSettings.advisor },
   '../api.ts': { getSlackStatus: async () => ({ enabled: true }) },
   '../format.ts': format,
   '../store.tsx': { useStore: () => ({ connected: true }) },
@@ -1684,7 +1469,6 @@ test('le cadre fournit une seule fois l’état de la machine aux cartes et à l
     const settings = provided.useMachineSettings();
     return h('p', {
       'data-same': [
-        settings.advisor === sharedSettings.advisor,
         settings.trustFolders === sharedSettings.trustFolders,
         settings.usage === sharedSettings.usage,
       ].join(','),
@@ -1693,6 +1477,6 @@ test('le cadre fournit une seule fois l’état de la machine aux cartes et à l
     });
   };
   const markup = html(h(provided.MachineSettingsProvider, null, h(Reader)));
-  assert.match(markup, /data-same="true,true,true" data-slack="null" data-failure="null"/);
+  assert.match(markup, /data-same="true,true" data-slack="null" data-failure="null"/);
   assert.throws(() => html(h(Reader)), /hors du MachineSettingsProvider/);
 });

@@ -100,7 +100,6 @@ const stubs = {
   },
   'meeting-state.ts': meetingState,
   'LlmSelector.tsx': { LlmSelector: () => null },
-  'AdvisorSettings.tsx': { AdvisorPanel: () => null },
   'frame/MachineSettings.tsx': { useMachineSettings: () => ({}) },
   'frame/SlackPanel.tsx': { SlackPanel: () => null },
   'MachineSwitcher.tsx': { compatibilityText: () => '', useMachineInfo: () => null, versionLabel: () => '' },

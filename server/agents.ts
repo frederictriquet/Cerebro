@@ -196,8 +196,6 @@ export function buildAgentCommand(
   generatedSessionId: string,
   resumeSessionId: string | null = null,
   tuning: Tuning = { model: null, effort: null },
-  // Réglage global `advisor` : ne concerne que Claude (`claude --advisor <modèle>`).
-  advisorModel: string | null = null,
   // Claude seulement ; null laisse le mode code et Chrome aux réglages de ~/.claude.
   claudeOptions: ClaudeOptions | null = null,
   // Claude seulement : nom de pair imposé par --name (voir claudePeerName) ; null laisse Claude Code le choisir.
@@ -221,7 +219,6 @@ export function buildAgentCommand(
     );
     if (claudeOptions !== null) args.push(claudeOptions.chrome ? '--chrome' : '--no-chrome');
     if (peerName !== null) args.push('--name', peerName);
-    if (advisorModel !== null) args.push('--advisor', advisorModel);
     args.push('--append-system-prompt', AGENT_INSTRUCTIONS);
     if (resumeSessionId === null && prompt !== '') args.push(prompt);
   } else if (agent === 'grok') {

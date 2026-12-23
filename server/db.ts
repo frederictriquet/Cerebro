@@ -755,6 +755,8 @@ export class CerebroDatabase {
     );
     this.connection.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS council_runs (id TEXT PRIMARY KEY, project_id TEXT, data TEXT NOT NULL);`);
+    // The Claude Code « advisor » setting was removed (23/12/2026): forget what an older version stored.
+    this.connection.prepare('DELETE FROM settings WHERE key = ?').run('claude_advisor');
     this.addColumnIfMissing('projects', 'council_settings', 'TEXT');
     this.addColumnIfMissing('projects', 'slack_settings', 'TEXT');
     this.connection
@@ -1480,15 +1482,6 @@ export class CerebroDatabase {
 
   deleteTodo(id: string): boolean {
     return this.connection.prepare('DELETE FROM todos WHERE id = ?').run(id).changes > 0;
-  }
-
-  // Modèle d'advisor global (`claude --advisor`), appliqué à chaque lancement ou reprise d'une session Claude.
-  getAdvisorModel(): string | null {
-    return this.getSetting<string>('claude_advisor');
-  }
-
-  setAdvisorModel(model: string | null): void {
-    this.putSetting('claude_advisor', model);
   }
 
   // Approbation automatique des dossiers de session (claude, codex, grok, gemini), activée par défaut.

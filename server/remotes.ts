@@ -55,7 +55,6 @@ function vscodeHeaders(request: FastifyRequest, remote: RemoteMachine, base: Out
 // une nouvelle route n'est relayée qu'une fois ajoutée ici.
 // tests/relay-routes.test.mjs fails when web/src calls a route that is neither listed here nor declared local there.
 const RELAYED_API_ROUTES = new Set([
-  'advisor',
   'agenda',
   'agents',
   'calendar',

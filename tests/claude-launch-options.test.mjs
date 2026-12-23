@@ -81,7 +81,7 @@ test('buildAgentCommand : mode code par --settings, Chrome par --chrome / --no-c
   assert.ok(settingsOf(plain.args).hooks.Stop, 'hooks conservés');
 
   for (const resume of [null, 'previous']) {
-    const browser = buildAgentCommand('claude', 'auto', '', 'id', resume, tuning, null, {
+    const browser = buildAgentCommand('claude', 'auto', '', 'id', resume, tuning, {
       codeMode: false,
       chrome: true,
     });
@@ -89,7 +89,7 @@ test('buildAgentCommand : mode code par --settings, Chrome par --chrome / --no-c
     assert.ok(settingsOf(browser.args).hooks.Stop, 'hooks conservés avec env');
     assert.ok(browser.args.includes('--chrome') && !browser.args.includes('--no-chrome'));
 
-    const code = buildAgentCommand('claude', 'auto', '', 'id', resume, tuning, null, { codeMode: true, chrome: false });
+    const code = buildAgentCommand('claude', 'auto', '', 'id', resume, tuning, { codeMode: true, chrome: false });
     assert.deepEqual(settingsOf(code.args).env, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' });
     assert.ok(code.args.includes('--no-chrome') && !code.args.includes('--chrome'));
   }
@@ -171,11 +171,11 @@ test('claudePeerName : slug du projet et 4 caractères de la session ; --name se
   assert.equal(claudePeerName('Équipe Données & IA', 'ab12'), 'equipe-donne-ab12');
   assert.equal(claudePeerName('***', '9f8e7d'), 'session-9f8e');
   const tuning = { model: null, effort: null };
-  const named = buildAgentCommand('claude', 'auto', '', 'id', null, tuning, null, null, 'cerebro-e5a1');
+  const named = buildAgentCommand('claude', 'auto', '', 'id', null, tuning, null, 'cerebro-e5a1');
   assert.deepEqual(named.args.slice(named.args.indexOf('--name'), named.args.indexOf('--name') + 2), [
     '--name',
     'cerebro-e5a1',
   ]);
   assert.ok(!buildAgentCommand('claude', 'auto', '', 'id', null, tuning).args.includes('--name'));
-  assert.ok(!buildAgentCommand('codex', 'auto', '', 'id', null, tuning, null, null, 'x').args.includes('--name'));
+  assert.ok(!buildAgentCommand('codex', 'auto', '', 'id', null, tuning, null, 'x').args.includes('--name'));
 });

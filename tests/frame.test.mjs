@@ -558,13 +558,12 @@ const store = (overrides = {}) => ({
   ...overrides,
 });
 
-async function statusBar(state, advisor = { model: null, setModel() {} }, trust = { enabled: true, setEnabled() {} }) {
+async function statusBar(state, trust = { enabled: true, setEnabled() {} }) {
   const { StatusBar } = await (
     await compile('frame/StatusBar')
   )({
     react,
     'react/jsx-runtime': jsx,
-    '../AdvisorSettings.tsx': { AdvisorPanel: part('advisor-panel') },
     '../ExtensionsDialog.tsx': { ExtensionsDialog: part('extensions-dialog') },
     '../format.ts': format,
     '../MachineSwitcher.tsx': { AppVersion: () => h('p', { className: 'app-version' }, 'Cerebro v1.0.0') },
@@ -578,7 +577,6 @@ async function statusBar(state, advisor = { model: null, setModel() {} }, trust 
         setSlack() {},
         slackFailure: null,
         reloadSlack() {},
-        advisor,
         trustFolders: trust,
         usage: { usage: [], failed: false, updates: [], replaceUpdate() {} },
       }),
@@ -590,7 +588,7 @@ async function statusBar(state, advisor = { model: null, setModel() {} }, trust 
   return renderToStaticMarkup(h(StatusBar));
 }
 
-test('la barre d’état montre la connexion, Slack, le son, les notifications, Advisor, Trust, les extensions et la version', async () => {
+test('la barre d’état montre la connexion, Slack, le son, les notifications, Trust, les extensions et la version', async () => {
   const html = await statusBar(store({ extensions: [{ id: 'one' }, { id: 'two' }] }));
   assert.match(
     html,
@@ -599,8 +597,11 @@ test('la barre d’état montre la connexion, Slack, le son, les notifications, 
   assert.match(html, /class="status-item status-button off"[^>]*>.*Slack<\/button>/);
   assert.match(html, /aria-pressed="true"[^>]*>Son<\/button>/);
   assert.match(html, /aria-pressed="true"[^>]*>Notif<\/button>/);
-  assert.match(html, /Advisor <b>désactivé<\/b>/);
   assert.match(html, /Trust auto<\/button>/);
+  const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)]
+    .map(([, inner]) => inner.replace(/<[^>]*>/g, ''))
+    .filter((label) => label !== '');
+  assert.deepEqual(buttons, ['Slack', 'Son', 'Notif', 'Trust auto', 'Extensions 2'], 'the items of the bar, in order');
   assert.match(html, /Extensions 2<\/button>/);
   assert.match(html, /<p class="app-version">Cerebro v1\.0\.0<\/p>/);
   assert.match(html, /data-part="usage-summary"/);
@@ -608,19 +609,17 @@ test('la barre d’état montre la connexion, Slack, le son, les notifications, 
   assert.ok(html.indexOf('Extensions 2') < html.indexOf('data-part="planner-item"'));
   assert.ok(html.indexOf('data-part="planner-item"') < html.indexOf('<div class="status-right">'));
   // A closed panel is not rendered.
-  assert.doesNotMatch(html, /advisor-panel|trust-panel|slack-panel|usage-detail/);
+  assert.doesNotMatch(html, /trust-panel|slack-panel|usage-detail/);
 });
 
 test('la barre d’état dit une connexion perdue, le son coupé et les réglages encore inconnus', async () => {
-  const html = await statusBar(
-    store({ connected: false, muted: true, desktopNotif: false }),
-    { model: undefined, setModel() {} },
-    { enabled: undefined, setEnabled() {} },
-  );
+  const html = await statusBar(store({ connected: false, muted: true, desktopNotif: false }), {
+    enabled: undefined,
+    setEnabled() {},
+  });
   assert.match(html, /<span class="status-item connection off" role="status">.*Reconnexion…<\/span>/);
   assert.match(html, /aria-pressed="false"[^>]*>Son<\/button>/);
   assert.match(html, /status-button off"[^>]*aria-pressed="false"[^>]*>Notif<\/button>/);
-  assert.match(html, /Advisor <b>…<\/b>/);
   assert.match(html, /Trust …<\/button>/);
   assert.match(html, /Extensions 0<\/button>/);
 });

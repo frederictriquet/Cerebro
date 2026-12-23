@@ -74,7 +74,7 @@ export function weekViews(machine: WeeklyMetricsMachine): WeekView[] {
   });
 }
 
-export type Unit = 'count' | 'pct' | 'rate' | 'seconds';
+export type Unit = 'count' | 'pct' | 'rate';
 
 export interface Indicator {
   key: string;
@@ -231,15 +231,6 @@ export const INDICATORS = {
   codexExec: indicator('codexExec', 'codex exec', at('outils.codex_exec')),
   stopHookErrors: indicator('stopHookErrors', 'Erreurs de hook Stop', at('outils.erreurs_hook_stop'), 'count', 'down'),
   compactions: indicator('compactions', 'Compactions', at('friction.compactions')),
-  advisorSessions: indicator('advisorSessions', 'Advisor : sessions avec appel', at('advisor.sessions_avec_appel')),
-  advisorCalls: indicator('advisorCalls', 'Advisor : appels', at('advisor.appels')),
-  advisorLatency: indicator(
-    'advisorLatency',
-    'Advisor : latence médiane (s)',
-    at('advisor.latence_mediane_s'),
-    'seconds',
-  ),
-  advisorCost: indicator('advisorCost', 'Advisor : part du coût (%)', at('tokens.part_advisor_pct'), 'pct'),
   mcpSlack: indicator(
     'mcpSlack',
     'MCP Slack',
@@ -314,10 +305,6 @@ export const MAIN_ROWS: Indicator[] = [
   I.codexExec,
   I.stopHookErrors,
   I.compactions,
-  I.advisorSessions,
-  I.advisorCalls,
-  I.advisorLatency,
-  I.advisorCost,
 ];
 
 /** Rows of the report's « Outils externes » table, in its order. */

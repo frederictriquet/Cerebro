@@ -8,7 +8,7 @@ import { array, boolean, nullable, object, parser, record, string, unknown } fro
 /**
  * Comments written by the weekly analysis session in `syntheses.json` (next to the machine's `weeks` folder):
  * one short text per chart or chart group, keyed `semaine`, `messages`, `plaintes`, `categories`, `erreurs`,
- * `corrections`, `advisor` or `outils_externes`.
+ * `corrections` or `outils_externes`; a text under any other key (an older report may have one) is kept and not shown.
  */
 export interface WeeklySyntheses {
   /** Last finished week the texts comment on, `<year>-W<week>`. */

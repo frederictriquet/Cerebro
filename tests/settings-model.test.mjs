@@ -43,7 +43,7 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Slack',
     'Notifications et son',
     'Agenda Outlook',
-    'Advisor et Trust',
+    'Trust',
     'Planificateur',
     'Topics de la machine',
     'Machines',
