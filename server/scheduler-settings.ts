@@ -14,7 +14,9 @@ export interface SchedulerState {
 
 /**
  * The settings a file says: a field it does not have takes its default, a field it has must be valid (a cap that cannot
- * be read as one must not become the default of 4 sessions), and a key this version does not know is left alone.
+ * be read as one must not become the default of 4 sessions), and a key this version does not know is ignored: a file
+ * written by an older version (it carries `oneEntrustedRunAtATime`, a setting that was retired) stays readable, and the
+ * key is gone from the file at the next write.
  */
 function readFile(raw: unknown): SchedulerSettings {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('un objet JSON est attendu');

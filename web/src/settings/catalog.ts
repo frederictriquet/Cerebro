@@ -131,8 +131,7 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     id: 'scheduler',
     column: 'machine',
     title: 'Planificateur',
-    keywords:
-      'global plafond sessions simultanées quota rattrapage session imposée suspendre lancement automatique pipeline',
+    keywords: 'global plafond sessions simultanées quota rattrapage suspendre lancement automatique pipeline',
   },
   {
     id: 'topics',

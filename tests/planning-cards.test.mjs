@@ -29,7 +29,6 @@ const view = (over = {}) => ({
   maxSessions: 4,
   quotaPercent: 90,
   catchUpHours: 2,
-  oneEntrustedRunAtATime: true,
   suspended: false,
   error: null,
   ...over,
@@ -97,7 +96,6 @@ test('the answer of the scheduler route is read with its error, and a body that 
       maxSessions: 3,
       quotaPercent: 80,
       catchUpHours: 1,
-      oneEntrustedRunAtATime: false,
       suspended: true,
       error: null,
     }),
@@ -105,11 +103,12 @@ test('the answer of the scheduler route is read with its error, and a body that 
       maxSessions: 3,
       quotaPercent: 80,
       catchUpHours: 1,
-      oneEntrustedRunAtATime: false,
       suspended: true,
       error: null,
     },
   );
+  // A server of the previous version still sends the setting that was retired: it is not read.
+  assert.deepEqual(parseSchedulerView({ ...view(), oneEntrustedRunAtATime: false }), view());
   assert.equal(parseSchedulerView({ ...view(), error: 'JSON invalide' }).error, 'JSON invalide');
   assert.equal(parseSchedulerView({ ...view(), error: 3 }).error, null);
   assert.equal(parseSchedulerView(null), null);
@@ -199,7 +198,7 @@ test('the scheduler card says it is reading, shows the settings of the machine a
   assert.deepEqual(fields, { maxSessions: '4', quotaPercent: '90', catchUpHours: '2' });
   const words = text(loaded.tree);
   assert.match(words, /Lancement automatique/);
-  assert.match(words, /une exécution à la fois/);
+  assert.doesNotMatch(words, /Session imposée|une exécution à la fois/, 'the retired setting is not drawn');
   assert.doesNotMatch(words, /illisible/);
   const broken = await render('settings/SchedulerCard.tsx', 'SchedulerCard', {}, [view({ error: 'JSON invalide' })]);
   assert.match(text(broken.tree), /scheduler\.json est illisible, rien ne part tout seul : JSON invalide/);
@@ -209,12 +208,7 @@ test('the scheduler card sends the choice made, and nothing when the choice is t
   calls.length = 0;
   const { tree } = await render('settings/SchedulerCard.tsx', 'SchedulerCard', {}, [view()]);
   buttons(tree, 'suspendu')[0].props.onClick();
-  buttons(tree, 'plusieurs en même temps')[0].props.onClick();
   buttons(tree, 'actif')[0].props.onClick();
-  buttons(tree, 'une exécution à la fois')[0].props.onClick();
   await settle();
-  assert.deepEqual(calls, [
-    ['saveScheduler', { suspended: true }],
-    ['saveScheduler', { oneEntrustedRunAtATime: false }],
-  ]);
+  assert.deepEqual(calls, [['saveScheduler', { suspended: true }]]);
 });

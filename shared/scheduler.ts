@@ -1,6 +1,7 @@
 // [SPEC-PL-5] [SPEC-PL-11] The settings of the scheduler: what the machine allows (`<DATA_DIR>/scheduler.json`) and
 // what a project asks for (`projects.planning_settings`). Reading is forgiving, field by field, because a file can be
-// written by hand or by an older version; a patch is strict and says what is wrong.
+// written by hand or by an older version (a key that was retired, `oneEntrustedRunAtATime`, is ignored and is not
+// written again); a patch is strict and says what is wrong.
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -12,8 +13,6 @@ export interface SchedulerSettings {
   quotaPercent: number;
   /** Hours a scheduled run may be late after the machine slept and still start on waking ([SPEC-AG-5], lot 6). */
   catchUpHours: number;
-  /** An epic given to an imposed session: one run at a time ([SPEC-PL-8]). */
-  oneEntrustedRunAtATime: boolean;
   /** « Suspendre » of the Pipeline: no automatic launch at all, sessions at work and analyses go on ([SPEC-PL-6]). */
   suspended: boolean;
 }
@@ -30,7 +29,6 @@ export const DEFAULT_SCHEDULER_SETTINGS: Readonly<SchedulerSettings> = {
   maxSessions: 4,
   quotaPercent: 90,
   catchUpHours: 2,
-  oneEntrustedRunAtATime: true,
   suspended: false,
 };
 
@@ -50,8 +48,6 @@ export function parseSchedulerSettings(v: unknown): SchedulerSettings {
     maxSessions: isCount(v.maxSessions, MAX_SESSION_CAP) ? v.maxSessions : d.maxSessions,
     quotaPercent: isPercent(v.quotaPercent) ? v.quotaPercent : d.quotaPercent,
     catchUpHours: isCount(v.catchUpHours, 72) ? v.catchUpHours : d.catchUpHours,
-    oneEntrustedRunAtATime:
-      typeof v.oneEntrustedRunAtATime === 'boolean' ? v.oneEntrustedRunAtATime : d.oneEntrustedRunAtATime,
     suspended: typeof v.suspended === 'boolean' ? v.suspended : d.suspended,
   };
 }
@@ -77,10 +73,9 @@ export function patchSchedulerSettings(
     if (!isCount(raw.catchUpHours, 72)) return { error: 'Le rattrapage est un nombre entier d’heures, de 0 à 72' };
     merged.catchUpHours = raw.catchUpHours;
   }
-  for (const key of ['oneEntrustedRunAtATime', 'suspended'] as const) {
-    if (!(key in raw)) continue;
-    if (typeof raw[key] !== 'boolean') return { error: `${key} attend vrai ou faux` };
-    merged[key] = raw[key];
+  if ('suspended' in raw) {
+    if (typeof raw.suspended !== 'boolean') return { error: 'suspended attend vrai ou faux' };
+    merged.suspended = raw.suspended;
   }
   return merged;
 }

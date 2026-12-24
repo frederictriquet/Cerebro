@@ -60,7 +60,7 @@ test('a file or a body is read field by field, and a patch is strict', () => {
     { quotaPercent: 101 },
     { catchUpHours: 73 },
     { suspended: 'yes' },
-    { oneEntrustedRunAtATime: 0 },
+    { oneEntrustedRunAtATime: false },
   ])
     assert.ok('error' in patchSchedulerSettings(DEFAULT_SCHEDULER_SETTINGS, patch), JSON.stringify(patch));
   assert.deepEqual(parsePlanningSettings(null), DEFAULT_PLANNING_SETTINGS);
@@ -133,6 +133,30 @@ test('the store reads the file whenever it changes, and a file it cannot read su
   assert.deepEqual(store.update({ nope: 1 }), { error: 'Réglages du planificateur invalides' });
 });
 
+test('a file that still carries the retired « one run at a time » key stays readable and loses the key at the next write', async () => {
+  const directory = join(root, 'legacy');
+  const legacy = { maxSessions: 3, quotaPercent: 90, catchUpHours: 2, oneEntrustedRunAtATime: true, suspended: false };
+  const store = new SchedulerSettingsStore(directory);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(store.path, JSON.stringify(legacy));
+  const read = store.read();
+  assert.equal(read.error, null, 'the key does not suspend the scheduler');
+  assert.deepEqual(read.settings, { maxSessions: 3, quotaPercent: 90, catchUpHours: 2, suspended: false });
+  // Whatever it holds, the retired key is not a reason to suspend: a value that was invalid is ignored too.
+  writeFileSync(store.path, JSON.stringify({ ...legacy, oneEntrustedRunAtATime: 'sometimes' }));
+  assert.equal(store.read().error, null);
+  assert.equal(store.read().settings.suspended, false);
+  const written = store.update({ maxSessions: 1 });
+  assert.equal(written.settings.maxSessions, 1);
+  assert.deepEqual(JSON.parse(readFileSync(store.path, 'utf8')), {
+    maxSessions: 1,
+    quotaPercent: 90,
+    catchUpHours: 2,
+    suspended: false,
+  });
+  assert.ok('error' in store.update({ oneEntrustedRunAtATime: true }), 'a patch cannot set the retired key');
+});
+
 test('GET and PATCH /api/scheduler, and the planning settings of a project through PATCH /api/projects', async () => {
   rmSync(join(dataDir, 'scheduler.json'), { force: true });
   const seed = new CerebroDatabase();
@@ -142,6 +166,11 @@ test('GET and PATCH /api/scheduler, and the planning settings of a project throu
   try {
     const first = await app.inject({ method: 'GET', url: '/api/scheduler' });
     assert.deepEqual(first.json(), { ...DEFAULT_SCHEDULER_SETTINGS, error: null });
+    // A file written by the previous version answers without the retired key, and is not an error.
+    writeFileSync(join(dataDir, 'scheduler.json'), JSON.stringify({ maxSessions: 2, oneEntrustedRunAtATime: true }));
+    const previous = await app.inject({ method: 'GET', url: '/api/scheduler' });
+    assert.deepEqual(previous.json(), { ...DEFAULT_SCHEDULER_SETTINGS, maxSessions: 2, error: null });
+    rmSync(join(dataDir, 'scheduler.json'), { force: true });
     const patched = await app.inject({
       method: 'PATCH',
       url: '/api/scheduler',

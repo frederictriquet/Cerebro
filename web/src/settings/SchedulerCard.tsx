@@ -55,9 +55,6 @@ export function SchedulerCard() {
   const suspend = useAsyncAction((suspended: boolean) => save({ suspended }), {
     fallback: 'Enregistrement impossible',
   });
-  const oneRun = useAsyncAction((value: boolean) => save({ oneEntrustedRunAtATime: value }), {
-    fallback: 'Enregistrement impossible',
-  });
   if (view === null)
     return (
       <>
@@ -129,25 +126,6 @@ export function SchedulerCard() {
         message={WHOLE_NUMBER_MESSAGE(72)}
         save={(catchUpHours) => save({ catchUpHours })}
       />
-      <Setting
-        label="Session imposée"
-        hint="Un epic confié à une session ne démarre qu’après la fin du précédent."
-        error={oneRun.error}
-      >
-        <ChoiceGroup
-          compact
-          label="Session imposée"
-          value={view.oneEntrustedRunAtATime ? 'one' : 'several'}
-          disabled={oneRun.busy}
-          options={[
-            { value: 'one', label: 'une exécution à la fois' },
-            { value: 'several', label: 'plusieurs en même temps' },
-          ]}
-          onChange={(next) => {
-            if ((next === 'one') !== view.oneEntrustedRunAtATime) void oneRun.run(next === 'one');
-          }}
-        />
-      </Setting>
     </>
   );
 }

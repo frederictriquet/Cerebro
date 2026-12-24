@@ -106,6 +106,10 @@ test('la recherche garde les cartes dont le titre ou un réglage contient chaque
     'Automatisation',
   ]);
   assert.deepEqual(matchingCards(MACHINE_CARDS, 'introuvable'), []);
+  // The Planificateur card found the words of a setting that was retired (24/12/2026): « session imposée » is not one of its
+  // settings any more, the Agenda editor keeps that choice.
+  assert.deepEqual(titles(matchingCards(MACHINE_CARDS, 'rattrapage')), ['Planificateur']);
+  assert.deepEqual(matchingCards(MACHINE_CARDS, 'imposée'), []);
 });
 
 test('deux enregistrements d’un même projet ne se chevauchent jamais, et un échec ne bloque pas le suivant', async () => {
