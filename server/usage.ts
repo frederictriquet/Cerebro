@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Agent } from '../shared/types.ts';
@@ -58,9 +58,30 @@ function freshen(window: UsageWindow, now: number): UsageWindow {
 const execFileAsync = promisify(execFile);
 
 /**
+ * The Keychain « account » Claude Code stores its credentials under: $USER, as the CLI reads it. A CLI started without
+ * USER writes a second item of the same service under « unknown », with no `claudeAiOauth` key.
+ */
+/** Exit status of `security find-generic-password` when no item matches (errSecItemNotFound). */
+const KEYCHAIN_ITEM_NOT_FOUND = 44;
+
+function keychainAccount(): string | null {
+  const fromEnvironment = process.env.USER;
+  if (fromEnvironment !== undefined && fromEnvironment !== '') return fromEnvironment;
+  try {
+    return userInfo().username;
+  } catch {
+    // No password entry for this user: the lookup falls back to the item the Keychain picks (without `-a`).
+    return null;
+  }
+}
+
+/**
  * Claude Code's OAuth credentials: a file on Linux, the login Keychain on macOS (service
  * "Claude Code-credentials", suffixed with a hash of CLAUDE_CONFIG_DIR when that is set).
  * [SPEC Comptes Claude] An extra account never falls back to the main account's Keychain item.
+ * A service can hold several items (one per Keychain account): `security` without `-a` returns whichever it finds
+ * first, which may be the one without the OAuth key. The item of the user comes first, the other one only when the
+ * user has none.
  */
 async function readClaudeCredentials(account: ClaudeAccount): Promise<string> {
   const customDir = account.configDir ?? process.env.CLAUDE_CONFIG_DIR;
@@ -77,14 +98,22 @@ async function readClaudeCredentials(account: ClaudeAccount): Promise<string> {
       : customDir === undefined
         ? [service]
         : [hashed(customDir), service];
+  const owner = keychainAccount();
   for (const name of services) {
-    try {
-      const { stdout } = await execFileAsync('security', ['find-generic-password', '-s', name, '-w'], {
-        timeout: 10_000,
-      });
-      if (stdout.trim() !== '') return stdout;
-    } catch {
-      // Try the next service name.
+    for (const user of owner === null ? [null] : [owner, null]) {
+      try {
+        const { stdout } = await execFileAsync(
+          'security',
+          ['find-generic-password', '-s', name, ...(user === null ? [] : ['-a', user]), '-w'],
+          { timeout: 10_000 },
+        );
+        if (stdout.trim() !== '') return stdout;
+      } catch (cause) {
+        // Only « item not found » moves on to the next lookup; a locked Keychain or a timeout must not end on the other
+        // item (the one without the OAuth key) nor on « not signed in ».
+        if ((cause as { code?: unknown }).code !== KEYCHAIN_ITEM_NOT_FOUND)
+          throw new Error(`Lecture du trousseau macOS impossible : ${errorMessage(cause)}`, { cause });
+      }
     }
   }
   throw new NotSignedIn('Identifiants Claude introuvables dans le trousseau macOS');
