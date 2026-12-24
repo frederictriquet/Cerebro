@@ -8,7 +8,7 @@ import { OperationResults } from './operation-results.ts';
 import type { PeerSync } from './peers.ts';
 import type { SessionEvent, SessionManager } from './sessions.ts';
 import { SlackAlerts } from './slack-alerts.ts';
-import { postedWatchRequest } from './slack-auto-watch.ts';
+import { postedWatchRequests } from './slack-auto-watch.ts';
 import { SlackClient, SlackTransport, slackUserTransport, type SlackResponse } from './slack-api.ts';
 import { POLL_INTERVAL_MS, SlackPoller } from './slack-polling.ts';
 import { escapeMrkdwn, laterThan, splitMessage } from './slack-format.ts';
@@ -409,26 +409,29 @@ export class SlackNotifier {
   }
 
   /**
-   * After the session posted through the Slack connector (PostToolUse), watches that thread so replies reach it
-   * without a polling loop (`watchAutoOnPost`), labelled with the start of the message. A payload of an unexpected shape is only logged.
+   * After the session posted through the Slack connector (PostToolUse), watches that thread and the top level of
+   * its channel so replies reach it without a polling loop (`watchAutoOnPost`). A payload of an unexpected shape
+   * is only logged.
    */
   watchAfterPost(sessionId: string, payload: Record<string, unknown>): void {
     if (!SLACK_WATCH_ENABLED || !this.settings.watchAutoOnPost) return;
-    const request = postedWatchRequest(payload);
-    if (request === null) return;
-    if (typeof request === 'string') {
-      console.warn(`[slack] surveillance automatique ignorée : ${request}`);
+    const requests = postedWatchRequests(payload);
+    if (requests === null) return;
+    if (typeof requests === 'string') {
+      console.warn(`[slack] surveillance automatique ignorée : ${requests}`);
       return;
     }
-    // A thread already watched keeps its label: the one given by cerebro-slack-watch, or the first post's.
-    const { label, ...fields } = request;
-    const known = this.state.watches
-      .get(sessionId)
-      ?.some((watch) => watch.channel === fields.channel && watch.threadTs === fields.threadTs);
-    try {
-      this.addWatch(sessionId, known === true || label === undefined ? fields : { ...fields, label });
-    } catch (error) {
-      console.warn('[slack] surveillance automatique refusée :', error instanceof Error ? error.message : error);
+    for (const request of requests) {
+      // A watch already there is only renewed: it keeps its label (cerebro-slack-watch's or the first post's) and
+      // its cursor, which a poll may already have moved past this post.
+      const known = this.state.watches
+        .get(sessionId)
+        ?.some((watch) => watch.channel === request.channel && watch.threadTs === request.threadTs);
+      try {
+        this.addWatch(sessionId, known === true ? { channel: request.channel, threadTs: request.threadTs } : request);
+      } catch (error) {
+        console.warn('[slack] surveillance automatique refusée :', error instanceof Error ? error.message : error);
+      }
     }
   }
 

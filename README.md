@@ -276,13 +276,7 @@ fonctionne sans jeton bot, mais seule l'injection est alors possible.
 Renseignez aussi `CEREBRO_SLACK_USER`, qui permet d'écarter vos propres
 messages.
 
-**Surveillance automatique après un post.** Quand une session Claude poste
-avec le connecteur Slack de claude.ai (`slack_send_message`, ou
-`slack_schedule_message` dans un fil), un hook `PostToolUse` installé par
-Cerebro enregistre le fil concerné : le fil où elle a répondu, ou celui qu'ouvre
-son nouveau message. Seules les réponses postées après ce message sont remises.
-Poster à nouveau dans le même fil renouvelle la surveillance. Ce comportement
-se désactive avec le réglage « Surveiller après un post ».
+**Surveillance automatique après un post.** Quand une session Claude poste avec le connecteur Slack de claude.ai (`slack_send_message` ou `slack_schedule_message`), un hook `PostToolUse` installé par Cerebro enregistre deux surveillances : le fil concerné (celui où elle a répondu, ou celui qu'ouvre son nouveau message) et le niveau principal du canal ou du message privé, où une réponse peut aussi arriver hors du fil. Seuls les messages postés après ce message sont remis ; pour un message programmé, ceux postés après le hook. La surveillance du canal porte le libellé « Niveau principal du canal », le connecteur ne donnant pas le nom du canal. Poster à nouveau dans le même fil ou le même canal renouvelle la surveillance existante sans changer son libellé ni son dernier message lu. Ce comportement se désactive avec le réglage « Surveiller après un post ».
 
 **Surveillance manuelle.** Pour un fil existant (une discussion en cours, un
 DM), la session utilise `cerebro-slack-watch`, disponible dans son `PATH` comme
@@ -373,8 +367,9 @@ expiration, le dernier message lu, une éventuelle remise propre et un bouton
   nouveau ou allongez la durée de vie.
 - La surveillance automatique ne concerne que les sessions Claude qui
   utilisent le connecteur Slack de claude.ai. Un message de niveau principal
-  programmé n'a pas encore de `ts` et n'est pas surveillé. Les autres agents
-  utilisent `cerebro-slack-watch`.
+  programmé n'a pas encore de `ts` : son fil n'est pas surveillé, seul le
+  niveau principal du canal l'est. Les autres agents utilisent
+  `cerebro-slack-watch`.
 
 ## Pipelines GitLab et GitHub Actions surveillés
 

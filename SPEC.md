@@ -586,7 +586,7 @@ Suppression d'un projet : après vérification des protections de session, `Sess
 
 Fils et canaux Slack lus pour une session par le serveur, sans modèle, avec un jeton utilisateur ; chaque message d'un tiers est remis à la session selon les réglages. Remplace les boucles de surveillance des agents (tokens consommés à chaque réveil, arrêt à la fin de session ou à la compaction). Guide utilisateur : README, « Fils et canaux surveillés ».
 
-Fichiers : `server/slack-watches.ts` (`SlackWatcher` : lecture, filtre, remise), `server/slack-auto-watch.ts` (`postedWatchRequest` : surveillance après un post), `server/slack-state.ts` (`SlackWatch`, validation, persistance, réglages), `server/slack.ts` (`SlackNotifier` : `addWatch`, `removeWatches`, `watchAfterPost`, `allWatches`, `WatchError`), `server/slack-api.ts` (`slackUserTransport`), `bin/cerebro-slack-watch`, `bin/slack-permalink.mjs` ; `web/src/SlackWatchSettings.tsx` (réglages, panneau Slack), `web/src/SlackWatches.tsx` (listes des vues projet et session). Tests : `tests/slack-watch.test.mjs`, `tests/slack-watch-api.test.mjs`, `tests/slack-watch-state.test.mjs`, `tests/slack-watch-unconfigured.test.mjs`.
+Fichiers : `server/slack-watches.ts` (`SlackWatcher` : lecture, filtre, remise), `server/slack-auto-watch.ts` (`postedWatchRequests` : surveillances après un post), `server/slack-state.ts` (`SlackWatch`, validation, persistance, réglages), `server/slack.ts` (`SlackNotifier` : `addWatch`, `removeWatches`, `watchAfterPost`, `allWatches`, `WatchError`), `server/slack-api.ts` (`slackUserTransport`), `bin/cerebro-slack-watch`, `bin/slack-permalink.mjs` ; `web/src/SlackWatchSettings.tsx` (réglages, panneau Slack), `web/src/SlackWatches.tsx` (listes des vues projet et session). Tests : `tests/slack-watch.test.mjs`, `tests/slack-watch-api.test.mjs`, `tests/slack-watch-state.test.mjs`, `tests/slack-watch-unconfigured.test.mjs`.
 
 ## Jeton utilisateur
 
@@ -632,10 +632,10 @@ Toute modification (ajout, retrait, remise, lecture qui avance `lastTs`, expirat
 
 ## Surveillance automatique
 
-`POST /api/hook/:id` avec `event:'PostToolUse'` → `watchAfterPost` (si jeton utilisateur et `watchAutoOnPost`). `postedWatchRequest(payload)` :
-- `mcp__claude_ai_Slack__slack_send_message` : `tool_response` = `[{type:'text', text:'{"message_link":…,"message_context":{"message_ts":…,"channel_id":…}}'}]` ; surveille `tool_input.thread_ts` ou, à défaut, le fil ouvert par le message posté, avec `since` = `message_ts` (seules les réponses suivantes) ; canal = `channel_id` de la réponse (le `D…` d'un DM adressé à un `U…`).
-- `mcp__claude_ai_Slack__slack_schedule_message` : seulement avec `thread_ts` (un message de niveau principal programmé n'a pas encore de `ts`).
-- Autre outil → rien ; forme inattendue → avertissement journalisé, pas d'erreur. Un post dans un fil déjà surveillé le renouvelle.
+`POST /api/hook/:id` avec `event:'PostToolUse'` → `watchAfterPost` (si jeton utilisateur et `watchAutoOnPost`). `postedWatchRequests(payload)` rend les surveillances à créer : le fil du post, libellé par le début du message, puis le niveau principal du même canal (`threadTs: null`, libellé `CHANNEL_WATCH_LABEL` « Niveau principal du canal »), où une réponse peut arriver hors du fil :
+- `mcp__claude_ai_Slack__slack_send_message` : `tool_response` = `[{type:'text', text:'{"message_link":…,"message_context":{"message_ts":…,"channel_id":…}}'}]` ; surveille `tool_input.thread_ts` ou, à défaut, le fil ouvert par le message posté, et le niveau principal du canal, avec `since` = `message_ts` (seuls les messages suivants) ; canal = `channel_id` de la réponse (le `D…` d'un DM adressé à un `U…`).
+- `mcp__claude_ai_Slack__slack_schedule_message` : le fil seulement avec `thread_ts` (un message de niveau principal programmé n'a pas encore de `ts`), le niveau principal du canal toujours ; lecture à partir du moment du hook.
+- Autre outil → rien ; forme inattendue → avertissement journalisé, pas d'erreur. Une surveillance déjà présente (même canal, même fil ou niveau principal) est seulement renouvelée : elle garde son libellé et son `lastTs`.
 
 ## Lecture (`SlackWatcher.poll`, minuteur de 5 s)
 

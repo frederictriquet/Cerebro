@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, mock, test } from 'node:test';
 
 const root = mkdtempSync(join(os.tmpdir(), 'cerebro-slack-watch-api-'));
@@ -23,7 +24,7 @@ const { PeerSync } = await import('../server/peers.ts');
 const { buildServer } = await import('../server/index.ts');
 const { DAY_MS } = await import('../server/slack-state.ts');
 const { parseSlackPermalink } = await import('../bin/slack-permalink.mjs');
-const { postedLabel } = await import('../server/slack-auto-watch.ts');
+const { CHANNEL_WATCH_LABEL, postedLabel } = await import('../server/slack-auto-watch.ts');
 mock.method(UpdateManager.prototype, 'start', () => {});
 mock.method(PeerSync.prototype, 'sync', async function () {
   this.markReady();
@@ -238,43 +239,57 @@ const setAutoOnPost = async (value) =>
     200,
   );
 
-test('un post Slack de la session fait surveiller son fil', async () => {
+test('un post Slack de la session fait surveiller son fil et le niveau principal de son canal', async () => {
   for (const watch of await watchesNow()) await send('DELETE', `/${watch.id}`);
 
-  // Réponse dans un fil : le fil lui-même est surveillé, à partir du message posté.
+  // Réponse dans un fil : le fil lui-même et le niveau principal du canal sont surveillés, à partir du message posté.
   const inThread = await sendMessage(
     { channel_id: 'C0ATELIER01', thread_ts: '1791814714.374869', message: 'TYPE: status' },
     connectorResponse('C0ATELIER01', '1792072444.259979', '1791814714.374869'),
   );
   assert.equal(inThread.statusCode, 204);
-  let [watch] = await watchesNow();
+  let [watch, channelWatch] = await watchesNow();
   assert.equal(watch.channel, 'C0ATELIER01');
   assert.equal(watch.threadTs, '1791814714.374869');
   assert.equal(watch.lastTs, '1792072444.259979');
   // Libellée par le début du message posté.
   assert.equal(watch.label, 'TYPE: status');
+  assert.equal(channelWatch.channel, 'C0ATELIER01');
+  assert.equal(channelWatch.threadTs, null);
+  assert.equal(channelWatch.lastTs, '1792072444.259979');
+  assert.equal(channelWatch.label, CHANNEL_WATCH_LABEL);
 
-  // Second post dans le même fil : renouvelée, pas dupliquée, et son libellé reste celui du premier post.
+  // Second post dans le même fil : les deux surveillances sont renouvelées, pas dupliquées, et gardent leur libellé.
   await sendMessage(
     { channel_id: 'C0ATELIER01', thread_ts: '1791814714.374869', message: 'suite' },
     connectorResponse('C0ATELIER01', '1792072959.696299', '1791814714.374869'),
   );
   assert.deepEqual(
-    (await watchesNow()).map(({ label }) => label),
-    ['TYPE: status'],
+    (await watchesNow()).map(({ threadTs, label }) => [threadTs, label]),
+    [
+      ['1791814714.374869', 'TYPE: status'],
+      [null, CHANNEL_WATCH_LABEL],
+    ],
   );
 
-  // Message de niveau haut adressé à un utilisateur : le ts retourné devient le fil, dans le DM réel (D…).
+  // Message de niveau haut adressé à un utilisateur : le ts retourné devient le fil, dans le DM réel (D…), dont le
+  // niveau principal est aussi surveillé.
   await sendMessage(
     { channel_id: 'U08S6E8KHGS', message: 'test de notification' },
     connectorResponse('D08S6E8KHQA', '1792062453.744629'),
   );
-  watch = (await watchesNow()).find((candidate) => candidate.channel === 'D08S6E8KHQA');
-  assert.equal(watch?.threadTs, '1792062453.744629');
-  assert.equal(watch.lastTs, '1792062453.744629');
-  assert.equal(watch.label, 'test de notification');
+  const dm = (await watchesNow()).filter((candidate) => candidate.channel === 'D08S6E8KHQA');
+  assert.deepEqual(
+    dm.map(({ threadTs, lastTs, label }) => [threadTs, lastTs, label]),
+    [
+      ['1792062453.744629', '1792062453.744629', 'test de notification'],
+      [null, '1792062453.744629', CHANNEL_WATCH_LABEL],
+    ],
+  );
 
-  // Message programmé dans un fil : le fil est surveillé ; programmé au niveau haut : rien à surveiller encore.
+  // Message programmé dans un fil : le fil et le canal sont surveillés à partir de maintenant ; programmé au niveau
+  // haut, il n'a pas encore de ts : seul le niveau principal du canal, déjà surveillé, est renouvelé.
+  const beforeSchedule = Date.now() / 1000;
   await postHook({
     tool_name: 'mcp__claude_ai_Slack__slack_schedule_message',
     tool_input: { channel_id: 'C0SCHED', thread_ts: '1700000000.000100', message: 'plus tard', post_at: 1 },
@@ -285,10 +300,15 @@ test('un post Slack de la session fait surveiller son fil', async () => {
     tool_input: { channel_id: 'C0SCHED', message: 'plus tard', post_at: 1 },
     tool_response: [{ type: 'text', text: '{}' }],
   });
+  const scheduled = (await watchesNow()).filter(({ channel }) => channel === 'C0SCHED');
   assert.deepEqual(
-    (await watchesNow()).filter(({ channel }) => channel === 'C0SCHED').map(({ threadTs }) => threadTs),
-    ['1700000000.000100'],
+    scheduled.map(({ threadTs, label }) => [threadTs, label]),
+    [
+      ['1700000000.000100', 'plus tard'],
+      [null, CHANNEL_WATCH_LABEL],
+    ],
   );
+  for (const { lastTs } of scheduled) assert.ok(Number(lastTs) >= beforeSchedule - 1, lastTs);
 
   // Charge utile inattendue ou autre outil : ignorés sans erreur pour le hook.
   const warn = mock.method(console, 'warn', () => {});
@@ -304,8 +324,56 @@ test('un post Slack de la session fait surveiller son fil', async () => {
     tool_input: { channel_id: 'C0OTHER', message_ts: '1700000000.000100' },
     tool_response: connectorResponse('C0OTHER', '1700000000.000100'),
   });
-  assert.equal((await watchesNow()).length, 3);
-  assert.equal(savedWatches()[session.id].length, 3);
+  assert.equal((await watchesNow()).length, 6);
+  assert.equal(savedWatches()[session.id].length, 6);
+});
+
+test('un post au niveau principal surveille son fil et le canal ; un post suivant renouvelle la surveillance du canal', async () => {
+  for (const watch of await watchesNow()) await send('DELETE', `/${watch.id}`);
+  await sendMessage({ channel_id: 'C0TOP', message: 'Annonce' }, connectorResponse('C0TOP', '1792100000.000100'));
+  let watches = await watchesNow();
+  assert.deepEqual(
+    watches.map(({ channel, threadTs, lastTs, label }) => [channel, threadTs, lastTs, label]),
+    [
+      ['C0TOP', '1792100000.000100', '1792100000.000100', 'Annonce'],
+      ['C0TOP', null, '1792100000.000100', CHANNEL_WATCH_LABEL],
+    ],
+  );
+  const firstExpiry = watches[1].expiresAt;
+  await sleep(5);
+
+  // Deuxième post au niveau principal du même canal : nouveau fil, canal renouvelé sans doublon.
+  await sendMessage({ channel_id: 'C0TOP', message: 'Rappel' }, connectorResponse('C0TOP', '1792100100.000100'));
+  watches = await watchesNow();
+  assert.deepEqual(
+    watches.map(({ threadTs, label }) => [threadTs, label]),
+    [
+      ['1792100000.000100', 'Annonce'],
+      [null, CHANNEL_WATCH_LABEL],
+      ['1792100100.000100', 'Rappel'],
+    ],
+  );
+  assert.equal(watches[1].lastTs, '1792100000.000100');
+  assert.ok(watches[1].expiresAt > firstExpiry);
+});
+
+test('un post dans un canal déjà surveillé par cerebro-slack-watch garde son libellé et son curseur', async () => {
+  for (const watch of await watchesNow()) await send('DELETE', `/${watch.id}`);
+  // Curseur déjà au-delà du post : une lecture a eu lieu entre le post et le hook.
+  const added = await send('POST', '', { channel: 'C0TOP', label: 'Canal PMO', since: '1792200000.000100' });
+  assert.equal(added.statusCode, 201);
+  const before = added.json().watch;
+  await sleep(5);
+  await sendMessage(
+    { channel_id: 'C0TOP', thread_ts: '1792100000.000100', message: 'réponse' },
+    connectorResponse('C0TOP', '1792150000.000100', '1792100000.000100'),
+  );
+  const channel = (await watchesNow()).filter(({ threadTs }) => threadTs === null);
+  assert.equal(channel.length, 1);
+  assert.equal(channel[0].id, before.id);
+  assert.equal(channel[0].label, 'Canal PMO');
+  assert.equal(channel[0].lastTs, '1792200000.000100');
+  assert.ok(channel[0].expiresAt > before.expiresAt);
 });
 
 test('le libellé automatique garde le texte de la première ligne du message', () => {
@@ -327,7 +395,7 @@ test('un post dans un fil déjà libellé par cerebro-slack-watch garde ce libel
   );
   assert.deepEqual(
     (await watchesNow()).map(({ label }) => label),
-    ['Statut PMO'],
+    ['Statut PMO', CHANNEL_WATCH_LABEL],
   );
 });
 

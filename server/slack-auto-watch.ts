@@ -1,7 +1,7 @@
 import { isSlackTimestamp, watchRequestFrom, type WatchRequest } from './slack-state.ts';
 import { isRecord } from './util.ts';
 
-// Posts of the claude.ai Slack connector: the session then waits for replies in that thread.
+// Posts of the claude.ai Slack connector: the session then waits for replies in that thread and its channel.
 const SEND_TOOL = 'mcp__claude_ai_Slack__slack_send_message';
 const SCHEDULE_TOOL = 'mcp__claude_ai_Slack__slack_schedule_message';
 
@@ -45,32 +45,42 @@ export function postedLabel(message: unknown): string | undefined {
   return line.length > AUTO_LABEL_MAX ? `${line.slice(0, AUTO_LABEL_MAX - 1).trimEnd()}…` : line;
 }
 
+/** Label of a channel top-level watch started by a post: the connector answers no channel name. */
+export const CHANNEL_WATCH_LABEL = 'Niveau principal du canal';
+
 /**
- * The thread to watch after a session posted through the Slack connector, from the PostToolUse payload: the
- * thread replied to, or the new top-level message, from just after the post, labelled with the start of the
- * message. null when the tool posts nothing to
- * watch; a string, the reason, when the payload does not have the expected shape.
+ * The watches to start after a session posted through the Slack connector, from the PostToolUse payload: the
+ * thread replied to, or the new top-level message, labelled with the start of the message, then the top level of
+ * the same channel, where answers also land outside the thread. A sent message is watched from just after the
+ * post, a scheduled one from now (it has no timestamp yet, so a scheduled top-level message only gets the channel
+ * watch). null when the tool posts nothing to watch; a string, the reason, when the payload does not have the
+ * expected shape.
  */
-export function postedWatchRequest(payload: Record<string, unknown>): WatchRequest | string | null {
+export function postedWatchRequests(payload: Record<string, unknown>): WatchRequest[] | string | null {
   const tool = payload.tool_name;
   if (tool !== SEND_TOOL && tool !== SCHEDULE_TOOL) return null;
   const input = payload.tool_input;
   if (!isRecord(input)) return `${tool} : tool_input absent`;
   if (input.thread_ts !== undefined && !isSlackTimestamp(input.thread_ts)) return `${tool} : thread_ts invalide`;
   const threadTs = input.thread_ts;
+  const label = postedLabel(input.message);
+  let fields: { channel: unknown; threadTs: unknown; since?: string };
   if (tool === SCHEDULE_TOOL) {
-    // A scheduled top-level message has no timestamp until Slack posts it: nothing to watch yet.
-    if (threadTs === undefined) return null;
-    const request = watchRequestFrom({ channel: input.channel_id, threadTs, label: postedLabel(input.message) });
-    return typeof request === 'string' ? `${tool} : ${request}` : request;
+    fields = { channel: input.channel_id, threadTs };
+  } else {
+    const context = messageContext(payload.tool_response);
+    if (context === null || !isSlackTimestamp(context.ts)) return `${tool} : message_context absent de la réponse`;
+    fields = {
+      channel: typeof context.channel === 'string' ? context.channel : input.channel_id,
+      threadTs: threadTs ?? context.ts,
+      since: context.ts,
+    };
   }
-  const context = messageContext(payload.tool_response);
-  if (context === null || !isSlackTimestamp(context.ts)) return `${tool} : message_context absent de la réponse`;
-  const request = watchRequestFrom({
-    channel: typeof context.channel === 'string' ? context.channel : input.channel_id,
-    threadTs: threadTs ?? context.ts,
-    since: context.ts,
-    label: postedLabel(input.message),
-  });
-  return typeof request === 'string' ? `${tool} : ${request}` : request;
+  const requests = [
+    ...(fields.threadTs === undefined ? [] : [watchRequestFrom({ ...fields, label })]),
+    watchRequestFrom({ ...fields, threadTs: null, label: CHANNEL_WATCH_LABEL }),
+  ];
+  const invalid = requests.find((request) => typeof request === 'string');
+  if (invalid !== undefined) return `${tool} : ${invalid}`;
+  return requests as WatchRequest[];
 }
