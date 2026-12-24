@@ -1,5 +1,6 @@
 import { useAsyncAction } from './async-action.ts';
 import { ChoiceGroup } from './ChoiceGroup.tsx';
+import { WORKSPACE_MODE_HINT, workspaceModeOptions } from './settings/general.ts';
 import { useStore } from './store.tsx';
 import type { Project, WorkspaceMode } from '../../shared/types.ts';
 
@@ -20,28 +21,13 @@ export function WorkspaceModeControl({ project }: { project: Project }) {
   };
 
   return (
-    <div
-      className="workspace-mode"
-      title="Dossier des nouveaux contextes de travail. Les epics déjà commencés conservent leur dossier d’origine, y compris pour les corrections de review."
-    >
+    <div className="workspace-mode" title={WORKSPACE_MODE_HINT}>
       <ChoiceGroup<WorkspaceMode>
         compact
         label="Travail des conversations"
         value={project.workspaceMode}
         disabled={busy}
-        options={[
-          {
-            value: 'isolated',
-            label: 'Worktree Git par conversation',
-            title:
-              'Les nouvelles conversations indépendantes utilisent un worktree Git. Les étapes d’un epic commencé continuent dans son dossier d’origine.',
-          },
-          {
-            value: 'shared',
-            label: 'Dossier du projet',
-            title: `Les nouvelles conversations indépendantes travaillent dans ${project.path}. Les epics déjà commencés conservent leur dossier d’origine.`,
-          },
-        ]}
+        options={workspaceModeOptions(project.path)}
         onChange={(mode) => void change(mode)}
       />
       {error ? (

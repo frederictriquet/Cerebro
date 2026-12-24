@@ -22,7 +22,7 @@ export function ChoiceGroup<T extends string>({
   keepFocus = false,
 }: {
   label: string;
-  value: T;
+  value?: T | null;
   options: Choice<T>[];
   onChange: (v: T) => void;
   compact?: boolean;
@@ -32,7 +32,7 @@ export function ChoiceGroup<T extends string>({
   return (
     <div className={`choice-group${compact ? ' compact' : ''}`} role="radiogroup" aria-label={label}>
       {options.map((o) => {
-        const checked = o.value === value;
+        const checked = value !== null && value !== undefined && o.value === value;
         return (
           <button
             key={o.value}

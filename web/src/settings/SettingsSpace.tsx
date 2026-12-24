@@ -9,6 +9,7 @@ import {
   accountAlertsNote,
   cardDomId,
   GATHERED,
+  GLOBAL_CARDS,
   MACHINE_CARDS,
   matchingCards,
   PROJECT_CARDS,
@@ -16,6 +17,14 @@ import {
   type SettingsCard,
 } from './catalog.ts';
 import { AgendaCard } from './AgendaCard.tsx';
+import {
+  GlobalAutomationCard,
+  GlobalCommitCard,
+  GlobalExtensionsCard,
+  GlobalPlanningCard,
+  GlobalResolutionCard,
+  GlobalSessionsCard,
+} from './GlobalCards.tsx';
 import { AccountsCard, MachinesCard, NotificationsCard, SlackMachineCard, TrustCard } from './MachineCards.tsx';
 import {
   AutomationCard,
@@ -67,6 +76,25 @@ function ProjectCardBody({ card, project }: { card: SettingsCard; project: Proje
           hasProtectedSessions={sessions.some((session) => session.projectId === project.id && session.protected)}
         />
       );
+    default:
+      return null;
+  }
+}
+
+function GlobalCardBody({ card }: { card: SettingsCard }) {
+  switch (card.id) {
+    case 'sessions':
+      return <GlobalSessionsCard />;
+    case 'commit':
+      return <GlobalCommitCard />;
+    case 'resolution':
+      return <GlobalResolutionCard />;
+    case 'planning':
+      return <GlobalPlanningCard />;
+    case 'automation':
+      return <GlobalAutomationCard />;
+    case 'extensions':
+      return <GlobalExtensionsCard />;
     default:
       return null;
   }
@@ -163,9 +191,9 @@ function MenuSection({
 }
 
 /**
- * [SPEC-UI-9] Settings space: a menu with a search, the settings of the project of the tab and those of the machine
- * side by side, and the two boxes that say who sets what and where the old screens went. Everything saves by itself,
- * except the name and the folder of the project. With the scope « Tous » the project column asks to pick a project.
+ * [SPEC-UI-9] Settings space: a menu with a search, the settings of the project of the tab (or of all projects when
+ * scope « Tous » has at least one project) and those of the machine side by side, and the two boxes that say who sets
+ * what and where the old screens went. Everything saves by itself, except the name and the folder of a project.
  */
 export function SettingsSpace({ project }: { project: Project | null }) {
   const { projects } = useStore();
@@ -174,7 +202,9 @@ export function SettingsSpace({ project }: { project: Project | null }) {
   const [query, setQuery] = useState('');
   // The card the menu opened last; the first one shown until then, and again once the search leaves it out.
   const [opened, setOpened] = useState<string | null>(null);
-  const projectCards = project === null ? [] : matchingCards(PROJECT_CARDS, query);
+  const hasGlobal = project === null && projects.length > 0;
+  const activeProjectCards = project !== null ? PROJECT_CARDS : hasGlobal ? GLOBAL_CARDS : [];
+  const projectCards = matchingCards(activeProjectCards, query);
   const machineCards = matchingCards(MACHINE_CARDS, query);
 
   const shown = [...projectCards, ...machineCards].map(cardDomId);
@@ -185,7 +215,7 @@ export function SettingsSpace({ project }: { project: Project | null }) {
   };
   const alerts = accountAlertsNote(usage.usage);
   const notes = alerts === null ? undefined : { [cardDomId({ column: 'machine', id: 'accounts' })]: alerts };
-  const projectTitle = project === null ? 'Projet' : `Projet · ${project.name}`;
+  const projectTitle = project !== null ? `Projet · ${project.name}` : hasGlobal ? 'Tous les projets' : 'Projet';
   return (
     <div className="settings-space">
       <h1 className="sr-only">Réglages</h1>
@@ -209,7 +239,7 @@ export function SettingsSpace({ project }: { project: Project | null }) {
               <MenuSection
                 title={projectTitle}
                 cards={projectCards}
-                empty={project === null ? 'Choisissez un projet dans la barre du haut.' : undefined}
+                empty={activeProjectCards.length === 0 ? 'Choisissez un projet dans la barre du haut.' : undefined}
                 current={current}
                 onOpen={open}
               />
@@ -261,17 +291,22 @@ export function SettingsSpace({ project }: { project: Project | null }) {
           </div>
         </div>
 
-        <section className="settings-column" aria-label="Réglages du projet">
+        <section
+          className="settings-column"
+          aria-label={hasGlobal ? 'Réglages de tous les projets' : 'Réglages du projet'}
+        >
           <header className="settings-column-head">
             <h2>
-              {project === null ? (
+              {project === null && !hasGlobal ? (
                 projectTitle
               ) : (
                 <Help
                   text={
                     <>
                       <strong>{projectTitle}</strong>
-                      S’applique aux sessions de ce projet ; change avec l’onglet de projet.
+                      {hasGlobal
+                        ? 'S’applique à tous les projets, y compris ceux en pause'
+                        : 'S’applique aux sessions de ce projet ; change avec l’onglet de projet.'}
                     </>
                   }
                 >
@@ -279,31 +314,38 @@ export function SettingsSpace({ project }: { project: Project | null }) {
                 </Help>
               )}
             </h2>
-            {project === null ? null : (
-              <AutosavePill title="Un choix s’enregistre au clic, un texte à la sortie du champ. Le nom et le dossier ont leur bouton « Enregistrer »." />
+            {project === null && !hasGlobal ? null : (
+              <AutosavePill
+                title={
+                  hasGlobal
+                    ? 'Un choix s’enregistre au clic dans tous les projets, un texte à la sortie du champ.'
+                    : 'Un choix s’enregistre au clic, un texte à la sortie du champ. Le nom et le dossier ont leur bouton « Enregistrer ».'
+                }
+              />
             )}
           </header>
           <div className="settings-column-body">
-            {project === null ? (
-              <div className="card settings-invite">
-                {projects.length === 0 ? (
-                  <p>
-                    Aucun projet pour le moment : créez-en un depuis <a href={href('#/')}>l’accueil</a>.
-                  </p>
-                ) : (
-                  <p>
-                    Choisissez un projet dans la barre du haut pour régler ses sessions par défaut, ses commits, son
-                    council ou son Slack.
-                  </p>
-                )}
-              </div>
-            ) : (
+            {project !== null ? (
               <div className="settings-masonry">
                 {projectCards.map((card) => (
                   <Card key={`${project.id}-${card.id}`} card={card} resetKey={project.id}>
                     <ProjectCardBody card={card} project={project} />
                   </Card>
                 ))}
+              </div>
+            ) : hasGlobal ? (
+              <div className="settings-masonry">
+                {projectCards.map((card) => (
+                  <Card key={card.id} card={card}>
+                    <GlobalCardBody card={card} />
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              <div className="card settings-invite">
+                <p>
+                  Aucun projet pour le moment : créez-en un depuis <a href={href('#/')}>l’accueil</a>.
+                </p>
               </div>
             )}
           </div>
@@ -336,7 +378,7 @@ export function SettingsSpace({ project }: { project: Project | null }) {
           </div>
         </section>
 
-        {(project === null || projectCards.length === 0) && machineCards.length === 0 ? (
+        {projectCards.length === 0 && machineCards.length === 0 ? (
           <p className="empty-hint settings-none">Aucun réglage ne correspond à « {query} ».</p>
         ) : null}
       </div>

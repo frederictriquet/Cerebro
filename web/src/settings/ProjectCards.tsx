@@ -10,6 +10,22 @@ import { useStore, type ProjectPatch } from '../store.tsx';
 import { WorkspaceModeControl } from '../WorkspaceModeControl.tsx';
 import { ProjectChoice, ProjectLlm, ProjectText, ProjectToggle, SaveError, Setting } from './controls.tsx';
 import {
+  AUTOMATION_ANALYSIS_HINT,
+  AUTOMATION_LAUNCH_HINT,
+  AUTOMATION_LAUNCH_OPTIONS,
+  AUTOMATION_ON_CREATE_LABEL,
+  AUTOMATION_ON_DEPENDENCY_DONE_LABEL,
+  AUTOMATION_ON_DESCRIPTION_CHANGE_LABEL,
+  AUTOMATION_SPLIT_HINT,
+  AUTOMATION_THRESHOLD_ARIA_LABEL,
+  AUTOMATION_THRESHOLD_HINT,
+  AUTOMATION_THRESHOLD_MESSAGE,
+  AUTOMATION_THRESHOLD_UNIT,
+  AUTO_PUSH_LABEL,
+  AUTO_PUSH_TITLE,
+  COMMIT_MESSAGE_HINT,
+  COMMIT_STRATEGY_HINT,
+  COMMIT_STRATEGY_OPTIONS,
   formatThreshold,
   identityChange,
   NO_COLOR_FIELD,
@@ -17,6 +33,10 @@ import {
   parseThreshold,
   PROJECT_COLORS,
   regenerablePathsText,
+  RESOLUTION_MODE_LABEL,
+  RESOLUTION_PLAN_WARNING,
+  SESSIONS_MODE_LABEL,
+  SESSION_PROMPT_HINT,
 } from './general.ts';
 import { useDraft, useProjectAction, useProjectSave } from './use-autosave.ts';
 import { normalizeMode, type Mode, type ModeChoice, type Project } from '../../../shared/types.ts';
@@ -203,7 +223,7 @@ export function SessionsCard({ project }: { project: Project }) {
     <>
       <ProjectLlm projectId={project.id} value={defaults} toPatch={(selection) => ({ sessionDefaults: selection })}>
         <ModeTuning
-          label="Mode des sessions"
+          label={SESSIONS_MODE_LABEL}
           mode={defaults.mode}
           projectId={project.id}
           toPatch={(mode) => ({ sessionDefaults: { mode } })}
@@ -214,7 +234,7 @@ export function SessionsCard({ project }: { project: Project }) {
         label="Prompt"
         stored={defaults.prompt}
         rows={3}
-        hint="Texte proposé au départ dans « Nouvelle session »."
+        hint={SESSION_PROMPT_HINT}
         toPatch={(prompt) => ({ sessionDefaults: { prompt } })}
       />
       <Setting label="Dossier" error={null}>
@@ -230,26 +250,23 @@ export function CommitCard({ project }: { project: Project }) {
       <ProjectChoice
         projectId={project.id}
         label="Découpage"
-        hint="Appliqué par « Commit… » dans l’espace Git."
+        hint={COMMIT_STRATEGY_HINT}
         value={project.commitSettings.strategy}
-        options={[
-          { value: 'single', label: 'un seul commit', title: 'Créer un seul commit' },
-          { value: 'atomic', label: 'un par intention', title: 'Créer un commit par intention' },
-        ]}
+        options={COMMIT_STRATEGY_OPTIONS}
         toPatch={(strategy) => ({ commitSettings: { strategy } })}
       />
       <ProjectLlm
         projectId={project.id}
         label="Message"
-        hint="L’agent, le modèle et l’effort qui préparent les messages des commits."
+        hint={COMMIT_MESSAGE_HINT}
         value={project.commitSettings}
         toPatch={(selection) => ({ commitSettings: selection })}
       />
       <ProjectToggle
         projectId={project.id}
         field="Push"
-        label="dès qu’un commit arrive sur la branche du dossier du projet"
-        title="Pousse la branche du dossier du projet dès qu’un nouveau commit y apparaît, qu’il vienne de Cerebro, d’un agent ou d’un merge"
+        label={AUTO_PUSH_LABEL}
+        title={AUTO_PUSH_TITLE}
         checked={project.autoPush}
         toPatch={(autoPush) => ({ autoPush })}
       />
@@ -263,15 +280,10 @@ function ThresholdSetting({ project }: { project: Project }) {
   const stored = formatThreshold(project.automationSettings.threshold);
   const { draft, setDraft, leave } = useDraft(stored);
   return (
-    <Setting
-      label="Seuil"
-      unit="de 0 à 1"
-      hint="En dessous : la question « lancer seul ? » est posée dès l’analyse."
-      error={error}
-    >
+    <Setting label="Seuil" unit={AUTOMATION_THRESHOLD_UNIT} hint={AUTOMATION_THRESHOLD_HINT} error={error}>
       <input
         className="threshold-field"
-        aria-label="Seuil de confiance"
+        aria-label={AUTOMATION_THRESHOLD_ARIA_LABEL}
         inputMode="decimal"
         value={draft}
         disabled={busy}
@@ -280,7 +292,7 @@ function ThresholdSetting({ project }: { project: Project }) {
           leave(async (text) => {
             const threshold = parseThreshold(text);
             if (threshold === null) {
-              setError('Le seuil est un nombre de 0 à 1, par exemple 0,90');
+              setError(AUTOMATION_THRESHOLD_MESSAGE);
               return false;
             }
             return run({ automationSettings: { threshold } });
@@ -295,26 +307,22 @@ export function AutomationCard({ project }: { project: Project }) {
   const settings = project.automationSettings;
   return (
     <>
-      <Setting
-        label="Analyse"
-        hint="Quand une tâche est analysée et découpée en sous-tâches. Les tâches existantes ne sont analysées que sur votre demande, une à la fois : bouton « Analyser » de la colonne Analyse du Pipeline."
-        error={null}
-      >
+      <Setting label="Analyse" hint={AUTOMATION_ANALYSIS_HINT} error={null}>
         <ProjectToggle
           projectId={project.id}
-          label="à la création"
+          label={AUTOMATION_ON_CREATE_LABEL}
           checked={settings.analysis.onCreate}
           toPatch={(onCreate) => ({ automationSettings: { analysis: { onCreate } } })}
         />
         <ProjectToggle
           projectId={project.id}
-          label="quand une dépendance se termine"
+          label={AUTOMATION_ON_DEPENDENCY_DONE_LABEL}
           checked={settings.analysis.onDependencyDone}
           toPatch={(onDependencyDone) => ({ automationSettings: { analysis: { onDependencyDone } } })}
         />
         <ProjectToggle
           projectId={project.id}
-          label="quand sa description change"
+          label={AUTOMATION_ON_DESCRIPTION_CHANGE_LABEL}
           checked={settings.analysis.onDescriptionChange}
           toPatch={(onDescriptionChange) => ({ automationSettings: { analysis: { onDescriptionChange } } })}
         />
@@ -322,7 +330,7 @@ export function AutomationCard({ project }: { project: Project }) {
       <ProjectLlm
         projectId={project.id}
         label="Découpage"
-        hint="Sous-tâches et prérequis de chacune : l’agent, le modèle et l’effort qui analysent une tâche."
+        hint={AUTOMATION_SPLIT_HINT}
         value={settings.split}
         toPatch={(selection) => ({ automationSettings: { split: selection } })}
       />
@@ -330,16 +338,9 @@ export function AutomationCard({ project }: { project: Project }) {
       <ProjectChoice
         projectId={project.id}
         label="Lancement"
-        hint="Une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche. Les questions sont toutes posées dès l’analyse."
+        hint={AUTOMATION_LAUNCH_HINT}
         value={settings.launch}
-        options={[
-          { value: 'auto', label: 'automatique', title: 'Une tâche sûre part sans vous' },
-          {
-            value: 'validated',
-            label: 'après ma validation',
-            title: 'Chaque tâche demande votre accord avant de partir',
-          },
-        ]}
+        options={AUTOMATION_LAUNCH_OPTIONS}
         toPatch={(launch) => ({ automationSettings: { launch } })}
       />
     </>
@@ -356,17 +357,13 @@ export function ResolutionCard({ project }: { project: Project }) {
         toPatch={(selection) => ({ resolutionSettings: selection })}
       >
         <ModeTuning
-          label="Mode de la session de résolution"
+          label={RESOLUTION_MODE_LABEL}
           mode={resolution.mode}
           projectId={project.id}
           toPatch={(mode) => ({ resolutionSettings: { mode } })}
         />
       </ProjectLlm>
-      {normalizeMode(resolution.mode) === 'plan' ? (
-        <p className="settings-warning">
-          En mode plan, la session ne peut pas modifier les fichiers : elle proposera seulement la résolution.
-        </p>
-      ) : null}
+      {normalizeMode(resolution.mode) === 'plan' ? <p className="settings-warning">{RESOLUTION_PLAN_WARNING}</p> : null}
     </>
   );
 }

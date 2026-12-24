@@ -11,7 +11,7 @@ export function ModeChoiceGroup({
   onChange,
 }: {
   label: string;
-  value: Mode;
+  value?: Mode | null;
   disabled?: boolean;
   onChange: (mode: ModeChoice) => void;
 }) {
@@ -19,7 +19,7 @@ export function ModeChoiceGroup({
     <ChoiceGroup
       compact
       label={label}
-      value={normalizeMode(value)}
+      value={value === null || value === undefined ? null : normalizeMode(value)}
       disabled={disabled}
       options={MODE_CHOICES.map((mode) => ({
         value: mode,

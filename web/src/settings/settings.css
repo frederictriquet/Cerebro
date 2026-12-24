@@ -498,6 +498,11 @@
   font-size: 12px;
 }
 
+.settings-card .tuning > .state-note,
+.settings-card .tuning > .setting-error {
+  flex: 1 1 100%;
+}
+
 /* Switches, as in the mockup (the cards of Réglages and the Claude options of « Nouvelle session »): the box keeps its
    keyboard and screen reader behaviour, only its look changes. */
 .settings-card input[type='checkbox'],
@@ -888,4 +893,18 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
+}
+
+.project-extension-item > .state-note,
+.project-extension-item > .setting-error {
+  padding-left: 34px;
+}
+
+.settings-card .setting-mixed {
+  font-style: italic;
+}
+
+.setting-control:has(> .slack-toggle ~ .slack-toggle) > .setting-mixed {
+  flex: none;
+  padding: 0 0 2px 32px;
 }

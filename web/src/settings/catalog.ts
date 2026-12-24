@@ -8,7 +8,7 @@ import { filterPickerItems } from '../picker.ts';
  */
 export interface SettingsCard {
   id: string;
-  column: 'project' | 'machine';
+  column: 'project' | 'global' | 'machine';
   title: string;
   /** Words of the controls inside the card: « modèle » or « couleur » find it too. */
   keywords: string;
@@ -101,6 +101,52 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
   },
 ];
 
+export const GLOBAL_CARDS: readonly SettingsCard[] = [
+  {
+    id: 'sessions',
+    column: 'global',
+    title: 'Sessions par défaut',
+    keywords: 'agent modèle effort mode prompt dossier worktree travail des conversations',
+    help: 'Écrit ces valeurs par défaut dans chaque projet ; le formulaire « Nouvelle session » met ensuite à jour celles du projet choisi à chaque clic.',
+  },
+  {
+    id: 'commit',
+    column: 'global',
+    title: 'Commit et push',
+    keywords: 'découpage un seul commit par intention message agent modèle effort push auto',
+    help: 'Ces réglages sont propres à chaque projet et indépendants de ceux des sessions.',
+  },
+  {
+    id: 'resolution',
+    column: 'global',
+    title: 'Résolution des conflits',
+    keywords: 'fichiers à examiner agent modèle effort mode résoudre avec l’ia',
+    help: 'Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre avec l’IA » dans les copies de travail (séparation du contenu de départ et conflits de copie).',
+  },
+  {
+    id: 'planning',
+    column: 'global',
+    title: 'Planification',
+    keywords:
+      'fenêtre horaire heures parallèle sessions en même temps échec notifier quota nouvelle session planificateur',
+    help: 'Les plafonds de la machine s’appliquent en plus : voir la carte Planificateur.',
+  },
+  {
+    id: 'automation',
+    column: 'global',
+    title: 'Automatisation',
+    keywords:
+      'analyse découpage sous-tâches seuil confiance lancement automatique validation agent modèle effort création dépendance description',
+  },
+  {
+    id: 'extensions',
+    column: 'global',
+    title: 'Extensions',
+    keywords: 'mcp skills catalogue fonctionnalités',
+    help: 'Serveurs MCP et dossiers de skills activés par défaut dans chaque projet ; modifiables ponctuellement au lancement d’une session.',
+  },
+];
+
 export const MACHINE_CARDS: readonly SettingsCard[] = [
   {
     id: 'accounts',
@@ -168,6 +214,7 @@ export function cardDomId(card: Pick<SettingsCard, 'column' | 'id'>): string {
 /** Box « Portée » ([SPEC-UI-9]): who sets what. */
 export const SCOPE_LEVELS: readonly { level: string; rule: string }[] = [
   { level: 'Machine', rule: 'fixe les plafonds' },
+  { level: 'Tous les projets', rule: 'écrit dans chaque projet, y compris ceux en pause' },
   { level: 'Projet', rule: 'valeurs par défaut des sessions et des tâches' },
   { level: 'Tâche', rule: 'ses valeurs, sous les plafonds de la machine' },
   { level: 'Lancement', rule: 'compte et options Claude, jamais mémorisés' },

@@ -4,7 +4,25 @@ import { errorMessage } from '../format.ts';
 import { useStore } from '../store.tsx';
 import { SaveError } from './controls.tsx';
 import { useProjectSave } from './use-autosave.ts';
-import type { Project } from '../../../shared/types.ts';
+import type { Extension, Project } from '../../../shared/types.ts';
+
+export const EXTENSIONS_EMPTY_HINT =
+  'Aucune fonctionnalité supplémentaire (serveur MCP ou skills) n’est configurée sur cette machine.';
+export const EXTENSIONS_LIST_ERROR = 'Catalogue des extensions indisponible';
+export const extensionsCatalogLabel = (empty: boolean): string =>
+  empty ? 'Configurer le catalogue…' : 'Gérer le catalogue…';
+
+export function ExtensionItemBody({ ext }: { ext: Extension }) {
+  return (
+    <span className="project-extension-body">
+      <strong className="project-extension-name">{ext.name}</strong>
+      <span className="pill">{extensionBadgeLabel(ext)}</span>
+      {ext.kind === 'skill' && ext.missing ? <span className="pill ext-missing-pill">Dossier introuvable</span> : null}
+      {ext.description ? <span className="project-extension-desc">{ext.description}</span> : null}
+      <code className="project-extension-target">{extensionTargetSummary(ext)}</code>
+    </span>
+  );
+}
 
 /**
  * [SPEC-UI-9] Card « Extensions »: which extensions are enabled by default for the project, saved at each click, and
@@ -19,7 +37,7 @@ export function ProjectExtensions({ project }: { project: Project }) {
   useEffect(() => {
     void refreshExtensions?.().then(
       () => setListError(null),
-      (cause: unknown) => setListError(errorMessage(cause, 'Catalogue des extensions indisponible')),
+      (cause: unknown) => setListError(errorMessage(cause, EXTENSIONS_LIST_ERROR)),
     );
   }, [refreshExtensions]);
 
@@ -33,9 +51,7 @@ export function ProjectExtensions({ project }: { project: Project }) {
   return (
     <div className="project-extensions">
       {extensions.length === 0 ? (
-        <p className="empty-hint">
-          Aucune fonctionnalité supplémentaire (serveur MCP ou skills) n’est configurée sur cette machine.
-        </p>
+        <p className="empty-hint">{EXTENSIONS_EMPTY_HINT}</p>
       ) : (
         <div className="project-extensions-list">
           {extensions.map((ext) => (
@@ -46,15 +62,7 @@ export function ProjectExtensions({ project }: { project: Project }) {
                 disabled={busy}
                 onChange={(event) => toggle(ext.id, event.target.checked)}
               />
-              <span className="project-extension-body">
-                <strong className="project-extension-name">{ext.name}</strong>
-                <span className="pill">{extensionBadgeLabel(ext)}</span>
-                {ext.kind === 'skill' && ext.missing ? (
-                  <span className="pill ext-missing-pill">Dossier introuvable</span>
-                ) : null}
-                {ext.description ? <span className="project-extension-desc">{ext.description}</span> : null}
-                <code className="project-extension-target">{extensionTargetSummary(ext)}</code>
-              </span>
+              <ExtensionItemBody ext={ext} />
             </label>
           ))}
         </div>
@@ -62,7 +70,7 @@ export function ProjectExtensions({ project }: { project: Project }) {
       <SaveError message={error ?? listError} />
       <div className="row-actions">
         <button type="button" className="btn" onClick={() => setCatalogOpen(true)}>
-          {extensions.length === 0 ? 'Configurer le catalogue…' : 'Gérer le catalogue…'}
+          {extensionsCatalogLabel(extensions.length === 0)}
         </button>
       </div>
       {catalogOpen ? <ExtensionsDialog onClose={() => setCatalogOpen(false)} /> : null}

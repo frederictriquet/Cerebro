@@ -1226,6 +1226,14 @@ const space = await (
     }),
   },
   './catalog.ts': catalog,
+  './GlobalCards.tsx': {
+    GlobalAutomationCard: cardMarker('global-automation'),
+    GlobalCommitCard: cardMarker('global-commit'),
+    GlobalExtensionsCard: cardMarker('global-extensions'),
+    GlobalPlanningCard: cardMarker('global-planning'),
+    GlobalResolutionCard: cardMarker('global-resolution'),
+    GlobalSessionsCard: cardMarker('global-sessions'),
+  },
   './MachineCards.tsx': {
     AccountsCard: cardMarker('accounts'),
     MachinesCard: cardMarker('machines'),
@@ -1255,7 +1263,7 @@ const space = await (
   './settings.css': {},
 });
 const cardsOf = (markup) =>
-  [...foldHelp(markup).matchAll(/<h3 id="settings-(project|machine)-[a-z]+-title">([^<]*)<\/h3>/g)].map(
+  [...foldHelp(markup).matchAll(/<h3 id="settings-(project|global|machine)-[a-z]+-title">([^<]*)<\/h3>/g)].map(
     (m) => `${m[1]}:${m[2]}`,
   );
 
@@ -1309,16 +1317,23 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
   assert.match(guarded, /data-card="delete" data-protected="true"/);
   // The two boxes of the menu.
   assert.match(markup, /aria-label="Portée"/);
+  assert.match(markup, /<dt>Tous les projets<\/dt><dd>écrit dans chaque projet, y compris ceux en pause<\/dd>/);
   assert.match(markup, /<dt>Lancement<\/dt><dd>compte et options Claude, jamais mémorisés<\/dd>/);
   assert.match(markup, /Réglages LLM <span aria-hidden="true">→<\/span> Commit et push · Résolution des conflits/);
   assert.equal(selects(markup), 0);
 });
 
-test('avec la portée « Tous », la colonne Projet invite à choisir un projet, et la machine reste complète', () => {
+test('avec la portée « Tous », la colonne affiche « Tous les projets » et les six cartes globales dès qu’un projet existe, et invite à en créer un sans aucun projet', () => {
   spaceState.query = '';
   spaceState.projects = [{ id: 'p1' }];
   const all = html(h(space.SettingsSpace, { project: null }));
   assert.deepEqual(cardsOf(all), [
+    'global:Sessions par défaut',
+    'global:Commit et push',
+    'global:Résolution des conflits',
+    'global:Planification',
+    'global:Automatisation',
+    'global:Extensions',
     'machine:Comptes LLM',
     'machine:Slack',
     'machine:Notifications et son',
@@ -1328,16 +1343,116 @@ test('avec la portée « Tous », la colonne Projet invite à choisir un projet,
     'machine:Topics de la machine',
     'machine:Machines',
   ]);
-  assert.match(all, /Choisissez un projet dans la barre du haut pour régler ses sessions par défaut/);
-  assert.match(all, /<p class="meta">Choisissez un projet dans la barre du haut\.<\/p>/);
-  assert.match(foldHelp(all), /<h2>Projet<\/h2>/);
-  assert.equal([...all.matchAll(/enregistré automatiquement/g)].length, 1, 'only the machine column saves by itself');
+  for (const body of [
+    'global-sessions',
+    'global-commit',
+    'global-resolution',
+    'global-planning',
+    'global-automation',
+    'global-extensions',
+  ]) {
+    assert.match(all, new RegExp(`data-card="${body}"`));
+  }
+  assert.match(all, /<h3 title="Tous les projets">Tous les projets<\/h3>/);
+  assert.match(foldHelp(all), /<h2>Tous les projets<\/h2>/);
+  assert.equal(
+    helpsOf(all).find((tip) => tip.label === 'Tous les projets')?.text,
+    '<strong>Tous les projets</strong>S’applique à tous les projets, y compris ceux en pause',
+  );
+  assert.equal([...all.matchAll(/enregistré automatiquement/g)].length, 2);
+  assert.doesNotMatch(all, /Choisissez un projet dans la barre du haut/);
+  assert.doesNotMatch(all, /Aucun projet pour le moment/);
 
   spaceState.projects = [];
   const none = html(h(space.SettingsSpace, { project: null }));
+  assert.deepEqual(cardsOf(none), [
+    'machine:Comptes LLM',
+    'machine:Slack',
+    'machine:Notifications et son',
+    'machine:Agenda Outlook',
+    'machine:Trust',
+    'machine:Planificateur',
+    'machine:Topics de la machine',
+    'machine:Machines',
+  ]);
   assert.match(none, /Aucun projet pour le moment : créez-en un depuis <a href="#\/">l’accueil<\/a>\./);
-  assert.doesNotMatch(none, /Choisissez un projet dans la barre du haut pour régler/);
+  assert.match(none, /<p class="meta">Choisissez un projet dans la barre du haut\.<\/p>/);
+  assert.match(foldHelp(none), /<h2>Projet<\/h2>/);
+  assert.equal([...none.matchAll(/enregistré automatiquement/g)].length, 1, 'only the machine column saves by itself');
+  assert.doesNotMatch(none, /settings-global-|data-card="global-/);
   spaceState.projects = [{ id: 'p1' }];
+});
+
+test('non-régression des portées : l’onglet d’un projet ne montre jamais les cartes globales, et la portée « Tous » ne montre plus l’invite dès qu’un projet existe', () => {
+  const projectCardBodies =
+    /data-card="(general|sessions|commit|resolution|copies|planning|topics-project|automation|council|slack-project|extensions|delete)"/;
+
+  // 1. Project tab with several projects in the store (active and paused), even after opening a global card on « Tous ».
+  spaceState.projects = [
+    { id: 'p1', paused: false },
+    { id: 'p2', paused: true },
+  ];
+  spaceState.opened = 'settings-global-planning';
+  for (const query of ['', 'sessions', 'découpage', 'couleur', 'introuvable']) {
+    spaceState.query = query;
+    for (const tabProject of [
+      project({ id: 'p1', name: 'Fournil' }),
+      project({ id: 'p2', name: 'Moulin', paused: true }),
+    ]) {
+      const markup = html(h(space.SettingsSpace, { project: tabProject }));
+      assert.doesNotMatch(
+        markup,
+        /settings-global-/,
+        `aucun id global sur l’onglet ${tabProject.name} (recherche « ${query} »)`,
+      );
+      assert.doesNotMatch(markup, /data-card="global-/, `aucun corps de carte globale sur l’onglet ${tabProject.name}`);
+      assert.doesNotMatch(markup, /aria-label="Réglages de tous les projets"/);
+      assert.doesNotMatch(foldHelp(markup), /<h[23][^>]*>Tous les projets<\/h[23]>/);
+      assert.doesNotMatch(markup, /settings-invite|Choisissez un projet|Aucun projet pour le moment/);
+      assert.match(markup, /aria-label="Réglages du projet"/);
+    }
+  }
+  spaceState.query = '';
+  const tabAfterGlobal = html(h(space.SettingsSpace, { project: project({ id: 'p1', name: 'Fournil' }) }));
+  assert.match(
+    tabAfterGlobal,
+    /<button type="button" class="settings-menu-item current" aria-current="location">Général/,
+    'une carte globale mémorisée ne reste pas marquée sur un onglet de projet',
+  );
+  // Every rendered project card body belongs to the tab's project.
+  const boundProjects = [...tabAfterGlobal.matchAll(/data-card="[a-z-]+" data-project="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(boundProjects.length, 11);
+  assert.deepEqual([...new Set(boundProjects)], ['p1']);
+  spaceState.opened = null;
+
+  // 2. Scope « Tous » whenever at least one project exists (active, multiple, or paused-only), with or without search results.
+  for (const existingProjects of [
+    [{ id: 'p1', paused: false }],
+    [{ id: 'p-paused', paused: true }],
+    [
+      { id: 'p1', paused: false },
+      { id: 'p2', paused: true },
+    ],
+  ]) {
+    spaceState.projects = existingProjects;
+    for (const query of ['', 'quota', 'couleur', 'introuvable']) {
+      spaceState.query = query;
+      const all = html(h(space.SettingsSpace, { project: null }));
+      assert.doesNotMatch(
+        all,
+        /settings-invite/,
+        `pas d’encadré d’invite avec ${existingProjects.length} projet(s) (recherche « ${query} »)`,
+      );
+      assert.doesNotMatch(all, /Choisissez un projet/);
+      assert.doesNotMatch(all, /Aucun projet pour le moment/);
+      assert.doesNotMatch(all, /settings-project-/);
+      assert.doesNotMatch(all, projectCardBodies);
+      assert.match(all, /aria-label="Réglages de tous les projets"/);
+    }
+  }
+
+  spaceState.projects = [{ id: 'p1' }];
+  spaceState.query = '';
 });
 
 test('la recherche garde les cartes concernées dans le menu et les colonnes, et dit quand il n’y en a aucune', () => {
@@ -1365,10 +1480,31 @@ test('la recherche garde les cartes concernées dans le menu et les colonnes, et
   assert.deepEqual(cardsOf(projectOnly), ['project:Général']);
   assert.doesNotMatch(projectOnly, /Aucun réglage ne correspond/);
 
-  // With « Tous » the project column is empty anyway: only the machine cards decide.
+  // With « Tous » and at least one project, both global and machine cards follow the search.
+  spaceState.query = 'quota';
+  const globalAndMachine = html(h(space.SettingsSpace, { project: null }));
+  assert.deepEqual(cardsOf(globalAndMachine), ['global:Planification', 'machine:Comptes LLM', 'machine:Planificateur']);
+  assert.equal([...globalAndMachine.matchAll(/class="settings-menu-item( current)?"/g)].length, 3);
+
+  // A word that matches only global cards keeps them without showing the empty-search hint.
+  spaceState.query = 'découpage';
+  const globalOnly = html(h(space.SettingsSpace, { project: null }));
+  assert.deepEqual(cardsOf(globalOnly), ['global:Commit et push', 'global:Automatisation']);
+  assert.doesNotMatch(globalOnly, /Aucun réglage ne correspond/);
+
+  // A word from a project-only card (not in GLOBAL_CARDS) finds nothing on « Tous ».
+  spaceState.query = 'couleur';
+  const notInGlobal = html(h(space.SettingsSpace, { project: null }));
+  assert.deepEqual(cardsOf(notInGlobal), []);
+  assert.match(notInGlobal, /Aucun réglage ne correspond à « couleur »\./);
+  assert.doesNotMatch(notInGlobal, /Choisissez un projet/);
+
+  // Without any project, only the machine cards decide.
+  spaceState.projects = [];
   spaceState.query = 'quota';
   const machineOnly = html(h(space.SettingsSpace, { project: null }));
   assert.deepEqual(cardsOf(machineOnly), ['machine:Comptes LLM', 'machine:Planificateur']);
+  spaceState.projects = [{ id: 'p1' }];
   spaceState.query = '';
 });
 
@@ -1382,14 +1518,19 @@ test('le menu marque la première carte au départ, puis la dernière ouverte, e
     html(h(space.SettingsSpace, { project: project({ id: 'p1' }) })),
     /<button type="button" class="settings-menu-item current" aria-current="location">Général/,
   );
-  // With « Tous » there is no project card: the first card of the machine is the one.
+  // With « Tous » and at least one project, the first global card is current; without any project, the first machine card.
+  assert.deepEqual(current(html(h(space.SettingsSpace, { project: null }))), ['Sessions par défaut']);
+  spaceState.projects = [];
   assert.deepEqual(current(html(h(space.SettingsSpace, { project: null }))), ['Comptes LLM']);
+  spaceState.projects = [{ id: 'p1' }];
 
   spaceState.opened = 'settings-machine-slack';
   assert.deepEqual(current(html(h(space.SettingsSpace, { project: project({ id: 'p1' }) }))), ['Slack']);
+  spaceState.opened = 'settings-global-planning';
+  assert.deepEqual(current(html(h(space.SettingsSpace, { project: null }))), ['Planification']);
   // The card opened last is gone once the search leaves it out: the first one that stays takes its place.
-  spaceState.query = 'quota';
-  assert.deepEqual(current(html(h(space.SettingsSpace, { project: null }))), ['Comptes LLM']);
+  spaceState.query = 'mcp';
+  assert.deepEqual(current(html(h(space.SettingsSpace, { project: null }))), ['Extensions']);
   spaceState.opened = null;
   spaceState.query = '';
 });
@@ -1421,21 +1562,29 @@ test('un clic sur une ligne du menu fait défiler jusqu’à la carte, la met au
     focus: (options) => calls.push(['focus', options.preventScroll]),
   };
   const ids = [];
-  globalThis.document = { getElementById: (id) => (ids.push(id), id === 'settings-machine-slack' ? element : null) };
+  globalThis.document = {
+    getElementById: (id) => (
+      ids.push(id),
+      id === 'settings-machine-slack' || id === 'settings-global-planning' ? element : null
+    ),
+  };
   try {
     const tree = expand(space.SettingsSpace({ project: null }));
     const rows = find(tree, (node) => node.type === 'button' && node.props.className?.startsWith('settings-menu-item'));
     const labelOf = (row) => [row.props.children].flat()[0];
+    rows.find((row) => labelOf(row) === 'Planification').props.onClick();
     const slack = rows.find((row) => labelOf(row) === 'Slack');
     slack.props.onClick();
-    assert.deepEqual(spaceState.sets, ['settings-machine-slack']);
+    assert.deepEqual(spaceState.sets, ['settings-global-planning', 'settings-machine-slack']);
     assert.deepEqual(calls, [
+      ['scroll', 'start'],
+      ['focus', true],
       ['scroll', 'start'],
       ['focus', true],
     ]);
     // A card the page does not hold (the search left it out meanwhile) is only marked, nothing throws.
     rows.find((row) => labelOf(row) === 'Machines').props.onClick();
-    assert.deepEqual(ids, ['settings-machine-slack', 'settings-machine-machines']);
+    assert.deepEqual(ids, ['settings-global-planning', 'settings-machine-slack', 'settings-machine-machines']);
   } finally {
     delete globalThis.document;
   }
@@ -1525,7 +1674,10 @@ test('le cadre fournit une seule fois l’état de la machine aux cartes et à l
 
 test('the cards that explain themselves do it in the help of their title, and the phrases are not written in the cards', () => {
   const helped = Object.fromEntries(
-    [...catalog.PROJECT_CARDS, ...catalog.MACHINE_CARDS].map((card) => [`${card.column}:${card.id}`, card.help]),
+    [...catalog.PROJECT_CARDS, ...catalog.GLOBAL_CARDS, ...catalog.MACHINE_CARDS].map((card) => [
+      `${card.column}:${card.id}`,
+      card.help,
+    ]),
   );
   assert.match(helped['project:sessions'], /Le formulaire « Nouvelle session » enregistre ses choix ici/);
   assert.match(helped['project:commit'], /indépendants de ceux des sessions/);
@@ -1534,6 +1686,12 @@ test('the cards that explain themselves do it in the help of their title, and th
   assert.match(helped['project:slack'], /cerebro-notify/);
   assert.match(helped['project:extensions'], /Serveurs MCP et dossiers de skills/);
   assert.match(helped['project:delete'], /les worktrees restent dans l’inventaire global/);
+  assert.match(helped['global:sessions'], /Écrit ces valeurs par défaut dans chaque projet/);
+  assert.match(helped['global:commit'], /indépendants de ceux des sessions/);
+  assert.match(helped['global:resolution'], /Résoudre avec l’IA/);
+  assert.match(helped['global:planning'], /carte Planificateur/);
+  assert.equal(helped['global:automation'], undefined);
+  assert.match(helped['global:extensions'], /Serveurs MCP et dossiers de skills/);
   assert.match(helped['machine:topics'], /pipelines suivis toutes les 30 s/);
   // The space draws that help on the title of the card, and writes no paragraph for it.
   spaceState.query = '';
