@@ -1056,9 +1056,9 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
   const render = (overrides) => html(h(extensions.ProjectExtensions, { project: project(overrides) }));
   const markup = render({ extensionIds: ['e2'] });
   const checked = ['Fichiers', 'Outils', 'Agenda'].map((name) => {
-    const match = new RegExp(`<input type="checkbox"([^>]*)/><strong class="project-extension-name">${name}`).exec(
-      markup,
-    );
+    const match = new RegExp(
+      `<input type="checkbox"([^>]*)/><span class="project-extension-body"><strong class="project-extension-name">${name}`,
+    ).exec(markup);
     assert.ok(match, name);
     return match[1].includes('checked');
   });

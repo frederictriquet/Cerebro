@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { appCss as css } from './fixtures/app-css.mjs';
 import { createTree, h } from './fixtures/component-harness.mjs';
 import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 
@@ -10,20 +9,6 @@ import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 // right. The control goes under its label only when it does not fit in the width that is left. Measured in Chrome with
 // the application's style sheets and the real components (the setting of a card, the selector of agent, model and
 // effort, the Slack panel); the field of the editor of the Agenda is its markup (`Field` in agenda/AgendaEditor.tsx).
-
-const root = new URL('../web/src/', import.meta.url).pathname;
-const sheets = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? sheets(join(dir, entry.name)) : entry.name.endsWith('.css') ? [join(dir, entry.name)] : [],
-  );
-const css = [
-  join(root, 'styles.css'),
-  ...sheets(root)
-    .filter((file) => file !== join(root, 'styles.css'))
-    .sort(),
-]
-  .map((file) => readFileSync(file, 'utf8'))
-  .join('\n');
 
 const agents = [
   {

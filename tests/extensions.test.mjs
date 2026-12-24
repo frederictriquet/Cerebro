@@ -534,15 +534,16 @@ test('rétrocompatibilité : parseurs et store tolèrent les serveurs distants s
   );
 });
 
-test('layout CSS des extensions : case à cocher et métadonnées alignées en ligne sans marges parasites', () => {
+test('layout CSS des extensions : la ligne est une rangée alignée sur la première ligne, et la règle de la case ne touche ni sa largeur ni sa marge', () => {
   const css = readFileSync(new URL('../web/src/styles.css', import.meta.url), 'utf8');
   const toggleRule = css.match(/\.project-extension-toggle\s*\{[^}]*\}/)?.[0] ?? '';
-  // Global `label` is `flex-direction: column`: `.project-extension-toggle` must explicitly force `row` + `center`.
+  // Global `label` is `flex-direction: column`: `.project-extension-toggle` must explicitly force `row`, on the baseline.
   assert.match(toggleRule, /flex-direction:\s*row/);
-  assert.match(toggleRule, /align-items:\s*center/);
+  assert.match(toggleRule, /align-items:\s*baseline/);
+  // The size of the switch is the one of the cards (`settings.css`): a `width: auto` here shrinks it to its border.
   const checkboxRule = css.match(/\.project-extension-toggle input\[type='checkbox'\]\s*\{[^}]*\}/)?.[0] ?? '';
-  assert.match(checkboxRule, /width:\s*auto/);
-  assert.match(checkboxRule, /margin:\s*0/);
+  assert.notEqual(checkboxRule, '');
+  assert.doesNotMatch(checkboxRule, /(?:^|[\s;{])(?:width|min-width|max-width|margin|padding|flex|appearance)\s*:/);
 });
 
 test('skills : parsing frontmatter YAML, détection skill unique / pack et injection multi-agents sans polluer Git', () => {

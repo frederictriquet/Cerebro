@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transformWithOxc } from 'vite';
+import { appCss as css } from './fixtures/app-css.mjs';
 import { createTree, h, HelpStub } from './fixtures/component-harness.mjs';
 import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 
@@ -13,18 +14,6 @@ import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 // component (its markup) and the real listeners of `help-tips.ts`.
 
 const root = new URL('../web/src/', import.meta.url).pathname;
-const sheets = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? sheets(join(dir, entry.name)) : entry.name.endsWith('.css') ? [join(dir, entry.name)] : [],
-  );
-const css = [
-  join(root, 'styles.css'),
-  ...sheets(root)
-    .filter((file) => file !== join(root, 'styles.css'))
-    .sort(),
-]
-  .map((file) => readFileSync(file, 'utf8'))
-  .join('\n');
 
 const { Help } = await createTree().load('Help.tsx');
 const tipsSource = readFileSync(join(root, 'help-tips.ts'), 'utf8');

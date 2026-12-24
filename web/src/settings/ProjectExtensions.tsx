@@ -46,13 +46,15 @@ export function ProjectExtensions({ project }: { project: Project }) {
                 disabled={busy}
                 onChange={(event) => toggle(ext.id, event.target.checked)}
               />
-              <strong className="project-extension-name">{ext.name}</strong>
-              <span className="pill">{extensionBadgeLabel(ext)}</span>
-              {ext.kind === 'skill' && ext.missing ? (
-                <span className="pill ext-missing-pill">Dossier introuvable</span>
-              ) : null}
-              {ext.description ? <span className="project-extension-desc">{ext.description}</span> : null}
-              <code className="project-extension-target">{extensionTargetSummary(ext)}</code>
+              <span className="project-extension-body">
+                <strong className="project-extension-name">{ext.name}</strong>
+                <span className="pill">{extensionBadgeLabel(ext)}</span>
+                {ext.kind === 'skill' && ext.missing ? (
+                  <span className="pill ext-missing-pill">Dossier introuvable</span>
+                ) : null}
+                {ext.description ? <span className="project-extension-desc">{ext.description}</span> : null}
+                <code className="project-extension-target">{extensionTargetSummary(ext)}</code>
+              </span>
             </label>
           ))}
         </div>

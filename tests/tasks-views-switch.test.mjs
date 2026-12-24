@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { appCss as css } from './fixtures/app-css.mjs';
 import { createTree, h } from './fixtures/component-harness.mjs';
 import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 
@@ -12,20 +11,7 @@ import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 // 1920 px. The style sheets are the application's, the bars are the real components (the Liste, the Carte, the filters
 // of « Tous »); the strip of the Pipeline is its markup (`Strip` in pipeline/Pipeline.tsx).
 
-const root = new URL('../web/src/', import.meta.url).pathname;
-const sheets = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? sheets(join(dir, entry.name)) : entry.name.endsWith('.css') ? [join(dir, entry.name)] : [],
-  );
 // The base sheet first, the sheets of the spaces after it.
-const css = [
-  join(root, 'styles.css'),
-  ...sheets(root)
-    .filter((file) => file !== join(root, 'styles.css'))
-    .sort(),
-]
-  .map((file) => readFileSync(file, 'utf8'))
-  .join('\n');
 
 const stubs = {
   'pipeline/usePipeline.ts': { usePipeline: () => ({ view: null, error: null, missing: true }) },

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import * as react from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 // The clocks of this zone change on 29 March and 25 October: a day is then 23 or 25 hours long.
 process.env.TZ = 'Europe/Paris';
 
+import { appCss as css } from './fixtures/app-css.mjs';
 import { createTree } from './fixtures/component-harness.mjs';
 import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 import { actionEntries, paletteEntries, paletteSections, queryTokens } from '../web/src/palette/palette-model.ts';
@@ -17,19 +16,6 @@ import { actionEntries, paletteEntries, paletteSections, queryTokens } from '../
 // the machine, and the Claude options as switches on the line of their text.
 
 const h = react.createElement;
-const root = new URL('../web/src/', import.meta.url).pathname;
-const sheets = (dir) =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? sheets(join(dir, entry.name)) : entry.name.endsWith('.css') ? [join(dir, entry.name)] : [],
-  );
-const css = [
-  join(root, 'styles.css'),
-  ...sheets(root)
-    .filter((file) => file !== join(root, 'styles.css'))
-    .sort(),
-]
-  .map((file) => readFileSync(file, 'utf8'))
-  .join('\n');
 
 const now = new Date(2026, 11, 20, 10, 0, 0).getTime();
 const at = (day, hour) => new Date(2026, 11, day, hour, 0, 0).getTime();
