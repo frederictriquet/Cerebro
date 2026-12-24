@@ -7,6 +7,7 @@ import {
   type BatchProposal,
   type BatchResult,
 } from '../shared/topic-batch.ts';
+import { DEFAULT_SCHEDULER_SETTINGS } from '../shared/scheduler.ts';
 import type { TopicMachineSettings } from '../shared/topic-settings.ts';
 import {
   SYNTHESIS_ACTIONS_MAX,
@@ -38,8 +39,6 @@ import type { TopicStore } from './topic-store.ts';
 import { chooseClaudeAccount, usageTracker } from './usage.ts';
 import { errorMessage } from './util.ts';
 
-/** [SPEC-TP-3] Quota above which no batch starts, as for the analysis of the tasks ([SPEC-PL-5]). */
-export const BATCH_QUOTA_CAP_PERCENT = 90;
 export const BATCH_TIMEOUT_MS = 180_000;
 /** [SPEC-TP-4] A pass updates at most this many topics, the one that has waited longest first. */
 export const SYNTHESES_PER_PASS = 5;
@@ -137,7 +136,11 @@ export interface ClassifierOptions {
   run?: (options: HeadlessOptions) => Promise<unknown>;
   /** The account a batch by `agent` would run on and its load in percent (unknown: 0). Tests inject it. */
   pickAccount?: (agent: Agent) => Promise<{ account: string | null; load: number }>;
-  quotaCapPercent?: number;
+  /**
+   * [SPEC-TP-3] The quota cap of the machine in percent (`quotaPercent` of `scheduler.json`, [SPEC-PL-5]), above which no
+   * batch starts, asked at each call so that a change is obeyed at once. The default of the machine when absent.
+   */
+  quotaCapPercent?: () => number;
   now?: () => number;
   /** A lot, an archiving or a deletion changed what the screen shows. */
   onChange?: () => void;
@@ -336,7 +339,7 @@ export class TopicClassifier {
   private async available(agent: Agent): Promise<{ account: string | null } | 'stopped' | 'quota'> {
     const pick = await (this.options.pickAccount ?? pickAccountFromUsage)(agent);
     if (this.stopping) return 'stopped';
-    if (pick.load >= (this.options.quotaCapPercent ?? BATCH_QUOTA_CAP_PERCENT)) {
+    if (pick.load >= (this.options.quotaCapPercent?.() ?? DEFAULT_SCHEDULER_SETTINGS.quotaPercent)) {
       this.waitingQuota = true;
       return 'quota';
     }

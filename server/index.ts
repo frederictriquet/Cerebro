@@ -171,6 +171,10 @@ export async function buildServer(
     log: (cause, message) => app.log.error(cause, message),
   });
   notifier.setTopicCollector(topicCollector);
+  // [SPEC-PL-5] The caps of the machine. The scheduler, the analysis of the tasks and the batches of the topics obey the
+  // same quota cap, read again from the file each time they look at it.
+  const schedulerSettings = new SchedulerSettingsStore();
+  const quotaCapPercent = (): number => schedulerSettings.read().settings.quotaPercent;
   // [SPEC-TP-3] Classifies what waits, proposes topics, keeps the machine tidy. Absent, nothing runs: the tests build the
   // server that way.
   const topicClassifier =
@@ -181,6 +185,7 @@ export async function buildServer(
           onProposals: notifyTopicProposals(topicStore, notifier, (cause) => topicCollector.fail('proposal', cause)),
           onArchived: (topic) => syncSlackWatches(notifier, topic),
           collectFiles: () => topicCollector.collectFiles(),
+          quotaCapPercent,
           log: (cause, message) => app.log.error(cause, message),
           ...options.classifier,
         });
@@ -439,6 +444,7 @@ export async function buildServer(
             () => broadcast({ type: 'pipeline' }),
             (cause, message) => app.log.error(cause, message),
           ),
+          quotaCapPercent,
           log: (cause, message) => app.log.error(cause, message),
           ...options.analyzer,
         });
@@ -457,7 +463,6 @@ export async function buildServer(
   });
   if (options.reminders !== undefined) reminders.start();
   app.addHook('onClose', async () => reminders.stop());
-  const schedulerSettings = new SchedulerSettingsStore();
   const scheduler = new Scheduler(
     db,
     schedulerSettings,

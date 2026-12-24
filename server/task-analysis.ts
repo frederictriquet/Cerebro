@@ -11,6 +11,7 @@ import {
   type TaskQuestion,
 } from '../shared/analysis.ts';
 import { isReviewTask } from '../shared/epic-review.ts';
+import { DEFAULT_SCHEDULER_SETTINGS } from '../shared/scheduler.ts';
 import type { Agent, Project, Task } from '../shared/types.ts';
 import type { CerebroDatabase, TaskChange } from './db.ts';
 import { runHeadless, type HeadlessOptions, type JsonSchema } from './headless.ts';
@@ -18,11 +19,6 @@ import { TaskAnalysisStore, taskVersion } from './task-analysis-store.ts';
 import { listClaudeAccounts } from './claude-accounts.ts';
 import { chooseClaudeAccount, usageTracker } from './usage.ts';
 
-/**
- * [SPEC-PL-5] Quota above which no analysis starts: the load of the account the analysis would run on, in percent.
- * A constant until the scheduler settings exist.
- */
-export const QUOTA_CAP_PERCENT = 90;
 /** [SPEC-PL-2] */
 export const ANALYSIS_TIMEOUT_MS = 180_000;
 /** Open tasks of the project listed to the agent, so that its prompt stays bounded. */
@@ -98,7 +94,11 @@ export interface AnalyzerOptions {
    * gives that account (« claude 2 »; the agent's when absent). Tests inject it.
    */
   pickAccount?: (agent: Agent) => Promise<{ account: string | null; load: number; name?: string }>;
-  quotaCapPercent?: number;
+  /**
+   * [SPEC-PL-5] The quota cap of the machine in percent (`quotaPercent` of `scheduler.json`), asked at each look at the
+   * queue so that a change is obeyed at once. The default of the machine when absent.
+   */
+  quotaCapPercent?: () => number;
   /** How long to wait before looking at the quota again once it is reached. */
   waitMs?: number;
   /** An analysis changed (queued, started, ended): the interface reads again. */
@@ -308,7 +308,7 @@ export class TaskAnalyzer {
     const { agent, model, effort } = project.automationSettings.split;
     const pick = await (this.options.pickAccount ?? pickAccountFromUsage)(agent);
     if (this.stopping) return false;
-    const cap = this.options.quotaCapPercent ?? QUOTA_CAP_PERCENT;
+    const cap = this.options.quotaCapPercent?.() ?? DEFAULT_SCHEDULER_SETTINGS.quotaPercent;
     if (pick.load >= cap) {
       // [SPEC-PL-2] Every queued analysis waits behind this one: the reason is said on all of them.
       this.holdBack({ kind: 'quota', name: pick.name ?? agent, percent: Math.round(pick.load), cap });

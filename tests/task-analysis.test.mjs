@@ -314,7 +314,7 @@ test('[SPEC-PL-2] a queued analysis says why it waits, tells the interface once,
 });
 
 test('[SPEC-PL-2] the ceiling shown is the one in force, and an account without a name is named by its agent', async (t) => {
-  const { db, project } = await withAnalyzer(t, null, { options: { quotaCapPercent: 70 } });
+  const { db, project } = await withAnalyzer(t, null, { options: { quotaCapPercent: () => 70 } });
   gate.load = 72;
   const task = db.createTask(project.id, 'Plafond réglé', null);
   await until(() => reasonOf(db, task.id) !== null, 'the reason');
