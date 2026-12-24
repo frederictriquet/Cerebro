@@ -281,6 +281,25 @@ test('the analyses and the answers of the day are listed under their column, new
   assert.doesNotMatch(older[0].body, /Dernières analyses/, 'no history, no heading (an older machine sends none)');
 });
 
+test('[SPEC-PL-2] the column Analyse says over its cards why the queue of the analyses waits, in words, not in a tooltip', async () => {
+  const waiting = { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 };
+  const held = columnsIn(
+    await html(
+      { analysis: ['a1'] },
+      { a1: { waits: 'analysis', detail: 'En attente : quota 91 %' } },
+      { analysisWaiting: waiting },
+    ),
+  );
+  assert.match(
+    held[0].body,
+    /<p class="pl-note pl-hold" role="status">Analyses en attente : quota de claude 2 à 91 % \(plafond 90 %\)<\/p>/,
+  );
+  assert.match(held[0].body, /En attente : quota 91 %/, 'and the card says it too, short: its line is one row');
+  for (const extra of [{ analysisWaiting: null }, {}])
+    assert.doesNotMatch(columnsIn(await html({ analysis: ['a1'] }, {}, extra))[0].body, /pl-hold/);
+  assert.doesNotMatch(held[1].body, /pl-hold/, 'only the column Analyse');
+});
+
 test('the strip tells the launch, the sessions, who waits for the owner, and « Suspendre »', async () => {
   const on = await html({}, {}, { waitingForYou: 4, blockedSubtasks: 5 });
   assert.match(on, /<b>Lancement automatique<\/b> actif/);

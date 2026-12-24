@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   taskExcerpt,
   type AnalysisResult,
+  type AnalysisWaiting,
   type AnalysisStatus,
   type AnalysisTrigger,
   type QuestionKind,
@@ -204,10 +205,36 @@ export class TaskAnalysisStore {
     return row === undefined ? null : analysisFromRow(row);
   }
 
+  /**
+   * [SPEC-PL-2] Says why the queued analyses do not start (null: nothing holds them). Only the ones `next()` could take
+   * carry it: an analysis held by a project in pause waits for that. Returns the tasks whose line changed.
+   */
+  setWaiting(waiting: AnalysisWaiting | null): string[] {
+    const stored = waiting === null ? null : JSON.stringify(waiting);
+    const rows = this.sql
+      .prepare(
+        `SELECT a.id, a.task_id, a.waiting, (p.paused = 0 OR a."trigger" IN ('manual', 'bulk', 'correction')) AS takable
+         FROM task_analyses a
+         JOIN tasks t ON t.id = a.task_id
+         JOIN projects p ON p.id = t.project_id
+         WHERE a.status = 'queued'`,
+      )
+      .all() as unknown as { id: string; task_id: string; waiting: string | null; takable: number }[];
+    const changed: string[] = [];
+    for (const row of rows) {
+      const wanted = row.takable === 1 ? stored : null;
+      if (row.waiting === wanted) continue;
+      this.sql.prepare('UPDATE task_analyses SET waiting = ? WHERE id = ?').run(wanted, row.id);
+      changed.push(row.task_id);
+    }
+    return changed;
+  }
+
   start(id: string, fields: { version: string; agent: Agent; model: string | null; effort: Effort | null }): void {
     this.sql
       .prepare(
-        `UPDATE task_analyses SET status = 'running', task_version = ?, agent = ?, model = ?, effort = ?, started_at = ?
+        `UPDATE task_analyses SET status = 'running', waiting = NULL, task_version = ?, agent = ?, model = ?, effort = ?,
+           started_at = ?
          WHERE id = ?`,
       )
       .run(fields.version, fields.agent, fields.model, fields.effort, Date.now(), id);

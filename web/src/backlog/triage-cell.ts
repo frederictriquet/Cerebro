@@ -1,3 +1,4 @@
+import { analysisWaitingShort, analysisWaitingText } from '../../../shared/analysis.ts';
 import type { Task } from '../../../shared/types.ts';
 import { plural } from '../format.ts';
 import { taskCode } from './tasks.ts';
@@ -81,6 +82,14 @@ export function triageCell(task: Task, threshold: number | null, blockers: reado
   if (triage === null) return { text: '—', tone: 'none', title: 'Cette tâche n’a jamais été analysée' };
   const latest = triage.analysis;
   if (latest !== null && (latest.status === 'queued' || latest.status === 'running')) {
+    // [SPEC-PL-2] A queued analysis that cannot start says why in the cell itself, short; the sentence is the tooltip.
+    const waiting = latest.status === 'queued' ? (latest.waiting ?? null) : null;
+    if (waiting !== null)
+      return {
+        text: `En attente · ${analysisWaitingShort(waiting)}`,
+        tone: 'running',
+        title: `Analyse en file, en attente : ${analysisWaitingText(waiting)}`,
+      };
     const text = latest.status === 'queued' ? 'Analyse en file' : 'Analyse en cours';
     return { text, tone: 'running', title: `${text} : le verdict suivra` };
   }

@@ -57,15 +57,24 @@ function fixture({ maxSessions = 4 } = {}) {
       validated = true,
       text = 'Faire le travail',
       error = null,
+      waiting = null,
     } = {},
   ) => {
     const created = db.createTask(owner.id, text, null);
     if (analysis !== null)
       sql
         .prepare(
-          `INSERT INTO task_analyses (id, task_id, "trigger", status, verdict, error, created_at) VALUES (?, ?, 'created', ?, ?, ?, ?)`,
+          `INSERT INTO task_analyses (id, task_id, "trigger", status, verdict, error, waiting, created_at) VALUES (?, ?, 'created', ?, ?, ?, ?, ?)`,
         )
-        .run(randomUUID(), created.id, analysis, analysis === 'done' ? verdict : null, error, Date.now());
+        .run(
+          randomUUID(),
+          created.id,
+          analysis,
+          analysis === 'done' ? verdict : null,
+          error,
+          waiting === null ? null : JSON.stringify(waiting),
+          Date.now(),
+        );
     const ids = subtasks.map((status, index) => {
       const id = randomUUID();
       sql
@@ -147,6 +156,30 @@ test('the analysis column holds the tasks never analyzed, in line, running or fa
     [['you', 'Analyse en échec : Délai dépassé']],
   );
   assert.equal(view.columns.analysis.length, 4);
+});
+
+test('[SPEC-PL-2] [SPEC-PL-10] a queued analysis held by the quota says why on its card and over the column', async () => {
+  const { parsePipelineView } = await import('../shared/pipeline.ts');
+  const f = fixture();
+  const owner = f.project();
+  const waiting = { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 };
+  const held = f.task(owner, { analysis: 'queued', waiting });
+  const plain = f.task(owner, { analysis: 'queued' });
+  const running = f.task(owner, { analysis: 'running', waiting });
+  const view = await f.view();
+  const detail = (task) => f.find(view, task.id).find((c) => c.column === 'analysis').detail;
+  assert.equal(detail(held), 'En attente : quota 91 %');
+  assert.equal(detail(plain), 'Analyse en file', 'no reason known: the card keeps saying what it said');
+  assert.equal(detail(running), 'Analyse en cours', 'an analysis at work waits for nothing');
+  assert.deepEqual(view.analysisWaiting, waiting);
+  assert.equal(parsePipelineView(JSON.parse(JSON.stringify(view)))?.analysisWaiting?.percent, 91);
+
+  const quiet = fixture();
+  quiet.task(quiet.project(), { analysis: 'queued' });
+  assert.equal((await quiet.view()).analysisWaiting, null);
+  // An older machine sends no such field: its view is still read.
+  const { analysisWaiting: _left, ...older } = JSON.parse(JSON.stringify(await quiet.view()));
+  assert.notEqual(parsePipelineView(older), null);
 });
 
 test('a task that waits for an answer, for another task or for a place sits in its column', async () => {

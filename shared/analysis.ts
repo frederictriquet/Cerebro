@@ -132,6 +132,36 @@ export interface TaskAnalysis {
   finishedAt: number | null;
 }
 
+/**
+ * [SPEC-PL-2] Why a queued analysis does not start yet. The queue takes one analysis at a time, so every queued analysis
+ * of the machine waits for the same reason. `quota`: the account the analysis would run on has reached the ceiling.
+ */
+export interface AnalysisWaiting {
+  kind: 'quota';
+  /** The account as the interface names it: « claude », « claude 2 »… */
+  name: string;
+  percent: number;
+  cap: number;
+}
+
+/** « quota de claude 2 à 91 % (plafond 90 %) »: after « En attente : ». */
+export function analysisWaitingText(waiting: AnalysisWaiting): string {
+  return `quota de ${waiting.name} à ${waiting.percent} % (plafond ${waiting.cap} %)`;
+}
+
+/** « quota 91 % »: where the line is short (a cell of the list, a card). */
+export function analysisWaitingShort(waiting: AnalysisWaiting): string {
+  return `quota ${waiting.percent} %`;
+}
+
+export function parseAnalysisWaiting(v: unknown): AnalysisWaiting | null {
+  if (!isRecord(v) || v.kind !== 'quota') return null;
+  const name = asString(v.name);
+  const percent = asNumber(v.percent);
+  const cap = asNumber(v.cap);
+  return name === null || percent === null || cap === null ? null : { kind: 'quota', name, percent, cap };
+}
+
 export interface TaskPrerequisite {
   kind: 'question' | 'subtask';
   ref: string;
@@ -316,8 +346,17 @@ export interface TaskTriage {
   /** The lowest confidence of the sub-tasks that remain; null when none remain or none has one. */
   confidence: number | null;
   corrected: boolean;
-  /** The latest analysis of the task (a correction is not one): state, trigger, failure message. */
-  analysis: { status: AnalysisStatus; trigger: AnalysisTrigger; error: string | null } | null;
+  /**
+   * The latest analysis of the task (a correction is not one): state, trigger, failure message, and while it is queued
+   * the reason it does not start yet.
+   */
+  analysis: {
+    status: AnalysisStatus;
+    trigger: AnalysisTrigger;
+    error: string | null;
+    /** Absent from an older server. */
+    waiting?: AnalysisWaiting | null;
+  } | null;
   openQuestions: number;
   blockedSubtasks: number;
   subtasksDone: number;
@@ -337,7 +376,12 @@ export function parseTaskTriage(v: unknown): TaskTriage | null {
     analysis:
       status === undefined || trigger === undefined
         ? null
-        : { status, trigger, error: typeof analysis?.error === 'string' ? analysis.error : null },
+        : {
+            status,
+            trigger,
+            error: typeof analysis?.error === 'string' ? analysis.error : null,
+            waiting: parseAnalysisWaiting(analysis?.waiting),
+          },
     openQuestions: asNumber(v.openQuestions) ?? 0,
     blockedSubtasks: asNumber(v.blockedSubtasks) ?? 0,
     subtasksDone: asNumber(v.subtasksDone) ?? 0,
@@ -349,7 +393,14 @@ export function parseTaskTriage(v: unknown): TaskTriage | null {
 export interface TriageInput {
   /** Tasks this one waits for that are not done. */
   openDependencies: number;
-  analyses: { trigger: AnalysisTrigger; status: AnalysisStatus; verdict: TaskVerdict | null; error: string | null }[];
+  analyses: {
+    trigger: AnalysisTrigger;
+    status: AnalysisStatus;
+    verdict: TaskVerdict | null;
+    error: string | null;
+    /** Absent from the rows of an older caller. */
+    waiting?: AnalysisWaiting | null;
+  }[];
   subtasks: { id: string; status: SessionTaskStatus; confidence: number | null }[];
   prerequisites: { subtaskId: string; kind: 'question' | 'subtask'; ref: string }[];
   /** Questions with status `open`. */
@@ -436,7 +487,15 @@ export function computeTriage(input: TriageInput): TaskTriage | null {
     verdict: corrected ? (input.analyses[lastCorrectionAt]?.verdict ?? effective) : effective,
     confidence: confidences.length === 0 ? null : Math.min(...confidences),
     corrected,
-    analysis: lastOwn === null ? null : { status: lastOwn.status, trigger: lastOwn.trigger, error: lastOwn.error },
+    analysis:
+      lastOwn === null
+        ? null
+        : {
+            status: lastOwn.status,
+            trigger: lastOwn.trigger,
+            error: lastOwn.error,
+            waiting: lastOwn.status === 'queued' ? (lastOwn.waiting ?? null) : null,
+          },
     openQuestions: input.openQuestions.length,
     blockedSubtasks: input.subtasks.filter(waiting).length,
     subtasksDone: input.subtasks.filter((subtask) => subtask.status === 'done').length,

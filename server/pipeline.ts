@@ -1,4 +1,11 @@
-import { subtaskLabel, taskExcerpt, type AnalysisResult, type TaskSubtask } from '../shared/analysis.ts';
+import {
+  analysisWaitingShort,
+  subtaskLabel,
+  taskExcerpt,
+  type AnalysisResult,
+  type AnalysisWaiting,
+  type TaskSubtask,
+} from '../shared/analysis.ts';
 import {
   DONE_VISIBLE_HOURS,
   PIPELINE_COLUMNS,
@@ -134,6 +141,8 @@ export async function buildPipeline(
     if (!queued.has(item.taskId) && !inPlannedEpic.has(item.taskId)) queued.set(item.taskId, queued.size + 1);
   const itemOf = new Map(plan.items.map((item) => [item.taskId, item]));
 
+  // The reason the queue of the analyses waits, when it does: the same for every queued analysis of the machine.
+  let analysisWaiting: AnalysisWaiting | null = null;
   const columns = Object.fromEntries(PIPELINE_COLUMNS.map((column) => [column, [] as PipelineCard[]])) as Record<
     PipelineColumn,
     PipelineCard[]
@@ -335,17 +344,26 @@ export async function buildPipeline(
         detail: 'Jamais analysée',
         at: task.createdAt,
       });
-    else if (analysis.status === 'queued' || analysis.status === 'running')
+    else if (analysis.status === 'queued' || analysis.status === 'running') {
+      // [SPEC-PL-2] [SPEC-PL-10] A queued analysis that cannot start says why, short on its card (the line of a card is
+      // one row), in full over the column.
+      const held = analysis.waiting ?? null;
+      if (held !== null) analysisWaiting ??= held;
       add({
         ...base,
         key: `${task.id}:analysis`,
         column: 'analysis',
         label: label(),
         waits: 'analysis',
-        detail: analysis.status === 'running' ? 'Analyse en cours' : 'Analyse en file',
+        detail:
+          analysis.status === 'running'
+            ? 'Analyse en cours'
+            : held === null
+              ? 'Analyse en file'
+              : `En attente : ${analysisWaitingShort(held)}`,
         at: task.updatedAt,
       });
-    else if (analysis.status === 'failed')
+    } else if (analysis.status === 'failed')
       add({
         ...base,
         key: `${task.id}:analysis`,
@@ -618,5 +636,6 @@ export async function buildPipeline(
     decisions: pendingQuestions(db, store).filter((entry) => inScope(entry.projectId)),
     recentAnalyses,
     answeredToday,
+    analysisWaiting,
   };
 }

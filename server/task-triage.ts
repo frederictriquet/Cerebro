@@ -1,13 +1,25 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   computeTriage,
+  parseAnalysisWaiting,
   type AnalysisStatus,
+  type AnalysisWaiting,
   type AnalysisTrigger,
   type TaskTriage,
   type TaskVerdict,
   type TriageInput,
 } from '../shared/analysis.ts';
 import type { SessionTaskStatus } from '../shared/backlog.ts';
+
+/** The reason stored with a queued analysis; a value that is not one reads as none. */
+export function waitingOf(stored: string | null): AnalysisWaiting | null {
+  if (stored === null) return null;
+  try {
+    return parseAnalysisWaiting(JSON.parse(stored));
+  } catch {
+    return null;
+  }
+}
 
 /** [SPEC-PL-1] The rows of the analysis of the tasks `ids` (all of them when null); only tasks that have an analysis. */
 export function loadTriageInputs(connection: DatabaseSync, ids: string[] | null): Map<string, TriageInput> {
@@ -26,7 +38,7 @@ export function loadTriageInputs(connection: DatabaseSync, ids: string[] | null)
 
   for (const row of connection
     .prepare(
-      `SELECT task_id, "trigger", status, verdict, error FROM task_analyses ${filter('task_id')}
+      `SELECT task_id, "trigger", status, verdict, error, waiting FROM task_analyses ${filter('task_id')}
        ORDER BY created_at ASC, rowid ASC`,
     )
     .all(...params) as unknown as {
@@ -35,12 +47,14 @@ export function loadTriageInputs(connection: DatabaseSync, ids: string[] | null)
     status: AnalysisStatus;
     verdict: TaskVerdict | null;
     error: string | null;
+    waiting: string | null;
   }[])
     input(row.task_id).analyses.push({
       trigger: row.trigger,
       status: row.status,
       verdict: row.verdict,
       error: row.error,
+      waiting: waitingOf(row.waiting),
     });
   // Only the tasks that have an analysis have a triage.
   for (const key of [...inputs.keys()]) if (input(key).analyses.length === 0) inputs.delete(key);

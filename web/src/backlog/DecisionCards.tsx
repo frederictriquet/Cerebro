@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { subtaskLabel, type TaskQuestion, type TaskSubtask } from '../../../shared/analysis.ts';
+import { analysisWaitingText, subtaskLabel, type TaskQuestion, type TaskSubtask } from '../../../shared/analysis.ts';
 import type { AnalysisSummary } from '../../../shared/task-decision.ts';
 import type { Task } from '../../../shared/types.ts';
 import { useAsyncAction } from '../async-action.ts';
@@ -35,11 +35,19 @@ export function AnalysisCard({
   const tone = cell.tone === 'autonomous' || cell.tone === 'human' || cell.tone === 'prerequisite' ? cell.tone : 'none';
   const failed =
     task.triage?.analysis?.status === 'failed' && task.triage.verdict === null && task.triage.analysis.error !== null;
+  // [SPEC-PL-2] A queued analysis that cannot start says why, in full: the inspector has the room the list has not.
+  const held = task.triage?.analysis?.status === 'queued' ? (task.triage.analysis.waiting ?? null) : null;
   return (
     <section className={`insp-verdict ${tone}`} aria-label="Analyse">
       <div className="insp-vh" title={cell.title}>
         <TriageMark tone={cell.tone} />
-        <span>{cell.tone === 'none' ? 'Pas encore analysée' : cell.text}</span>
+        <span>
+          {held !== null
+            ? `En attente : ${analysisWaitingText(held)}`
+            : cell.tone === 'none'
+              ? 'Pas encore analysée'
+              : cell.text}
+        </span>
         {explained === null ? null : <span className="insp-conf">{analysisStamp(explained)}</span>}
       </div>
       {loading ? <p className="meta">Lecture de l’analyse…</p> : null}

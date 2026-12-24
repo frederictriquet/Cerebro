@@ -63,8 +63,12 @@ function fakeAgent(handler = () => answer()) {
   };
 }
 
-const gate = { load: 0 };
-const pickAccount = async () => ({ account: null, load: gate.load });
+const gate = { load: 0, name: undefined };
+const pickAccount = async () => ({
+  account: null,
+  load: gate.load,
+  ...(gate.name === undefined ? {} : { name: gate.name }),
+});
 
 async function until(check, what, ms = 5000) {
   const end = Date.now() + ms;
@@ -80,6 +84,7 @@ const settle = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
 async function withAnalyzer(t, setup, { handler, options = {} } = {}) {
   const db = open();
   gate.load = 0;
+  gate.name = undefined;
   const agent = fakeAgent(handler);
   const project = db.createProject('Alpha', root);
   const seeded = setup?.(db, project);
@@ -257,6 +262,130 @@ test('above the quota the analysis waits queued, and runs once the load drops', 
   gate.load = 89;
   await until(done(store, task.id), 'the analysis once under the cap');
   assert.equal(agent.calls.length, 1);
+});
+
+/** The task as it leaves the server, with its triage. */
+const withTriage = (db, id) => db.withTriage([db.getTask(id)])[0];
+/** The reason the triage of a task gives for its queued analysis. */
+const reasonOf = (db, id) => withTriage(db, id).triage?.analysis?.waiting ?? null;
+
+test('[SPEC-PL-2] a queued analysis says why it waits, tells the interface once, and stops saying it when it starts', async (t) => {
+  const changes = [];
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const { db, project, store, agent } = await withAnalyzer(t, null, {
+    options: { onChange: (id) => changes.push(id) },
+    handler: async (options, call) => {
+      if (call === 1) await held;
+      return answer();
+    },
+  });
+  t.after(() => release());
+  gate.load = 91.4;
+  gate.name = 'claude 2';
+  const first = db.createTask(project.id, 'Première', null);
+  const second = db.createTask(project.id, 'Seconde', null);
+  await until(() => reasonOf(db, first.id) !== null && reasonOf(db, second.id) !== null, 'the reason on both tasks');
+  // The reason is the one of the queue: the account as the interface names it, the load rounded, the cap in force.
+  assert.deepEqual(reasonOf(db, first.id), { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 });
+  assert.deepEqual(reasonOf(db, second.id), reasonOf(db, first.id));
+  assert.deepEqual(statuses(store, first.id), ['queued']);
+
+  // The queue looks again every 20 ms here: the interface is told when the line changes, not at each look.
+  const told = changes.length;
+  await settle(150);
+  assert.equal(changes.length, told, 'no change event while the reason stays the same');
+
+  // A new figure is a new reason, told for each task that waits.
+  gate.load = 93;
+  await until(() => reasonOf(db, first.id)?.percent === 93, 'the new figure');
+  assert.ok(changes.includes(first.id) && changes.includes(second.id));
+
+  gate.load = 10;
+  gate.name = undefined;
+  // The first analysis runs and lasts: the one queued behind it no longer waits for the quota, and stops saying so.
+  await until(() => agent.calls.length === 1, 'the first analysis at work');
+  assert.deepEqual(statuses(store, second.id), ['queued']);
+  assert.equal(reasonOf(db, second.id), null, 'the quota lets the queue through');
+  release();
+  await until(() => done(store, first.id)() && done(store, second.id)(), 'both analyses once under the cap');
+  assert.equal(reasonOf(db, first.id), null, 'an analysis that ran has no reason left');
+  assert.equal(withTriage(db, first.id).triage.analysis.waiting, null);
+});
+
+test('[SPEC-PL-2] the ceiling shown is the one in force, and an account without a name is named by its agent', async (t) => {
+  const { db, project } = await withAnalyzer(t, null, { options: { quotaCapPercent: 70 } });
+  gate.load = 72;
+  const task = db.createTask(project.id, 'Plafond réglé', null);
+  await until(() => reasonOf(db, task.id) !== null, 'the reason');
+  assert.deepEqual(reasonOf(db, task.id), { kind: 'quota', name: 'claude', percent: 72, cap: 70 });
+});
+
+test('[SPEC-PL-2] the reason is not given to an analysis that waits for something else: a project in pause', async (t) => {
+  const { db, project } = await withAnalyzer(t);
+  const other = db.createProject('Autre', root);
+  db.setProjectPaused(other.id, true);
+  gate.load = 95;
+  const paused = db.createTask(other.id, 'En pause', null);
+  const active = db.createTask(project.id, 'Active', null);
+  await until(() => reasonOf(db, active.id) !== null, 'the reason on the active project');
+  assert.equal(reasonOf(db, paused.id), null);
+  assert.equal(
+    withTriage(db, paused.id).triage?.analysis?.status,
+    'queued',
+    'it stays queued until the project resumes',
+  );
+});
+
+test('[SPEC-PL-2] the reason goes when nothing holds the queue any more, here a project put in pause', async (t) => {
+  const { db, project } = await withAnalyzer(t);
+  gate.load = 95;
+  const task = db.createTask(project.id, 'Mise en pause', null);
+  await until(() => reasonOf(db, task.id) !== null, 'the reason');
+  db.setProjectPaused(project.id, true);
+  // The analyzer takes nothing now: what it said about the quota is no longer what holds this analysis.
+  await until(() => reasonOf(db, task.id) === null, 'the reason cleared');
+  assert.equal(withTriage(db, task.id).triage.analysis.status, 'queued');
+});
+
+test('[SPEC-PL-2] a reason written before a restart is cleared at once, before the queue looks at the quota', async (t) => {
+  const { db, project, store, analyzer } = await withAnalyzer(t);
+  gate.load = 95;
+  const task = db.createTask(project.id, 'Avant le redémarrage', null);
+  await until(() => reasonOf(db, task.id) !== null, 'the reason');
+  await analyzer.stop();
+  assert.notEqual(reasonOf(db, task.id), null, 'left behind by the first analyzer');
+  // The second one is slow to name the account (the usage figures are being read): the old reason must not show meanwhile.
+  let answerAccount;
+  const slow = new Promise((resolve) => (answerAccount = resolve));
+  const next = new TaskAnalyzer(db, {
+    run: fakeAgent().run,
+    pickAccount: () => slow,
+    waitMs: 20,
+  });
+  next.start();
+  t.after(async () => {
+    answerAccount({ account: null, load: 0 });
+    await next.stop();
+  });
+  assert.equal(reasonOf(db, task.id), null);
+  answerAccount({ account: null, load: 0 });
+  await until(done(store, task.id), 'the analysis once the account is known');
+});
+
+test('[SPEC-PL-2] a reason written before a restart is not believed: the queue says it again or clears it', async (t) => {
+  const { db, project, store, analyzer } = await withAnalyzer(t);
+  gate.load = 95;
+  const task = db.createTask(project.id, 'Redémarrage', null);
+  await until(() => reasonOf(db, task.id) !== null, 'the reason');
+  await analyzer.stop();
+  gate.load = 0;
+  // A second analyzer on the same database: its start clears what the first left, then it runs the analysis.
+  const next = new TaskAnalyzer(db, { run: fakeAgent().run, pickAccount, waitMs: 20 });
+  next.start();
+  t.after(() => next.stop());
+  await until(done(store, task.id), 'the analysis after the restart');
+  assert.equal(reasonOf(db, task.id), null);
 });
 
 test('a text changed while the agent reads makes the result obsolete, and the task is analyzed again on the new text', async (t) => {
@@ -465,5 +594,88 @@ test('buildServer analyzes nothing unless it is given an analyzer, then analyzes
     await until(() => countAnalyses() === 1, 'its row');
   } finally {
     await app.close();
+  }
+});
+
+test('[SPEC-PL-2] the server tells the interface the reason an analysis waits, on the socket, in the list and in the pipeline', async () => {
+  dataDb();
+  gate.load = 91;
+  gate.name = 'claude 2';
+  const seed = new CerebroDatabase();
+  const project = seed.createProject('Serveur', root);
+  seed.close();
+  const agent = fakeAgent();
+  const app = await buildServer({ analyzer: { run: agent.run, pickAccount, waitMs: 20 } });
+  let socket;
+  try {
+    await app.ready();
+    const messages = [];
+    socket = await app.injectWS(
+      '/ws/events',
+      {},
+      { onInit: (ws) => ws.on('message', (data) => messages.push(JSON.parse(data.toString()))) },
+    );
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${project.id}/tasks`,
+      payload: { text: 'Tenue par le quota' },
+    });
+    assert.equal(created.statusCode, 201);
+    const id = created.json().id;
+    const reason = { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 };
+    const told = () => messages.filter((m) => m.type === 'task' && m.task.id === id);
+
+    // The task leaves with its triage the moment the analyzer says why it waits (not only at the next read).
+    await until(
+      () =>
+        told().some((m) => m.task.triage?.analysis?.waiting !== null && m.task.triage?.analysis?.waiting !== undefined),
+      'the event of the reason',
+    );
+    assert.deepEqual(told().at(-1).task.triage.analysis.waiting, reason);
+    const listed = (await app.inject({ method: 'GET', url: '/api/tasks' })).json().find((task) => task.id === id);
+    assert.deepEqual(listed.triage.analysis.waiting, reason);
+    const view = (await app.inject({ method: 'GET', url: '/api/pipeline' })).json();
+    assert.deepEqual(view.analysisWaiting, reason);
+    assert.equal(view.columns.analysis[0].detail, 'En attente : quota 91 %');
+
+    // Under the cap the analysis runs: the reason goes, and the interface is told.
+    gate.load = 10;
+    await until(() => agent.calls.length === 1, 'the analysis');
+    await until(() => told().at(-1).task.triage?.analysis?.waiting === null, 'the event that clears the reason');
+    assert.equal((await app.inject({ method: 'GET', url: '/api/pipeline' })).json().analysisWaiting, null);
+  } finally {
+    socket?.terminate();
+    await app.close();
+    gate.name = undefined;
+  }
+});
+
+test('[SPEC-PL-2] a database from before the reason gains its column and reads its analyses without one', () => {
+  const file = join(root, `before-waiting-${counter++}.db`);
+  const first = new CerebroDatabase(file);
+  const project = first.createProject('Ancien', root);
+  const task = first.createTask(project.id, 'Déjà en file', null);
+  first.connection
+    .prepare(
+      `INSERT INTO task_analyses (id, task_id, "trigger", status, created_at) VALUES ('old', ?, 'created', 'queued', 1)`,
+    )
+    .run(task.id);
+  first.connection.exec('ALTER TABLE task_analyses DROP COLUMN waiting');
+  first.close();
+
+  const reopened = new CerebroDatabase(file);
+  try {
+    const columns = reopened.connection
+      .prepare('PRAGMA table_info(task_analyses)')
+      .all()
+      .map((column) => column.name);
+    assert.ok(columns.includes('waiting'));
+    assert.equal(reopened.withTriage([reopened.getTask(task.id)])[0].triage.analysis.waiting, null);
+    assert.deepEqual(
+      new TaskAnalysisStore(reopened).setWaiting({ kind: 'quota', name: 'claude', percent: 95, cap: 90 }),
+      [task.id],
+    );
+  } finally {
+    reopened.close();
   }
 });

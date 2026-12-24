@@ -1,3 +1,4 @@
+import { analysisWaitingShort } from '../../../shared/analysis.ts';
 import { plural } from '../format.ts';
 import type { Task } from '../../../shared/types.ts';
 import type { GraphColumn, GraphLane, TaskGraph } from './graph.ts';
@@ -88,7 +89,12 @@ export function cardTriage(task: Task): { label: string; tone: CardTriageTone } 
   const triage = task.triage;
   if (task.status !== 'todo' || triage === null || triage === undefined) return null;
   if (triage.analysis?.status === 'queued' || triage.analysis?.status === 'running') {
-    return { label: 'En analyse', tone: 'running' };
+    // [SPEC-PL-2] A queued analysis that cannot start says why, short.
+    const waiting = triage.analysis.status === 'queued' ? (triage.analysis.waiting ?? null) : null;
+    return {
+      label: waiting === null ? 'En analyse' : `En attente · ${analysisWaitingShort(waiting)}`,
+      tone: 'running',
+    };
   }
   switch (triage.verdict) {
     case 'autonomous':

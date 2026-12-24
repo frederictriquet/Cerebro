@@ -81,6 +81,39 @@ test('a correction of the owner shows, an analysis under way or failed is told',
     [],
   );
   assert.deepEqual([queued.text, queued.tone], ['Analyse en file', 'running']);
+  // [SPEC-PL-2] Held by the quota, the cell says so itself, short; the whole sentence is the tooltip.
+  const held = triageCell(
+    task({
+      triage: triage({
+        verdict: null,
+        analysis: {
+          status: 'queued',
+          trigger: 'created',
+          error: null,
+          waiting: { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 },
+        },
+      }),
+    }),
+    0.9,
+    [],
+  );
+  assert.deepEqual([held.text, held.tone], ['En attente · quota 91 %', 'running']);
+  assert.equal(held.title, 'Analyse en file, en attente : quota de claude 2 à 91 % (plafond 90 %)');
+  const runningAfter = triageCell(
+    task({
+      triage: triage({
+        analysis: {
+          status: 'running',
+          trigger: 'created',
+          error: null,
+          waiting: { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 },
+        },
+      }),
+    }),
+    0.9,
+    [],
+  );
+  assert.equal(runningAfter.text, 'Analyse en cours', 'a reason left on a running analysis is not shown');
   const running = triageCell(
     task({ triage: triage({ analysis: { status: 'running', trigger: 'manual', error: null } }) }),
     0.9,

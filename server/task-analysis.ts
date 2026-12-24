@@ -6,6 +6,7 @@ import {
   parseAnalysisResult,
   taskExcerpt,
   type AnalysisTrigger,
+  type AnalysisWaiting,
   type TaskAnalysis,
   type TaskQuestion,
 } from '../shared/analysis.ts';
@@ -14,6 +15,7 @@ import type { Agent, Project, Task } from '../shared/types.ts';
 import type { CerebroDatabase, TaskChange } from './db.ts';
 import { runHeadless, type HeadlessOptions, type JsonSchema } from './headless.ts';
 import { TaskAnalysisStore, taskVersion } from './task-analysis-store.ts';
+import { listClaudeAccounts } from './claude-accounts.ts';
 import { chooseClaudeAccount, usageTracker } from './usage.ts';
 
 /**
@@ -91,8 +93,11 @@ export const ANALYSIS_SCHEMA: JsonSchema = {
 export interface AnalyzerOptions {
   /** Runs the agent. `runHeadless` unless a test injects a simulated one. */
   run?: (options: HeadlessOptions) => Promise<unknown>;
-  /** The account an analysis by `agent` would run on and its load in percent (unknown: 0). Tests inject it. */
-  pickAccount?: (agent: Agent) => Promise<{ account: string | null; load: number }>;
+  /**
+   * The account an analysis by `agent` would run on and its load in percent (unknown: 0), with the name the interface
+   * gives that account (« claude 2 »; the agent's when absent). Tests inject it.
+   */
+  pickAccount?: (agent: Agent) => Promise<{ account: string | null; load: number; name?: string }>;
   quotaCapPercent?: number;
   /** How long to wait before looking at the quota again once it is reached. */
   waitMs?: number;
@@ -103,11 +108,13 @@ export interface AnalyzerOptions {
   log?: (cause: unknown, message: string) => void;
 }
 
-async function pickAccountFromUsage(agent: Agent): Promise<{ account: string | null; load: number }> {
+async function pickAccountFromUsage(agent: Agent): Promise<{ account: string | null; load: number; name?: string }> {
   if (agent !== 'claude') return { account: null, load: 0 };
   const account = await chooseClaudeAccount();
   const load = usageTracker.claudeLoads().find((candidate) => candidate.id === account)?.load ?? 0;
-  return { account, load };
+  // [SPEC Comptes Claude] The usage bar names the accounts « claude », « claude 2 »… in the order of the list.
+  const rank = listClaudeAccounts().findIndex((candidate) => candidate.id === account);
+  return { account, load, name: rank > 0 ? `claude ${rank + 1}` : 'claude' };
 }
 
 /** The prompt of an analysis: the instructions, then the task and what surrounds it as data. */
@@ -195,7 +202,14 @@ export class TaskAnalyzer {
   start(): void {
     this.unsubscribe = this.db.onTaskChange((change) => this.heard(change));
     this.store.recoverInterrupted();
+    // A reason written before the restart is not known to hold: the first look at the queue writes it again.
+    this.holdBack(null);
     this.poke();
+  }
+
+  /** Says why the queued analyses wait (null: they no longer do) and tells the interface which lines changed. */
+  private holdBack(waiting: AnalysisWaiting | null): void {
+    for (const taskId of this.store.setWaiting(waiting)) this.options.onChange?.(taskId);
   }
 
   /**
@@ -252,7 +266,10 @@ export class TaskAnalyzer {
   private async drain(): Promise<void> {
     while (!this.stopping) {
       const analysis = this.store.next();
-      if (analysis === null) return;
+      if (analysis === null) {
+        this.holdBack(null);
+        return;
+      }
       let proceed: boolean;
       try {
         proceed = await this.analyze(analysis);
@@ -291,7 +308,13 @@ export class TaskAnalyzer {
     const { agent, model, effort } = project.automationSettings.split;
     const pick = await (this.options.pickAccount ?? pickAccountFromUsage)(agent);
     if (this.stopping) return false;
-    if (pick.load >= (this.options.quotaCapPercent ?? QUOTA_CAP_PERCENT)) return false;
+    const cap = this.options.quotaCapPercent ?? QUOTA_CAP_PERCENT;
+    if (pick.load >= cap) {
+      // [SPEC-PL-2] Every queued analysis waits behind this one: the reason is said on all of them.
+      this.holdBack({ kind: 'quota', name: pick.name ?? agent, percent: Math.round(pick.load), cap });
+      return false;
+    }
+    this.holdBack(null);
 
     const version = taskVersion(task.text);
     this.store.start(analysis.id, { version, agent, model, effort });

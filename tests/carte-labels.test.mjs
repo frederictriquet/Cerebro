@@ -60,6 +60,17 @@ test('a card says the verdict of the analysis for a task nobody works on, « En 
   assert.deepEqual(cardTriage(task(triage('prerequisite'))), { label: 'Prérequis', tone: 'prerequisite' });
   assert.deepEqual(cardTriage(task(triage('autonomous', 'queued'))), { label: 'En analyse', tone: 'running' });
   assert.deepEqual(cardTriage(task(triage(null, 'running'))), { label: 'En analyse', tone: 'running' });
+  // [SPEC-PL-2] A queued analysis held by the quota says so on the card.
+  const waiting = { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 };
+  assert.deepEqual(cardTriage(task({ triage: { verdict: null, analysis: { status: 'queued', waiting } } })), {
+    label: 'En attente · quota 91 %',
+    tone: 'running',
+  });
+  assert.deepEqual(
+    cardTriage(task({ triage: { verdict: null, analysis: { status: 'running', waiting } } })),
+    { label: 'En analyse', tone: 'running' },
+    'a running analysis waits for nothing',
+  );
   assert.equal(cardTriage(task(triage(null, 'failed'))), null, 'a failed analysis has no verdict to show');
   assert.equal(cardTriage(task()), null, 'never analysed');
   assert.equal(cardTriage(task({ triage: undefined })), null, 'a task of an older server');

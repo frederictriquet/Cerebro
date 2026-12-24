@@ -371,6 +371,20 @@ test('the card of the analysis shows the verdict, when and by which model, the r
   );
   assert.match(card(task({ triage: triage({ verdict: 'prerequisite' }) })), /insp-verdict prerequisite/);
   assert.match(card(task({ triage: null }), { explained: null }), /Pas encore analysée/);
+  // [SPEC-PL-2] A queued analysis held by the quota says why, in full, in the head of the card.
+  const held = task({
+    triage: triage({
+      verdict: null,
+      analysis: {
+        status: 'queued',
+        trigger: 'created',
+        error: null,
+        waiting: { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 },
+      },
+    }),
+  });
+  assert.match(card(held, { explained: null }), /<span>En attente : quota de claude 2 à 91 % \(plafond 90 %\)<\/span>/);
+  assert.doesNotMatch(card(task(), { explained: null }), /En attente/);
   assert.match(card(task(), { explained: null, loading: true }), /Lecture de l’analyse…/);
   const failed = task({
     triage: triage({ verdict: null, analysis: { status: 'failed', trigger: 'created', error: 'Délai dépassé' } }),

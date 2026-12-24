@@ -1,4 +1,4 @@
-import type { PendingQuestion } from './analysis.ts';
+import { parseAnalysisWaiting, type AnalysisWaiting, type PendingQuestion } from './analysis.ts';
 import {
   array,
   boolean,
@@ -108,6 +108,8 @@ export interface PipelineView {
   recentAnalyses?: PipelineHistoryLine[];
   /** [SPEC-PL-10] « Répondues aujourd'hui » of the column Attend ta réponse, the latest first; absent from an older machine. */
   answeredToday?: PipelineHistoryLine[];
+  /** [SPEC-PL-2] Why the queued analyses wait, null when they do not; absent from an older machine. */
+  analysisWaiting?: AnalysisWaiting | null;
 }
 
 /** The hours a finished task stays in « Terminées ». */
@@ -166,6 +168,7 @@ const viewSchema = object<PipelineView>({
   decisions: schema<PendingQuestion[]>(parsePendingQuestions),
   recentAnalyses: optional(array(historySchema)),
   answeredToday: optional(array(historySchema)),
+  analysisWaiting: optional(nullable(schema<AnalysisWaiting>(parseAnalysisWaiting))),
 });
 
 /** `GET /api/pipeline`, here or relayed from another machine: a body that does not follow the contract is refused. */

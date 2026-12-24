@@ -861,6 +861,8 @@ export class CerebroDatabase {
     );
     this.addColumnIfMissing('tasks', 'run_settings', 'TEXT');
     this.addColumnIfMissing('tasks', 'validated_at', 'INTEGER');
+    // [SPEC-PL-2] Why a queued analysis does not start yet (JSON of `AnalysisWaiting`), set by the analyzer.
+    this.addColumnIfMissing('task_analyses', 'waiting', 'TEXT');
     // A column just added holds the settings of the projects that exist before the analysis: the owner starts each task.
     if (this.addColumnIfMissing('projects', 'automation_settings', 'TEXT')) {
       this.connection.exec(`UPDATE projects SET automation_settings = '{"launch":"validated"}'`);

@@ -5,7 +5,7 @@ import {
   type PipelineHistoryLine,
   type PipelineView,
 } from '../../../shared/pipeline.ts';
-import type { PendingQuestion } from '../../../shared/analysis.ts';
+import { analysisWaitingText, type PendingQuestion } from '../../../shared/analysis.ts';
 import { TARGET_KEY } from '../backlog/target-project.ts';
 import { errorMessage } from '../format.ts';
 import { Help } from '../Help.tsx';
@@ -350,6 +350,11 @@ export function Column({
         <span className={column === 'answer' && cards.length > 0 ? 'pl-cnt w' : 'pl-cnt'}>{count}</span>
       </header>
       <div className="pl-pb">
+        {column === 'analysis' && view.analysisWaiting != null ? (
+          <p className="pl-note pl-hold" role="status">
+            Analyses en attente : {analysisWaitingText(view.analysisWaiting)}
+          </p>
+        ) : null}
         {column === 'analysis' ? <UnanalyzedLine projectId={projectId} /> : null}
         {cards.length === 0 ? null : (
           <ul className="pl-cards">

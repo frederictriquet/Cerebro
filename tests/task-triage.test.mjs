@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  analysisWaitingShort,
+  analysisWaitingText,
   computeTriage,
   decisionParagraph,
   parseTaskTriage,
@@ -27,8 +29,39 @@ test('a task with no analysis has no triage, one whose analysis is queued, runni
       input({ analyses: [{ trigger: 'created', status, verdict: null, error: status === 'failed' ? 'Délai' : null }] }),
     );
     assert.equal(triage.verdict, null);
-    assert.deepEqual(triage.analysis, { status, trigger: 'created', error: status === 'failed' ? 'Délai' : null });
+    assert.deepEqual(triage.analysis, {
+      status,
+      trigger: 'created',
+      error: status === 'failed' ? 'Délai' : null,
+      waiting: null,
+    });
   }
+});
+
+test('[SPEC-PL-2] the reason an analysis waits is part of the triage only while the analysis is queued', () => {
+  const waiting = { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 };
+  const analysis = (status) => ({ trigger: 'created', status, verdict: null, error: null, waiting });
+  assert.deepEqual(computeTriage(input({ analyses: [analysis('queued')] })).analysis.waiting, waiting);
+  for (const status of ['running', 'done', 'failed', 'obsolete', 'interrupted'])
+    assert.equal(computeTriage(input({ analyses: [analysis(status)] })).analysis.waiting, null, status);
+  assert.equal(
+    computeTriage(input({ analyses: [{ trigger: 'created', status: 'queued', verdict: null, error: null }] })).analysis
+      .waiting,
+    null,
+    'a row that carries none',
+  );
+});
+
+test('[SPEC-PL-2] the reason survives the trip to the interface, an older server sends none, a damaged one is dropped', () => {
+  const waiting = { kind: 'quota', name: 'claude 2', percent: 91, cap: 90 };
+  const sent = (analysis) => parseTaskTriage({ ...computeTriage(input()), analysis });
+  const queued = { status: 'queued', trigger: 'created', error: null };
+  assert.deepEqual(sent({ ...queued, waiting }).analysis.waiting, waiting);
+  assert.equal(sent(queued).analysis.waiting, null, 'an older server');
+  assert.equal(sent({ ...queued, waiting: { kind: 'quota', name: 'claude 2' } }).analysis.waiting, null);
+  assert.equal(sent({ ...queued, waiting: { kind: 'other', name: 'x', percent: 1, cap: 2 } }).analysis.waiting, null);
+  assert.equal(analysisWaitingText(waiting), 'quota de claude 2 à 91 % (plafond 90 %)');
+  assert.equal(analysisWaitingShort(waiting), 'quota 91 %');
 });
 
 test('the verdict is human when an open question blocks a sub-task that remains, or names none', () => {

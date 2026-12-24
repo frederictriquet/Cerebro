@@ -494,6 +494,10 @@
   line-height: 1.4;
 }
 
+.pl-note.pl-hold {
+  color: var(--muted);
+}
+
 .pl-sec {
   display: flex;
   flex: none;

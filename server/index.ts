@@ -427,7 +427,12 @@ export async function buildServer(
     options.analyzer === undefined
       ? null
       : new TaskAnalyzer(db, {
-          onChange: () => broadcast({ type: 'pipeline' }),
+          // The task leaves with its triage: the list, the cards and the inspector show the state of its analysis.
+          onChange: (taskId) => {
+            const task = db.getTask(taskId);
+            if (task !== null) broadcast({ type: 'task', task });
+            broadcast({ type: 'pipeline' });
+          },
           onQuestions: notifyAnalysisQuestions(
             db,
             notifier,
