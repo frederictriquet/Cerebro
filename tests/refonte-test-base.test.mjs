@@ -800,6 +800,27 @@ test('[SPEC-UI-8] the working copies of the scenario name known sessions and pro
   );
 });
 
+/**
+ * The files in conflict when a branch of Fournil is merged into master, tried in a throwaway worktree:
+ * `git merge-tree --write-tree` needs Git 2.38. A merge that fails without a conflict throws.
+ */
+function mergeConflicts(dataDir, branch) {
+  const repository = repositoryOf(dataDir, 'Fournil');
+  const path = join(dataDir, 'repos', 'merge-check');
+  git(repository, 'worktree', 'add', '-q', '--detach', path, 'master');
+  try {
+    const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test'];
+    git(path, ...identity, 'merge', '-q', '--no-ff', '--no-commit', branch);
+    return [];
+  } catch (error) {
+    const files = git(path, 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
+    if (files.length === 0) throw error;
+    return files;
+  } finally {
+    git(repository, 'worktree', 'remove', '--force', path);
+  }
+}
+
 test('[SPEC-UI-8] --add-copies lends isolated worktrees with commits, uncommitted files and one conflict', () => {
   const { home, dataDir } = rebuiltBase();
   assert.equal(run(home, '--add-sessions').status, 0);
@@ -847,17 +868,9 @@ test('[SPEC-UI-8] --add-copies lends isolated worktrees with commits, uncommitte
     assert.deepEqual(dirty, Object.keys(spec.dirty ?? {}).sort(), `${spec.branch}: its uncommitted files`);
   }
   // Only the first copy cannot merge into master: master changed the file it changed.
-  const merges = (name) => {
-    try {
-      git(repositoryOf(dataDir, 'Fournil'), 'merge-tree', '--write-tree', 'master', name);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  assert.equal(merges('hydratation-pate'), false);
+  assert.deepEqual(mergeConflicts(dataDir, 'hydratation-pate'), ['src/index.js']);
   for (const name of ['retrait-creneaux', 'page-paiement', 'farines-locales', 'fiche-levain']) {
-    assert.equal(merges(name), true, name);
+    assert.deepEqual(mergeConflicts(dataDir, name), [], name);
   }
   // The sample folder of the project keeps what --add-sessions wrote: only the file of master was committed.
   assert.match(
