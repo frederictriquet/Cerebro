@@ -56,7 +56,9 @@ test('--claim envoie les identifiants et affiche ce qui est rattaché', () =>
 
       const release = await runBacklog(['--release', 't1'], url);
       assert.equal(release.code, 0);
-      assert.match(release.stdout, /1 tâche\(s\) rendue\(s\)/);
+      assert.match(release.stdout, /1 tâche\(s\) rendue\(s\) au backlog \(à faire, en automatique\)/);
+      // The help says what the command does to a task: back to do, and back in the automation.
+      assert.match((await runBacklog(['--help'], url)).stdout, /--release[^\n]*de nouveau à faire et en automatique/);
       assert.equal((await runBacklog(['--claim'], url)).code, 1);
       assert.equal((await runBacklog(['--project', 'X', '--claim', 't1'], url)).code, 1);
     },

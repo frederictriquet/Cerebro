@@ -48,7 +48,7 @@ Autre projet (par exemple une limite de Cerebro repérée en travaillant ailleur
 Rattacher à cette session des tâches qui existent déjà (travail commencé hors du backlog) :
   --claim <id> [<id>...]       rattache des tâches, ou les tâches ouvertes d'un epic (identifiant d'epic) ;
                                elles passent « démarrées », confiées à cette session ; --done <id> les clôt
-  --release <id> [<id>...]     rend au backlog des tâches rattachées par erreur (de nouveau à faire)
+  --release <id> [<id>...]     rend au backlog des tâches rattachées par erreur (de nouveau à faire et en automatique)
   --list --full / --epics --full   texte complet des tâches et des epics, pour choisir quoi rattacher
 
 Autres commandes :
@@ -270,7 +270,7 @@ async function main(args) {
     case '--release': {
       if (rest.length === 0) throw new Error('--release <tâche-id | epic-id> [...]');
       const { released } = await call('POST', '/release', { ids: rest });
-      process.stdout.write(`${released.length} tâche(s) rendue(s) au backlog (à faire).\n`);
+      process.stdout.write(`${released.length} tâche(s) rendue(s) au backlog (à faire, en automatique).\n`);
       for (const task of released) process.stdout.write(`${task.id}  ${firstLine(task.text)}\n`);
       return;
     }

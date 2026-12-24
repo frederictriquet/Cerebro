@@ -113,7 +113,9 @@ export function registerClaimRoutes(ctx: RouteContext): void {
     return reply.send({ claimed: summary(result.claimed), already: result.already });
   });
 
-  // Rend au backlog des tâches rattachées par erreur : de nouveau à faire, plus confiées à la session.
+  // Rend au backlog des tâches rattachées par erreur : de nouveau à faire, plus confiées à la session, et de nouveau dans
+  // l'automatisation (le rattachement l'avait quittée, [SPEC-PL-4]) sans le rang que la main lui avait donné ; sa
+  // validation reste ce qu'elle était : la file la traite selon les règles habituelles.
   app.post<{ Params: { id: string } }>('/api/backlog/:id/release', async (request, reply) => {
     const checked = tokenSession(request, reply);
     if (!checked.ok) return checked.reply;
@@ -124,7 +126,10 @@ export function registerClaimRoutes(ctx: RouteContext): void {
     const foreign = resolved.tasks.find((t) => resolved.explicit.has(t.id) && !mine(t));
     if (foreign) return error(reply, 409, `Tâche non rattachée à cette session : ${label(foreign)}`);
     const released = db.transaction(() =>
-      resolved.tasks.map((task) => db.updateTask(task.id, { status: 'todo', sessionId: null }) ?? task),
+      resolved.tasks.map(
+        (task) =>
+          db.updateTask(task.id, { status: 'todo', sessionId: null, automation: 'auto', queueRank: null }) ?? task,
+      ),
     );
     for (const task of released) broadcast({ type: 'task', task });
     return reply.send({ released: released.map(({ id, text }) => ({ id, text })) });

@@ -180,6 +180,41 @@ test('rendre au backlog une tâche rattachée par erreur', () =>
     assert.equal(db.getTask(mine.id).sessionId, null);
   }));
 
+test('une tâche rendue au backlog repart dans l’automatisation, sans rang manuel, et revient dans la file du Pipeline', () =>
+  withProject(async ({ app, db, project, session, send }) => {
+    // [SPEC-PL-4] A task of the queue: analysed, validated, with a sub-task to do, and a rank given by hand.
+    const task = db.createTask(project.id, 'Tâche de la file', null);
+    db.connection
+      .prepare(
+        `INSERT INTO task_analyses (id, task_id, "trigger", status, verdict, created_at) VALUES (?, ?, 'created', 'done', 'autonomous', 1)`,
+      )
+      .run(randomUUID(), task.id);
+    db.connection
+      .prepare(
+        `INSERT INTO task_subtasks (id, task_id, position, title, detail, done_criterion, confidence, status, created_at, updated_at)
+         VALUES (?, ?, 1, 'Étape 1', 'Détail', 'Critère', 0.95, 'todo', 1, 1)`,
+      )
+      .run(randomUUID(), task.id);
+    db.updateTask(task.id, { validatedAt: 1, queueRank: 3 });
+    const queue = async () =>
+      (await app.inject({ method: 'GET', url: '/api/pipeline' })).json().columns.queue.map((card) => card.taskId);
+    assert.deepEqual(await queue(), [task.id], 'the task waits in the queue');
+
+    await send('POST', '/claim', { ids: [task.id] });
+    const held = db.getTask(task.id);
+    assert.deepEqual([held.status, held.sessionId, held.automation], ['started', session.id, 'manual']);
+    assert.deepEqual(await queue(), [], 'held by a session, the task leaves the queue');
+
+    assert.equal((await send('POST', '/release', { ids: [task.id] })).statusCode, 200);
+    const back = db.getTask(task.id);
+    assert.equal(back.status, 'todo');
+    assert.equal(back.sessionId, null);
+    assert.equal(back.automation, 'auto', 'a task given back is in the automation again');
+    assert.equal(back.queueRank, null, 'and without the rank it was given by hand');
+    assert.notEqual(back.validatedAt, null, 'its validation is kept: the usual rules decide');
+    assert.deepEqual(await queue(), [task.id], 'it is in GET /api/pipeline again');
+  }));
+
 test('l’interface rattache une tâche à une session active, sans jeton, et refuse une session arrêtée', () =>
   withProject(async ({ app, db, project, session, makeSession }) => {
     const task = db.createTask(project.id, 'Commencée dans la session', null);
