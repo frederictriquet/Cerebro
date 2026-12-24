@@ -5,6 +5,7 @@ import {
   accountAlertsNote,
   cardDomId,
   GATHERED,
+  GLOBAL_CARDS,
   MACHINE_CARDS,
   matchingCards,
   PROJECT_CARDS,
@@ -38,6 +39,26 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Extensions',
     'Supprimer le projet',
   ]);
+  assert.deepEqual(titles(GLOBAL_CARDS), [
+    'Sessions par défaut',
+    'Commit et push',
+    'Résolution des conflits',
+    'Planification',
+    'Automatisation',
+    'Extensions',
+  ]);
+  assert.deepEqual(
+    GLOBAL_CARDS.map((card) => card.column),
+    ['global', 'global', 'global', 'global', 'global', 'global'],
+  );
+  assert.deepEqual(GLOBAL_CARDS.map(cardDomId), [
+    'settings-global-sessions',
+    'settings-global-commit',
+    'settings-global-resolution',
+    'settings-global-planning',
+    'settings-global-automation',
+    'settings-global-extensions',
+  ]);
   assert.deepEqual(titles(MACHINE_CARDS), [
     'Comptes LLM',
     'Slack',
@@ -48,7 +69,7 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Topics de la machine',
     'Machines',
   ]);
-  const ids = [...PROJECT_CARDS, ...MACHINE_CARDS].map(cardDomId);
+  const ids = [...PROJECT_CARDS, ...GLOBAL_CARDS, ...MACHINE_CARDS].map(cardDomId);
   assert.equal(new Set(ids).size, ids.length, 'chaque carte a son identifiant dans la page');
 });
 
@@ -82,8 +103,9 @@ test('le menu « Rassemble ici » ne renvoie qu’à des cartes qui existent', (
   }
   assert.deepEqual(
     SCOPE_LEVELS.map((row) => row.level),
-    ['Machine', 'Projet', 'Tâche', 'Lancement'],
+    ['Machine', 'Tous les projets', 'Projet', 'Tâche', 'Lancement'],
   );
+  assert.match(SCOPE_LEVELS.find((row) => row.level === 'Tous les projets').rule, /écrit dans chaque projet/);
 });
 
 test('la recherche garde les cartes dont le titre ou un réglage contient chaque mot', () => {
@@ -105,6 +127,17 @@ test('la recherche garde les cartes dont le titre ou un réglage contient chaque
     'Résolution des conflits',
     'Automatisation',
   ]);
+  assert.deepEqual(titles(matchingCards(GLOBAL_CARDS, '')), titles(GLOBAL_CARDS));
+  assert.deepEqual(titles(matchingCards(GLOBAL_CARDS, 'découpage')), ['Commit et push', 'Automatisation']);
+  assert.deepEqual(titles(matchingCards(GLOBAL_CARDS, 'MODÈLE effort')), [
+    'Sessions par défaut',
+    'Commit et push',
+    'Résolution des conflits',
+    'Automatisation',
+  ]);
+  assert.deepEqual(titles(matchingCards(GLOBAL_CARDS, 'mcp')), ['Extensions']);
+  assert.deepEqual(titles(matchingCards(GLOBAL_CARDS, 'fenêtre')), ['Planification']);
+  assert.deepEqual(matchingCards(GLOBAL_CARDS, 'couleur'), []);
   assert.deepEqual(matchingCards(MACHINE_CARDS, 'introuvable'), []);
   // The Planificateur card found the words of a setting that was retired (24/12/2026): « session imposée » is not one of its
   // settings any more, the Agenda editor keeps that choice.

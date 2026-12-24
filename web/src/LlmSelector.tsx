@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type ReactElement, type ReactNode } from 'react';
 import { AgentLabel } from './AgentLabel.tsx';
 import { ChoiceGroup } from './ChoiceGroup.tsx';
 import { defaultEffort, llmChoices, type LlmSelection } from './llm-choices.ts';
@@ -7,7 +7,18 @@ import type { AgentInfo, Effort } from '../../shared/types.ts';
 
 export { defaultEffort, llmChoices, type LlmSelection };
 
+export interface LlmSelectorProps<V extends Partial<LlmSelection> = LlmSelection> {
+  agents: AgentInfo[];
+  value: V;
+  defaults?: LlmSelection;
+  onChange: (selection: V) => void;
+  disabled?: boolean;
+  children?: ReactNode;
+}
+
 /** Shared layout and model/effort transitions; each form owns its persistence. */
+export function LlmSelector(props: LlmSelectorProps<LlmSelection>): ReactElement;
+export function LlmSelector(props: LlmSelectorProps<Partial<LlmSelection>>): ReactElement;
 export function LlmSelector({
   agents,
   value,
@@ -15,14 +26,8 @@ export function LlmSelector({
   onChange,
   disabled = false,
   children,
-}: {
-  agents: AgentInfo[];
-  value: LlmSelection;
-  defaults?: LlmSelection;
-  onChange: (selection: LlmSelection) => void;
-  disabled?: boolean;
-  children?: ReactNode;
-}) {
+}: LlmSelectorProps<LlmSelection> | LlmSelectorProps<Partial<LlmSelection>>): ReactElement {
+  const emit = onChange as (selection: Partial<LlmSelection>) => void;
   const { refreshAgents, agentsRefreshing: refreshing, agentsRefreshError: refreshError, watchAgents } = useStore();
   const available = agents.filter((item) => item.available);
   const refresh = () => void refreshAgents().catch(() => {});
@@ -31,8 +36,17 @@ export function LlmSelector({
   // [SPEC UI web › Vue projet] No default choice: the shown model and effort are always explicit.
   const { models, efforts, model, effort } = llmChoices(agents, value);
   // Choix enregistrés absents du catalogue : affichés désactivés plutôt que perdus.
-  const missingModel = value.model !== null && !models.some((item) => item.value === value.model) ? value.model : null;
-  const missingEffort = value.effort !== null && !efforts.includes(value.effort) ? value.effort : null;
+  const missingModel =
+    value.agent !== undefined &&
+    value.model !== undefined &&
+    value.model !== null &&
+    !models.some((item) => item.value === value.model)
+      ? value.model
+      : null;
+  const missingEffort =
+    value.agent !== undefined && value.effort !== undefined && value.effort !== null && !efforts.includes(value.effort)
+      ? value.effort
+      : null;
   return (
     <div className="tuning-row">
       <div className="tuning">
@@ -49,10 +63,10 @@ export function LlmSelector({
           <ChoiceGroup
             compact
             label="Agent"
-            value={value.agent}
+            value={value.agent ?? null}
             disabled={disabled}
             options={[
-              ...(!available.some((item) => item.agent === value.agent)
+              ...(value.agent !== undefined && !available.some((item) => item.agent === value.agent)
                 ? [
                     {
                       value: value.agent,
@@ -66,7 +80,7 @@ export function LlmSelector({
             ]}
             onChange={(agent) => {
               if (agent === value.agent) return;
-              onChange({
+              emit({
                 agent,
                 model: agent === defaults?.agent ? defaults.model : null,
                 effort: agent === defaults?.agent ? defaults.effort : null,
@@ -81,7 +95,7 @@ export function LlmSelector({
           <ChoiceGroup
             compact
             label="Modèle"
-            value={model ?? ''}
+            value={model}
             disabled={disabled}
             options={[
               ...(missingModel !== null
@@ -91,10 +105,12 @@ export function LlmSelector({
             ]}
             onChange={(selected) => {
               const supported = models.find((item) => item.value === selected)?.efforts ?? [];
-              onChange({
+              emit({
                 ...value,
                 model: selected,
-                effort: effort !== null && supported.includes(effort) ? effort : defaultEffort(supported),
+                ...(value.effort === undefined
+                  ? {}
+                  : { effort: effort !== null && supported.includes(effort) ? effort : defaultEffort(supported) }),
               });
             }}
           />
@@ -103,10 +119,10 @@ export function LlmSelector({
       {efforts.length > 0 || missingEffort !== null ? (
         <div className="tuning">
           <span className="field-label">Effort</span>
-          <ChoiceGroup<Effort | ''>
+          <ChoiceGroup<Effort>
             compact
             label="Effort"
-            value={effort ?? ''}
+            value={effort}
             disabled={disabled}
             options={[
               ...(missingEffort !== null
@@ -114,7 +130,13 @@ export function LlmSelector({
                 : []),
               ...efforts.map((item) => ({ value: item, label: item })),
             ]}
-            onChange={(selected) => onChange({ ...value, model, effort: selected || null })}
+            onChange={(selected) =>
+              emit({
+                ...value,
+                ...(value.model === undefined ? {} : { model }),
+                effort: selected || null,
+              })
+            }
           />
         </div>
       ) : null}

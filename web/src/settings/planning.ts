@@ -1,8 +1,30 @@
+import type { Choice } from '../ChoiceGroup.tsx';
+import { isSharedValue, type CommonValue } from './global-model.ts';
 import { MAX_REMINDER_MINUTES } from '../../../shared/agenda-reminders.ts';
 import { MAX_SESSION_CAP, type PlanningSettings } from '../../../shared/scheduler.ts';
 
 // [SPEC-PL-11] What the Planification and Planificateur cards read from the fields and write back: whole numbers, a
 // percentage, a window of the day. The server checks again; these say what is wrong before anything is sent.
+
+export type PlanningWindowChoice = 'all-day' | 'window';
+
+export const PLANNING_WINDOW_OPTIONS: Choice<PlanningWindowChoice>[] = [
+  { value: 'all-day', label: 'toute la journée', title: 'Une tâche peut partir à toute heure' },
+  { value: 'window', label: 'de … à …', title: 'Rien ne part tout seul en dehors de ces heures' },
+];
+
+export const PLANNING_CLOCK_MESSAGE = 'Une heure, par exemple 09:00';
+export const PLANNING_WINDOW_START_LABEL = 'Début de la fenêtre';
+export const PLANNING_WINDOW_END_LABEL = 'Fin de la fenêtre';
+export const PLANNING_PARALLEL_UNIT = 'sessions au plus';
+export const PLANNING_PARALLEL_HINT =
+  'Sessions du projet au travail en même temps, dans la limite de la machine. 0 : rien ne part tout seul.';
+export const PLANNING_PARALLEL_ARIA_LABEL = 'Sessions en parallèle';
+export const PLANNING_NOTIFY_FAILURE_LABEL = 'me notifier';
+export const PLANNING_NOTIFY_FAILURE_TITLE = 'Une exécution en échec est notifiée comme une session à regarder';
+export const PLANNING_PROPOSE_QUOTA_LABEL = 'quota atteint : proposer une nouvelle session';
+export const PLANNING_PROPOSE_QUOTA_TITLE =
+  'Quand le compte est au plafond de quota, Cerebro propose d’ouvrir une session sur un autre compte';
 
 /** A whole number from 0 to `max`, typed as digits only; null for anything else. */
 export function parseWhole(text: string, max: number): number | null {
@@ -41,6 +63,16 @@ export function windowHint(window: PlanningSettings['window']): string {
   if (window === null) return 'Les tâches peuvent partir à toute heure.';
   const crosses = window.start > window.end;
   return `Rien ne part tout seul hors de ${window.start} – ${window.end}${crosses ? ' (la fenêtre passe minuit)' : ''} ; « Lancer » part à toute heure.`;
+}
+
+/** Hint of the global « Fenêtre » choice when projects share a window or diverge on their hours. */
+export function globalWindowHint(
+  window: CommonValue<PlanningSettings['window']>,
+  choice: CommonValue<PlanningWindowChoice>,
+): string {
+  if (isSharedValue(window)) return windowHint(window);
+  if (choice === 'window') return 'Rien ne part tout seul hors des heures choisies ; « Lancer » part à toute heure.';
+  return 'Les tâches peuvent partir à toute heure, ou seulement entre deux heures ; « Lancer » part à toute heure.';
 }
 
 export const WHOLE_NUMBER_MESSAGE = (max: number): string => `Un nombre entier de 0 à ${max}`;
