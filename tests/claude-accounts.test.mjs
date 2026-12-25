@@ -25,6 +25,8 @@ require('node:fs').writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ ..
 // Sous macOS, les identifiants du compte principal se cherchent dans le trousseau : un faux `security` répond « introuvable »
 // (code 44), si bien que le test ne lit jamais le trousseau réel de la machine.
 writeFileSync(join(bin, 'security'), '#!/bin/sh\nexit 44\n', { mode: 0o755 });
+// The real `agy`, signed out under this throwaway HOME, would open Google's sign-in page in the browser.
+writeFileSync(join(bin, 'agy'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 // Compte principal sans identifiants (non connecté) ; compte « second » connecté, jeton d'accès expiré : aucun
 // appel réseau, charge inconnue donc 0.
 writeFileSync(
