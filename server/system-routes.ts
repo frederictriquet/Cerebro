@@ -13,19 +13,11 @@ import { pipelineWatchInfo } from './pipeline-watches.ts';
 import { WatchError } from './slack.ts';
 import { deliveryModes, WATCH_LABEL_MAX, watchRequestFrom } from './slack-state.ts';
 import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
-import { WATCH_DELIVERIES, type AgentUsage } from '../shared/machine.ts';
+import { WATCH_DELIVERIES } from '../shared/machine.ts';
 import { registerTodoRoutes } from './todo-routes.ts';
+import { buildSessionUsageReport } from './usage-report.ts';
 
 const { orError: watchOrError } = routeErrors(statusCodeOf(WatchError, 500));
-
-// The gauges leave Gemini out where agy is missing; cerebro-usage says so instead.
-const GEMINI_NOT_INSTALLED: AgentUsage = {
-  agent: 'gemini',
-  windows: [],
-  auth: null,
-  updatedAt: null,
-  error: 'agy (Gemini) non installé sur cette machine',
-};
 
 // Routes propres à la machine : opérations, synchronisation entre machines, agents, quotas, mises à jour, Slack.
 export function registerSystemRoutes(ctx: RouteContext): void {
@@ -76,12 +68,7 @@ export function registerSystemRoutes(ctx: RouteContext): void {
   app.get<{ Params: { id: string } }>('/api/session-usage/:id', async (request, reply) => {
     const session = ctx.tokenSession(request, reply);
     if (!session.ok) return session.reply;
-    const usage = await usageTracker.get();
-    return {
-      agent: session.value.agent,
-      claudeAccount: session.value.agent === 'claude' ? session.value.claudeAccount : null,
-      usage: usage.some((entry) => entry.agent === 'gemini') ? usage : [...usage, GEMINI_NOT_INSTALLED],
-    };
+    return buildSessionUsageReport(session.value, usageTracker);
   });
   // [SPEC Comptes Claude › Comptes]
   app.get('/api/claude-accounts', async () => listClaudeAccounts().map(({ id, label }) => ({ id, label })));

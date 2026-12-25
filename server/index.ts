@@ -64,6 +64,7 @@ import { registerClaimRoutes } from './claim-routes.ts';
 import { registerDelegationRoutes } from './delegation-routes.ts';
 import { registerGlobalBacklogRoutes } from './global-backlog-routes.ts';
 import { registerHookRoutes } from './hook-routes.ts';
+import { registerCerebroMcp } from './cerebro-mcp.ts';
 import { PipelineWatcher } from './pipeline-watches.ts';
 import { TopicCollector } from './topic-collector.ts';
 import { registerTopicRoutes } from './topic-routes.ts';
@@ -76,6 +77,23 @@ import { registerTranscriptRoutes } from './transcript-routes.ts';
 import { registerWeeklyMetricsRoutes } from './weekly-metrics.ts';
 
 const HISTORY_RETENTION_MS = 30 * 86_400_000;
+
+// Préfixes des routes d'agent authentifiées par le jeton de session (`x-cerebro-token`), exemptées du jeton de liaison.
+export const SESSION_TOKEN_ROUTE_PREFIXES = [
+  '/api/hook/',
+  '/api/notify/',
+  '/api/session-tasks/',
+  '/api/session-usage/',
+  '/api/slack-watch/',
+  '/api/pipeline-watch/',
+  '/api/backlog/',
+  '/api/topic-session/',
+  '/api/mcp/',
+] as const;
+
+export function sessionTokenRoute(path: string): boolean {
+  return SESSION_TOKEN_ROUTE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
 
 function tokenMatches(candidate: string | undefined): boolean {
   return secretMatches(BIND_TOKEN, candidate);
@@ -235,15 +253,7 @@ export async function buildServer(
     }
 
     const protectedRoute =
-      (path.startsWith('/api/') &&
-        path !== '/api/auth' &&
-        !path.startsWith('/api/hook/') &&
-        !path.startsWith('/api/notify/') &&
-        !path.startsWith('/api/session-tasks/') &&
-        !path.startsWith('/api/session-usage/') &&
-        !path.startsWith('/api/slack-watch/') &&
-        !path.startsWith('/api/pipeline-watch/') &&
-        !path.startsWith('/api/backlog/')) ||
+      (path.startsWith('/api/') && path !== '/api/auth' && !sessionTokenRoute(path)) ||
       path.startsWith('/ws/') ||
       path.startsWith('/m/') ||
       path === '/vscode' ||
@@ -584,6 +594,7 @@ export async function buildServer(
   registerPipelineRoutes(context);
   registerAgendaRoutes(context, options.now);
   registerHookRoutes(context);
+  registerCerebroMcp(context);
 
   app.get('/ws/events', { websocket: true }, (socket) => {
     eventSockets.add(socket);
