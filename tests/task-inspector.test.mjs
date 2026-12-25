@@ -593,6 +593,59 @@ test('the head leads with « Répondre » to a question that waits, then the lau
   ]);
 });
 
+test('the head says that the session waits for its owner, leads to it and puts the analysis gestures behind « … » [SPEC-PL-10]', async () => {
+  full();
+  const started = task({ status: 'started', sessionId: 's1', triage: triage({ openQuestions: 0 }) });
+  const session = (over = {}) => ({
+    id: 's1',
+    title: 'Paiement ·4',
+    status: 'waiting',
+    attentionReason: 'Antigravity CLI needs tool confirmation',
+    attentionDetail: null,
+    updatedAt: 1,
+    ...over,
+  });
+  const stateOf = (sessions) => taskState(started, { sessions, tasks: [], launching: new Set(), commandActive: false });
+  const banner = (tree) => findAll(tree, (node) => node.props?.className === 'insp-wait');
+  const shown = async (over, states = [false]) =>
+    (await head({ task: started, state: stateOf([session(over)]) }, states)).tree;
+
+  const shut = await shown();
+  assert.equal(
+    text(banner(shut)[0]),
+    'La session attend ton autorisationAntigravity CLI needs tool confirmationOuvrir la session',
+  );
+  const [link] = findAll(banner(shut)[0], (node) => node.type === 'a');
+  assert.equal(link.props.href, '#/s/s1');
+  assert.equal(link.props.className, 'btn sm primary');
+  assert.deepEqual(labels(shut), ['…'], 'nothing competes with the banner');
+
+  const open = await shown({}, [true]);
+  assert.deepEqual(labels(open).slice(0, 3), ['…', 'Ré-analyser', 'Corriger le verdict']);
+  calls.length = 0;
+  button(open, 'Ré-analyser').props.onClick();
+  button(open, 'Corriger le verdict').props.onClick();
+  await settle();
+  assert.deepEqual(calls, [['analyzeTask', 'c2d8aaaa', false], ['correct']], 'they still work from there');
+
+  const tool = await shown({ attentionDetail: { kind: 'permission', tool: 'Bash', summary: 'npm test\nsuite' } });
+  assert.match(text(banner(tool)[0]), /^La session attend ton autorisationBash · npm test/);
+  const asked = { question: 'Quelle permission donner ?', options: [], multiSelect: false };
+  const question = await shown({
+    attentionReason: 'Question',
+    attentionDetail: { kind: 'questions', questions: [asked] },
+  });
+  assert.match(text(banner(question)[0]), /^La session attend ta réponse« Quelle permission donner \? »/);
+  const notified = await shown({ attentionReason: 'Question : quelle permission donner ?' });
+  assert.match(text(banner(notified)[0]), /^La session attend ta réponse/);
+
+  for (const status of ['running', 'idle', 'exited']) {
+    const other = await shown({ status });
+    assert.equal(banner(other).length, 0, `no banner while the session is ${status}`);
+    assert.ok(labels(other).includes('Ré-analyser'), `the analysis gestures stay out for ${status}`);
+  }
+});
+
 test('the head names « Lancer quand même » for a dependency still open, and no launch for a task that cannot start', async () => {
   full();
   store.tasks = [{ id: 'dep1', status: 'todo', projectId: 'p', text: 'Autre', dependsOn: [] }];

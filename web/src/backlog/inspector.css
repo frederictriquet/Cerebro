@@ -94,6 +94,29 @@
   overflow-wrap: anywhere;
 }
 
+/* The session of the task is stopped on its owner: said first, with the way to it. */
+.insp-wait {
+  margin-top: 6px;
+  padding: 7px 9px;
+  border: 1px solid rgba(240, 160, 75, 0.45);
+  border-radius: 7px;
+  background: rgba(240, 160, 75, 0.07);
+}
+
+.insp-wait p {
+  margin: 0 0 6px;
+}
+
+.insp-wait .insp-wait-title {
+  margin-bottom: 2px;
+  color: var(--waiting);
+  font-weight: 600;
+}
+
+.insp-wait-reason {
+  overflow-wrap: anywhere;
+}
+
 .insp-gestures {
   display: flex;
   flex-wrap: wrap;

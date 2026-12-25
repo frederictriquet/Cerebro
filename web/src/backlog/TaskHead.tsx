@@ -6,13 +6,14 @@ import { isPlannableTask } from '../agenda/drop-model.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { errorMessage } from '../format.ts';
 import { planTaskKey, requestFocus } from '../focus-request.ts';
-import { go, scopeHash } from '../route.ts';
+import { go, href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { useBacklog } from './context.ts';
 import { analyzeTask, launchTask, takeOverTask } from './decision-api.ts';
 import { launchLabel } from './decision-model.ts';
 import { DelegateButton, TaskDelegation } from './Delegation.tsx';
 import { epicProgress, isAnalyzable } from './inspector-model.ts';
+import { sessionWait } from './session-wait.ts';
 import type { TaskState } from './task-state.ts';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
 import { taskCode, taskTitle } from './tasks.ts';
@@ -30,7 +31,8 @@ export function focusAnswer(taskId: string): void {
 
 // [SPEC-UI-6] [SPEC-PL-10] The head of the inspector of a task, as the mockup draws it: its code, its epic with how far the
 // epic is, its state and the button that closes the inspector; its title; its gestures as small buttons on one or two
-// lines, the others behind « … » and opened in place (no menu).
+// lines, the others behind « … » and opened in place (no menu). While its session waits for the owner, a banner says so
+// and leads to it: the gestures of the analysis, which do not answer the session, go behind « … ».
 export function TaskHead({
   task,
   state,
@@ -65,6 +67,7 @@ export function TaskHead({
   const launchable = !confirmOpen && task.automation === 'auto' && task.status === 'todo' && task.sessionId === null;
   const waitsForTasks = task.dependsOn.some((id) => tasks.some((other) => other.id === id && other.status !== 'done'));
   const plannable = isPlannableTask(task);
+  const wait = task.status === 'started' ? sessionWait(state.session) : null;
   const { run, busy, error } = useAsyncAction(
     async (action: DecisionAction) => {
       if (action === 'launch' || action === 'launch-review' || action === 'launch-anyway') {
@@ -148,13 +151,17 @@ export function TaskHead({
     else rest.unshift(small(start.key, start.label, start.onClick, start));
   }
   if (analyzable) {
-    chips.push({
-      key: 'again',
-      label: 'Ré-analyser',
-      disabled: busy || confirming,
-      onClick: () => (task.subtasksEditedAt === null ? void run('analyze') : setConfirming(true)),
-    });
-    chips.push({ key: 'correct', label: 'Corriger le verdict', disabled: busy || correcting, onClick: onCorrect });
+    const analysis = [
+      {
+        key: 'again',
+        label: 'Ré-analyser',
+        disabled: busy || confirming,
+        onClick: () => (task.subtasksEditedAt === null ? void run('analyze') : setConfirming(true)),
+      },
+      { key: 'correct', label: 'Corriger le verdict', disabled: busy || correcting, onClick: onCorrect },
+    ];
+    if (wait === null) chips.push(...analysis);
+    else rest.push(...analysis.map((gesture) => small(gesture.key, gesture.label, gesture.onClick, gesture)));
   }
   if (state.canDelegate)
     rest.push(<DelegateButton key="delegate" kind="tasks" id={task.id} projectId={projectId} onError={reportError} />);
@@ -223,10 +230,19 @@ export function TaskHead({
       <h2 className="insp-title" title={taskTitle(task.text)}>
         {taskTitle(task.text)}
       </h2>
+      {wait !== null && state.session ? (
+        <div className="insp-wait" role="status">
+          <p className="insp-wait-title">{wait.title}</p>
+          {wait.reason === null ? null : <p className="insp-wait-reason">{wait.reason}</p>}
+          <a className="btn sm primary" href={href(`#/s/${state.session.id}`)}>
+            Ouvrir la session
+          </a>
+        </div>
+      ) : null}
       <div className="insp-gestures">
         {chips.map((chip, index) =>
           small(chip.key, chip.label, chip.onClick, {
-            primary: index === 0,
+            primary: index === 0 && wait === null,
             title: chip.title,
             disabled: chip.disabled,
           }),
