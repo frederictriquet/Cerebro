@@ -655,12 +655,12 @@ fixe l'epic d'une tâche. `--epics`, `--epic-remove`, `--epic-edit` et
 
 | Mode | Claude | Codex | Grok | Gemini (agy) |
 |---|---|---|---|---|
-| `auto` | `--permission-mode auto` | `-a on-request -s workspace-write` | `--permission-mode auto` | `--mode auto` |
-| `acceptEdits` | `--permission-mode acceptEdits` | `-a never -s workspace-write` | `--permission-mode acceptEdits` | `--mode accept-edits` |
-| `plan` | `--permission-mode plan` | `-s read-only` | `--permission-mode plan` | `--mode plan` |
+| `auto` | `--permission-mode auto` | `-a on-request -s workspace-write` | `--permission-mode auto` | `--dangerously-skip-permissions` |
+| `acceptEdits` | `--permission-mode acceptEdits` | `-a never -s workspace-write` | `--permission-mode acceptEdits` | `--dangerously-skip-permissions` |
+| `plan` | `--permission-mode plan` | `-s read-only` | `--permission-mode plan` | `--mode plan --dangerously-skip-permissions` |
 | `bypass` | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--permission-mode bypassPermissions` | `--dangerously-skip-permissions` |
 
-Le mode `auto` d'agy exige son bac à sable de terminal ; sans lui, agy revient à son mode par défaut.
+Une session Gemini ne demande jamais d'autorisation, quel que soit le mode choisi : le mode `auto` d'agy demande encore une confirmation pour des commandes qui sortent de son bac à sable de terminal.
 
 Le mode `default` (configuration de l'agent) n'est plus proposé : une valeur enregistrée
 avec ce mode se lit et se lance comme `auto`.

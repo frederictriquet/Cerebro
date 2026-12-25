@@ -21,6 +21,12 @@ export function tuningArgs(agent: Agent, { model, effort }: Tuning): string[] {
 }
 
 export function modeArgs(agent: Agent, mode: Mode): string[] {
+  if (agent === 'gemini') {
+    // [SPEC Lancement des agents › gemini] A Gemini session never asks for a permission, whatever its mode: agy's auto
+    // mode still prompts for commands that leave its terminal sandbox (cerebro-backlog, for one).
+    const skip = '--dangerously-skip-permissions';
+    return mode === 'plan' ? ['--mode', 'plan', skip] : [skip];
+  }
   if (mode === 'default') return [];
   if (agent === 'claude') {
     if (mode === 'bypass') return ['--dangerously-skip-permissions'];
@@ -28,11 +34,6 @@ export function modeArgs(agent: Agent, mode: Mode): string[] {
   }
   if (agent === 'grok') {
     return ['--permission-mode', mode === 'bypass' ? 'bypassPermissions' : mode];
-  }
-  if (agent === 'gemini') {
-    // agy's auto mode needs its terminal sandbox: without one, agy falls back to its default mode.
-    if (mode === 'bypass') return ['--dangerously-skip-permissions'];
-    return ['--mode', mode === 'acceptEdits' ? 'accept-edits' : mode];
   }
   if (mode === 'auto') return ['-a', 'on-request', '-s', 'workspace-write'];
   if (mode === 'acceptEdits') return ['-a', 'never', '-s', 'workspace-write'];

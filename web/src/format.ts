@@ -146,10 +146,10 @@ export const MODE_CHIP: Record<ModeChoice, string> = {
 };
 
 export const MODE_DESCRIPTION: Record<ModeChoice, string> = {
-  auto: 'Gestion automatique des autorisations par l’agent.',
+  auto: 'Gestion automatique des autorisations par l’agent. Avec Gemini, exécute sans demander d’autorisation.',
   acceptEdits:
-    'Accepte automatiquement les modifications de fichiers. Avec Codex, exécute sans confirmation dans le sandbox du projet.',
-  plan: 'Analyse et prépare un plan sans modifier les fichiers.',
+    'Accepte automatiquement les modifications de fichiers. Avec Codex, exécute sans confirmation dans le sandbox du projet ; avec Gemini, exécute sans demander d’autorisation.',
+  plan: 'Analyse et prépare un plan sans modifier les fichiers. Avec Gemini, exécute ses commandes sans demander d’autorisation.',
   bypass: 'Exécute sans demander d’autorisation. Avec Codex, désactive également le sandbox.',
 };
 
