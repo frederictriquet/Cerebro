@@ -173,5 +173,16 @@ export function HelpStub({ text, children, className }) {
   );
 }
 
+/**
+ * Clicks a controlled checkbox of an expanded tree as React does in a browser: the box shows its new state only while
+ * the handler runs, then goes back to the state it was rendered with. A handler that reads `event.target.checked`
+ * later reads the old state.
+ */
+export function clickBox(box) {
+  const target = { checked: !box.props.checked };
+  box.props.onChange({ target });
+  target.checked = box.props.checked;
+}
+
 /** Lets the promises a handler started settle before the test reads what it did. */
 export const settle = () => new Promise((resolve) => setImmediate(resolve));

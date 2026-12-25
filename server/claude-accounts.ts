@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { ClaudeAccountInfo } from '../shared/types.ts';
+import type { ClaudeAccountInfo, Session } from '../shared/types.ts';
 import { asRecord, isEnoent } from './util.ts';
 
 export interface ClaudeAccount extends ClaudeAccountInfo {
@@ -62,6 +62,12 @@ export function listClaudeAccounts(): ClaudeAccount[] {
   }));
 }
 
+/** [SPEC Comptes Claude] The name the usage bar gives an account: « claude », « claude 2 »… in the order of the list. */
+export function claudeAccountName(id: string | null): string {
+  const rank = listClaudeAccounts().findIndex((account) => account.id === id);
+  return rank > 0 ? `claude ${rank + 1}` : 'claude';
+}
+
 /** The account a session runs under; throws when an extra account's directory is gone. */
 export function requireClaudeAccount(id: string | null): ClaudeAccount {
   if (id === null) return listClaudeAccounts()[0]!;
@@ -88,6 +94,15 @@ export interface AccountLoad {
 export const ACCOUNT_SATURATION_PERCENT = 90;
 
 const HOUR_MS = 3_600_000;
+
+/** Claude sessions in progress per account, to break the ties of the automatic choice. */
+export function runningClaudeSessions(sessions: readonly Session[]): Map<string | null, number> {
+  const running = new Map<string | null, number>();
+  for (const session of sessions)
+    if (session.agent === 'claude' && session.status !== 'exited')
+      running.set(session.claudeAccount, (running.get(session.claudeAccount) ?? 0) + 1);
+  return running;
+}
 
 /**
  * [SPEC Comptes Claude › Choix automatique] Among signed-in accounts under the saturation threshold, the one whose

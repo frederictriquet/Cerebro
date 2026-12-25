@@ -10,7 +10,7 @@ import {
 } from '../shared/types.ts';
 import { DEFAULT_PLANNING_SETTINGS } from '../shared/scheduler.ts';
 import { appCss } from './fixtures/app-css.mjs';
-import { createTree, expand, findAll, h, HelpStub, settle } from './fixtures/component-harness.mjs';
+import { clickBox, createTree, expand, findAll, h, HelpStub, settle } from './fixtures/component-harness.mjs';
 import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
 
@@ -543,7 +543,7 @@ test('« Commit et push » globale : découpage, message et push auto viennent d
     harness.renderTree(cards.GlobalCommitCard),
     (node) => node.type === 'input' && node.props.type === 'checkbox',
   );
-  pushBox.props.onChange({ target: { checked: true } });
+  clickBox(pushBox);
   await settle();
   assert.deepEqual(harness.patchCalls, [
     ['p1', { autoPush: true }],
@@ -679,8 +679,8 @@ test('« Planification » globale : fenêtre horaire, parallèle, échec et quot
 
   hDay.patchCalls.length = 0;
   const daySwitches = findAll(hDay.renderTree(DayCard), (n) => n.type === 'input' && n.props.type === 'checkbox');
-  daySwitches[0].props.onChange({ target: { checked: false } });
-  daySwitches[1].props.onChange({ target: { checked: true } });
+  clickBox(daySwitches[0]);
+  clickBox(daySwitches[1]);
   await settle();
   assert.deepEqual(hDay.patchCalls, [
     ['p1', { planningSettings: { notifyOnFailure: false } }],
@@ -906,9 +906,9 @@ test('« Automatisation » globale : déclencheurs, découpage, seuil validé av
     harness.renderTree(GlobalAutomationCard),
     (node) => node.type === 'input' && node.props.type === 'checkbox',
   );
-  switches[0].props.onChange({ target: { checked: true } });
-  switches[1].props.onChange({ target: { checked: false } });
-  switches[2].props.onChange({ target: { checked: true } });
+  clickBox(switches[0]);
+  clickBox(switches[1]);
+  clickBox(switches[2]);
   await settle();
   assert.deepEqual(harness.patchCalls, [
     ['p1', { automationSettings: { analysis: { onCreate: true } } }],
@@ -1007,7 +1007,7 @@ test('« Extensions » globale : un interrupteur par extension, état mixte part
     harness.renderTree(GlobalExtensionsCard),
     (node) => node.type === 'input' && node.props.type === 'checkbox',
   );
-  boxes[1].props.onChange({ target: { checked: true } });
+  clickBox(boxes[1]);
   await settle();
   assert.deepEqual(harness.patchCalls, [
     ['p1', { extensionIds: ['e1', 'e2'] }],
@@ -1017,10 +1017,11 @@ test('« Extensions » globale : un interrupteur par extension, état mixte part
 
   // Toggling shared `e1` OFF removes `e1` from every project while keeping each project's other extensions.
   harness.patchCalls.length = 0;
-  findAll(
+  const [sharedBox] = findAll(
     harness.renderTree(GlobalExtensionsCard),
     (node) => node.type === 'input' && node.props.type === 'checkbox',
-  )[0].props.onChange({ target: { checked: false } });
+  );
+  clickBox(sharedBox);
   await settle();
   assert.deepEqual(harness.patchCalls, [
     ['p1', { extensionIds: ['e2'] }],

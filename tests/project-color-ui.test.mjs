@@ -110,6 +110,7 @@ const { AttentionRow } = await (
   '../api.ts': { apiParsed: async () => [], apiPath: String.raw },
   '../attention-items.ts': attentionItems,
   '../format.ts': format,
+  '../QuotaProposalNotice.tsx': { QuotaProposalNotice: stub },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot: stub },
   '../store.tsx': { useStore: () => store },

@@ -24,6 +24,7 @@ import { attentionTone } from './SessionMeta.tsx';
 import { go, href, parseHash, replaceRoute } from './route.ts';
 import { sessionIsWatched } from './notify.ts';
 import { useNow, usePolling } from './polling.tsx';
+import { QuotaProposalNotice } from './QuotaProposalNotice.tsx';
 import { useStoredFlag } from './storage.ts';
 import { SessionTasksPanel, useSessionTasks, sessionTasksState } from './SessionTasks.tsx';
 import { useStore } from './store.tsx';
@@ -236,6 +237,7 @@ export function SessionView({ sessionId }: { sessionId: string }) {
             {session.attentionReason}
           </p>
         ) : null}
+        <QuotaProposalNotice key={`quota:${session.id}`} subject={{ sessionId: session.id }} className="in-session" />
         {error ? <p className="form-error session-error">{error}</p> : null}
         {session.status === 'exited' && copyNotice !== null ? (
           <p className="session-notice" role="status">

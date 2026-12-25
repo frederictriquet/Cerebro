@@ -6,7 +6,7 @@ import { createTree, h } from './fixtures/component-harness.mjs';
 // [SPEC-UI-13] [SPEC-DP-2] The phone lists the open tasks of a project and starts them. What a task waits for is read
 // among the tasks of the machine: a prerequisite of another project holds it back too. Nothing else changes there.
 
-const state = { tasks: [], epics: [], sessions: [] };
+const state = { tasks: [], epics: [], sessions: [], quotaProposals: [] };
 const stubs = {
   'store.tsx': { useStore: () => ({ ...state, startTask: async () => ({ id: 'new' }) }) },
   'route.ts': { go() {}, href: (hash) => hash },

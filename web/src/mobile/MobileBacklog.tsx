@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { dependencyOrder, openBlockers, taskLabel, taskPill, taskTitle } from '../backlog/tasks.ts';
 import { errorMessage } from '../format.ts';
+import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { go, href } from '../route.ts';
 import { useStore } from '../store.tsx';
 import type { Project, Session, Task } from '../../../shared/types.ts';
@@ -125,6 +126,7 @@ function TaskItem({
         <p className="m-task-blockers">Attend : {blockers.map((blocker) => taskLabel(blocker, 60)).join(' · ')}</p>
       ) : null}
       {expanded ? <pre className="m-task-text">{task.text}</pre> : null}
+      <QuotaProposalNotice subject={{ taskId: task.id }} buttonClass="m-button" />
       {startable ? (
         <button type="button" className="m-button primary" disabled={launching !== null} onClick={onStart}>
           {launching === task.id ? 'Lancement…' : task.status === 'started' ? 'Relancer' : 'Démarrer'}

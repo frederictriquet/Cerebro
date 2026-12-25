@@ -575,7 +575,7 @@ export const usageTracker = new UsageTracker();
 const CLAUDE_ACCOUNT_WAIT_MS = 3_000;
 
 /** Waits at most 3 s for figures under 2 min old. */
-async function freshLoads(tracker: UsageTracker): Promise<AccountLoad[]> {
+export async function freshClaudeLoads(tracker: UsageTracker = usageTracker): Promise<AccountLoad[]> {
   let timer: NodeJS.Timeout | undefined;
   await Promise.race([
     tracker.refreshClaude(),
@@ -596,7 +596,7 @@ export async function chooseClaudeAccount(
   tracker: UsageTracker = usageTracker,
 ): Promise<string | null> {
   if (listClaudeAccounts().length < 2) return null;
-  return pickClaudeAccount(await freshLoads(tracker), running);
+  return pickClaudeAccount(await freshClaudeLoads(tracker), running);
 }
 
 /** [SPEC Comptes Claude › Session] Account for a resumed Claude conversation (see `pickResumeClaudeAccount`). */
@@ -607,5 +607,5 @@ export async function chooseResumeClaudeAccount(
 ): Promise<string | null> {
   const accounts = listClaudeAccounts();
   if (accounts.length < 2) return accounts.some((account) => account.id === current) ? current : null;
-  return pickResumeClaudeAccount(current, await freshLoads(tracker), running);
+  return pickResumeClaudeAccount(current, await freshClaudeLoads(tracker), running);
 }

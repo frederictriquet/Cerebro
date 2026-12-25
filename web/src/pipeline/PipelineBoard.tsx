@@ -9,6 +9,7 @@ import { analysisWaitingText, type PendingQuestion } from '../../../shared/analy
 import { TARGET_KEY } from '../backlog/target-project.ts';
 import { errorMessage } from '../format.ts';
 import { Help } from '../Help.tsx';
+import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { readStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import {
@@ -158,6 +159,9 @@ function Card({
           </span>
         </div>
       )}
+      {card.column === 'queue' && card.taskId !== null ? (
+        <QuotaProposalNotice subject={{ taskId: card.taskId }} className="in-card" reasonShown />
+      ) : null}
       {shown.length === 0 ? null : (
         <div className="pl-r3">
           {shown.map((gesture) => (

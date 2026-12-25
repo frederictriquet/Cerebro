@@ -23,6 +23,7 @@ const PROJECTS = [
   { id: 'p1', name: 'Alpha', color: '#e25c6a' },
   { id: 'p2', name: 'Beta', color: null },
 ];
+let quotaProposals = [];
 const stubs = {
   'backlog/tasks-view.ts': { useTasksView: () => ['pipeline', (view) => setViews.push(view)] },
   'backlog/decision-api.ts': { analyzeTask: nothing, answerQuestion: nothing },
@@ -30,6 +31,7 @@ const stubs = {
     useStore: () => ({
       tasks: heldTasks,
       projects: PROJECTS,
+      quotaProposals,
       pipelineVersion: 0,
       connected: true,
       createTask: async (projectId, text) => {
@@ -394,6 +396,28 @@ test('a card dropped on the column « En file » goes to the end of the queue; n
     assert.equal(element.props.onDrop, undefined, `${column} takes no drop`);
     assert.equal(element.props.onDragOver, undefined, `${column} takes no drag`);
   }
+});
+
+test('a card of the queue held by the quota offers the other account without being picked [SPEC-PL-19]', async (t) => {
+  t.after(() => {
+    quotaProposals = [];
+  });
+  const account = (id, name, percent) => ({ id, name, percent });
+  quotaProposals = [
+    {
+      kind: 'task',
+      taskId: 'a',
+      subtaskId: 's1',
+      id: 'task:s1:',
+      projectId: 'p1',
+      cap: 90,
+      from: account(null, 'claude', 95),
+      to: account('second', 'claude 2', 10),
+    },
+  ];
+  const [, , , queue] = columnsIn(await html({ queue: ['a', 'b'] }, { a: { waits: 'quota' } }));
+  assert.equal(queue.body.split('>Lancer sur claude 2</button>').length, 2, 'on its card only');
+  assert.match(queue.body, />claude à 95 %, claude 2 à 10 %</, 'the line of the card already names the quota');
 });
 
 test('a card dropped on another card of the queue goes in front of it, a card out of the queue is not draggable', async () => {

@@ -49,6 +49,8 @@ import { AgendaReminders, ReminderSettingsStore, type AgendaRemindersOptions } f
 import { registerAgendaRoutes } from './agenda-routes.ts';
 import { CalendarFeed } from './calendar.ts';
 import { CALENDAR_ICS_URL, loadRemotes, MACHINE_NAME, SLACK_WATCH_ENABLED } from './config.ts';
+import { registerQuotaProposalRoutes } from './quota-proposal-routes.ts';
+import { QuotaProposals, type QuotaProposalsOptions } from './quota-proposals.ts';
 import { registerSchedulerRoutes } from './scheduler-routes.ts';
 import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { registerExecutionRoutes } from './execution-routes.ts';
@@ -137,6 +139,8 @@ function requestQueryToken(query: unknown): string | undefined {
  * `classifier`: classify the items of the topics in batches ([SPEC-TP-3]), with these dependencies (`{}`: the real
  * ones). Absent, no batch starts and nothing is archived by itself: the tests build the server that way.
  * `scheduler`: start the tasks that are ready, every second ([SPEC-PL-6]). Absent, only « Lancer » starts a task.
+ * `quotaProposals`: propose another Claude account at the quota cap, looked at every five seconds ([SPEC-PL-19]), with these
+ * dependencies (`{}`: the real ones). Absent, nothing is proposed: the tests build the server that way.
  * `calendar`: the feed of meetings; absent, the one of CEREBRO_CALENDAR_ICS_URL.
  * `reminders`: send the meeting reminders in Slack, every ten seconds ([SPEC-AG-4]), with these dependencies (`{}`: the
  * real ones). Absent, nothing is sent by itself: the tests build the server that way.
@@ -150,6 +154,7 @@ export async function buildServer(
     analyzer?: AnalyzerOptions;
     classifier?: ClassifierOptions;
     scheduler?: Partial<SchedulerOptions>;
+    quotaProposals?: Partial<QuotaProposalsOptions>;
     calendar?: CalendarFeed;
     reminders?: Partial<AgendaRemindersOptions>;
     now?: () => number;
@@ -285,6 +290,7 @@ export async function buildServer(
     detachDevRestart();
     await analyzer?.stop();
     await topicClassifier?.stop();
+    await quotaProposals.stop();
     await scheduler.stop();
     clearInterval(purgeTimer);
     stopProcFailure();
@@ -502,6 +508,14 @@ export async function buildServer(
   );
   scheduler.recover();
   if (options.scheduler !== undefined) scheduler.start();
+  const quotaProposals = new QuotaProposals(db, {
+    quotaCapPercent,
+    queue: async () => (await scheduler.plan()).items,
+    onChange: (proposals) => broadcast({ type: 'quota-proposals', proposals }),
+    log: (cause, message) => app.log.error(cause, message),
+    ...options.quotaProposals,
+  });
+  if (options.quotaProposals !== undefined) quotaProposals.start();
   sessions.onPromptTyped = (id) => scheduler.execution.answeredByHand(id);
   // [SPEC-TP-5] Claude gets the news through its hook; the other agents, in front of what Cerebro types.
   sessions.promptNews = (id, max = NEWS_TYPED_MAX) =>
@@ -600,6 +614,7 @@ export async function buildServer(
   registerClaimRoutes(context);
   registerAnalysisRoutes(context, () => analyzer?.poke(), scheduler);
   registerSchedulerRoutes(context, schedulerSettings, () => scheduler.poke());
+  registerQuotaProposalRoutes(context, quotaProposals, scheduler);
   registerExecutionRoutes(context);
   registerPipelineRoutes(context);
   registerAgendaRoutes(context, options.now);
@@ -622,6 +637,8 @@ export async function buildServer(
     // After the snapshot: a page that connects while `ps` fails is told at once; the interface forgets it at each connection.
     const procFailure = processReadingFailure();
     if (procFailure !== null) sendSocket(socket, { type: 'proc-failure', failure: procFailure });
+    const proposals = quotaProposals.list();
+    if (proposals.length > 0) sendSocket(socket, { type: 'quota-proposals', proposals });
     socket.on('close', () => eventSockets.delete(socket));
   });
 
@@ -642,7 +659,14 @@ export async function buildServer(
 
 export async function startServer(): Promise<FastifyInstance> {
   await assertLoopbackPortFree(HOST, PORT, 'Serveur Cerebro');
-  const app = await buildServer({ refreshCatalog: true, analyzer: {}, classifier: {}, scheduler: {}, reminders: {} });
+  const app = await buildServer({
+    refreshCatalog: true,
+    analyzer: {},
+    classifier: {},
+    scheduler: {},
+    quotaProposals: {},
+    reminders: {},
+  });
   await app.listen({ host: HOST, port: PORT });
   return app;
 }

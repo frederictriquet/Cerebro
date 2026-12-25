@@ -143,6 +143,8 @@ const { AttentionRow } = await (
   '../api.ts': { apiParsed: async () => [], apiPath: String.raw },
   '../attention-items.ts': attentionItems,
   '../format.ts': format,
+  // Its own test is tests/quota-proposal-ui.test.mjs.
+  '../QuotaProposalNotice.tsx': { QuotaProposalNotice: () => null },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot },
   '../store.tsx': { useStore: () => store },

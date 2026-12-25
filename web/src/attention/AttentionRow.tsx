@@ -4,6 +4,7 @@ import { PermissionKeys, QuestionsForm, ValidateStepButton } from '../AttentionD
 import { apiParsed, apiPath } from '../api.ts';
 import { ATTENTION_KIND_LABEL, attentionQuote, type AttentionItem } from '../attention-items.ts';
 import { errorMessage, plural, relativeTime, sessionTitle } from '../format.ts';
+import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { href, scopeHash } from '../route.ts';
 import { StatusDot } from '../StatusDot.tsx';
 import { useStore } from '../store.tsx';
@@ -77,6 +78,7 @@ export function AttentionRow({
           {quote.text}
         </p>
       ) : null}
+      <QuotaProposalNotice subject={{ sessionId: session.id }} buttonClass="btn" onNavigate={onNavigate} />
       <div className="at-actions">
         {kind === 'permission' && session.status === 'waiting' ? <PermissionKeys sessionId={session.id} glyph /> : null}
         {kind === 'epic-step' && run?.currentTaskId ? (

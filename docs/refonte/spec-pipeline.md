@@ -116,10 +116,29 @@ Lots (`docs/refonte/PLAN.md`) : [SPEC-PL-1] à [SPEC-PL-4] au lot 4, avec l'insp
 
 - Projet › Automatisation (`projects.automation_settings`, JSON ; null = défauts) : Analyse (à la création, quand une dépendance se termine, quand sa description change ; toutes cochées par défaut), Découpage (agent, modèle, effort), Seuil (0,90), Lancement (« automatique » par défaut, « après ma validation »). Textes fixes : « une session par sous-tâche, à la suite, dans une copie isolée propre à la tâche » ; « questions toutes posées dès l'analyse ».
 - Projets existants à la mise à jour : `{"launch": "validated"}` (choix de cette spec : rien ne part sans un clic sur les 23 projets existants ; un nouveau projet part en « automatique »). La maquette Réglages montre Cerebro, projet existant, en « automatique » : un clic dans sa carte Automatisation après la mise à jour. Rempli par la migration qui ajoute la colonne, seulement quand `addColumnIfMissing` vient de l'ajouter.
-- Projet › Planification (`projects.planning_settings`) : Fenêtre (début, fin ; défaut toute la journée), Parallèle (défaut 2), Échec (« notifier », coché par défaut), quota (« proposer une nouvelle session », [SPEC-AG-3]).
+- Projet › Planification (`projects.planning_settings`) : Fenêtre (début, fin ; défaut toute la journée), Parallèle (défaut 2), Échec (« notifier », coché par défaut), quota (« proposer une nouvelle session », décochée par défaut, [SPEC-PL-19]).
 - Machine › Planificateur (`scheduler.json`) : Global (4), Rattrapage (2 h, [SPEC-AG-5]), Quota (90 %), `suspended`. Le réglage « Session imposée » (une exécution à la fois) est retiré (24/12/2026, demande de l'utilisateur) : le serveur ne le lisait nulle part ; la seule garde est celle de l'éditeur de l'Agenda, « Une exécution à la fois par session imposée » ([SPEC-AG-3]).
 - Tâche : Exécution (agent, modèle, effort, compte, relecture : `tasks.run_settings`, JSON ; null = défauts du projet).
 - Groupes de boutons partout, aucune liste déroulante.
+
+## [SPEC-PL-19] Quota atteint : proposer une nouvelle session
+
+Décisions de l'utilisateur du 25/12/2026 (tâche b459) : la case agit dans les deux cas ci-dessous, la proposition apparaît partout où elle est pertinente, et le clic ouvre une session neuve avec les mêmes réglages. Le reste est un choix de cette spec, réversible.
+
+- Réglage : `proposeSessionOnQuota` du projet ([SPEC-PL-11]). Case décochée, rien n'est proposé dans ce projet.
+- Cas « session » : le compte d'une session Claude ouverte du projet (tout statut sauf `exited`, à la main ou lancée par la file) atteint le plafond de quota de la machine.
+- Cas « tâche » : une sous-tâche prête de la file attend pour la seule raison du quota ([SPEC-PL-5]), et sa tâche impose un compte Claude (`runSettings.account`). Une tâche en « auto » n'est pas concernée : la file choisit déjà son compte.
+- Plafond et charge : `quotaPercent` de `scheduler.json` et la charge de [SPEC-PL-5], relus toutes les 5 s. Un compte est au plafond quand sa charge l'égale ou le dépasse. Un compte de charge inconnue ou déconnecté n'est pas au plafond.
+- Compte proposé : parmi les comptes Claude connectés sous le plafond de la machine, le premier dans l'ordre du choix automatique (SPEC.md, « Comptes Claude › Choix automatique »). Le tri porte sur ces seuls comptes : le seuil de saturation du choix automatique est fixé à 90 % et pourrait désigner un compte au-dessus d'un plafond plus bas. Aucun compte sous le plafond : aucune proposition. Les autres agents n'ont qu'un compte et ne donnent lieu à aucune proposition.
+- Une proposition par cas : une par session, une par sous-tâche retenue. Elle disparaît quand le cas cesse (quota redescendu, session sortie, case décochée, plafond relevé, sous-tâche partie, plus d'autre compte).
+- Emplacement : sur l'objet concerné, jamais dans Réglages. Cas « session » : sous l'en-tête de la vue session, dans la ligne de cette session du panneau « À traiter » (accueil et cloche), et sur mobile dans l'écran de la session et sa carte de l'onglet « À traiter ». Cas « tâche » : en tête de l'inspecteur de la tâche (Liste et Carte), sur sa carte de la colonne « En file » du Pipeline, et sur mobile dans le backlog du projet. Une proposition n'ajoute ni ligne au panneau « À traiter » ni unité à ses décomptes.
+- Affichage : « Quota atteint : claude à 96 %, claude 2 à 12 % » et un bouton, « Nouvelle session sur claude 2 » ou « Lancer sur claude 2 ». La carte « En file », qui dit déjà « Quota atteint (96 % sur 90 %) », n'écrit que les deux charges. Le plafond et l'effet du clic sont en infobulle.
+- Clic : cas « session », une session neuve sur le compte proposé, avec le projet, le dossier, l'agent, le modèle, l'effort et le mode de la session d'origine, sans message envoyé ; la session d'origine reste ouverte. Cas « tâche », le compte proposé remplace le compte imposé de la tâche, puis sa sous-tâche part comme avec « Lancer ». Rien ne part sans ce clic.
+- La session neuve porte le titre de la session d'origine suivi du nom du compte (« Refonte · claude 2 ») ; les réglages du formulaire « Nouvelle session » ne changent pas. Une fois la session ouverte, l'interface l'affiche.
+- Échec : « Lancement impossible : <cause> » s'écrit sous le bouton et y reste même si la proposition a disparu entre-temps. Une sous-tâche qui ne peut plus partir garde le compte imposé de sa tâche ; un lancement commencé puis échoué laisse le compte proposé, que « Relancer » reprend. Un second clic pendant le lancement est refusé (409).
+- Après un clic réussi, la proposition est retirée et ne revient qu'au franchissement suivant : la charge du compte d'origine est repassée sous le plafond, puis l'a de nouveau atteint. Cette mémoire n'est pas gardée au redémarrage du serveur.
+- Diffusion : `{type:'quota-proposals', proposals}` sur `/ws/events`, la liste entière à chaque changement, et après le snapshot quand elle n'est pas vide. Chaque proposition porte `id`, `kind` (`session` avec `sessionId`, `task` avec `taskId` et `subtaskId`), `projectId`, `cap`, `from` et `to` (`{id, name, percent}`, le nom de la barre d'usage : « claude 2 »). Une machine plus ancienne n'envoie rien.
+- La garde de l'Agenda « nouvelle session au-delà du quota » ([SPEC-AG-3]) est indépendante de cette case et ne change pas.
 
 ## [SPEC-PL-12] Routes, événements, CLI
 
@@ -132,6 +151,7 @@ Lots (`docs/refonte/PLAN.md`) : [SPEC-PL-1] à [SPEC-PL-4] au lot 4, avec l'insp
 | POST | /api/tasks/:id/verdict | `{verdict, note?, dependsOn?}` : correction |
 | POST | /api/task-questions/:id/answer | `{answer, note?}` ; 409 si la question n'est plus ouverte |
 | POST | /api/tasks/:id/launch | `{review?, force?}` : « Lancer », « Lancer quand même » |
+| POST | /api/quota-proposals/:id/open | clic sur une proposition ([SPEC-PL-19]) : ouvre la session et la renvoie (201) ; 409 si la proposition n'est plus d'actualité ou déjà en cours de lancement |
 | POST | /api/tasks/:id/take-over | « Je m'en charge » |
 | POST | /api/tasks/:id/queue | `{before: taskId \| null}` : rang manuel |
 | POST | /api/task-runs/:id/retry, /cancel, /validate | actions d'une exécution |

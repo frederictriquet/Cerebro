@@ -75,6 +75,7 @@ const RELAYED_API_ROUTES = new Set([
   'pipeline',
   'pipelines/watches',
   'projects',
+  'quota-proposals',
   'scheduled-items',
   'scheduled-runs',
   'scheduler',
