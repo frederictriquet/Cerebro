@@ -11,6 +11,7 @@ process.env.HOME = root;
 process.env.CODEX_HOME = join(root, 'codex');
 process.env.CEREBRO_DATA_DIR = join(root, 'data');
 process.env.CEREBRO_BIND_TOKEN = 'browser-token';
+process.env.TZ = 'UTC';
 delete process.env.CEREBRO_SLACK_TOKEN;
 delete process.env.CEREBRO_SLACK_USER;
 const { CerebroDatabase } = await import('../server/db.ts');
@@ -18,6 +19,7 @@ const { SessionManager } = await import('../server/sessions.ts');
 const { UpdateManager } = await import('../server/updates.ts');
 const { PeerSync } = await import('../server/peers.ts');
 const { usageTracker } = await import('../server/usage.ts');
+const { GEMINI_NOT_INSTALLED, buildSessionUsageReport, formatSessionUsage } = await import('../server/usage-report.ts');
 const { buildServer } = await import('../server/index.ts');
 mock.method(UpdateManager.prototype, 'start', () => {});
 mock.method(PeerSync.prototype, 'sync', async function () {
@@ -152,6 +154,7 @@ test('cerebro-usage lists every account per agent and marks the session one', as
     assert.match(stdout, /Semaine : 42 % utilisés/);
     assert.match(stdout, /indisponible : agy \(Gemini\) non installé/);
     assert.match(stdout, /indisponible : Compte d'équipe xAI/);
+    assert.equal(formatSessionUsage({ agent: 'claude', claudeAccount: 'compte-2', usage: [gemini, ...USAGE] }), stdout);
 
     const json = await runCli(['--json'], url);
     assert.equal(JSON.parse(json.stdout).claudeAccount, 'compte-2');
@@ -161,4 +164,89 @@ test('cerebro-usage lists every account per agent and marks the session one', as
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('buildSessionUsageReport and formatSessionUsage cover every quota state and session marker', async () => {
+  const withoutGemini = await buildSessionUsageReport(
+    { agent: 'codex', claudeAccount: 'ignored-on-codex' },
+    { get: async () => USAGE },
+  );
+  assert.equal(withoutGemini.agent, 'codex');
+  assert.equal(withoutGemini.claudeAccount, null);
+  assert.deepEqual(withoutGemini.usage, [...USAGE, GEMINI_NOT_INSTALLED]);
+
+  const installedGemini = {
+    agent: 'gemini',
+    windows: [{ label: 'Gemini 5 h', percent: 42.6, minutes: 300, resetsAt: null }],
+    auth: {
+      loginExpiresAt: '2026-12-20T09:30:00.000Z',
+      accessExpiresAt: null,
+      renewedAt: null,
+      error: null,
+    },
+    updatedAt: '2026-12-17T14:05:00.000Z',
+    error: 'délai dépassé',
+  };
+  const withGemini = await buildSessionUsageReport(
+    { agent: 'gemini', claudeAccount: null },
+    { get: async () => [...USAGE, installedGemini] },
+  );
+  assert.equal(withGemini.usage.filter((entry) => entry.agent === 'gemini').length, 1);
+  assert.deepEqual(withGemini.usage.at(-1), installedGemini);
+
+  const rawUsage = [
+    { agent: 'grok', windows: [], auth: null, updatedAt: null, error: null },
+    installedGemini,
+    {
+      agent: 'codex',
+      windows: [window('Semaine', 12.2, '2026-12-19T08:00:00.000Z')],
+      auth: {
+        loginExpiresAt: '2026-12-25T00:00:00.000Z',
+        accessExpiresAt: null,
+        renewedAt: null,
+        error: 'jeton expiré',
+      },
+      updatedAt: '2026-12-16T10:00:00.000Z',
+      error: null,
+    },
+    USAGE[0],
+    USAGE[1],
+  ];
+  const snapshot = [...rawUsage];
+  const formatted = formatSessionUsage({ agent: 'gemini', claudeAccount: null, usage: rawUsage });
+  assert.deepEqual(rawUsage, snapshot);
+  assert.equal(
+    formatted,
+    [
+      'Claude · compte principal@example.com',
+      '  5 h : 80 % utilisés, réinitialisation 17/12/2026 16:00',
+      '  relevé le 17/12/2026 13:00',
+      'Claude · compte second@example.com',
+      '  5 h : 10 % utilisés, réinitialisation 17/12/2026 16:00',
+      '  relevé le 17/12/2026 13:00',
+      'Codex',
+      '  Semaine : 12 % utilisés, réinitialisation 19/12/2026 08:00',
+      '  relevé le 16/12/2026 10:00',
+      '  connexion : jeton expiré',
+      'Gemini (cette session)',
+      '  Gemini 5 h : 43 % utilisés',
+      '  relevé non actualisé : délai dépassé',
+      '  relevé le 17/12/2026 14:05',
+      '  reconnexion requise avant le 20/12/2026 09:30',
+      'Grok',
+      '  aucune limite relevée',
+      '',
+    ].join('\n'),
+  );
+
+  const mainClaude = formatSessionUsage({ agent: 'claude', claudeAccount: null, usage: [USAGE[0], USAGE[1]] });
+  assert.match(mainClaude, /^Claude · compte principal@example\.com \(cette session\)\n/m);
+  assert.doesNotMatch(mainClaude, /second@example\.com \(cette session\)/);
+
+  const singleClaude = formatSessionUsage({
+    agent: 'claude',
+    claudeAccount: null,
+    usage: [{ agent: 'claude', windows: [], auth: null, updatedAt: null, error: 'hors ligne' }],
+  });
+  assert.equal(singleClaude, 'Claude (cette session)\n  indisponible : hors ligne\n');
 });

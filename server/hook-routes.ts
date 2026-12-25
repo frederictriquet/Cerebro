@@ -5,10 +5,8 @@ import { PipelineWatchError } from './pipeline-watches.ts';
 import { WatchError } from './slack.ts';
 import { watchRequestFrom } from './slack-state.ts';
 import type { TaskQuestion } from '../shared/analysis.ts';
-import { synthesisLines } from '../shared/topic-news.ts';
-import { parseSynthesis } from '../shared/topic-synthesis.ts';
-import type { Topic } from '../shared/topics.ts';
 import { isAgent } from '../shared/types.ts';
+import { listSessionTopics, readSessionTopic } from './topic-session.ts';
 import { asRecord } from './util.ts';
 import { error, routeErrors, statusCodeOf } from './routes-util.ts';
 import type { RouteContext } from './route-context.ts';
@@ -146,36 +144,11 @@ export function registerHookRoutes(ctx: RouteContext): void {
     async (request, reply) => {
       const checked = tokenSession(request, reply);
       if (!checked.ok) return checked.reply;
-      const session = checked.value;
-      const entryOf = (topic: Topic) => {
-        const received = topicStore.receivedVersion(topic.id, session.id);
-        return {
-          slug: topic.slug,
-          title: topic.title,
-          version: topic.synthesisVersion,
-          updatedAt: topic.updatedAt,
-          subscribed: received !== null,
-          received,
-        };
-      };
       const { slug } = request.query;
-      if (slug === undefined) {
-        // The ones the session follows first, then by title.
-        const topics = topicStore
-          .listTopics({ status: 'active' })
-          .map(entryOf)
-          .sort((a, b) => Number(b.subscribed) - Number(a.subscribed) || a.title.localeCompare(b.title, 'fr'));
-        return reply.send({ topics });
-      }
-      const topic = topicStore.getTopicBySlug(slug);
-      if (topic === null || topic.status !== 'active') return error(reply, 404, 'Topic introuvable');
-      const synthesis = parseSynthesis(topic.synthesis);
-      // Nothing moves for a session that does not follow the topic, nor before a first version.
-      topicStore.markReceived(session.id, [{ topicId: topic.id, version: topic.synthesisVersion }]);
-      return reply.send({
-        topic: entryOf(topic),
-        text: synthesis === null ? null : synthesisLines(synthesis).join('\n'),
-      });
+      if (slug === undefined) return reply.send({ topics: listSessionTopics(topicStore, checked.value.id) });
+      const found = readSessionTopic(topicStore, checked.value.id, slug);
+      if (!found.ok) return error(reply, found.status, found.message);
+      return reply.send(found.value);
     },
   );
 

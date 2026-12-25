@@ -165,9 +165,9 @@ export function createRouteContext(services: RouteServices) {
   };
   // The session, or the error reply already sent in its place: the caller returns `reply` as is.
   const tokenSession = (request: IdRequest, reply: FastifyReply): Outcome<Session> => {
-    if (!sessionTokenValid(request)) return { ok: false, reply: error(reply, 403, 'Token de hook invalide') };
     const session = db.getSession(request.params.id);
     if (session === null) return { ok: false, reply: error(reply, 404, 'Session introuvable') };
+    if (!sessionTokenValid(request)) return { ok: false, reply: error(reply, 403, 'Token de hook invalide') };
     return { ok: true, value: session };
   };
 
