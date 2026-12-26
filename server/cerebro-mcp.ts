@@ -1,6 +1,22 @@
-import type { Session } from '../shared/types.ts';
+import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
+import { SESSION_TASK_STATUSES, type SessionTask } from '../shared/backlog.ts';
+import { WATCH_DELIVERIES, type Session } from '../shared/types.ts';
+import { PipelineWatchError, type PipelineWatch } from './pipeline-watches.ts';
 import type { IdRequest, RouteContext } from './route-context.ts';
 import { error } from './routes-util.ts';
+import { notifySession, type SessionNotifyResult } from './session-notify.ts';
+import {
+  deleteSessionTask,
+  getSessionTask,
+  insertSessionTask,
+  listSessionTasks,
+  parseFields,
+  reorderSessionTasks,
+  updateSessionTask,
+  type TaskFields,
+} from './session-tasks.ts';
+import { WatchError } from './slack.ts';
+import { watchRequestFrom, type SlackWatch } from './slack-state.ts';
 import { listSessionTopics, readSessionTopic, type SessionTopicEntry } from './topic-session.ts';
 import { usageTracker } from './usage.ts';
 import { buildSessionUsageReport, formatSessionUsage } from './usage-report.ts';
@@ -191,7 +207,532 @@ export const cerebroTopicTool: McpToolDefinition = {
   },
 };
 
-const defaultRegistry = createMcpToolRegistry([cerebroUsageTool, cerebroTopicTool]);
+const SESSION_TASK_ACTIONS = ['list', 'get', 'add', 'update', 'delete', 'move'] as const;
+const SESSION_TASK_POSITIONS = ['first', 'last'] as const;
+
+function formatSessionTask(task: SessionTask): string {
+  const line = `[${task.status}] ${task.id} — ${task.title}`;
+  return task.note ? `${line}\n  ${task.note.replaceAll('\n', '\n  ')}` : line;
+}
+
+function formatSessionTaskList(tasks: readonly SessionTask[]): string {
+  if (tasks.length === 0) return 'Aucune sous-tâche enregistrée.';
+  const counts: Record<string, number> = {};
+  for (const task of tasks) counts[task.status] = (counts[task.status] ?? 0) + 1;
+  const lines = [
+    `${tasks.length} sous-tâche(s) — ${Object.entries(counts)
+      .map(([status, count]) => `${count} ${status}`)
+      .join(', ')}`,
+  ];
+  for (const task of tasks) lines.push(formatSessionTask(task));
+  return lines.join('\n');
+}
+
+function broadcastSessionChanged(call: McpToolCallContext): void {
+  const session = call.ctx.db.getSession(call.session.id);
+  if (session !== null) call.ctx.broadcast({ type: 'session', session });
+}
+
+function forbidTaskArgs(args: Record<string, unknown>, action: string, forbidden: readonly string[]): void {
+  for (const key of forbidden) {
+    if (args[key] !== undefined) {
+      throw new McpInvalidParamsError(`Paramètre '${key}' non accepté avec l'action '${action}'.`);
+    }
+  }
+}
+
+function requireTaskParamId(value: unknown, name: string, action: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new McpInvalidParamsError(`Paramètre '${name}' requis pour l'action '${action}'.`);
+  }
+  return value.trim();
+}
+
+function parseMcpTaskFields(args: Record<string, unknown>, create: boolean): Partial<TaskFields> {
+  const raw: Record<string, unknown> = {};
+  for (const key of ['title', 'status', 'note'] as const) {
+    if (args[key] !== undefined) raw[key] = args[key];
+  }
+  try {
+    return parseFields(raw, create);
+  } catch (caught) {
+    throw new McpInvalidParamsError(errorMessage(caught));
+  }
+}
+
+export const cerebroTasksTool: McpToolDefinition = {
+  name: 'cerebro_tasks',
+  description:
+    "Suivi persistant des sous-tâches de la session courante (indépendant du backlog du projet) : 'list', 'get', 'add', 'update', 'delete' et 'move'.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        enum: [...SESSION_TASK_ACTIONS],
+        description:
+          "Opération : 'list' (lister), 'get' (consulter une sous-tâche), 'add' (créer), 'update' (modifier), 'delete' (supprimer), 'move' (réordonner).",
+      },
+      id: {
+        type: 'string',
+        description: "Identifiant de la sous-tâche (requis pour 'get', 'update', 'delete' et 'move').",
+      },
+      title: {
+        type: 'string',
+        description: "Titre de la sous-tâche, de 1 à 500 caractères (requis pour 'add', optionnel pour 'update').",
+      },
+      status: {
+        type: 'string',
+        enum: [...SESSION_TASK_STATUSES],
+        description: "Statut de la sous-tâche ('todo', 'in_progress', 'blocked', 'done', 'cancelled').",
+      },
+      note: {
+        type: 'string',
+        description: "Note associée (jusqu'à 10 000 caractères ; chaîne vide '' pour effacer).",
+      },
+      position: {
+        type: 'string',
+        enum: [...SESSION_TASK_POSITIONS],
+        description: "Pour 'move' : placer en tête ('first') ou en fin ('last') de liste.",
+      },
+      before: {
+        type: 'string',
+        description: "Pour 'move' : identifiant de la sous-tâche devant laquelle placer 'id'.",
+      },
+      after: {
+        type: 'string',
+        description: "Pour 'move' : identifiant de la sous-tâche après laquelle placer 'id'.",
+      },
+    },
+    required: ['action'],
+    additionalProperties: false,
+  },
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: false,
+  },
+  handler: (args, call) => {
+    const { db } = call.ctx;
+    const sessionId = call.session.id;
+
+    switch (args.action) {
+      case 'list': {
+        forbidTaskArgs(args, 'list', ['id', 'title', 'status', 'note', 'position', 'before', 'after']);
+        return formatSessionTaskList(listSessionTasks(db, sessionId));
+      }
+      case 'get': {
+        forbidTaskArgs(args, 'get', ['title', 'status', 'note', 'position', 'before', 'after']);
+        const taskId = requireTaskParamId(args.id, 'id', 'get');
+        const task = getSessionTask(db, sessionId, taskId);
+        if (task === null) {
+          return mcpTextResult(`Sous-tâche introuvable dans cette session : ${taskId}`, true);
+        }
+        return formatSessionTask(task);
+      }
+      case 'add': {
+        forbidTaskArgs(args, 'add', ['id', 'position', 'before', 'after']);
+        const fields = parseMcpTaskFields(args, true);
+        const task = insertSessionTask(db, sessionId, {
+          title: fields.title!,
+          status: fields.status,
+          note: fields.note,
+        });
+        broadcastSessionChanged(call);
+        return `Sous-tâche créée : ${formatSessionTask(task)}`;
+      }
+      case 'update': {
+        forbidTaskArgs(args, 'update', ['position', 'before', 'after']);
+        const taskId = requireTaskParamId(args.id, 'id', 'update');
+        const fields = parseMcpTaskFields(args, false);
+        const updated = updateSessionTask(db, sessionId, taskId, fields);
+        if (updated === null) {
+          return mcpTextResult(`Sous-tâche introuvable dans cette session : ${taskId}`, true);
+        }
+        broadcastSessionChanged(call);
+        return `Sous-tâche mise à jour : ${formatSessionTask(updated)}`;
+      }
+      case 'delete': {
+        forbidTaskArgs(args, 'delete', ['title', 'status', 'note', 'position', 'before', 'after']);
+        const taskId = requireTaskParamId(args.id, 'id', 'delete');
+        if (!deleteSessionTask(db, sessionId, taskId)) {
+          return mcpTextResult(`Sous-tâche introuvable dans cette session : ${taskId}`, true);
+        }
+        broadcastSessionChanged(call);
+        return `Sous-tâche supprimée : ${taskId}`;
+      }
+      case 'move': {
+        forbidTaskArgs(args, 'move', ['title', 'status', 'note']);
+        const taskId = requireTaskParamId(args.id, 'id', 'move');
+        const hasPosition = args.position !== undefined;
+        const hasBefore = args.before !== undefined;
+        const hasAfter = args.after !== undefined;
+        if (Number(hasPosition) + Number(hasBefore) + Number(hasAfter) !== 1) {
+          throw new McpInvalidParamsError(
+            "L'action 'move' exige exactement un paramètre parmi 'position', 'before' ou 'after'.",
+          );
+        }
+        const beforeId = hasBefore ? requireTaskParamId(args.before, 'before', 'move') : undefined;
+        const afterId = hasAfter ? requireTaskParamId(args.after, 'after', 'move') : undefined;
+        const targetId = beforeId ?? afterId;
+        if (targetId === taskId) {
+          throw new McpInvalidParamsError('Une sous-tâche ne se place pas par rapport à elle-même.');
+        }
+        if (hasPosition && args.position !== 'first' && args.position !== 'last') {
+          throw new McpInvalidParamsError("Paramètre 'position' invalide : 'first' ou 'last' attendu.");
+        }
+        const current = listSessionTasks(db, sessionId).map((task) => task.id);
+        for (const checkId of [taskId, targetId]) {
+          if (checkId !== undefined && !current.includes(checkId)) {
+            return mcpTextResult(`Sous-tâche introuvable dans cette session : ${checkId}`, true);
+          }
+        }
+        const ids = current.filter((entry) => entry !== taskId);
+        const at =
+          args.position === 'first'
+            ? 0
+            : args.position === 'last'
+              ? ids.length
+              : ids.indexOf(targetId!) + (afterId !== undefined ? 1 : 0);
+        ids.splice(at, 0, taskId);
+        const reordered = reorderSessionTasks(db, sessionId, ids);
+        if (reordered === null) {
+          return mcpTextResult('La liste des sous-tâches a changé entre-temps : relisez-la puis réessayez.', true);
+        }
+        broadcastSessionChanged(call);
+        return formatSessionTaskList(reordered);
+      }
+      default:
+        throw new McpInvalidParamsError(`Action inconnue : ${String(args.action)}`);
+    }
+  },
+};
+
+export function formatSessionNotifyResult(
+  result: Exclude<SessionNotifyResult, { ok: false; status: 400 }>,
+  ask: boolean,
+): McpToolOutput {
+  if (result.ok) {
+    if (result.delivery === 'registered') {
+      return 'Question enregistrée dans Cerebro : termine ton tour, la réponse sera tapée dans cette session.';
+    }
+    const delivery = result.queued
+      ? 'en file (limite de débit Slack), envoi automatique dès la fin de la fenêtre'
+      : "en cours d'envoi sur Slack, avec nouvelles tentatives automatiques en cas d'échec passager";
+    return ask
+      ? `Question : ${delivery}. Termine ton tour maintenant : la réponse arrivera comme prochain message de l'utilisateur.`
+      : `Message ${delivery}.`;
+  }
+  if (result.askedInUi) {
+    return mcpTextResult(
+      `${result.message}. La question est néanmoins marquée et s'affichera dans Cerebro : termine ton tour maintenant pour attendre la réponse de l'utilisateur.`,
+      true,
+    );
+  }
+  return mcpTextResult(result.message, true);
+}
+
+export const cerebroNotifyTool: McpToolDefinition = {
+  name: 'cerebro_notify',
+  description:
+    "Notifie l'utilisateur ou lui pose une question bloquante ([SPEC-PL-9], [SPEC-PL-18]). Sans ask, envoie un message de contexte utile sur Slack. Avec ask: true, marque une question bloquante dans Cerebro (et crée une question de tâche pour le propriétaire en session de sous-tâche) : terminez ensuite votre tour pour attendre la réponse.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      text: {
+        type: 'string',
+        description: 'Texte du message ou de la question (de 1 à 3 000 caractères après trim).',
+      },
+      ask: {
+        type: 'boolean',
+        description:
+          'Si vrai, pose une question bloquante dont la réponse conditionne la suite (terminez ensuite votre tour). Défaut : false.',
+      },
+    },
+    required: ['text'],
+    additionalProperties: false,
+  },
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: false,
+  },
+  handler: (args, call) => {
+    const ask = args.ask === true;
+    const result = notifySession(
+      {
+        sessions: call.ctx.sessions,
+        execution: call.ctx.scheduler.execution,
+        notifier: call.ctx.notifier,
+      },
+      call.session,
+      { kind: ask ? 'ask' : 'notify', text: args.text },
+    );
+    if (!result.ok && result.status === 400) {
+      throw new McpInvalidParamsError(result.message);
+    }
+    return formatSessionNotifyResult(result, ask);
+  },
+};
+
+const WATCH_TARGETS = ['pipeline', 'slack'] as const;
+const WATCH_ACTIONS = ['add', 'list', 'remove'] as const;
+
+export function describePipelineWatch(watch: PipelineWatch): string {
+  const label = watch.label === undefined ? '' : ` « ${watch.label} »`;
+  const state = watch.state === null ? '' : ` : ${watch.state}`;
+  const failing = watch.failures > 0 ? ` (${watch.failures} lecture(s) en échec : ${watch.lastError})` : '';
+  const expires = new Date(watch.expiresAt).toLocaleString('fr-FR');
+  return `${watch.id}  ${watch.url}${label}${state}${failing}, jusqu'au ${expires}`;
+}
+
+export function describeSlackWatch(watch: SlackWatch): string {
+  const place = watch.threadTs === null ? `canal ${watch.channel}` : `fil ${watch.channel} ${watch.threadTs}`;
+  const label = watch.label === undefined ? '' : ` « ${watch.label} »`;
+  const deliver = watch.deliver === undefined ? '' : ` remise ${watch.deliver.join(',')}`;
+  const expires = new Date(watch.expiresAt).toLocaleString('fr-FR');
+  return `${watch.id}  ${place}${label}${deliver}, jusqu'au ${expires}`;
+}
+
+function forbidWatchArgs(args: Record<string, unknown>, scope: string, forbidden: readonly string[]): void {
+  for (const key of forbidden) {
+    if (args[key] !== undefined) {
+      throw new McpInvalidParamsError(`Paramètre '${key}' non accepté pour ${scope}.`);
+    }
+  }
+}
+
+function requireWatchParam(value: unknown, name: string, scope: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new McpInvalidParamsError(`Paramètre '${name}' requis pour ${scope}.`);
+  }
+  return value.trim();
+}
+
+export const cerebroWatchTool: McpToolDefinition = {
+  name: 'cerebro_watch',
+  description:
+    "Surveillance asynchrone par Cerebro ([SPEC-PW-3], [SPEC-PW-5] et surveillance Slack) : 'pipeline' suit un pipeline GitLab, une merge request, un run GitHub Actions ou une pull request (ou résume immédiatement s'il est déjà terminé) ; 'slack' suit un fil ou le niveau principal d'un canal Slack à partir d'un permalien ou de channel + threadTs.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      target: {
+        type: 'string',
+        enum: [...WATCH_TARGETS],
+        description: "Cible à surveiller : 'pipeline' (GitLab CI / GitHub Actions) ou 'slack' (fil ou canal Slack).",
+      },
+      action: {
+        type: 'string',
+        enum: [...WATCH_ACTIONS],
+        description: "Opération : 'add' (ajouter ou renouveler), 'list' (lister), 'remove' (retirer).",
+      },
+      url: {
+        type: 'string',
+        description:
+          "Pour target 'pipeline' : URL du pipeline GitLab, de la merge request, du run GitHub Actions ou de la pull request.",
+      },
+      permalink: {
+        type: 'string',
+        description:
+          "Pour target 'slack' : permalien Slack (« Copier le lien » d'un message, d'une réponse en fil ou d'un canal).",
+      },
+      channel: {
+        type: 'string',
+        description: "Pour target 'slack' ('add') : identifiant du canal ou DM Slack (C…, G… ou D…, pas un nom).",
+      },
+      threadTs: {
+        type: ['string', 'null'],
+        description:
+          "Pour target 'slack' ('add' avec 'channel') : horodatage du fil (ex. '1700000000.000100'), ou null pour le niveau principal du canal.",
+      },
+      ref: {
+        type: 'string',
+        description:
+          "Pour 'remove' : identifiant de la surveillance, URL du pipeline (target 'pipeline'), ou thread_ts / identifiant de canal / permalien Slack (target 'slack').",
+      },
+      label: {
+        type: 'string',
+        description: "Pour 'add' : libellé affiché avec la surveillance (200 caractères au plus).",
+      },
+      deliver: {
+        type: 'array',
+        items: {
+          type: 'string',
+          enum: [...WATCH_DELIVERIES],
+        },
+        description:
+          "Pour target 'slack' ('add') : modes de remise propres à cette surveillance ('inject', 'dm', 'notify').",
+      },
+      since: {
+        type: 'string',
+        description:
+          "Pour target 'slack' ('add') : horodatage Slack à partir duquel remettre aussi les messages déjà postés.",
+      },
+    },
+    required: ['target', 'action'],
+    additionalProperties: false,
+  },
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: false,
+  },
+  handler: async (args, call) => {
+    const sessionId = call.session.id;
+    try {
+      if (args.target === 'pipeline') {
+        forbidWatchArgs(args, "target 'pipeline'", ['permalink', 'channel', 'threadTs', 'deliver', 'since']);
+        switch (args.action) {
+          case 'list': {
+            forbidWatchArgs(args, "target 'pipeline' avec action 'list'", ['url', 'ref', 'label']);
+            const watches = call.ctx.pipelines.list(sessionId);
+            return watches.length === 0
+              ? 'Aucune surveillance de pipeline pour cette session.'
+              : watches.map(describePipelineWatch).join('\n');
+          }
+          case 'add': {
+            forbidWatchArgs(args, "target 'pipeline' avec action 'add'", ['ref']);
+            const url = requireWatchParam(args.url, 'url', "target 'pipeline' avec action 'add'");
+            const result = await call.ctx.pipelines.add(sessionId, {
+              url,
+              ...(args.label === undefined ? {} : { label: args.label }),
+            });
+            if (result.finished) {
+              return `Déjà terminé, aucune surveillance ajoutée :\n${result.summary}`;
+            }
+            return `${result.renewed ? 'Surveillance renouvelée' : 'Surveillance ajoutée'} : ${describePipelineWatch(result.watch)}`;
+          }
+          case 'remove': {
+            forbidWatchArgs(args, "target 'pipeline' avec action 'remove'", ['label']);
+            if ((args.ref !== undefined) === (args.url !== undefined)) {
+              throw new McpInvalidParamsError(
+                "Sur 'pipeline' avec 'remove', indiquez exactement un paramètre parmi 'ref' ou 'url'.",
+              );
+            }
+            const ref =
+              args.ref !== undefined
+                ? requireWatchParam(args.ref, 'ref', "target 'pipeline' avec action 'remove'")
+                : requireWatchParam(args.url, 'url', "target 'pipeline' avec action 'remove'");
+            const removed = call.ctx.pipelines.remove(sessionId, ref);
+            if (removed.length === 0) {
+              return mcpTextResult('Surveillance de pipeline introuvable pour cette session', true);
+            }
+            return `Surveillance retirée : ${removed.map(describePipelineWatch).join('\n')}`;
+          }
+          default:
+            throw new McpInvalidParamsError(`Action inconnue : ${String(args.action)}`);
+        }
+      }
+
+      if (args.target === 'slack') {
+        forbidWatchArgs(args, "target 'slack'", ['url']);
+        switch (args.action) {
+          case 'list': {
+            forbidWatchArgs(args, "target 'slack' avec action 'list'", [
+              'permalink',
+              'channel',
+              'threadTs',
+              'ref',
+              'label',
+              'deliver',
+              'since',
+            ]);
+            call.ctx.notifier.requireWatches();
+            const watches = call.ctx.notifier.watchesFor(sessionId);
+            return watches.length === 0
+              ? 'Aucune surveillance Slack pour cette session.'
+              : watches.map(describeSlackWatch).join('\n');
+          }
+          case 'add': {
+            forbidWatchArgs(args, "target 'slack' avec action 'add'", ['ref']);
+            const hasPermalink = args.permalink !== undefined;
+            const hasChannel = args.channel !== undefined;
+            if (hasPermalink && (hasChannel || args.threadTs !== undefined)) {
+              throw new McpInvalidParamsError(
+                "Sur 'slack' avec 'add', 'permalink' est exclusif de 'channel' et 'threadTs'.",
+              );
+            }
+            if (!hasPermalink && !hasChannel) {
+              throw new McpInvalidParamsError("Sur 'slack' avec 'add', indiquez 'permalink' ou 'channel'.");
+            }
+            call.ctx.notifier.requireWatches();
+            let targetFields: { channel: string; threadTs: string | null };
+            if (hasPermalink) {
+              const link = parseSlackPermalink((args.permalink as string).trim());
+              if (link === null) {
+                throw new WatchError(400, 'Lien Slack attendu (« Copier le lien » d’un message ou d’un canal)');
+              }
+              targetFields = link;
+            } else {
+              const rawThreadTs = args.threadTs;
+              targetFields = {
+                channel: (args.channel as string).trim(),
+                threadTs: typeof rawThreadTs === 'string' ? rawThreadTs.trim() : null,
+              };
+            }
+            const asked = watchRequestFrom({
+              ...targetFields,
+              ...(args.label === undefined ? {} : { label: args.label }),
+              ...(args.deliver === undefined ? {} : { deliver: args.deliver }),
+              ...(args.since === undefined
+                ? {}
+                : { since: typeof args.since === 'string' ? args.since.trim() : args.since }),
+            });
+            if (typeof asked === 'string') throw new WatchError(400, asked);
+            const { watch, renewed } = call.ctx.notifier.addWatch(sessionId, asked);
+            return `${renewed ? 'Surveillance renouvelée' : 'Surveillance ajoutée'} : ${describeSlackWatch(watch)}`;
+          }
+          case 'remove': {
+            forbidWatchArgs(args, "target 'slack' avec action 'remove'", [
+              'channel',
+              'threadTs',
+              'label',
+              'deliver',
+              'since',
+            ]);
+            if ((args.ref !== undefined) === (args.permalink !== undefined)) {
+              throw new McpInvalidParamsError(
+                "Sur 'slack' avec 'remove', indiquez exactement un paramètre parmi 'ref' ou 'permalink'.",
+              );
+            }
+            const raw =
+              args.ref !== undefined
+                ? requireWatchParam(args.ref, 'ref', "target 'slack' avec action 'remove'")
+                : requireWatchParam(args.permalink, 'permalink', "target 'slack' avec action 'remove'");
+            call.ctx.notifier.requireWatches();
+            const link = parseSlackPermalink(raw);
+            if (args.permalink !== undefined && link === null) {
+              throw new WatchError(400, 'Lien Slack attendu (« Copier le lien » d’un message ou d’un canal)');
+            }
+            const resolvedRef = link === null ? raw : (link.threadTs ?? link.channel);
+            const removed = call.ctx.notifier.removeWatches(sessionId, resolvedRef);
+            if (removed.length === 0) {
+              return mcpTextResult('Surveillance introuvable pour cette session', true);
+            }
+            return `Surveillance retirée : ${removed.map(describeSlackWatch).join('\n')}`;
+          }
+          default:
+            throw new McpInvalidParamsError(`Action inconnue : ${String(args.action)}`);
+        }
+      }
+
+      throw new McpInvalidParamsError(`Cible inconnue : ${String(args.target)}`);
+    } catch (caught) {
+      if (caught instanceof PipelineWatchError || caught instanceof WatchError) {
+        return mcpTextResult(caught.message, true);
+      }
+      throw caught;
+    }
+  },
+};
+
+const defaultRegistry = createMcpToolRegistry([
+  cerebroUsageTool,
+  cerebroTopicTool,
+  cerebroTasksTool,
+  cerebroNotifyTool,
+  cerebroWatchTool,
+]);
 
 /** Registers a tool in the default Cerebro MCP registry and returns an idempotent disposer. */
 export function registerCerebroMcpTool(tool: McpToolDefinition): () => void {

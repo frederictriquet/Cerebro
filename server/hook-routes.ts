@@ -1,10 +1,9 @@
-import { SLACK_ENABLED } from './config.ts';
 import { appendHookLog } from './hook-log.ts';
 import { handleHook, isHookPayload } from './hooks.ts';
 import { PipelineWatchError } from './pipeline-watches.ts';
+import { notifySession } from './session-notify.ts';
 import { WatchError } from './slack.ts';
 import { watchRequestFrom } from './slack-state.ts';
-import type { TaskQuestion } from '../shared/analysis.ts';
 import { isAgent } from '../shared/types.ts';
 import { listSessionTopics, readSessionTopic } from './topic-session.ts';
 import { asRecord } from './util.ts';
@@ -32,53 +31,10 @@ export function registerHookRoutes(ctx: RouteContext): void {
   app.post<{ Params: { id: string } }>('/api/notify/:id', async (request, reply) => {
     const checked = tokenSession(request, reply);
     if (!checked.ok) return checked.reply;
-    const session = checked.value;
-    const body = asRecord(request.body);
-    if (body === null || (body.kind !== 'notify' && body.kind !== 'ask') || typeof body.text !== 'string') {
-      return error(reply, 400, 'kind ou text invalide');
-    }
-    const text = body.text.trim();
-    if (text === '' || text.length > 3_000) {
-      return error(reply, 400, 'Le texte doit contenir entre 1 et 3 000 caractères');
-    }
-    appendHookLog({
-      at: new Date().toISOString(),
-      session: session.id,
-      agent: session.agent,
-      event: 'cerebro-notify',
-      payload: { kind: body.kind, text },
-    });
-    // Even without Slack, the end of the turn must show as a question in the UI.
-    let kept: TaskQuestion | null = null;
-    if (body.kind === 'ask') {
-      sessions.markAsked(session.id, text);
-      // [SPEC-PL-9] A sub-task session that asks stops its task only: the question is kept for the owner.
-      if (session.subtaskId !== null) kept = scheduler.execution.askQuestion(session.id, text);
-    }
-    // [SPEC-PL-18] The question kept for the owner is enough: the agent is told so and ends its turn, whether Slack is
-    // missing, switched off for agent messages, or fails to send (the history of the task then says it).
-    const keptReply = { ok: true, registered: true };
-    if (!SLACK_ENABLED) return kept === null ? error(reply, 503, "Slack n'est pas configuré") : reply.send(keptReply);
-    const refusal = notifier.agentMessagesRefusal(session.id);
-    if (refusal !== null) return kept === null ? error(reply, 503, refusal) : reply.send(keptReply);
-    // Answered once queued, without waiting for Slack: a slow call (DNS, network) outlasted the CLI's 10 s and the
-    // agent took its registered question for lost. `pending`: posted in the background, retried on transient errors.
-    // `queued`: a Slack 429 window delays it.
-    try {
-      const asked = kept;
-      const queued = notifier.queueAgentMessage(
-        session.id,
-        body.kind,
-        text,
-        asked === null ? undefined : (cause) => scheduler.execution.noteSlackFailure(asked.taskId, cause),
-      );
-      return reply.send({ ok: true, queued, pending: true });
-    } catch (caught) {
-      console.error('[slack]', caught instanceof Error ? caught.message : caught);
-      if (kept === null) return error(reply, 502, "Impossible d'envoyer le message Slack");
-      scheduler.execution.noteSlackFailure(kept.taskId, caught);
-      return reply.send(keptReply);
-    }
+    const result = notifySession({ sessions, execution: scheduler.execution, notifier }, checked.value, request.body);
+    if (!result.ok) return error(reply, result.status, result.message);
+    if (result.delivery === 'registered') return reply.send({ ok: true, registered: true });
+    return reply.send({ ok: true, queued: result.queued, pending: true });
   });
 
   // Slack threads and channels watched for the session (`cerebro-slack-watch`), read with the user token.
