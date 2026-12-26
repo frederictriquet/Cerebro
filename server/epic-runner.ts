@@ -62,6 +62,15 @@ const version = (t: Task): string =>
   createHash('sha256')
     .update(JSON.stringify([t.text, t.dependsOn.slice().sort(), t.execution, t.epicId]))
     .digest('hex');
+/**
+ * [SPEC-MCP-1] [SPEC-PL-8] How the session closes the step of an epic, or says why it cannot: the MCP tool, then the
+ * commands for a session started without it. On one line and short: it is also typed into a live terminal.
+ */
+const stepClosing = (id: string): string =>
+  `Si elle est terminée, et seulement dans ce cas, appelle l’outil MCP \`cerebro_backlog\` avec \`action: "done"\` et \`id: "${id}"\`. ` +
+  'Sinon, appelle-le avec `action: "epic_result"`, le même `id`, la raison dans `message` et `status` : `failed` (échec), ' +
+  '`blocked` (blocage) ou `waiting-validation` (validation nécessaire). ' +
+  `Sans cet outil : \`cerebro-backlog --done ${id}\`, ou \`--fail\`, \`--block\`, \`--await-validation\` suivi de l’identifiant et de "raison".`;
 const ACTIVE_RUN = "json_extract(data,'$.status') IN ('running','waiting-validation','blocked')";
 interface ResolvedWorkspace {
   context: WorkspaceContext | null | undefined;
@@ -874,7 +883,7 @@ export class EpicRunner {
     const prompt =
       run.singleSession && !isReview
         ? this.initialSingleSessionPrompt(run, epic, next, topics)
-        : `[CEREBRO_EPIC_STEP ${run.id} ${next.id}]\nTraite uniquement cette étape de l’epic « ${epic.title} ».\n${epic.description}\n\n${next.text}${review}\n\n${topics}Identifiant : ${next.id}\nRéalise et vérifie cette tâche, puis exécute cerebro-backlog --done ${next.id} uniquement si elle est terminée. En cas d’échec utilise cerebro-backlog --fail <id> "raison" ; en cas de blocage utilise --block ; pour une validation nécessaire utilise --await-validation. Explique le résultat et termine ton tour. Le serveur pilote l’enchaînement : ne traite aucune autre tâche.\n\nInstructions supplémentaires : ${run.options.prompt}`;
+        : `[CEREBRO_EPIC_STEP ${run.id} ${next.id}]\nTraite uniquement cette étape de l’epic « ${epic.title} ».\n${epic.description}\n\n${next.text}${review}\n\n${topics}Identifiant : ${next.id}\nRéalise et vérifie cette tâche. ${stepClosing(next.id)} Explique le résultat et termine ton tour. Le serveur pilote l’enchaînement : ne traite aucune autre tâche.\n\nInstructions supplémentaires : ${run.options.prompt}`;
     this.changeTask(next.id, { status: 'started', sessionId: null });
     const { extensionIds, claudeOptions, claudeAccount, ...launchDefaults } = run.options;
     const session = await this.sessions.create(
@@ -938,8 +947,7 @@ export class EpicRunner {
       `${next.text}\n\n` +
       topics +
       `Identifiant : ${next.id}\n` +
-      `Réalise et vérifie cette tâche, puis exécute cerebro-backlog --done ${next.id} uniquement si elle est terminée. ` +
-      'En cas d’échec utilise cerebro-backlog --fail <id> "raison" ; en cas de blocage utilise --block ; pour une validation nécessaire utilise --await-validation. ' +
+      `Réalise et vérifie cette tâche. ${stepClosing(next.id)} ` +
       `Explique le résultat et termine ton tour. Le serveur pilote l’enchaînement : ne traite aucune autre tâche avant qu’elle ne te soit envoyée.\n\n` +
       `Instructions supplémentaires : ${run.options.prompt}`
     );
@@ -990,9 +998,8 @@ export class EpicRunner {
     topics: string | null,
   ): string {
     const closing =
-      `Identifiant : ${next.id}. Réalise et vérifie uniquement cette étape, puis exécute cerebro-backlog --done ${next.id} ` +
-      `uniquement si elle est terminée (en cas d’échec : cerebro-backlog --fail ${next.id} "raison" ; blocage : --block ; ` +
-      'validation requise : --await-validation), explique le résultat et termine ton tour.';
+      `Identifiant : ${next.id}. Réalise et vérifie uniquement cette étape. ${stepClosing(next.id)} ` +
+      'Explique le résultat et termine ton tour.';
     const inline = next.text.trim().replace(/\s*\n+\s*/g, ' · ');
     const linked = topics === null ? '' : topicsBlock(topics);
     const direct =
@@ -1303,9 +1310,11 @@ export class EpicRunner {
     const file = join(dir, `step-${task.id}-${subtask.position}.md`);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(file, `${body}\n`, { mode: 0o600 });
+    // Short on purpose: the file ends with the rules of the sub-task, the commands for a session without the MCP tools included.
     return (
       `${header} Consigne complète enregistrée dans ${file} : lis d’abord ce fichier intégralement, traite uniquement ` +
-      'cette sous-tâche, puis lance cerebro-backlog --step-done "résumé", explique le résultat et termine ton tour.'
+      'cette sous-tâche, puis appelle `cerebro_backlog` avec `action: "step_done"`, ' +
+      'explique le résultat et termine ton tour.'
     );
   }
   // The run whose current sub-task `sessionId` works on, when that session is the one an epic was entrusted to.

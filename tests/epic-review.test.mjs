@@ -78,7 +78,7 @@ test('isolated epic: scope is the shared worktree against its base, commits and 
     assert.match(text, new RegExp(`git diff ${workspace.base}`));
     assert.match(text, /c\.txt/);
     assert.match(text, /Ne modifie aucun fichier/);
-    assert.match(text, /cerebro-findings/);
+    assert.match(text, /outil MCP `cerebro_findings`/);
     assert.doesNotMatch(text, /Attention : ce dossier est partagé/);
   }));
 test('isolated epic without changes or without its worktree has nothing to review', async () =>

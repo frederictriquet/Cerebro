@@ -1,6 +1,6 @@
 // [SPEC-TP-5] What a session reads of a topic: the whole synthesis when it has received nothing yet, then what each new
 // version added. One formatter for the four places that show it: the answer of the hook at the start of a turn, the
-// launch message of a session of the queue, the preview of the Carte and `cerebro-topic show`.
+// launch message of a session of the queue, the preview of the Carte and `cerebro_topic` (`cerebro-topic show`).
 
 import { additionLine, type Synthesis, type SynthesisAddition } from './topic-synthesis.ts';
 
@@ -11,9 +11,12 @@ export const NEWS_MAX = 8000;
  * types in one message (3 000 characters). The hook of Claude is not typed and has the whole of `NEWS_MAX`.
  */
 export const NEWS_TYPED_MAX = 3000;
-/** Kept free for the line that points to `cerebro-topic show` when the text is cut. */
+/**
+ * Kept free for the line that points to `cerebro_topic` when the text is cut: about 530 characters with five slugs of the
+ * longest kind (60 characters and a suffix), the count of the others and the commands for a session without the tool.
+ */
 const CUT_RESERVE = 600;
-/** The topics named in that line, the others stay behind « cerebro-topic list ». */
+/** The topics named in that line, the others stay behind its action `list`. */
 const CUT_TOPICS_NAMED = 5;
 
 export type NewsTopic = { slug: string; title: string } & (
@@ -44,7 +47,7 @@ function topicLines(topic: NewsTopic): string[] {
   return [
     `[Topic « ${topic.title} » · nouveautés depuis ton dernier tour]`,
     ...topic.additions.map((addition) => `- ${additionLine(addition)}`),
-    `Synthèse complète : cerebro-topic show ${topic.slug}`,
+    `Synthèse complète : \`cerebro_topic\` avec \`action: "show"\` et \`slug: "${topic.slug}"\` (sans cet outil : cerebro-topic show ${topic.slug})`,
   ];
 }
 
@@ -79,7 +82,9 @@ export function newsText(topics: readonly NewsTopic[], max: number = NEWS_MAX): 
   const named = topics.slice(cut, cut + CUT_TOPICS_NAMED).map((topic) => topic.slug);
   const more = topics.length - cut - named.length;
   kept.push(
-    `… Suite coupée (${max} caractères) : cerebro-topic show ${named.join(', ')}${more > 0 ? ` et ${more} autre(s) : cerebro-topic list` : ''}`,
+    `… Suite coupée (${max} caractères) : \`cerebro_topic\` avec \`action: "show"\` et le \`slug\` ${named.join(', ')}` +
+      `${more > 0 ? ` et ${more} autre(s), donnés par \`action: "list"\`` : ''}` +
+      ` (sans cet outil : cerebro-topic show <slug>${more > 0 ? ', cerebro-topic list' : ''})`,
   );
   return kept.join('\n');
 }

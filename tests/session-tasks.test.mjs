@@ -363,7 +363,7 @@ test('new and resumed agent sessions receive instructions to maintain and reread
     for (const resume of [null, 'existing']) {
       const command = buildAgentCommand(agent, 'auto', '', 'generated', resume);
       const instructions = command.args.join(' ');
-      assert.match(instructions, /cerebro-tasks list/);
+      assert.match(instructions, /`cerebro_tasks`\. Relis-la \(`list`\)/);
       assert.match(instructions, /compaction/);
       assert.match(instructions, /effectivement réalisé et vérifié/);
     }
@@ -421,7 +421,10 @@ test('bouton « Traiter » : consigne tapée seulement au tour terminé, pour un
     const text = sessionTaskPrompt({ id: 'x1', title: 'Titre', note: 'ligne 1\n\nligne 2' });
     assert.equal(text.includes('\n'), false);
     assert.match(text, /« Titre » \(id x1\)\. Note : « ligne 1 · ligne 2 »/);
-    assert.match(text, /cerebro-tasks update x1 --status in_progress/);
+    assert.match(
+      text,
+      /`cerebro_tasks` avec `action: "update"`, `id: "x1"` et `status: "in_progress"`[^]*cerebro-tasks update x1 --status in_progress/,
+    );
   } finally {
     db.close();
     await app.close();

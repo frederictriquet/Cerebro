@@ -62,7 +62,7 @@ test('a session is told what it reads: the whole synthesis, then what the latest
   );
   assert.match(
     full.next,
-    /^\[Topic « Agenda Outlook » · nouveautés depuis ton dernier tour\]\n- .*D2.*\nSynthèse complète : cerebro-topic show agenda-outlook$/,
+    /^\[Topic « Agenda Outlook » · nouveautés depuis ton dernier tour\]\n- .*D2.*\nSynthèse complète : `cerebro_topic` avec `action: "show"` et `slug: "agenda-outlook"` \(sans cet outil : cerebro-topic show agenda-outlook\)$/,
   );
   assert.equal(model.sessionPreview(topic(), synthesis(), [version()], true).next, null, 'a version that adds nothing');
   const older = [{ kind: 'decision', ref: 'D1', text: 'Ancienne' }];

@@ -438,7 +438,12 @@ test('des lectures en échec répétées sont signalées une fois à la session,
     typed[0].data,
     /^\[GitHub Actions o\/r\] lecture impossible 3 fois de suite : gh api .*HTTP 502: Bad Gateway/,
   );
-  assert.match(typed[0].data, new RegExp(`cerebro-pipeline-watch remove ${watch.id}`));
+  assert.ok(
+    typed[0].data.includes(
+      `\`cerebro_watch\` avec \`target: "pipeline"\`, \`action: "remove"\` et \`ref: "${watch.id}"\` (sans cet outil : cerebro-pipeline-watch remove ${watch.id})`,
+    ),
+    typed[0].data,
+  );
   await pipelines.poll();
   assert.equal(typed.length, 1);
   assert.equal(pipelines.list(sessionIds.live)[0].failures, PIPELINE_FAILURE_THRESHOLD + 1);
@@ -1145,7 +1150,7 @@ test('routes et CLI : ajout, liste, retrait, erreurs affichées ; le jeton de se
   }
 });
 
-test('la consigne des agents renvoie vers cerebro-pipeline-watch', async () => {
+test('la consigne des agents renvoie vers cerebro_watch pour un pipeline', async () => {
   const { AGENT_INSTRUCTIONS } = await import('../server/agents.ts');
-  assert.match(AGENT_INSTRUCTIONS, /cerebro-pipeline-watch add <url>/);
+  assert.match(AGENT_INSTRUCTIONS, /`cerebro_watch` \(cible `pipeline`\) puis termine ton tour/);
 });

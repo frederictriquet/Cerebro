@@ -106,7 +106,7 @@ test('the preview of the launch message names the sub-task that would start, and
   const preview = parseLaunchPreview(found.json());
   assert.deepEqual(preview.subtask, { position: 1, title: 'Première étape' });
   assert.match(preview.message, /## Sous-tâche 1 sur 1 : Première étape/);
-  assert.match(preview.message, /cerebro-backlog --step-done/);
+  assert.match(preview.message, /`cerebro_backlog` avec `action: "step_done"`[^]*cerebro-backlog --step-done/);
 
   const none = db.createTask(project.id, 'Sans analyse', null);
   assert.deepEqual(parseLaunchPreview((await read(none.id)).json()), { subtask: null, message: null });

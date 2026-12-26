@@ -180,8 +180,8 @@ test('the sub-tasks go to the session one by one, in the order of the epic, and 
     const [message] = f.sent();
     assert.match(message, /Sous-tâche 1\/2 de la tâche 1\/2/);
     assert.match(message, /Étape 1 de Première tâche/);
-    assert.match(message, /--step-done/);
-    assert.doesNotMatch(message, /--done </, 'closed by --step-done, not by --done <task>');
+    assert.match(message, /`cerebro_backlog` avec `action: "step_done"`.*cerebro-backlog --step-done/);
+    assert.doesNotMatch(message, /action: "done"|--done/, 'closed by step_done, not by done');
     assert.match(message, /dossier de l’epic/);
     assert.equal(state(f, first.subtasks[0]).status, 'in_progress');
     assert.equal(f.db.getTask(first.id).status, 'started');
@@ -350,7 +350,9 @@ test('a task never analyzed is one step, closed by --done, in the same session; 
     const mine = f.session();
     const run = await entrust(f, mine);
     await f.until(() => f.sent().length === 1);
-    assert.match(f.sent()[0], /cerebro-backlog --done|--done/);
+    assert.ok(f.sent()[0].includes(`\`action: "done"\` et \`id: "${plain.id}"\``), f.sent()[0]);
+    assert.match(f.sent()[0], /cerebro_backlog.*cerebro-backlog --done/);
+    assert.doesNotMatch(f.sent()[0], /step_done|--step-done/);
     assert.equal(f.latest().currentSubtaskId ?? null, null);
     assert.throws(() => f.runner.setSingleSession(run.id, false), /imposée/);
     f.db.updateTask(plain.id, { status: 'done' });
@@ -372,7 +374,8 @@ test('a long message goes to a file the session is told to read', async () =>
     assert.ok(path !== undefined, pointer);
     assert.ok(existsSync(path));
     assert.match(readFileSync(path, 'utf8'), /Critère de fin : Critère/);
-    assert.match(pointer, /--step-done/);
+    assert.match(readFileSync(path, 'utf8'), /cerebro-backlog --step-done/, 'the commands are in the file');
+    assert.match(pointer, /`cerebro_backlog` avec `action: "step_done"`/);
     assert.ok(Buffer.byteLength(pointer) < 600);
   }));
 
