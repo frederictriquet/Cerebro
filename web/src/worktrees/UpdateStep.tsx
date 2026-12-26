@@ -93,6 +93,8 @@ export function UpdateStep({
         </p>
       ) : !view.behind ? (
         <p>La copie contient déjà tous les commits de {target} : aucun conflit possible.</p>
+      ) : view.integrationBlocks?.some((block) => block.kind === 'unknown') ? (
+        <p>Les conflits avec {target} n’ont pas pu être calculés.</p>
       ) : view.integrationConflicts === null ? (
         <p>
           <ActivityStatus active>Recherche des conflits avec {target}…</ActivityStatus>

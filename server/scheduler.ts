@@ -195,6 +195,7 @@ export class Scheduler {
       type: options.type,
       alert: options.alert,
       onChange: (taskId) => options.onChange?.(taskId),
+      ...(options.notify === undefined ? {} : { notify: options.notify }),
       log: options.log ?? (() => {}),
       now: options.now ?? Date.now,
     });

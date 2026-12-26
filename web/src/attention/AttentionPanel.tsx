@@ -2,6 +2,8 @@ import { useMemo, useState, type Ref } from 'react';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { useEpicRuns } from '../epic-runs.ts';
 import { needsAttention } from '../format.ts';
+import { integrationsToSettle } from '../integrations/integration-model.ts';
+import { useIntegrations } from '../integrations/context.ts';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import {
@@ -12,6 +14,7 @@ import {
   type AttentionFilter,
 } from '../attention-items.ts';
 import { AttentionRow } from './AttentionRow.tsx';
+import { IntegrationRow } from './IntegrationRow.tsx';
 import './attention.css';
 
 const FILTER_LABEL: Record<AttentionFilter, string> = { all: 'Tout', questions: 'Bloquées', reviews: 'Terminées' };
@@ -66,8 +69,17 @@ export function AttentionPanel({
   const [ready, setReady] = useState(false);
   if (loaded && !ready) setReady(true);
   const items = useMemo(() => attentionItems(sessions, runs), [sessions, runs]);
-  const counts = attentionFilterCounts(items);
+  // [SPEC-PL-7] The held integrations stop a finished task: they are listed first, and among « Bloquées ».
+  const integrations = useIntegrations();
+  const held = useMemo(
+    () => integrationsToSettle(integrations.pending, projectId, now),
+    [integrations.pending, projectId, now],
+  );
+  const itemCounts = attentionFilterCounts(items);
+  const counts = { ...itemCounts, questions: itemCounts.questions + held.length };
   const shown = filterAttentionItems(items, filter);
+  const heldShown = filter === 'reviews' ? [] : held;
+  const total = items.length + held.length;
 
   const filters = (
     <ChoiceGroup<AttentionFilter>
@@ -92,7 +104,7 @@ export function AttentionPanel({
       <div className="at-panel-head">
         <h2 title="Ce qui bloque un agent ou un epic d’abord, puis du plus ancien au plus récent">
           À traiter
-          {items.length > 0 ? <span className="count">{items.length}</span> : null}
+          {total > 0 ? <span className="count">{total}</span> : null}
         </h2>
         {variant === 'home' ? <span className="at-tools">{filters}</span> : null}
       </div>
@@ -102,7 +114,10 @@ export function AttentionPanel({
           État des étapes d’epic indisponible : {error}. Une étape à valider peut apparaître comme un tour terminé.
         </p>
       ) : null}
-      {shown.length === 0 ? (
+      {integrations.error !== null ? (
+        <p className="form-error at-error">Intégrations en attente indisponibles : {integrations.error}</p>
+      ) : null}
+      {shown.length === 0 && heldShown.length === 0 ? (
         <p className="empty-hint at-empty">{EMPTY_HINT[filter]}</p>
       ) : !ready ? (
         <p className="empty-hint at-empty" role="status">
@@ -110,6 +125,15 @@ export function AttentionPanel({
         </p>
       ) : (
         <ul className="at-list">
+          {heldShown.map((entry) => (
+            <IntegrationRow
+              key={entry.run.id}
+              entry={entry}
+              project={projects.find((project) => project.id === entry.projectId)}
+              now={now}
+              onNavigate={onNavigate}
+            />
+          ))}
           {shown.map((item) => (
             <AttentionRow
               key={item.session.id}

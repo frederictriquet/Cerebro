@@ -3,6 +3,9 @@ import type { StartingContentDiscard, WorktreeView } from '../../../shared/workt
 import { copyEditor, type EditorTarget } from '../CodeEditor.tsx';
 import { formatDateTime } from '../format.ts';
 import { SessionReviewDialog } from '../GitActions.tsx';
+import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
+import { useIntegrations } from '../integrations/context.ts';
+import { copyHold } from './copy-hold.ts';
 import { href } from '../route.ts';
 import { IntegrateStep } from '../worktrees/IntegrateStep.tsx';
 import {
@@ -46,6 +49,7 @@ export function CopyInspector({
   result,
   resolver,
   actions,
+  onChanged,
   onClose,
   onEditor,
 }: {
@@ -55,10 +59,14 @@ export function CopyInspector({
   result: StartingContentDiscard | undefined;
   resolver: Resolver | undefined;
   actions: WorktreeActions;
+  /** Something changed on the copy from its block « Intégration ». */
+  onChanged: () => void;
   onClose: () => void;
   onEditor: (target: EditorTarget) => void;
 }) {
   const [reviewing, setReviewing] = useState(false);
+  const { pending } = useIntegrations();
+  const hold = copyHold(view, pending);
   const plan = journey(view);
   const target = branchName(view.targetBranch);
   const title = copyTitle(view);
@@ -113,7 +121,7 @@ export function CopyInspector({
           title={integrateWhy ?? integrateTitle}
           onClick={() => void actions.prepare(view, 'merge')}
         >
-          Intégrer dans {target}
+          {view.taskRun?.status === 'to-validate' ? 'Valider' : `Intégrer dans ${target}`}
         </button>
         <button
           type="button"
@@ -146,7 +154,11 @@ export function CopyInspector({
           VS Code
         </button>
       </div>
-      {plan.next ? <p className="worktree-guidance">{plan.next}</p> : null}
+      {hold !== null ? (
+        <IntegrationHold {...hold} onDone={onChanged} />
+      ) : plan.next ? (
+        <p className="worktree-guidance">{plan.next}</p>
+      ) : null}
       {view.error ? (
         <p className="form-error" role="alert">
           {view.error}
@@ -180,7 +192,7 @@ export function CopyInspector({
             ))}
           </ul>
           {checks
-            .filter((check) => check.state === 'blocked' && check.id !== 'state')
+            .filter((check) => hold === null && check.state === 'blocked' && check.id !== 'state')
             .map((check) => (
               <p key={check.id} className="git-check-reason">
                 {check.detail}

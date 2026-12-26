@@ -9,6 +9,8 @@ import { analysisWaitingText, type PendingQuestion } from '../../../shared/analy
 import { TARGET_KEY } from '../backlog/target-project.ts';
 import { errorMessage } from '../format.ts';
 import { Help } from '../Help.tsx';
+import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
+import { useIntegrations } from '../integrations/context.ts';
 import { readStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import {
@@ -76,13 +78,17 @@ function Card({
   /** A card dragged from `dragged` and dropped on this one: it goes in front of it. */
   onDropOn: (dragged: string, target: string) => void;
 }) {
+  // [SPEC-PL-7] What holds the integration now, instead of the reason of the last attempt.
+  const { pending } = useIntegrations();
+  const waiting =
+    card.column === 'validate' && !card.optional ? pending.find((entry) => entry.run.id === card.runId) : undefined;
   const movable = isMovable(card);
   const steps = movable && card.taskId !== null ? stepOrders(queue, card.taskId) : { up: null, down: null };
   const why = cardWhy(card, now, decisions);
   const title = card.subtask?.title ?? card.title;
   const working = card.column === 'running' && !card.byHand;
   // The buttons of the column « À valider » are always there; a card elsewhere shows its gestures once it is picked.
-  const gestures = cardGestures(card);
+  const gestures = cardGestures(card).filter((gesture) => waiting === undefined || gesture.action !== 'validate');
   const always = card.column === 'validate' ? gestures.filter((gesture) => REVIEW_GESTURES.has(gesture.action)) : [];
   const shown = picked ? gestures : always;
   return (
@@ -154,6 +160,8 @@ function Card({
           )}
           <span className="pl-faint pl-end">{elapsed(now - card.at)}</span>
         </div>
+      ) : waiting !== undefined ? (
+        <IntegrationHold copy={waiting.copy} run={waiting.run} since={waiting.since} />
       ) : card.optional ? null : (
         <div className="pl-r2">
           <span className={`pl-why pl-trunc ${why.tone}`} title={why.text}>

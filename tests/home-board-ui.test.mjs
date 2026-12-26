@@ -961,6 +961,8 @@ const { HomeBoard } = await (
   '../frame/TodoPanel.tsx': { TodoPanel: part('todo-list') },
   '../PipelineWatches.tsx': { usePipelineWatchList: () => boardWatchList },
   '../polling.tsx': { useNow: () => now },
+  '../integrations/integration-model.ts': { integrationsToSettle: () => [] },
+  '../integrations/context.ts': { useIntegrations: () => ({ pending: [] }) },
   '../pipeline/usePipeline.ts': {
     usePipeline: (projectId) => {
       pipelineScopes.push(projectId);

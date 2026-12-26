@@ -42,7 +42,11 @@ const { Worktrees, placeInspector } = await (
   await compile('worktrees/Worktrees')
 )({
   // Hooks run with their initial state: the component is called as a plain function and its tree read.
-  react: { useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}] },
+  react: {
+    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useRef: (current) => ({ current }),
+    useEffect() {},
+  },
   'react/jsx-runtime': jsx,
   'react-dom': { createPortal: (child, host) => ({ type: 'portal', props: { host: host.name, children: child } }) },
   '../../../shared/worktrees.ts': shared,
@@ -61,6 +65,16 @@ const { Worktrees, placeInspector } = await (
   '../git/CopiesTable.tsx': { CopiesTable },
   '../git/CopyInspector.tsx': { CopyInspector: stub('inspector') },
   '../Help.tsx': helpModule,
+  '../integrations/integration-api.ts': {
+    resolveConflicts: async (id) => void calls.push(`resolve ${id}`),
+    validateIntegration: async (id) => {
+      calls.push(`validate ${id}`);
+      return null;
+    },
+  },
+  '../integrations/context.ts': {
+    useIntegrations: () => ({ pending: [], refresh: async () => void calls.push('integrations reading') }),
+  },
   '../store.tsx': { useStore: () => ({ projects: [], updateProject() {} }) },
   '../worktrees.css': {},
   './CleanedHistory.tsx': { CleanedHistory: stub('history') },
@@ -121,7 +135,7 @@ test('the panel of the Git space reads the copies of its scope, and « Actualise
   assert.ok(refresh, 'the panel has its « Actualiser » button');
   refresh.props.onClick();
   // Both readings are started at once; neither waits for the other.
-  assert.deepEqual(calls.toSorted(), ['scope reading', 'shared reading']);
+  assert.deepEqual(calls.toSorted(), ['integrations reading', 'scope reading', 'shared reading']);
 });
 
 test('[SPEC-UI-8] the inspector goes to the column of the Git space when there is one, else it stays beside the table', () => {
@@ -162,4 +176,15 @@ test('the table lists the copies of conversations, the rows that the badge, the 
   } finally {
     inventoryWorktrees = [view()];
   }
+});
+
+test('[SPEC-WS-2] integrating the copy of a task to validate is « Valider », without the confirmation of a merge', async () => {
+  const table = [...walk(panel())].find((node) => node.type === CopiesTable);
+  calls.length = 0;
+  const run = { id: 'r1', status: 'to-validate', review: false, reason: null };
+  await table.props.actions.prepare(view({ taskRun: run }), 'merge');
+  assert.equal(calls[0], 'validate r1');
+  calls.length = 0;
+  await table.props.actions.resolve(view({ id: 'copy-9' }));
+  assert.equal(calls[0], 'resolve copy-9');
 });

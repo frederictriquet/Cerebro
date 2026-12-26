@@ -1,6 +1,6 @@
 import type { WorktreeView } from '../../../shared/worktrees.ts';
 import { PickerField } from '../PickerField.tsx';
-import { branchName, copyTitle, type Journey, type WorktreeActions } from './model.ts';
+import { branchName, copyTitle, taskAtWork, type Journey, type WorktreeActions } from './model.ts';
 import { Step } from './Step.tsx';
 
 /** What the target field says: the branch, « dossier non ouvert » when no open folder holds it, or nothing chosen. */
@@ -70,11 +70,11 @@ export function IntegrateStep({
         <button
           type="button"
           className={`btn ${view.mergeBlockers.length ? '' : 'primary'}`}
-          disabled={disabled || view.mergeBlockers.length > 0}
+          disabled={disabled || taskAtWork(view) || view.mergeBlockers.length > 0}
           title={integrateTitle}
           onClick={() => void actions.prepare(view, 'merge')}
         >
-          Intégrer dans {target}
+          {view.taskRun?.status === 'to-validate' ? 'Valider' : `Intégrer dans ${target}`}
         </button>
       ) : null}
     </Step>

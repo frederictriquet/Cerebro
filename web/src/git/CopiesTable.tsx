@@ -1,4 +1,7 @@
 import type { WorktreeView } from '../../../shared/worktrees.ts';
+import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
+import { useIntegrations } from '../integrations/context.ts';
+import { copyHold } from './copy-hold.ts';
 import { href } from '../route.ts';
 import { branchName, copyTitle, journey, type MergeStepState, type WorktreeActions } from '../worktrees/model.ts';
 import { copyAction, copyConflicts, copyDiff, copyState, cycleMarks, runCopyAction, type CycleMark } from './copies.ts';
@@ -27,87 +30,102 @@ function CopyRow({
   selected,
   locked,
   actions,
+  onChanged,
 }: {
   view: WorktreeView;
   showProject: boolean;
   selected: boolean;
   locked: boolean;
   actions: WorktreeActions;
+  onChanged: () => void;
 }) {
+  const { pending } = useIntegrations();
   const plan = journey(view);
   const state = copyState(view, plan);
   const diff = copyDiff(view);
   const conflicts = copyConflicts(view);
-  const action = copyAction(view, locked);
+  const hold = copyHold(view, pending);
+  // What holds the integration is under the row, with the button that lifts it: the row does not offer it twice.
+  const next = copyAction(view, locked);
+  const action = hold !== null && next !== null && next.kind !== 'commit' ? null : next;
   const title = copyTitle(view);
   const branch = branchName(view.branch ?? view.expectedBranch);
   return (
-    <tr className={`git-copy${selected ? ' selected' : ''}`}>
-      <td title={title}>
-        {view.session ? (
-          <a className="git-copy-title" href={href(`#/s/${view.session.id}`)}>
-            {title}
-          </a>
-        ) : (
-          <span className="git-copy-title">{title}</span>
-        )}
-      </td>
-      {showProject ? (
-        <td className="git-optional" title={view.projectName}>
-          {view.projectName}
-          {view.projectExists ? '' : ' (projet retiré)'}
+    <>
+      <tr className={`git-copy${selected ? ' selected' : ''}${hold === null ? '' : ' held'}`}>
+        <td title={title}>
+          {view.session ? (
+            <a className="git-copy-title" href={href(`#/s/${view.session.id}`)}>
+              {title}
+            </a>
+          ) : (
+            <span className="git-copy-title">{title}</span>
+          )}
         </td>
-      ) : null}
-      <td className="git-optional">
-        <code className="git-branch" title={branch}>
-          {branch}
-        </code>
-      </td>
-      <td>
-        <CycleMarks marks={cycleMarks(view, plan)} />
-      </td>
-      <td>
-        <span className={`pill git-copy-state ${state.tone}`} title={state.title}>
-          {state.text}
-        </span>
-      </td>
-      <td className="git-num" title={diff.title}>
-        {diff.parts.length === 0
-          ? diff.text
-          : diff.parts.map((part, index) => (
-              <span key={part} className="git-diff-part">
-                {index > 0 ? <span className="git-diff-sep"> · </span> : null}
-                {part}
-              </span>
-            ))}
-      </td>
-      <td className={`git-conflicts ${conflicts.tone}`} title={conflicts.title}>
-        {conflicts.text}
-      </td>
-      <td className="git-actions-cell">
-        {action ? (
+        {showProject ? (
+          <td className="git-optional" title={view.projectName}>
+            {view.projectName}
+            {view.projectExists ? '' : ' (projet retiré)'}
+          </td>
+        ) : null}
+        <td className="git-optional">
+          <code className="git-branch" title={branch}>
+            {branch}
+          </code>
+        </td>
+        <td>
+          <CycleMarks marks={cycleMarks(view, plan)} />
+        </td>
+        <td>
+          <span className={`pill git-copy-state ${state.tone}`} title={state.title}>
+            {state.text}
+          </span>
+        </td>
+        <td className="git-num" title={diff.title}>
+          {diff.parts.length === 0
+            ? diff.text
+            : diff.parts.map((part, index) => (
+                <span key={part} className="git-diff-part">
+                  {index > 0 ? <span className="git-diff-sep"> · </span> : null}
+                  {part}
+                </span>
+              ))}
+        </td>
+        <td className={`git-conflicts ${conflicts.tone}`} title={conflicts.title}>
+          {conflicts.text}
+        </td>
+        <td className="git-actions-cell">
+          {action ? (
+            <button
+              type="button"
+              className={`btn${action.primary ? ' primary' : ''}${action.danger ? ' danger-ghost' : ''}`}
+              disabled={action.disabled}
+              title={action.title}
+              onClick={() => runCopyAction(view, action, actions)}
+            >
+              {action.label}
+            </button>
+          ) : null}
           <button
             type="button"
-            className={`btn${action.primary ? ' primary' : ''}${action.danger ? ' danger-ghost' : ''}`}
-            disabled={action.disabled}
-            title={action.title}
-            onClick={() => runCopyAction(view, action, actions)}
+            className="btn"
+            aria-expanded={selected}
+            aria-controls={INSPECTOR_ID}
+            title={selected ? 'Fermer l’inspecteur de la copie' : 'Ouvrir l’inspecteur de la copie'}
+            onClick={() => actions.toggle(view.id)}
           >
-            {action.label}
+            {selected ? 'Fermer' : 'Diff'}
           </button>
-        ) : null}
-        <button
-          type="button"
-          className="btn"
-          aria-expanded={selected}
-          aria-controls={INSPECTOR_ID}
-          title={selected ? 'Fermer l’inspecteur de la copie' : 'Ouvrir l’inspecteur de la copie'}
-          onClick={() => actions.toggle(view.id)}
-        >
-          {selected ? 'Fermer' : 'Diff'}
-        </button>
-      </td>
-    </tr>
+        </td>
+      </tr>
+      {hold === null ? null : (
+        <tr className="git-hold-row">
+          <td colSpan={showProject ? 8 : 7}>
+            <IntegrationHold {...hold} onDone={onChanged} />
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
@@ -122,6 +140,7 @@ export function CopiesTable({
   selectedId,
   locked,
   actions,
+  onChanged,
 }: {
   copies: readonly WorktreeView[];
   showProject: boolean;
@@ -129,6 +148,8 @@ export function CopiesTable({
   /** Another Git action of the panel is running. */
   locked: boolean;
   actions: WorktreeActions;
+  /** Something changed on a copy from its block « Intégration ». */
+  onChanged: () => void;
 }) {
   return (
     <div className="st-wrap">
@@ -174,6 +195,7 @@ export function CopiesTable({
               selected={view.id === selectedId}
               locked={locked}
               actions={actions}
+              onChanged={onChanged}
             />
           ))}
         </tbody>

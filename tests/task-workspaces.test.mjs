@@ -289,3 +289,92 @@ test('SessionManager.create puts the sessions of a task in its copy and records 
     await manager.shutdown();
   }
 });
+
+const { rememberWorktree } = await import('../server/worktrees.ts');
+
+/** The copy of the task with one commit on `file`, and its run waiting to be validated. */
+async function finishedCopy(f, text = 'from the copy\n') {
+  const copy = await createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id });
+  await rememberWorktree(f.db, copy);
+  writeFileSync(join(copy.path, 'file'), text);
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  f.openRun('to-validate');
+  return copy;
+}
+const kinds = (standing) => standing.blocks.map((block) => block.kind);
+
+test('[SPEC-PL-7] the integrations that wait say what holds them now, with its files', async () => {
+  const f = await fixture();
+  await finishedCopy(f);
+  writeFileSync(join(f.repo, 'draft'), 'work in the project folder\n');
+  assert.deepEqual(kinds(await f.workspaces.standing(f.task.id)), ['target-dirty']);
+  const [entry, ...others] = await f.worktrees.pendingIntegrations();
+  assert.equal(others.length, 0);
+  assert.deepEqual([entry.taskId, entry.title, entry.run.status], [f.task.id, 'Une tâche', 'to-validate']);
+  const [block] = entry.copy.integrationBlocks;
+  assert.deepEqual([block.kind, block.files, block.count], ['target-dirty', ['draft'], 1]);
+  assert.ok(entry.copy.mergeBlockers.includes(block.text), 'the same reasons refuse the merge');
+
+  rmSync(join(f.repo, 'draft'));
+  assert.deepEqual((await f.workspaces.standing(f.task.id)).blocks, []);
+  f.closeRuns();
+  assert.deepEqual(await f.worktrees.pendingIntegrations(), []);
+});
+
+test('[SPEC-PL-7] conflicts are known before an integration starts, resolved in the copy, then « Valider » finishes', async () => {
+  const f = await fixture();
+  const copy = await finishedCopy(f);
+  writeFileSync(join(f.repo, 'file'), 'from the project\n');
+  git(f.repo, 'commit', '-am', 'the project moves on');
+  const head = git(f.repo, 'rev-parse', 'HEAD');
+  // The first reading does not know the conflicts yet: the integration waits for them instead of leaving master in conflict.
+  const refused = await f.workspaces.integrate(f.task.id);
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason, /conflits sont prévus/);
+  assert.equal(git(f.repo, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(f.repo, 'status', '--porcelain'), '');
+  assert.deepEqual(kinds(await f.workspaces.standing(f.task.id)), ['conflicts']);
+
+  const record = f.worktrees.taskCopy(f.task.id);
+  assert.equal((await f.worktrees.updateFromTarget(record.id)).mergeInProgress, true);
+  assert.deepEqual(kinds(await f.workspaces.standing(f.task.id)), ['updating']);
+  const early = await f.workspaces.finishUpdate(f.task.id);
+  assert.equal(early.ok, false, 'markers are left');
+  writeFileSync(join(copy.path, 'file'), 'both\n');
+  assert.deepEqual(await f.workspaces.finishUpdate(f.task.id), { ok: true, resolver: null });
+  assert.equal((await f.workspaces.integrate(f.task.id)).ok, true);
+  assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), 'both\n');
+});
+
+test('[SPEC-PL-7] the supervision integrates a held copy by itself once the project folder is clean (real Git)', async () => {
+  const { Scheduler } = await import('../server/scheduler.ts');
+  const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
+  const f = await fixture();
+  await finishedCopy(f);
+  writeFileSync(join(f.repo, 'draft'), 'work in the project folder\n');
+  const clock = { at: Date.now() };
+  const scheduler = new Scheduler(f.db, new SchedulerSettingsStore(join(f.directory, 'settings')), f.workspaces, {
+    createSession: async () => assert.fail('nothing is launched'),
+    kill: () => true,
+    deleteSession: async () => {},
+    alert: () => {},
+    type: async () => true,
+    pickAccount: async () => ({ account: null, load: 0 }),
+    now: () => clock.at,
+  });
+  const look = async () => {
+    clock.at += 5000;
+    await scheduler.execution.supervise();
+    await Promise.all([...scheduler.execution.watched.values()].map((entry) => entry.looking));
+  };
+  await look();
+  assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), 'base\n', 'nothing is merged over the work of the folder');
+  assert.equal(f.db.getTask(f.task.id).status === 'done', false);
+  git(f.repo, 'add', '.');
+  git(f.repo, 'commit', '-m', 'the draft');
+  await look();
+  assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), 'from the copy\n');
+  assert.equal(f.db.getTask(f.task.id).status, 'done');
+  assert.equal(git(f.repo, 'status', '--porcelain'), '');
+  await scheduler.execution.stop();
+});

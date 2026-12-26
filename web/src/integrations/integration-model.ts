@@ -1,0 +1,240 @@
+import type { CopyTaskRun, IntegrationBlock, PendingIntegration, WorktreeView } from '../../../shared/worktrees.ts';
+import { plural, sessionTitle } from '../format.ts';
+import { branchName } from '../worktrees/model.ts';
+
+// [SPEC-PL-7] [SPEC-UI-8] What holds the integration of a copy now, and what lifts it: one line per reason, each with its
+// button. The Git space, the Pipeline, the inspector of a task and « À traiter » all read it here. No state, no network.
+
+export type HoldActionKind =
+  'commit-project' | 'commit-copy' | 'open-session' | 'resolve' | 'resolve-ai' | 'finish-update' | 'cancel';
+
+export interface HoldAction {
+  kind: HoldActionKind;
+  label: string;
+  title: string;
+  sessionId?: string;
+}
+
+export interface HoldLine {
+  key: string;
+  text: string;
+  /** The files concerned, unfolded from the line. */
+  files: string[];
+  /** Files beyond those listed. */
+  more: number;
+  action: HoldAction | null;
+  /** Ends by itself: nothing is expected from the owner. */
+  passing: boolean;
+}
+
+export interface Hold {
+  lines: HoldLine[];
+  /** What happens next. */
+  note: string | null;
+  /** « Valider » is offered: it integrates the copy and ends the task. */
+  validate: boolean;
+}
+
+/** An answer of the last attempt is worth showing once the server had the time to try again by itself. */
+export const STUCK_AFTER_MS = 30_000;
+
+const atWork = (status: string): boolean => status !== 'idle' && status !== 'exited';
+
+function line(key: string, text: string, more: Partial<HoldLine> = {}): HoldLine {
+  return { key, text, files: [], more: 0, action: null, passing: false, ...more };
+}
+
+function openSession(id: string, title: string): HoldAction {
+  return {
+    kind: 'open-session',
+    label: 'Ouvrir la session',
+    title: `Ouvrir « ${sessionTitle(title)} »`,
+    sessionId: id,
+  };
+}
+
+/** The update of the copy with its target: conflicts to resolve, being resolved, or resolved and to be read. */
+function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>, ofTask: boolean): HoldLine {
+  const target = branchName(copy.targetBranch);
+  const { resolver } = copy;
+  const marked = copy.remainingMarkers.length;
+  if (resolver !== null && atWork(resolver.status))
+    return line(
+      'updating',
+      resolver.status === 'waiting'
+        ? `« ${sessionTitle(resolver.title)} » attend ta réponse pour résoudre les conflits.`
+        : `« ${sessionTitle(resolver.title)} » résout les conflits avec ${target}.`,
+      {
+        ...files,
+        action: openSession(resolver.sessionId, resolver.title),
+        passing: resolver.status !== 'waiting',
+      },
+    );
+  if (marked === 0 && (copy.conflicts.length === 0 || resolver !== null))
+    return line(
+      'updating',
+      ofTask
+        ? `Conflits avec ${target} résolus : relis-les, puis valide.`
+        : `Conflits avec ${target} résolus : relis-les, puis termine la mise à jour.`,
+      {
+        ...files,
+        action: ofTask
+          ? resolver === null
+            ? null
+            : openSession(resolver.sessionId, resolver.title)
+          : {
+              kind: 'finish-update',
+              label: 'Terminer la mise à jour',
+              title: 'Crée le commit de la mise à jour dans la copie',
+            },
+      },
+    );
+  return line(
+    'updating',
+    `${plural(marked || copy.conflicts.length, 'fichier encore en conflit', 'fichiers encore en conflit')} avec ${target}.`,
+    {
+      ...files,
+      action:
+        resolver !== null && resolver.status !== 'exited'
+          ? openSession(resolver.sessionId, resolver.title)
+          : {
+              kind: 'resolve-ai',
+              label: 'Résoudre avec l’IA',
+              title: 'Une session résout les conflits dans la copie, sans rien commiter',
+            },
+    },
+  );
+}
+
+function blockLine(block: IntegrationBlock, index: number, copy: WorktreeView, ofTask: boolean): HoldLine | null {
+  const target = branchName(copy.targetBranch);
+  const listed = block.files ?? [];
+  const count = block.count ?? listed.length;
+  const files = { files: listed, more: Math.max(0, count - listed.length) };
+  const key = `${block.kind}-${index}`;
+  switch (block.kind) {
+    case 'target-dirty':
+      return line(
+        key,
+        copy.targetPath === copy.source
+          ? `${plural(count, 'fichier non commité', 'fichiers non commités')} dans le dossier du projet.`
+          : `${plural(count, 'fichier non commité', 'fichiers non commités')} dans ${copy.targetPath}.`,
+        {
+          ...files,
+          action:
+            copy.targetPath === copy.source && copy.projectId !== null && copy.projectExists
+              ? { kind: 'commit-project', label: 'Commiter…', title: 'Commiter les changements du dossier du projet' }
+              : null,
+        },
+      );
+    case 'copy-dirty':
+      return line(key, `${plural(count, 'fichier non commité', 'fichiers non commités')} dans la copie.`, {
+        ...files,
+        action: { kind: 'commit-copy', label: 'Commiter la copie…', title: 'Commiter les changements de la copie' },
+      });
+    case 'session': {
+      const session = block.session;
+      if (session === undefined) return line(key, block.text, { passing: true });
+      // The session resolving the conflicts has its own line.
+      if (copy.mergeInProgress && copy.resolver?.sessionId === session.id) return null;
+      const waiting = session.status === 'waiting';
+      return line(
+        key,
+        `« ${sessionTitle(session.title)} » ${waiting ? 'attend ta réponse' : 'travaille'} dans ${block.place === 'copy' ? 'la copie' : 'le dossier du projet'}.`,
+        { action: openSession(session.id, session.title), passing: !waiting },
+      );
+    }
+    case 'conflicts':
+      return line(key, `${plural(count, 'fichier en conflit', 'fichiers en conflit')} avec ${target}.`, {
+        ...files,
+        action: {
+          kind: 'resolve',
+          label: 'Résoudre les conflits',
+          title: `Met la copie à jour avec ${target}, puis une session résout les conflits dans la copie. ${target} n’est pas modifiée.`,
+        },
+      });
+    case 'updating':
+      return updateLine(copy, files, ofTask);
+    case 'computing':
+      return line(key, `Calcul des conflits avec ${target}…`, { passing: true });
+    case 'busy':
+      return line(key, block.text, { passing: true });
+    case 'nothing':
+      return null;
+    default:
+      return line(key, block.text);
+  }
+}
+
+/**
+ * The lines of a copy, or null when nothing has to be said: its task is still at work, or, for the copy of a plain
+ * conversation, only its own work or its own session keeps it from being integrated.
+ * `since`: when the run last changed; `now`: the shared clock.
+ */
+export function holdOf(
+  copy: WorktreeView | null,
+  run: CopyTaskRun | null,
+  clock: { since: number; now: number } | null = null,
+): Hold | null {
+  if (run !== null && run.status !== 'to-validate') return null;
+  if (copy === null) {
+    if (run === null) return null;
+    const cancel: HoldAction = {
+      kind: 'cancel',
+      label: 'Annuler l’exécution',
+      title: 'La tâche revient dans la liste, à lancer ou à marquer terminée',
+    };
+    return {
+      lines: [line('missing', 'La copie de travail de la tâche est introuvable.', { action: cancel })],
+      note: null,
+      validate: false,
+    };
+  }
+  const blocks = copy.integrationBlocks ?? [];
+  if (run === null) {
+    const own = (block: IntegrationBlock): boolean =>
+      ['nothing', 'computing', 'unknown', 'copy-dirty'].includes(block.kind) ||
+      ((block.kind === 'session' || block.kind === 'busy') && block.place !== 'project');
+    if (copy.error !== null || blocks.every(own)) return null;
+    if (!copy.mergeInProgress && (!copy.ahead || copy.dirty)) return null;
+  }
+  const lines = blocks.flatMap((block, index) => blockLine(block, index, copy, run !== null) ?? []);
+  if (run === null) return { lines, note: null, validate: false };
+  const conflicts = blocks.some((block) => block.kind === 'conflicts');
+  const resolved = blocks.some((block) => block.kind === 'updating') && copy.remainingMarkers.length === 0;
+  const working = copy.resolver !== null && atWork(copy.resolver.status);
+  const unresolved = copy.mergeInProgress && (!resolved || working);
+  // « Valider » commits what the copy still holds and tries without a forecast that cannot be made.
+  const held = blocks.some((block) => !['nothing', 'unknown', 'copy-dirty'].includes(block.kind));
+  const validate = !conflicts && !unresolved && (run.review || resolved || !held);
+  let note: string | null = null;
+  if (conflicts || unresolved) note = null;
+  else if (run.review)
+    note = held ? 'Relecture demandée. Une fois validée, l’intégration part dès que possible.' : 'Relecture demandée.';
+  else if (resolved) note = null;
+  else if (held)
+    note = lines.every((entry) => entry.passing || entry.key.startsWith('target-dirty'))
+      ? 'L’intégration part toute seule dès que c’est levé.'
+      : null;
+  else if (lines.length === 0)
+    note =
+      run.reason !== null && clock !== null && clock.now - clock.since > STUCK_AFTER_MS
+        ? `Dernier essai : ${run.reason}`
+        : 'Plus rien ne bloque : l’intégration part dans quelques secondes.';
+  return { lines, note, validate };
+}
+
+/** [SPEC-UI-3] The integrations « À traiter » lists and the bell counts: held by something only the owner can lift. */
+export function integrationsToSettle(
+  pending: readonly PendingIntegration[],
+  projectId: string | null,
+  now: number,
+): PendingIntegration[] {
+  return pending.filter((entry) => {
+    if (projectId !== null && entry.projectId !== projectId) return false;
+    const hold = holdOf(entry.copy, entry.run, { since: entry.since, now });
+    if (hold === null) return false;
+    if (hold.lines.length > 0) return hold.lines.some((entry) => !entry.passing);
+    return !entry.run.review && entry.run.reason !== null && now - entry.since > STUCK_AFTER_MS;
+  });
+}

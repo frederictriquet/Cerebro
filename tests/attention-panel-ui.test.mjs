@@ -7,6 +7,8 @@ import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as backlog from '../shared/backlog.ts';
 import * as attentionItems from '../web/src/attention-items.ts';
+import * as integrationModel from '../web/src/integrations/integration-model.ts';
+import { view as copyView } from './fixtures/worktree-view.mjs';
 import * as format from '../web/src/format.ts';
 import * as routeModule from '../web/src/route.ts';
 
@@ -150,6 +152,8 @@ const { AttentionRow } = await (
   '../store.tsx': { useStore: () => store },
   '../../../shared/backlog.ts': backlog,
 });
+let heldIntegrations = [];
+let integrationsError = null;
 const { AttentionPanel } = await (
   await compile('attention/AttentionPanel')
 )({
@@ -164,6 +168,11 @@ const { AttentionPanel } = await (
   '../store.tsx': { useStore: () => store },
   '../attention-items.ts': attentionItems,
   './AttentionRow.tsx': { AttentionRow },
+  './IntegrationRow.tsx': {
+    IntegrationRow: ({ entry }) => h('li', { className: 'at-row', 'data-kind': 'integration' }, entry.title),
+  },
+  '../integrations/integration-model.ts': integrationModel,
+  '../integrations/context.ts': { useIntegrations: () => ({ pending: heldIntegrations, error: integrationsError }) },
   './attention.css': {},
 });
 
@@ -373,4 +382,37 @@ test('la session ouverte est marquée et le popover de la cloche est plus large 
   assert.match(rowOf(html, 'turn'), /^<li class="at-row turn active( colored)?"/);
   const css = await readFile(new URL('../web/src/attention/attention.css', import.meta.url), 'utf8');
   assert.match(css, /\.bell \.popover-panel \{[^}]*width: min\(540px/);
+});
+
+test('[SPEC-UI-3] a held integration is listed first, counted in the title and among « Bloquées »', () => {
+  current = sessions;
+  heldIntegrations = [
+    {
+      taskId: 't1',
+      projectId: 'p1',
+      title: 'Outils de session',
+      run: { id: 'r1', status: 'to-validate', review: false, reason: null },
+      since: now,
+      copy: copyView({
+        behind: 1,
+        integrationConflicts: ['a.txt'],
+        integrationBlocks: [{ kind: 'conflicts', text: 'Des conflits sont prévus.', files: ['a.txt'], count: 1 }],
+      }),
+    },
+  ];
+  try {
+    const html = panel();
+    assert.equal(rows(html)[0][1], 'integration');
+    assert.match(html, /<h2[^>]*>À traiter<span class="count">6<\/span><\/h2>/);
+    assert.match(html, /Bloquées 3/);
+    assert.equal(
+      rows(panel({ filter: 'reviews' })).some((row) => row[1] === 'integration'),
+      false,
+    );
+    integrationsError = 'Délai dépassé';
+    assert.match(panel(), /Intégrations en attente indisponibles : Délai dépassé/);
+  } finally {
+    heldIntegrations = [];
+    integrationsError = null;
+  }
 });

@@ -4,6 +4,7 @@ import { PROJECT_CHANGED } from './provenance.ts';
 import type { CreateSessionOptions } from './sessions.ts';
 import { errorMessage } from './util.ts';
 import type { WorktreeManager } from './worktrees.ts';
+import type { IntegrationBlock } from '../shared/worktrees.ts';
 
 /** What happened to the copy of a task: done, or the reason a person has to read. */
 export type CopyOutcome = { ok: true; detail: string | null } | { ok: false; reason: string };
@@ -67,12 +68,43 @@ export class TaskWorkspaces {
     }
   }
 
+  /**
+   * What holds the integration of the task now, once its conflicts are known; `fingerprint` changes with the state of
+   * the copy and of its target. Null without a copy.
+   */
+  async standing(taskId: string): Promise<{ blocks: IntegrationBlock[]; fingerprint: string | null } | null> {
+    const copy = this.worktrees.taskCopy(taskId);
+    if (copy === null) return null;
+    const view = await this.worktrees.settled(copy.id);
+    return {
+      blocks: (view.integrationBlocks ?? []).filter((block) => block.kind !== 'nothing'),
+      fingerprint: view.fingerprint,
+    };
+  }
+
+  /**
+   * [SPEC-WS-2] The owner validates a copy whose conflicts were resolved: the update in progress is committed first.
+   * `resolver`: the session that resolved them, which has nothing left to do. Nothing in progress is a success.
+   */
+  async finishUpdate(taskId: string): Promise<{ ok: true; resolver: string | null } | { ok: false; reason: string }> {
+    const copy = this.worktrees.taskCopy(taskId);
+    if (copy === null) return { ok: true, resolver: null };
+    try {
+      const view = await this.worktrees.get(copy.id);
+      if (!view.mergeInProgress) return { ok: true, resolver: null };
+      await this.worktrees.finishTargetUpdate(copy.id);
+      return { ok: true, resolver: view.resolver?.sessionId ?? null };
+    } catch (cause) {
+      return { ok: false, reason: errorMessage(cause) };
+    }
+  }
+
   /** « Valider » ([SPEC-WS-2]): merges the copy into the branch of the project folder, or names what blocks it. */
   async integrate(taskId: string): Promise<IntegrationOutcome> {
     const copy = this.worktrees.taskCopy(taskId);
     if (copy === null) return { ok: false, reason: 'La copie de la tâche est introuvable.' };
     try {
-      const view = await this.worktrees.get(copy.id);
+      const view = await this.worktrees.settled(copy.id);
       // Sub-tasks that changed nothing leave nothing to merge: the task is complete all the same.
       if (view.ahead === 0 && !view.dirty) return { ok: true, merged: false, detail: 'Rien à réintégrer.' };
       const operation = await this.worktrees.integrate(copy.id);

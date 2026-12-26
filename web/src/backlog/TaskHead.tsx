@@ -6,6 +6,8 @@ import { isPlannableTask } from '../agenda/drop-model.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { errorMessage } from '../format.ts';
 import { planTaskKey, requestFocus } from '../focus-request.ts';
+import { useIntegrations } from '../integrations/context.ts';
+import { TaskIntegrationHold } from '../integrations/IntegrationHold.tsx';
 import { go, href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { useBacklog } from './context.ts';
@@ -68,6 +70,8 @@ export function TaskHead({
   const waitsForTasks = task.dependsOn.some((id) => tasks.some((other) => other.id === id && other.status !== 'done'));
   const plannable = isPlannableTask(task);
   const wait = task.status === 'started' ? sessionWait(state.session) : null;
+  // What lifts the hold on its integration leads then, not a new session.
+  const integrationHeld = useIntegrations().pending.some((entry) => entry.taskId === task.id);
   const { run, busy, error } = useAsyncAction(
     async (action: DecisionAction) => {
       if (action === 'launch' || action === 'launch-review' || action === 'launch-anyway') {
@@ -239,10 +243,11 @@ export function TaskHead({
           </a>
         </div>
       ) : null}
+      <TaskIntegrationHold taskId={task.id} />
       <div className="insp-gestures">
         {chips.map((chip, index) =>
           small(chip.key, chip.label, chip.onClick, {
-            primary: index === 0 && wait === null,
+            primary: index === 0 && wait === null && !integrationHeld,
             title: chip.title,
             disabled: chip.disabled,
           }),

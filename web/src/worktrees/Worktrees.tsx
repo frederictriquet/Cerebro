@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { WorkspaceMode } from '../../../shared/types.ts';
 import { Help } from '../Help.tsx';
@@ -15,6 +15,8 @@ import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { errorMessage } from '../format.ts';
 import { CopiesTable } from '../git/CopiesTable.tsx';
 import { CopyInspector } from '../git/CopyInspector.tsx';
+import { resolveConflicts, validateIntegration } from '../integrations/integration-api.ts';
+import { useIntegrations } from '../integrations/context.ts';
 import { useStore } from '../store.tsx';
 import '../worktrees.css';
 import { CleanedHistory } from './CleanedHistory.tsx';
@@ -99,10 +101,21 @@ function WorktreesPanel({
     forget,
   } = useWorktreeInventory(path, machineBase, projectId);
   const refreshCopies = useRefreshCopiesToIntegrate();
+  const { pending, refresh: refreshIntegrations } = useIntegrations();
   /** The badge and the home count the copies from their own reading: it follows what is done here at once. */
   const refresh = async (): Promise<void> => {
-    await Promise.all([refreshInventory(), refreshCopies()]);
+    await Promise.all([refreshInventory(), refreshCopies(), refreshIntegrations()]);
   };
+  // An integration that ended, or changed state, by itself: the table shows it at once.
+  const standing = pending
+    .map((entry) => `${entry.run.id} ${entry.copy?.head} ${entry.copy?.integrationBlocks?.map((b) => b.kind).join()}`)
+    .join('|');
+  const shown = useRef(standing);
+  useEffect(() => {
+    if (shown.current === standing) return;
+    shown.current = standing;
+    void Promise.all([refreshInventory(), refreshCopies()]);
+  }, [standing, refreshInventory, refreshCopies]);
   /** One Git action on a copy at a time: it locks the panel and its error replaces the previous one. */
   const { run: perform, busy, error, setError } = useAsyncAction((action: () => Promise<void>) => action());
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -117,6 +130,13 @@ function WorktreesPanel({
   // No apiBase() check after the requests: switching machines remounts the whole tree (StoreProvider keyed by machine).
   const prepare = async (view: WorktreeView, kind: 'merge' | 'remove', deleteIgnored = false): Promise<void> => {
     await perform(async () => {
+      // [SPEC-WS-2] Integrating the copy of a task to validate is « Valider »: the task ends the same way.
+      if (kind === 'merge' && view.taskRun?.status === 'to-validate') {
+        const reason = await validateIntegration(view.taskRun.id);
+        await refresh();
+        if (reason !== null) throw new Error(reason);
+        return;
+      }
       const prepared = await apiParsed(`/api/worktrees/${view.id}/prepare-${kind}`, parsePreparedWorktreeOperation, {
         method: 'POST',
         body: JSON.stringify({ deleteIgnored }),
@@ -167,6 +187,15 @@ function WorktreesPanel({
       await refresh();
     });
   };
+  const resolve = async (view: WorktreeView): Promise<void> => {
+    await perform(async () => {
+      try {
+        await resolveConflicts(view.id);
+      } finally {
+        await refresh();
+      }
+    });
+  };
   const chooseTarget = async (view: WorktreeView, branch: string): Promise<void> => {
     await perform(async () => {
       await api(`/api/worktrees/${view.id}/target`, { method: 'PATCH', body: JSON.stringify({ branch }) });
@@ -186,6 +215,7 @@ function WorktreesPanel({
   const actions: WorktreeActions = {
     prepare,
     act,
+    resolve,
     chooseTarget,
     discard: setDiscarding,
     commit: (view, reviewed) => setCommitting({ view, reviewed }),
@@ -305,6 +335,7 @@ function WorktreesPanel({
                 selectedId={selectedView?.id ?? null}
                 locked={busy}
                 actions={actions}
+                onChanged={() => void refresh()}
               />
               {selectedView
                 ? placeInspector(
@@ -315,6 +346,7 @@ function WorktreesPanel({
                       result={results.get(selectedView.id)}
                       resolver={resolvers.get(selectedView.id)}
                       actions={actions}
+                      onChanged={() => void refresh()}
                       onClose={() => setSelected(null)}
                       onEditor={onEditor}
                     />,

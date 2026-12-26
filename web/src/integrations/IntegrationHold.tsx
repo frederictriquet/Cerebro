@@ -1,0 +1,150 @@
+import { useState } from 'react';
+import type { CopyTaskRun, WorktreeView } from '../../../shared/worktrees.ts';
+import { ActivityStatus } from '../ActivityStatus.tsx';
+import { useAsyncAction } from '../async-action.ts';
+import { cancelRun } from '../pipeline/pipeline-api.ts';
+import { useNow } from '../polling.tsx';
+import { href } from '../route.ts';
+import { finishUpdate, resolveConflicts, resolveWithSession, validateIntegration } from './integration-api.ts';
+import { holdOf, type HoldAction } from './integration-model.ts';
+import { useIntegrations } from './context.ts';
+import './integrations.css';
+
+/**
+ * [SPEC-PL-7] [SPEC-UI-8] What holds the integration of a copy now, one line per reason with the button that lifts it,
+ * and « Valider ». The same block in the Git space, the Pipeline, the inspector of a task and « À traiter ».
+ */
+export function IntegrationHold({
+  copy,
+  run,
+  since = null,
+  onDone,
+  onNavigate,
+}: {
+  copy: WorktreeView | null;
+  /** The run of the task of the copy; null for the copy of a plain conversation. */
+  run: CopyTaskRun | null;
+  since?: number | null;
+  /** After an action: the screen reads again what it shows besides this block. */
+  onDone?: () => void;
+  onNavigate?: () => void;
+}) {
+  const { refresh, commit } = useIntegrations();
+  const now = useNow();
+  const [doing, setDoing] = useState<string | null>(null);
+  const hold = holdOf(copy, run, since === null ? null : { since, now });
+  const {
+    run: perform,
+    busy,
+    error,
+  } = useAsyncAction(async (label: string, work: () => Promise<void>) => {
+    setDoing(label);
+    try {
+      await work();
+    } finally {
+      // Read again after a failure too: half of the work may be done, or the reason may have changed.
+      await refresh();
+      onDone?.();
+    }
+  });
+  if (hold === null) return null;
+
+  const validate = async (): Promise<void> => {
+    if (run === null) return;
+    const reason = await validateIntegration(run.id);
+    // A reason the lines above already say is not said twice: validated, the integration goes by itself once it is lifted.
+    if (reason !== null && !copy?.mergeBlockers.some((blocker) => reason.includes(blocker))) throw new Error(reason);
+  };
+  const act = (action: HoldAction): void => {
+    if (action.kind === 'cancel' && run !== null) void perform(action.label, () => cancelRun(run.id));
+    if (copy === null) return;
+    if (action.kind === 'commit-project') commit(copy, 'project');
+    else if (action.kind === 'commit-copy') commit(copy, 'copy');
+    else if (action.kind === 'resolve') void perform(action.label, () => resolveConflicts(copy.id));
+    else if (action.kind === 'resolve-ai') void perform(action.label, () => resolveWithSession(copy.id));
+    else if (action.kind === 'finish-update') void perform(action.label, () => finishUpdate(copy.id));
+  };
+  const label = (text: string) => (
+    <ActivityStatus active={busy && doing === text}>{busy && doing === text ? `${text}…` : text}</ActivityStatus>
+  );
+
+  return (
+    <div
+      className={`ih${hold.lines.some((line) => !line.passing) ? '' : ' calm'}`}
+      role="group"
+      aria-label="Intégration"
+    >
+      {hold.lines.length === 0 ? null : (
+        <ul className="ih-lines">
+          {hold.lines.map((line) => (
+            <li key={line.key} className={line.passing ? 'passing' : undefined}>
+              {line.files.length === 0 ? (
+                <span className="ih-text">{line.text}</span>
+              ) : (
+                <details className="ih-text">
+                  <summary>{line.text}</summary>
+                  <ul className="ih-files">
+                    {line.files.map((file) => (
+                      <li key={file}>
+                        <code>{file}</code>
+                      </li>
+                    ))}
+                    {line.more > 0 ? <li>et {line.more} de plus</li> : null}
+                  </ul>
+                </details>
+              )}
+              {line.action === null ? null : line.action.kind === 'open-session' ? (
+                <a
+                  className="btn sm"
+                  title={line.action.title}
+                  href={href(`#/s/${line.action.sessionId}`)}
+                  onClick={onNavigate}
+                >
+                  {line.action.label}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className={`btn sm${hold.validate ? '' : ' primary'}`}
+                  title={line.action.title}
+                  disabled={busy}
+                  onClick={() => act(line.action!)}
+                >
+                  {label(line.action.label)}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {hold.note === null && !hold.validate ? null : (
+        <div className="ih-foot">
+          {hold.note === null ? null : <span className="ih-note">{hold.note}</span>}
+          {hold.validate ? (
+            <button
+              type="button"
+              className="btn sm primary"
+              title="Intègre la copie et termine la tâche"
+              disabled={busy}
+              onClick={() => void perform('Valider', validate)}
+            >
+              {label('Valider')}
+            </button>
+          ) : null}
+        </div>
+      )}
+      {error === null ? null : (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The block of the task `taskId`; nothing when its integration does not wait. */
+export function TaskIntegrationHold({ taskId }: { taskId: string }) {
+  const entry = useIntegrations().pending.find((candidate) => candidate.taskId === taskId);
+  if (entry === undefined) return null;
+  return <IntegrationHold copy={entry.copy} run={entry.run} since={entry.since} />;
+}

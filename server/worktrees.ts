@@ -14,19 +14,25 @@ import { repositoryActivity, sessionBusy, type RepositoryActivity } from './repo
 import { copyIgnoredContext, sessionWorkspaces, workspaceFor } from './provenance.ts';
 import { regularFileSignature, workspaceFileSignature } from './workspace-files.ts';
 import { branchLabel, git, GitError, gitEnv, parseStatusZ, repositoryRoot, splitZ } from './git.ts';
-import type {
-  AutomaticCleanup,
-  PreparedWorktreeOperation,
-  StartingContent,
-  StartingContentDiscard,
-  StartingContentPlan,
-  StartingContentStep,
-  StartingOrigin,
-  WorktreeInventory,
-  WorktreeOperation,
-  WorktreeRecord,
-  WorktreeView,
+import {
+  BLOCK_FILES_LIMIT,
+  INTEGRATION_CONFLICTS,
+  type AutomaticCleanup,
+  type CopyTaskRun,
+  type IntegrationBlock,
+  type PendingIntegration,
+  type PreparedWorktreeOperation,
+  type StartingContent,
+  type StartingContentDiscard,
+  type StartingContentPlan,
+  type StartingContentStep,
+  type StartingOrigin,
+  type WorktreeInventory,
+  type WorktreeOperation,
+  type WorktreeRecord,
+  type WorktreeView,
 } from '../shared/worktrees.ts';
+import { taskExcerpt } from '../shared/analysis.ts';
 import type { Workspace } from '../shared/git.ts';
 import { errorMessage } from './util.ts';
 import { isActiveRun } from '../shared/backlog.ts';
@@ -46,8 +52,6 @@ function mergeTreeAvailable(): Promise<boolean> {
     () => false,
   ));
 }
-/** Merge blocker while the integration is forecast to leave conflicts. */
-const INTEGRATION_CONFLICTS = 'Des conflits sont prévus avec la cible : mettez d’abord la copie à jour.';
 /** Shown with the conflict forecast when Git is too old to simulate the merge itself. */
 const APPROXIMATE_FORECAST =
   'Prévision approchée (Git antérieur à 2.38) : les renommages de dossiers et les fichiers renommés des deux côtés ne sont pas suivis.';
@@ -1013,6 +1017,7 @@ function actionBlockers(view: WorktreeView, kind: 'merge' | 'remove', deleteIgno
     ? view.removeBlockers.filter((reason) => reason !== ignoredReason(view.ignored ?? 0))
     : view.removeBlockers;
 }
+const forecastKey = (view: WorktreeView): string => `${view.path}\0${view.head}\0${view.targetHead}`;
 function activityReasons(activity: RepositoryActivity, removing: boolean): string[] {
   const repeat = (count: number, reason: string): string[] => Array.from({ length: count }, () => reason);
   return [
@@ -1024,6 +1029,33 @@ function activityReasons(activity: RepositoryActivity, removing: boolean): strin
     ...(removing ? repeat(activity.epics, 'Un epic utilise encore ce worktree.') : []),
   ];
 }
+
+/** The same activity as blocks of an integration: each session at work is named, so that a screen can open it. */
+function activityBlocks(activity: RepositoryActivity, place: 'copy' | 'project'): IntegrationBlock[] {
+  const sessions = activity.sessions.filter((session) => sessionBusy(session.status));
+  return [
+    ...sessions.map((session): IntegrationBlock => ({
+      kind: 'session',
+      text: `Session ${session.title} (${session.status}).`,
+      session: { id: session.id, title: session.title, status: session.status },
+      place,
+    })),
+    ...activityReasons({ ...activity, sessions: [] }, false).map((text): IntegrationBlock => ({
+      kind: 'busy',
+      text,
+      place,
+    })),
+  ];
+}
+/** Adds what holds the integration of a copy, for the screens and for the actions that refuse on it. */
+function hold(view: WorktreeView, blocks: IntegrationBlock[]): void {
+  (view.integrationBlocks ??= []).push(...blocks);
+  view.mergeBlockers.push(...blocks.map((block) => block.text));
+}
+const firstFiles = (files: string[]): Pick<IntegrationBlock, 'files' | 'count'> => ({
+  files: files.slice(0, BLOCK_FILES_LIMIT),
+  count: files.length,
+});
 
 export class WorktreeManager {
   private db: CerebroDatabase;
@@ -1274,7 +1306,11 @@ export class WorktreeManager {
   async list(projectId?: string): Promise<WorktreeInventory> {
     const key = projectId ?? '';
     const last = this.listed.get(key);
-    if (last !== undefined && last.writes === recordWrites) {
+    // A listing made while conflicts were being forecast is read again at once: the forecast follows within seconds.
+    const forecasting = last?.value.worktrees.some((view) =>
+      view.integrationBlocks?.some((block) => block.kind === 'computing'),
+    );
+    if (last !== undefined && last.writes === recordWrites && forecasting !== true) {
       if (Date.now() - last.at >= this.listFreshMs) this.readAgain(key, projectId);
       return last.value;
     }
@@ -1402,6 +1438,7 @@ export class WorktreeManager {
       view.integration = 'unknown';
       view.fingerprint = null;
       view.mergeBlockers = [view.error];
+      view.integrationBlocks = [{ kind: 'other', text: view.error }];
       view.removeBlockers = [view.error];
     }
     return view;
@@ -1432,6 +1469,8 @@ export class WorktreeManager {
       mergeInProgress: false,
       activeSessions: [],
       mergeBlockers: [],
+      integrationBlocks: [],
+      taskRun: this.taskRunOf(record),
       removeBlockers: [],
       fingerprint: null,
       error: null,
@@ -1445,6 +1484,50 @@ export class WorktreeManager {
       remainingMarkers: [],
       resolver: null,
     };
+  }
+  private taskRunOf(record: WorktreeRecord): CopyTaskRun | null {
+    if (record.taskId === undefined) return null;
+    const statuses = OPEN_RUN_STATUSES.map(() => '?').join(',');
+    const row = this.db.connection
+      .prepare(`SELECT id, status, review, reason FROM task_runs WHERE task_id = ? AND status IN (${statuses}) LIMIT 1`)
+      .get(record.taskId, ...OPEN_RUN_STATUSES) as
+      { id: string; status: CopyTaskRun['status']; review: number; reason: string | null } | undefined;
+    return row === undefined ? null : { id: row.id, status: row.status, review: row.review === 1, reason: row.reason };
+  }
+  /**
+   * [SPEC-PL-7] The finished tasks that wait to be integrated, the oldest first, each with its copy read from Git now:
+   * the reasons shown are those of this moment, not those of the last attempt.
+   */
+  async pendingIntegrations(): Promise<PendingIntegration[]> {
+    const rows = this.db.connection
+      .prepare(
+        `SELECT r.id, r.task_id, r.review, r.reason, r.updated_at, t.project_id, t.text
+         FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'to-validate' ORDER BY r.updated_at, r.rowid`,
+      )
+      .all() as {
+      id: string;
+      task_id: string;
+      review: number;
+      reason: string | null;
+      updated_at: number;
+      project_id: string;
+      text: string;
+    }[];
+    if (rows.length === 0) return [];
+    await this.sync();
+    return Promise.all(
+      rows.map(async (row) => {
+        const copy = this.taskCopy(row.task_id);
+        return {
+          taskId: row.task_id,
+          projectId: row.project_id,
+          title: taskExcerpt(row.text),
+          run: { id: row.id, status: 'to-validate' as const, review: row.review === 1, reason: row.reason },
+          since: row.updated_at,
+          copy: copy === null ? null : await this.inspect(copy),
+        };
+      }),
+    );
   }
   /** The session launched to resolve the merge in progress, as long as it is still the merge it was launched for. */
   private async inspectResolver(
@@ -1530,34 +1613,46 @@ export class WorktreeManager {
   ): Promise<void> {
     const activity = repositoryActivity(this.db, record.path);
     view.activeSessions = activity.sessions.map((s) => ({ id: s.id, title: s.title, status: s.status }));
-    const commonBlockers: string[] = [];
+    const common: IntegrationBlock[] = [];
+    const add = (kind: IntegrationBlock['kind'], text: string, more: Partial<IntegrationBlock> = {}): void => {
+      common.push({ kind, text, ...more });
+    };
     if (view.operation?.status === 'running' && view.operation.id !== ownOperation)
-      commonBlockers.push('Une opération Git utilise ce worktree.');
-    if (!record.managed || view.primary)
-      commonBlockers.push('Worktree principal ou géré hors de Cerebro : lecture seule.');
+      add('busy', 'Une opération Git utilise ce worktree.');
+    if (!record.managed || view.primary) add('other', 'Worktree principal ou géré hors de Cerebro : lecture seule.');
     if (view.branch !== record.expectedBranch || !view.branch)
-      commonBlockers.push('Branche du worktree changée ou détachée : vérifier son identité.');
+      add('other', 'Branche du worktree changée ou détachée : vérifier son identité.');
     if (!record.targetBranch || !view.targetHead || record.targetBranch === view.branch)
-      commonBlockers.push('Choisissez une branche cible distincte et existante.');
+      add('other', 'Choisissez une branche cible distincte et existante.');
     if (view.mergeInProgress)
-      commonBlockers.push('Un merge est en cours dans la copie : terminez-le ou annulez-le avant cette action.');
+      add('updating', 'Un merge est en cours dans la copie : terminez-le ou annulez-le avant cette action.', {
+        ...firstFiles([...new Set([...view.conflicts, ...view.remainingMarkers])]),
+      });
     if (view.dirty && !view.mergeInProgress)
-      commonBlockers.push(
+      add(
+        'copy-dirty',
         `La copie contient ${view.dirty} fichier(s) modifié(s) non commité(s) : commitez-les, ou retirez le contenu de départ, avant cette action.`,
+        { files: view.files.slice(0, BLOCK_FILES_LIMIT), count: view.dirty },
       );
-    if (entry.locked || existsSync(join(gitDir, 'index.lock')))
-      commonBlockers.push('Worktree ou index verrouillé par Git.');
-    if ((await this.services.pushes.current(record.path))?.status === 'running')
-      commonBlockers.push('Un push est en cours.');
-    view.removeBlockers = [...commonBlockers, ...activityReasons(activity, true)];
+    if (entry.locked || existsSync(join(gitDir, 'index.lock'))) add('other', 'Worktree ou index verrouillé par Git.');
+    if ((await this.services.pushes.current(record.path))?.status === 'running') add('busy', 'Un push est en cours.');
+    view.removeBlockers = [...common.map((block) => block.text), ...activityReasons(activity, true)];
     if (view.ahead === null || view.ahead > 0)
       view.removeBlockers.push('Des commits restent à intégrer, ou leur intégration ne peut pas être vérifiée.');
     if (view.ignored) view.removeBlockers.push(ignoredReason(view.ignored));
-    view.mergeBlockers = [...commonBlockers, ...activityReasons(activity, false)];
-    if (!view.targetPath) view.mergeBlockers.push('La branche cible doit être ouverte dans un worktree Git.');
-    if (view.ahead === 0) view.mergeBlockers.push('Aucun nouveau commit à intégrer.');
+    hold(view, [...common, ...activityBlocks(activity, 'copy')]);
+    if (!view.targetPath)
+      hold(view, [{ kind: 'other', text: 'La branche cible doit être ouverte dans un worktree Git.' }]);
+    if (view.ahead === 0) hold(view, [{ kind: 'nothing', text: 'Aucun nouveau commit à intégrer.' }]);
     // The conflicts are resolved in the copy, never in the project folder; an unknown forecast does not block.
-    if (view.integrationConflicts?.length) view.mergeBlockers.push(INTEGRATION_CONFLICTS);
+    if (view.integrationConflicts?.length)
+      hold(view, [{ kind: 'conflicts', text: INTEGRATION_CONFLICTS, ...firstFiles(view.integrationConflicts) }]);
+    else if (view.ahead && view.behind && !view.mergeInProgress && view.integrationConflicts === null)
+      view.integrationBlocks!.push(
+        this.forecasts.has(forecastKey(view))
+          ? { kind: 'unknown', text: 'Les conflits avec la cible n’ont pas pu être calculés.' }
+          : { kind: 'computing', text: 'Les conflits avec la cible sont en cours de calcul.' },
+      );
   }
   /**
    * What prevents a merge into the target worktree: uncommitted files, an operation in progress or a session at
@@ -1569,18 +1664,26 @@ export class WorktreeManager {
     // Every copy of a project has the same target folder: a pass reads it once.
     const reading = pass === undefined ? readTarget(path) : once(pass.targets, path, () => readTarget(path));
     const { status: dirty, pending } = await reading;
-    view.targetDirty = parseStatusZ(dirty).length;
+    const targetFiles = parseStatusZ(dirty);
+    view.targetDirty = targetFiles.length;
     if (view.targetDirty)
-      view.mergeBlockers.push(
-        `Le dossier cible doit être propre : ${view.targetPath} contient ${view.targetDirty} fichier(s) non commité(s). Commitez-les d’abord (« Commit / push du projet »).`,
-      );
+      hold(view, [
+        {
+          kind: 'target-dirty',
+          text: `Le dossier cible doit être propre : ${view.targetPath} contient ${view.targetDirty} fichier(s) non commité(s). Commitez-les d’abord (« Commit / push du projet »).`,
+          ...firstFiles(targetFiles),
+        },
+      ]);
     if (pending.length)
-      view.mergeBlockers.push(
-        `Le dossier cible doit être propre : une opération Git est en cours dans ${view.targetPath}.`,
-      );
+      hold(view, [
+        {
+          kind: 'target-operation',
+          text: `Le dossier cible doit être propre : une opération Git est en cours dans ${view.targetPath}.`,
+        },
+      ]);
     if ((await this.services.pulls?.current(view.targetPath))?.status === 'running')
-      view.mergeBlockers.push('Un pull est en cours dans le dossier cible.');
-    view.mergeBlockers.push(...activityReasons(repositoryActivity(this.db, view.targetPath), false));
+      hold(view, [{ kind: 'busy', text: 'Un pull est en cours dans le dossier cible.', place: 'project' }]);
+    hold(view, activityBlocks(repositoryActivity(this.db, view.targetPath), 'project'));
     return hash(dirty + '\0' + JSON.stringify(pending));
   }
   async target(id: string, branch: unknown): Promise<WorktreeView> {
@@ -1749,7 +1852,7 @@ export class WorktreeManager {
    * a copy far behind its target: it runs in the background, one at a time, and appears at a later refresh.
    */
   private forecast(view: WorktreeView): string[] | null {
-    const key = `${view.path}\0${view.head}\0${view.targetHead}`;
+    const key = forecastKey(view);
     if (this.forecasts.has(key)) return this.forecasts.get(key)!;
     if (this.closed || this.forecastQueued.has(key)) return null;
     this.forecastQueued.add(key);
@@ -1777,6 +1880,13 @@ export class WorktreeManager {
     this.pending.add(task);
     void task.finally(() => this.pending.delete(task));
     return null;
+  }
+  /** `get`, once the conflicts with the target are known: an integration never starts on a forecast still being made. */
+  async settled(id: string): Promise<WorktreeView> {
+    const view = await this.get(id);
+    if (!view.integrationBlocks?.some((block) => block.kind === 'computing')) return view;
+    await this.forecastQueue;
+    return this.get(id);
   }
   private async assertEditable(view: WorktreeView): Promise<void> {
     if (this.closed) throw new WorktreeError('Serveur en cours d’arrêt.');
@@ -2417,6 +2527,8 @@ export class WorktreeManager {
     } finally {
       operation.finishedAt = Date.now();
       this.saveOperation(operation);
+      // The listing kept from before the operation shows the copy as still to integrate or to remove.
+      this.listed.clear();
     }
   }
   /**

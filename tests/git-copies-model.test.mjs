@@ -382,6 +382,7 @@ test('the action of a row calls the handler of the panel that matches it', () =>
     discard: (copy) => calls.push(['discard', copy.id]),
     commit: (copy) => calls.push(['commit', copy.id]),
     act: async (copy, name) => calls.push(['act', copy.id, name]),
+    resolve: async (copy) => calls.push(['resolve', copy.id]),
     prepare: async (copy, kind, deleteIgnored) => calls.push(['prepare', copy.id, kind, deleteIgnored]),
     toggle: (id) => calls.push(['toggle', id]),
     chooseTarget: async () => {},
@@ -411,8 +412,8 @@ test('the action of a row calls the handler of the panel that matches it', () =>
   );
   assert.deepEqual(
     run(view({ integrationConflicts: ['a.txt'], behind: 1 })),
-    [['act', 'copy-1', 'update-from-target']],
-    'a forecast conflict asks for the update first',
+    [['resolve', 'copy-1']],
+    'a forecast conflict is resolved first',
   );
   assert.deepEqual(run(view()), [['prepare', 'copy-1', 'merge', undefined]]);
   assert.deepEqual(
@@ -494,7 +495,7 @@ test('the copies to integrate are the rows of the Git table whose action is « I
     ['unsaved', 'Créer le commit'],
     ['unchecked', 'Diff'],
     ['integrated', 'Retirer la copie'],
-    ['forecast', 'Mettre à jour'],
+    ['forecast', 'Résoudre les conflits'],
     ['resolving', 'Résoudre…'],
     ['failedUnsaved', 'Créer le commit'],
     ['unreadable', null],
@@ -529,4 +530,23 @@ test('the phase of an integration comes from the operation and the blockers the 
   assert.equal(phase({ operation: { kind: 'remove', status: 'failed', error: null, sourceHead: 'x' } }), 'ready');
   // A failed merge finished by hand (the commits are in the target) is dropped, like its notice.
   assert.equal(phase({ ahead: 0, integration: 'integrated', head: 'x', operation: merge('failed') }), 'ready');
+});
+
+test('[SPEC-WS-2] the copy of a task: « Diff » only while it works, « Valider » once it is finished', () => {
+  const run = (status) => ({ id: 'r1', status, review: false, reason: null });
+  assert.equal(copyAction(view({ taskRun: run('active') }), false), null);
+  assert.equal(copyAction(view({ taskRun: run('launching') }), false), null);
+  assert.match(integrateReason(view({ taskRun: run('active') }), false), /La tâche travaille encore/);
+  const ready = copyAction(view({ taskRun: run('to-validate') }), false);
+  assert.deepEqual([ready.kind, ready.label, ready.disabled], ['integrate', 'Valider', false]);
+  assert.equal(copyAction(view({ taskRun: null }), false).label, 'Intégrer');
+});
+
+test('conflicts still being computed, or that could not be, are not said to be « aucun »', () => {
+  const waiting = (kind) =>
+    view({ behind: 1, integrationConflicts: null, integrationBlocks: [{ kind, text: 'Conflits.' }] });
+  assert.equal(copyConflicts(waiting('computing')).text, 'calcul…');
+  assert.equal(copyState(waiting('computing')).text, 'Calcul des conflits');
+  assert.equal(copyConflicts(waiting('unknown')).text, 'non calculés');
+  assert.equal(copyConflicts(view({ behind: 1, integrationConflicts: [] })).text, 'aucun');
 });

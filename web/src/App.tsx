@@ -21,6 +21,7 @@ import { StoreProvider, useStore } from './store.tsx';
 import { TodosProvider } from './todos-state.tsx';
 import { go, useMachine, useRoute } from './route.ts';
 import { NowProvider, usePolling } from './polling.tsx';
+import { IntegrationsProvider } from './integrations/Integrations.tsx';
 import { CopiesToIntegrateProvider } from './worktrees/CopiesToIntegrate.tsx';
 import type { PeerNotice } from '../../shared/machine.ts';
 
@@ -233,7 +234,9 @@ export function App() {
             </Suspense>
           ) : (
             <TodosProvider>
-              <Shell />
+              <IntegrationsProvider>
+                <Shell />
+              </IntegrationsProvider>
             </TodosProvider>
           )}
         </StoreProvider>

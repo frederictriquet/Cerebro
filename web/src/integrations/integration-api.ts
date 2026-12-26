@@ -1,0 +1,36 @@
+import { parseSession } from '../../../shared/types.ts';
+import { parsePendingIntegrations, parseWorktreeView, type PendingIntegration } from '../../../shared/worktrees.ts';
+import { api, ApiError, apiParsed, apiPath } from '../api.ts';
+
+/** `null`: the machine runs a version that does not list them. */
+export async function loadIntegrations(): Promise<PendingIntegration[] | null> {
+  try {
+    return (await apiParsed('/api/integrations', parsePendingIntegrations)).integrations;
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return null;
+    throw cause;
+  }
+}
+
+/** « Valider »: integrates the copy and ends the task. Answers why it could not be done yet, or null. */
+export async function validateIntegration(runId: string): Promise<string | null> {
+  const answer = await api(apiPath`/api/task-runs/${runId}/validate`, { method: 'POST', body: '{}' });
+  const reason = typeof answer === 'object' && answer !== null ? (answer as { reason?: unknown }).reason : null;
+  return typeof reason === 'string' && reason !== '' ? reason : null;
+}
+
+export async function resolveWithSession(copyId: string): Promise<void> {
+  await apiParsed(apiPath`/api/worktrees/${copyId}/resolve-conflicts`, parseSession, { method: 'POST' });
+}
+
+/** « Résoudre les conflits »: merges the target into the copy, then a session resolves what is left in conflict. */
+export async function resolveConflicts(copyId: string): Promise<void> {
+  const view = await apiParsed(apiPath`/api/worktrees/${copyId}/update-from-target`, parseWorktreeView, {
+    method: 'POST',
+  });
+  if (view.mergeInProgress) await resolveWithSession(copyId);
+}
+
+export async function finishUpdate(copyId: string): Promise<void> {
+  await api(apiPath`/api/worktrees/${copyId}/update-from-target/finish`, { method: 'POST' });
+}

@@ -31,15 +31,23 @@ function fixture() {
   const deleted = [];
   const alerts = [];
   const typed = [];
+  const notices = [];
   const changes = [];
   const behave = { typeOk: true, onType: null };
   const calls = [];
   const outcome = {
+    standing: { blocks: [], fingerprint: 'f1' },
+    update: { ok: true, resolver: null },
     commit: { ok: true, detail: 'abc' },
     integrate: { ok: true, detail: 'master', merged: true },
   };
   const clock = { at: new Date(2026, 11, 21, 12, 0).getTime() };
   const workspaces = {
+    standing: async (taskId) => {
+      calls.push(`standing ${taskId}`);
+      return outcome.standing;
+    },
+    finishUpdate: async () => outcome.update,
     describe: () => null,
     launchOptions: (taskId) => ({ isolateForTask: taskId }),
     commit: async (taskId) => {
@@ -90,6 +98,7 @@ function fixture() {
       db.updateSession(id, { status: 'running' });
       return true;
     },
+    notify: (text) => notices.push(text),
     now: () => clock.at,
     pickAccount: async () => ({ account: 'second', load: 0 }),
     retryWaitMs: 1,
@@ -137,6 +146,7 @@ function fixture() {
     deleted,
     alerts,
     typed,
+    notices,
     changes,
     behave,
     settings,
@@ -672,4 +682,97 @@ test('[SPEC-PL-9] an answer that cannot be typed fails the run and is kept with 
   f.behave.typeOk = true;
   await f.scheduler.tick();
   assert.equal(f.typed.length, 2, 'it is typed again once the run is retried or the session takes it');
+});
+
+/** A finished task whose integration was refused, the clock past the next look. */
+async function held(f, fields = {}, reason = 'Le dossier cible doit être propre') {
+  const started = await start(f, f.project(), 1, fields);
+  f.outcome.integrate = { ok: false, reason };
+  f.execution.stepDone(started.session.id, 'fini');
+  f.finish(started.session, 'idle');
+  await f.scheduler.tick();
+  await Promise.all([...f.execution.finishing.values()]);
+  assert.equal(f.runs.get(started.run.id).status, 'to-validate');
+  f.calls.length = 0;
+  return started;
+}
+/** One pass of the scheduler `ms` later, waited for to its end. */
+async function look(f, ms = 5000) {
+  f.clock.at += ms;
+  await f.execution.supervise();
+  await Promise.all([...f.execution.watched.values()].map((entry) => entry.looking));
+}
+const dirty = { blocks: [{ kind: 'target-dirty', text: '54 fichiers' }], fingerprint: 'f1' };
+
+test('[SPEC-PL-7] a held integration goes by itself once nothing holds it, and is looked at every five seconds', async () => {
+  const f = fixture();
+  const { task, run } = await held(f);
+  f.outcome.standing = dirty;
+  await look(f);
+  assert.deepEqual(f.calls, [`standing ${task.id}`], 'nothing is attempted while the folder is not clean');
+  await look(f, 1000);
+  assert.equal(f.calls.length, 1, 'not looked at again so soon');
+  f.outcome.standing = { blocks: [], fingerprint: 'f2' };
+  f.outcome.integrate = { ok: true, detail: 'master', merged: true };
+  await look(f);
+  assert.equal(f.runs.get(run.id).status, 'done');
+  assert.equal(f.db.getTask(task.id).status, 'done');
+  assert.deepEqual(f.notices, []);
+});
+
+test('[SPEC-PL-7] an attempt refused although nothing held it is not repeated on the same state', async () => {
+  const f = fixture();
+  const { run } = await held(f);
+  f.outcome.integrate = { ok: false, reason: 'pre-merge hook refused' };
+  await look(f);
+  const attempts = () => f.calls.filter((call) => call.startsWith('integrate')).length;
+  assert.equal(attempts(), 1);
+  await look(f);
+  await look(f);
+  assert.equal(attempts(), 1, 'the same refusal is not asked for in a loop');
+  assert.equal(f.runs.get(run.id).reason, 'pre-merge hook refused');
+  f.outcome.standing = { blocks: [], fingerprint: 'f2' };
+  await look(f);
+  assert.equal(attempts(), 2, 'something changed: it is worth another attempt');
+});
+
+test('[SPEC-PL-7] conflicts stop the integration and tell the owner once', async () => {
+  const f = fixture();
+  const { run } = await held(f);
+  f.outcome.standing = { blocks: [{ kind: 'conflicts', text: 'x', files: ['a'] }], fingerprint: 'f1' };
+  await look(f);
+  await look(f);
+  assert.equal(f.notices.length, 1);
+  assert.match(f.notices[0], /conflits.*« Faire le travail » \(Alpha\).*Résoudre les conflits/);
+  assert.match(f.runs.get(run.id).reason, /conflits sont prévus/);
+  assert.equal(
+    f.calls.some((call) => call.startsWith('integrate')),
+    false,
+  );
+});
+
+test('[SPEC-PL-7] a task to read waits for « Valider »; validated while held, it goes by itself afterwards', async () => {
+  const f = fixture();
+  const { run } = await held(f, { runSettings: { review: true } });
+  await look(f);
+  assert.deepEqual(f.calls, [], 'never integrated without its owner');
+  assert.deepEqual(await f.execution.validate(run.id), { done: false, reason: 'Le dossier cible doit être propre' });
+  assert.equal(f.runs.get(run.id).review, false, 'the review is given once');
+  f.outcome.integrate = { ok: true, detail: 'master', merged: true };
+  await look(f);
+  assert.equal(f.runs.get(run.id).status, 'done');
+});
+
+test('[SPEC-WS-2] « Valider » finishes the update first, says why it cannot, and closes the session that resolved it', async () => {
+  const f = fixture();
+  const { run, session } = await held(f);
+  f.outcome.update = { ok: false, reason: 'Des marqueurs restent dans a.txt' };
+  assert.deepEqual(await f.execution.validate(run.id), { done: false, reason: 'Des marqueurs restent dans a.txt' });
+  assert.deepEqual(f.calls, [], 'neither commit nor merge');
+  f.db.updateSession(session.id, { status: 'idle' });
+  f.killed.length = 0;
+  f.outcome.update = { ok: true, resolver: session.id };
+  f.outcome.integrate = { ok: true, detail: 'master', merged: true };
+  assert.deepEqual(await f.execution.validate(run.id), { done: true, reason: null });
+  assert.deepEqual(f.killed, [session.id]);
 });

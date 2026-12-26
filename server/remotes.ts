@@ -68,6 +68,7 @@ const RELAYED_API_ROUTES = new Set([
   'fs',
   'git',
   'global-backlog',
+  'integrations',
   'meetings/notes',
   'operations',
   'peer/notices',
