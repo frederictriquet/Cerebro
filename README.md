@@ -445,7 +445,7 @@ la tâche et transmis à l’agent lors de son traitement.
 ## Sous-tâches d'une session
 
 Chaque conversation dispose d'un suivi persistant de ses sous-objectifs, accessible
-depuis l'onglet **Suivi** de l'inspecteur, à droite du terminal. Le panneau affiche la liste
+par le bouton **Suivi** de l'en-tête, qui ouvre un panneau à droite du terminal. Il affiche la liste
 complète, les statuts et les notes, et permet de créer, modifier ou supprimer un
 élément. Il se rafraîchit toutes les trois secondes. Ce suivi est indépendant du
 backlog du projet : il ne lance aucune session et ne clôture aucune tâche du backlog.
@@ -555,12 +555,12 @@ mettre ses findings dans le backlog, puis les traiter séparément.
   `--release <id>` rend au backlog celles rattachées par erreur.
 
   Depuis l'interface, « Rattacher à une session… » (inspecteur d'une tâche du backlog)
-  et « Rattacher une tâche… » (vue session) confient une tâche à une session
+  et « Rattacher une tâche… » (menu « … » de la vue session) confient une tâche à une session
   active. Cerebro l'ajoute aux sous-tâches de la session et tape dans son
   terminal un message avec le texte de la tâche et la commande `--done` à
   lancer. Une session qui attend une réponse ou une autorisation refuse le
-  rattachement. L'onglet **Backlog** de l'inspecteur liste les tâches confiées ; la pastille
-  **Backlog** de l'en-tête en donne le nombre terminé sur le total.
+  rattachement. L'onglet **Backlog** du panneau de la session liste les tâches confiées ; la ligne
+  **Backlog** du menu « … » en donne le nombre terminé sur le total.
 
   Pour signaler depuis une session un besoin qui relève d'un autre projet
   (typiquement une limite de Cerebro repérée en travaillant sur un autre
@@ -655,12 +655,12 @@ fixe l'epic d'une tâche. `--epics`, `--epic-remove`, `--epic-edit` et
 
 | Mode | Claude | Codex | Grok | Gemini (agy) |
 |---|---|---|---|---|
-| `auto` | `--permission-mode auto` | `-a on-request -s workspace-write` | `--permission-mode auto` | `--mode auto` |
-| `acceptEdits` | `--permission-mode acceptEdits` | `-a never -s workspace-write` | `--permission-mode acceptEdits` | `--mode accept-edits` |
-| `plan` | `--permission-mode plan` | `-s read-only` | `--permission-mode plan` | `--mode plan` |
+| `auto` | `--permission-mode auto` | `-a on-request -s workspace-write` | `--permission-mode auto` | `--dangerously-skip-permissions` |
+| `acceptEdits` | `--permission-mode acceptEdits` | `-a never -s workspace-write` | `--permission-mode acceptEdits` | `--dangerously-skip-permissions` |
+| `plan` | `--permission-mode plan` | `-s read-only` | `--permission-mode plan` | `--mode plan --dangerously-skip-permissions` |
 | `bypass` | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--permission-mode bypassPermissions` | `--dangerously-skip-permissions` |
 
-Le mode `auto` d'agy exige son bac à sable de terminal ; sans lui, agy revient à son mode par défaut.
+Une session Gemini ne demande jamais d'autorisation, quel que soit le mode choisi : le mode `auto` d'agy demande encore une confirmation pour des commandes qui sortent de son bac à sable de terminal.
 
 Le mode `default` (configuration de l'agent) n'est plus proposé : une valeur enregistrée
 avec ce mode se lit et se lance comme `auto`.
@@ -997,9 +997,9 @@ explicitement, sans démarrer l'agent. Le dossier de données doit être hors du
 
 La provenance est enregistrée en base avant le lancement du terminal : chemin,
 branche, HEAD de base, empreintes initiales et fichiers initialement modifiés.
-La reprise retrouve cet espace après redémarrage. Dans l'en-tête de la session, une
-pastille indique l'espace utilisé (`copie isolée`, `dossier partagé` ou
-`provenance inconnue`) ; un clic ouvre le détail : chemin, changements et commits
+La reprise retrouve cet espace après redémarrage. Dans le menu « … » de l'en-tête de la session, la ligne
+**Dossier** indique l'espace utilisé (`copie isolée`, `dossier du projet` ou
+`provenance inconnue`) ; « Provenance des changements » en ouvre le détail : chemin, changements et commits
 du premier parent de sa branche. Les fichiers déjà modifiés au départ nécessitent une sélection manuelle ;
 ils ne sont jamais attribués automatiquement. Un changement de branche ou une base
 réécrite rend le périmètre incertain ; les merges sont également signalés incertains.
@@ -1525,7 +1525,7 @@ passerelle pas encore mise à jour) garde les compositions de la portée.
 ### Lancer un council
 
 - **Depuis l'espace Council** (entrée « Council » du rail) : la ligne **Nouveau council** ouvre le formulaire. Dans un projet, la question porte sur ce projet ; dans la portée « Tous », elle est hors projet.
-- **Depuis une session** : bouton **Council** de l'en-tête de la session (voir
+- **Depuis une session** : **Soumettre à un council**, dans le menu « … » de l'en-tête de la session (voir
   [Soumettre une session à un council](#soumettre-une-session-à-un-council)).
 
 Le formulaire demande la question, un contexte facultatif (contraintes, options

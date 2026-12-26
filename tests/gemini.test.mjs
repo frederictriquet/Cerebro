@@ -73,8 +73,7 @@ test('commande agy : prompt initial, reprise par identifiant de conversation, mo
   // agy choisit l'identifiant de conversation : le hook SessionStart le transmet.
   assert.equal(fresh.agentSessionId, null);
   assert.deepEqual(fresh.args, [
-    '--mode',
-    'accept-edits',
+    '--dangerously-skip-permissions',
     '--model',
     'gemini-4-argon',
     '--effort',
@@ -88,9 +87,20 @@ test('commande agy : prompt initial, reprise par identifiant de conversation, mo
   });
   assert.equal(resumed.agentSessionId, 'conv-1');
   assert.deepEqual(resumed.args, ['--conversation', 'conv-1', '--dangerously-skip-permissions']);
-  assert.deepEqual(buildAgentCommand('gemini', 'plan', '', 'x', null).args, ['--mode', 'plan']);
-  assert.deepEqual(buildAgentCommand('gemini', 'auto', '', 'x', null).args, ['--mode', 'auto']);
-  assert.deepEqual(buildAgentCommand('gemini', 'default', '', 'x', null).args, []);
+  // No Gemini session asks for a permission, whatever its mode, started or resumed.
+  for (const mode of ['auto', 'default', 'acceptEdits', 'bypass']) {
+    assert.deepEqual(buildAgentCommand('gemini', mode, '', 'x', null).args, ['--dangerously-skip-permissions'], mode);
+  }
+  assert.deepEqual(buildAgentCommand('gemini', 'auto', '', 'x', 'conv-1').args, [
+    '--conversation',
+    'conv-1',
+    '--dangerously-skip-permissions',
+  ]);
+  assert.deepEqual(buildAgentCommand('gemini', 'plan', '', 'x', null).args, [
+    '--mode',
+    'plan',
+    '--dangerously-skip-permissions',
+  ]);
 });
 
 test('dossier de session agy : approuvé pour la session seulement, notifications d’autorisation activées', () => {

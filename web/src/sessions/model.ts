@@ -23,6 +23,11 @@ export function isClosedSubtaskSession(session: Session): boolean {
   return session.subtaskId !== null && session.status === 'exited';
 }
 
+/** The sessions of the lists, and of every count of sessions: a count is the number of lines it leads to. */
+export function listedSessions(sessions: readonly Session[]): Session[] {
+  return sessions.filter((session) => !isClosedSubtaskSession(session));
+}
+
 export function sessionBucket(session: Session, now: number): SessionBucket {
   if (needsAttention(session)) return 'attention';
   if (isDormant(session, now)) return 'dormant';
@@ -95,10 +100,7 @@ export function splitEpicGroups(
 
 /** [SPEC-UI-5] À traiter, En cours, groupes d'epic, Inactives, En sommeil. */
 export function sessionSections(sessions: readonly Session[], epics: readonly Epic[], now: number): SessionSections {
-  const { groups, loose } = splitEpicGroups(
-    sessions.filter((session) => !isClosedSubtaskSession(session)),
-    epics,
-  );
+  const { groups, loose } = splitEpicGroups(listedSessions(sessions), epics);
   const part = (bucket: SessionBucket): Session[] => loose.filter((session) => sessionBucket(session, now) === bucket);
   return {
     attention: part('attention'),
@@ -129,7 +131,7 @@ export function purgeable(sessions: readonly Session[], now: number): Session[] 
 export type SessionsFilter = 'active' | 'dormant' | 'all';
 
 export function filterSessions(sessions: readonly Session[], filter: SessionsFilter, now: number): Session[] {
-  const shown = sessions.filter((session) => !isClosedSubtaskSession(session));
+  const shown = listedSessions(sessions);
   if (filter === 'all') return shown;
   return shown.filter((session) => (sessionBucket(session, now) === 'dormant') === (filter === 'dormant'));
 }

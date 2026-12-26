@@ -5,6 +5,8 @@ import { decisionsToTake } from '../backlog/decision-signal.ts';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
 import { useTodayAgenda } from '../agenda/useTodayAgenda.ts';
+import { integrationsToSettle } from '../integrations/integration-model.ts';
+import { useIntegrations } from '../integrations/context.ts';
 import { usePipeline } from '../pipeline/usePipeline.ts';
 import { usePipelineWatchList } from '../PipelineWatches.tsx';
 import { useNow } from '../polling.tsx';
@@ -48,7 +50,10 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
     () => (projectId === null ? sessions : sessions.filter((session) => session.projectId === projectId)),
     [sessions, projectId],
   );
-  const indicators = homeIndicators(scoped, now);
+  // The tile counts the rows of the panel « À traiter »: the sessions that stop and the held integrations.
+  const held = integrationsToSettle(useIntegrations().pending, projectId, now).length;
+  const sessionIndicators = homeIndicators(scoped, now);
+  const indicators = { ...sessionIndicators, attention: sessionIndicators.attention + held };
   const watchList = usePipelineWatchList();
   const copies = useCopiesToIntegrate(projectId);
   // Read once for the strip (« en file ») and the panel « Pipeline ».

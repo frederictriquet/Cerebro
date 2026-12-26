@@ -5,7 +5,7 @@ import { routeErrors } from './routes-util.ts';
 import type { IdRequest } from './route-context.ts';
 import { SESSION_TASK_STATUSES, type SessionTask, type SessionTaskStatus } from '../shared/backlog.ts';
 
-type TaskFields = Pick<SessionTask, 'title' | 'status' | 'note'>;
+export type TaskFields = Pick<SessionTask, 'title' | 'status' | 'note'>;
 const SELECT = `SELECT id, session_id AS sessionId, title, status, note,
   created_at AS createdAt, updated_at AS updatedAt FROM session_tasks`;
 
@@ -36,7 +36,7 @@ export function insertSessionTask(
   return task;
 }
 
-function parseFields(raw: unknown, create: boolean): Partial<TaskFields> {
+export function parseFields(raw: unknown, create: boolean): Partial<TaskFields> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Objet JSON requis.');
   const body = raw as Record<string, unknown>;
   if (Object.keys(body).some((key) => !['title', 'status', 'note'].includes(key))) throw new Error('Champ inconnu.');
@@ -85,6 +85,29 @@ export function getSessionTask(db: CerebroDatabase, sessionId: string, id: strin
     (db.connection.prepare(`${SELECT} WHERE session_id = ? AND id = ?`).get(sessionId, id) as unknown as SessionTask) ??
     null
   );
+}
+
+export function updateSessionTask(
+  db: CerebroDatabase,
+  sessionId: string,
+  id: string,
+  fields: Partial<TaskFields>,
+): SessionTask | null {
+  const current = getSessionTask(db, sessionId, id);
+  if (!current) return null;
+  const next: SessionTask = { ...current, ...fields, updatedAt: Date.now() };
+  db.connection
+    .prepare(
+      `UPDATE session_tasks SET title = ?, status = ?, note = ?, updated_at = ?
+      WHERE session_id = ? AND id = ?`,
+    )
+    .run(next.title, next.status, next.note, next.updatedAt, next.sessionId, next.id);
+  return next;
+}
+
+export function deleteSessionTask(db: CerebroDatabase, sessionId: string, id: string): boolean {
+  const result = db.connection.prepare('DELETE FROM session_tasks WHERE session_id = ? AND id = ?').run(sessionId, id);
+  return result.changes > 0;
 }
 
 // Browser routes use the application authentication; agent routes require the owning session's token.
@@ -140,26 +163,20 @@ export function registerSessionTaskRoutes(
       return reply.code(201).send(task);
     });
     app.patch<{ Params: Params }>(`${base}/:taskId`, options, async (request, reply) => {
-      const current = getSessionTask(db, request.params.id, request.params.taskId);
-      if (!current) return reply.code(404).send({ error: 'Sous-tâche introuvable dans cette session.' });
+      if (!getSessionTask(db, request.params.id, request.params.taskId)) {
+        return reply.code(404).send({ error: 'Sous-tâche introuvable dans cette session.' });
+      }
       const parsed = await badRequest.orError(reply, () => parseFields(request.body, false));
       if (!parsed.ok) return parsed.reply;
-      const fields = parsed.value;
-      const next = { ...current, ...fields, updatedAt: Date.now() };
-      db.connection
-        .prepare(
-          `UPDATE session_tasks SET title = ?, status = ?, note = ?, updated_at = ?
-        WHERE session_id = ? AND id = ?`,
-        )
-        .run(next.title, next.status, next.note, next.updatedAt, next.sessionId, next.id);
+      const next = updateSessionTask(db, request.params.id, request.params.taskId, parsed.value);
+      if (!next) return reply.code(404).send({ error: 'Sous-tâche introuvable dans cette session.' });
       onChange(request.params.id);
       return next;
     });
     app.delete<{ Params: Params }>(`${base}/:taskId`, options, async (request, reply) => {
-      const result = db.connection
-        .prepare('DELETE FROM session_tasks WHERE session_id = ? AND id = ?')
-        .run(request.params.id, request.params.taskId);
-      if (!result.changes) return reply.code(404).send({ error: 'Sous-tâche introuvable dans cette session.' });
+      if (!deleteSessionTask(db, request.params.id, request.params.taskId)) {
+        return reply.code(404).send({ error: 'Sous-tâche introuvable dans cette session.' });
+      }
       onChange(request.params.id);
       return reply.code(204).send();
     });

@@ -45,7 +45,7 @@ export function SessionPeerName({ session, onError }: { session: Session; onErro
   return (
     <button
       type="button"
-      className={copied ? 'icon-btn active' : 'icon-btn'}
+      className={copied ? 'sv-menu-item active' : 'sv-menu-item'}
       aria-label={copied ? `Nom ${name} copié` : `Copier le nom de pair ${name}`}
       title={`${name} : nom à donner à une autre session Claude pour lui faire écrire à celle-ci. Cliquer pour le copier`}
       onClick={() => {
@@ -60,6 +60,7 @@ export function SessionPeerName({ session, onError }: { session: Session; onErro
       }}
     >
       {copied ? <CheckIcon /> : <PeerNameIcon />}
+      {copied ? `Nom copié : ${name}` : `Copier son nom : ${name}`}
     </button>
   );
 }

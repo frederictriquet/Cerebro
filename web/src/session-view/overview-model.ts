@@ -1,10 +1,11 @@
 import type { Provenance } from '../../../shared/git.ts';
 import type { AgentUsage } from '../../../shared/machine.ts';
 import type { GitInfo, Session } from '../../../shared/types.ts';
-import { plural } from '../format.ts';
+import { HEURISTIC_IDLE_REASON } from '../../../shared/sessions.ts';
+import { AGENT_LABEL, displayStatus, formatDateTime, MODE_LABEL, plural, STATUS_LABEL } from '../format.ts';
 
-// [SPEC-UI-5] What the Suivi tab of the inspector tells about a session besides its sub-tasks: the table « Contexte »,
-// the files the session touched, and the quota of its account. Pure functions: the component only draws them.
+// [SPEC-UI-5] What the session view tells about a session besides its sub-tasks: its state, the facts listed in the menu
+// « … », the files it touched, and the quota of its account. Pure functions: the component only draws them.
 
 /** `refs/heads/master` and `master` both give `master`; a detached or unknown branch gives null. */
 export const branchName = (ref: string | null | undefined): string | null =>
@@ -49,52 +50,66 @@ export function folderState(
   return { branch: own, modified: null };
 }
 
-/** A long path keeps its last folders (`…/repos/fournil`); the row keeps the whole path in its title. */
-export function shortPath(path: string, max = 30): string {
-  if (path.length <= max) return path;
-  const parts = path.split('/').filter((part) => part !== '');
-  let text = parts[parts.length - 1] ?? path;
-  for (let index = parts.length - 2; index >= 0; index -= 1) {
-    const longer = `${parts[index]}/${text}`;
-    if (longer.length + 2 > max) break;
-    text = longer;
-  }
-  return `…/${text}`;
-}
+const WORKSPACE_LABEL: Record<Provenance['workspace']['mode'], string> = {
+  isolated: 'copie isolée',
+  shared: 'dossier du projet',
+  unknown: 'provenance inconnue',
+};
 
-export interface ContextRow {
-  name: string;
-  value: string;
-  /** The whole fact when `value` is a shortened form of it. */
-  title?: string;
-}
-
-export interface ContextInput {
-  session: Pick<Session, 'agent' | 'claudeAccount' | 'extensionIds' | 'status'>;
+export interface DetailInput {
+  session: Pick<
+    Session,
+    'agent' | 'effort' | 'mode' | 'claudeAccount' | 'status' | 'exitCode' | 'worktree' | 'createdAt'
+  >;
+  modelLabel: string | null;
   workspace: Provenance['workspace'] | undefined;
   /** Branch of the folder, from the workspace or, for the project's own folder, from its Git state. */
   branch: string | null;
   /** Files modified and not committed in that folder; null while unknown. */
   modified: number | null;
-  /** Name other sessions write to; null when no process carries the session. */
-  peerName: string | null;
+  epicTitle: string | null;
+  extensionNames: readonly string[];
   quota: string | null;
 }
 
-/** Rows of the table « Contexte », in the order of the mockup; a fact that does not apply to the agent is not listed. */
-export function contextRows(input: ContextInput): ContextRow[] {
-  const { session, workspace, branch, modified, peerName, quota } = input;
-  const rows: ContextRow[] = [];
-  if (workspace !== undefined) rows.push({ name: 'Dossier', value: shortPath(workspace.path), title: workspace.path });
-  if (branch !== null) rows.push({ name: 'Branche', value: branchText(branch, modified) });
-  if (session.agent === 'claude') rows.push({ name: 'Compte', value: session.claudeAccount ?? 'principal (auto)' });
-  rows.push({
-    name: 'Extensions',
-    value: session.extensionIds.length > 0 ? session.extensionIds.join(', ') : 'aucune',
-  });
-  if (session.agent === 'claude' && session.status !== 'exited') rows.push({ name: 'Nom', value: peerName ?? '—' });
-  if (quota !== null) rows.push({ name: 'Quota', value: quota });
+/** [SPEC-UI-5] The facts of the session listed in the menu « … » of its header; one that does not apply is left out. */
+export function sessionDetails(input: DetailInput): [string, string][] {
+  const { session, modelLabel, workspace, branch, modified, epicTitle, extensionNames, quota } = input;
+  const rows: [string, string][] = [
+    ['Agent', AGENT_LABEL[session.agent]],
+    ['Modèle', modelLabel ?? 'par défaut'],
+    ['Effort', session.effort ?? 'par défaut'],
+    ['Mode', MODE_LABEL[session.mode]],
+  ];
+  if (session.agent === 'claude') rows.push(['Compte', session.claudeAccount ?? 'principal (auto)']);
+  if (quota !== null) rows.push(['Quota', quota]);
+  if (workspace !== undefined) rows.push(['Dossier', `${WORKSPACE_LABEL[workspace.mode]} · ${workspace.path}`]);
+  if (branch !== null) rows.push(['Branche', branchText(branch, modified)]);
+  if (session.worktree !== null)
+    rows.push(['Copie de travail', session.worktree.name + (session.worktree.removed ? ' (retirée)' : '')]);
+  if (epicTitle !== null) rows.push(['Epic', epicTitle]);
+  if (extensionNames.length > 0) rows.push(['Extensions', extensionNames.join(', ')]);
+  rows.push(['Démarrage', formatDateTime(session.createdAt)]);
+  if (session.status === 'exited' && session.exitCode !== null) rows.push(['Code de sortie', String(session.exitCode)]);
   return rows;
+}
+
+const END_OF_TURN = 'Tour terminé';
+
+/**
+ * [SPEC-UI-5] The state written beside the title, and the reason that takes a line of its own under the header. A plain
+ * end of turn is the state itself; a permission, a question or an error keeps its line, where it can be read whole.
+ */
+export function headerState(
+  session: Pick<Session, 'status' | 'updatedAt' | 'attentionReason' | 'exitCode'>,
+  now: number,
+): { text: string; reason: string | null } {
+  const reason = session.attentionReason;
+  if (session.status !== 'waiting' && reason === END_OF_TURN) return { text: END_OF_TURN, reason: null };
+  const label = STATUS_LABEL[displayStatus(session, now)];
+  if (reason === HEURISTIC_IDLE_REASON) return { text: label, reason: null };
+  const failed = session.status === 'exited' && session.exitCode !== null && session.exitCode !== 0;
+  return { text: failed ? `${label} · code ${session.exitCode}` : label, reason };
 }
 
 export interface TouchedFiles {

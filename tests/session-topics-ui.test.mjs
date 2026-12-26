@@ -300,7 +300,7 @@ test('the session view mounts the tab before « Findings », on the topics read 
   assert.match(view, /const topics = useTopicList\(false\);/);
   assert.match(
     view,
-    /topicsTab\(topics, subscribedTopics\(topics\.topics, session\.id\)\.length\),\s+\.\.\.findingsTabs\(/,
+    /\.\.\.topicsTab\(topics, subscribed\.length\), filled: subscribed\.length > 0 \|\| topics\.error !== null \},\s+\.\.\.findingsTabs\(/,
   );
   assert.match(
     view,

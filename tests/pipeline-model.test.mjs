@@ -183,7 +183,7 @@ test('the home counts the cards of each column, in the order of the screen', () 
         task: [card(), card()],
         queue: queueOf('a', 'b', 'c'),
         running: [card({ column: 'running' })],
-        validate: [],
+        validate: [card({ column: 'validate' }), card({ column: 'validate', optional: true })],
         done: [card({ column: 'done' }), card({ column: 'done' })],
       },
     }),
@@ -196,7 +196,7 @@ test('the home counts the cards of each column, in the order of the screen', () 
       ['task', 'Attend une tâche', 2],
       ['queue', 'En file', 3],
       ['running', 'En cours', 1],
-      ['validate', 'À valider', 0],
+      ['validate', 'À valider', 1],
       ['done', 'Terminées 48 h', 2],
     ],
   );

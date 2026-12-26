@@ -7,6 +7,8 @@ import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as backlog from '../shared/backlog.ts';
 import * as attentionItems from '../web/src/attention-items.ts';
+import * as integrationModel from '../web/src/integrations/integration-model.ts';
+import { view as copyView } from './fixtures/worktree-view.mjs';
 import * as format from '../web/src/format.ts';
 import * as routeModule from '../web/src/route.ts';
 
@@ -133,6 +135,7 @@ const { PermissionKeys, QuestionsForm, ValidateStepButton } = await (
   './format.ts': format,
   './store.tsx': { useStore: () => store },
 });
+const { Markdown } = await (await compile('Markdown'))({ 'react/jsx-runtime': jsx });
 const { AttentionRow } = await (
   await compile('attention/AttentionRow')
 )({
@@ -143,6 +146,7 @@ const { AttentionRow } = await (
   '../api.ts': { apiParsed: async () => [], apiPath: String.raw },
   '../attention-items.ts': attentionItems,
   '../format.ts': format,
+  '../Markdown.tsx': { Markdown },
   // Its own test is tests/quota-proposal-ui.test.mjs.
   '../QuotaProposalNotice.tsx': { QuotaProposalNotice: () => null },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
@@ -150,6 +154,8 @@ const { AttentionRow } = await (
   '../store.tsx': { useStore: () => store },
   '../../../shared/backlog.ts': backlog,
 });
+let heldIntegrations = [];
+let integrationsError = null;
 const { AttentionPanel } = await (
   await compile('attention/AttentionPanel')
 )({
@@ -164,6 +170,11 @@ const { AttentionPanel } = await (
   '../store.tsx': { useStore: () => store },
   '../attention-items.ts': attentionItems,
   './AttentionRow.tsx': { AttentionRow },
+  './IntegrationRow.tsx': {
+    IntegrationRow: ({ entry }) => h('li', { className: 'at-row', 'data-kind': 'integration' }, entry.title),
+  },
+  '../integrations/integration-model.ts': integrationModel,
+  '../integrations/context.ts': { useIntegrations: () => ({ pending: heldIntegrations, error: integrationsError }) },
   './attention.css': {},
 });
 
@@ -180,7 +191,7 @@ test('le panneau liste les sessions comptées, bloquantes d’abord puis de la p
     rows(html).map((match) => match[1]),
     ['permission', 'question', 'epic-step', 'turn', 'findings'],
   );
-  assert.match(html, /<h2>À traiter<span class="count">5<\/span><\/h2>/);
+  assert.match(html, /<h2[^>]*>À traiter<span class="count">5<\/span><\/h2>/);
   assert.doesNotMatch(html, /Session actif/, 'une session qui travaille n’est pas à traiter');
   assert.match(
     html,
@@ -188,49 +199,66 @@ test('le panneau liste les sessions comptées, bloquantes d’abord puis de la p
   );
 });
 
-test('le contrôle de filtre porte Tout, Questions et Relectures avec leurs décomptes', () => {
+test('le contrôle de filtre porte Tout, Bloquées et Terminées avec leurs décomptes', () => {
   current = sessions;
   const html = panel();
   assert.match(html, /role="radiogroup" aria-label="Éléments à afficher"/);
   assert.match(html, /aria-checked="true"[^>]*>Tout<\/button>/);
-  assert.match(html, />Questions 2<\/button>/);
-  assert.match(html, />Relectures 3<\/button>/);
+  assert.match(html, />Bloquées 2<\/button>/);
+  assert.match(html, />Terminées 3<\/button>/);
 });
 
-test('chaque type de ligne porte ses réponses directes et « Ouvrir »', () => {
+test('chaque type de ligne porte ce qui est attendu, ses réponses directes et « Ouvrir la session »', () => {
   current = sessions;
   const html = panel();
   const permission = rowOf(html, 'permission');
-  assert.deepEqual(labels(permission), ['Accepter ⏎', 'Refuser ⎋', 'Ouvrir']);
+  assert.deepEqual(labels(permission), ['Accepter ⏎', 'Refuser ⎋', 'Ouvrir la session']);
   assert.match(permission, /<p class="at-quote mono"[^>]*>Bash · npm run build<\/p>/);
-  assert.match(permission, /Autorisation<\/span>/);
+  assert.match(permission, /<span class="at-kind permission">Bloqué : demande ton autorisation<\/span>/);
 
   const question = rowOf(html, 'question');
   assert.match(question, /Quelle exposition pour les tomates \?/);
   assert.match(question, /Plein soleil/);
   assert.match(question, /Mi-ombre/);
-  assert.deepEqual(labels(question), ['Ouvrir']);
+  assert.deepEqual(labels(question), ['Ouvrir la session']);
   assert.match(question, /Potager/);
+  assert.match(question, /Bloqué : attend ta réponse<\/span>/);
 
   const step = rowOf(html, 'epic-step');
-  assert.deepEqual(labels(step), ['Valider l’étape et poursuivre', 'Voir le diff', 'Ouvrir']);
+  assert.deepEqual(labels(step), ['Valider l’étape et poursuivre', 'Voir le diff', 'Ouvrir la session']);
   assert.match(step, /href="#\/p\/fournil\/git"[^>]*>Voir le diff/);
   assert.match(step, /42 tests passent\./);
   assert.match(step, /epic Tournées de livraison/);
-  assert.match(step, /Étape à valider<\/span>/);
+  assert.match(step, /Étape terminée : à valider<\/span>/);
 
   const review = rowOf(html, 'findings');
-  assert.deepEqual(labels(review), ['Voir les findings', 'Importer dans le backlog', 'Ouvrir']);
+  assert.deepEqual(labels(review), ['Voir les findings', 'Importer dans le backlog', 'Ouvrir la session']);
   assert.match(review, /href="#\/s\/revue\/findings"[^>]*>Voir les findings/);
   assert.match(review, /3 findings non importés/);
+  assert.match(review, /Review terminée : findings à importer<\/span>/);
   assert.match(review, /title="Importe 3 findings non importés dans le backlog"/);
 
   const turn = rowOf(html, 'turn');
-  assert.deepEqual(labels(turn), ['Relire', 'Répondre…', 'Acquitter', 'Ouvrir']);
+  assert.deepEqual(labels(turn), ['Répondre…', 'Marquer comme lu', 'Ouvrir la session']);
   assert.match(turn, /La fiche est prête/);
-  assert.match(turn, /aria-expanded="false"[^>]*>Relire/);
+  assert.match(turn, /Terminé : réponse à lire<\/span>/);
   for (const open of html.matchAll(/class="btn at-open" href="(#\/s\/[^"]+)"/g)) assert.match(open[1], /^#\/s\//);
-  assert.equal([...html.matchAll(/class="btn at-open"/g)].length, 5, '« Ouvrir » sur chaque ligne');
+  assert.equal([...html.matchAll(/class="btn at-open"/g)].length, 5, '« Ouvrir la session » sur chaque ligne');
+});
+
+test('une fin de tour montre la demande de l’agent, mise en forme, et le reste à la demande', () => {
+  const message =
+    'La correction est faite.\n\n**Cause** : le mode.\n\nRien n’est commité. Veux-tu que je commite sur `master` ?';
+  current = [session('demande', { attention: true, attentionDetail: { kind: 'turn', message } })];
+  const turn = rowOf(panel(), 'turn');
+  assert.match(turn, /<span class="at-kind turn answer">Terminé : attend ta réponse<\/span>/);
+  assert.match(turn, /Veux-tu que je commite sur <code>master<\/code> \?/);
+  assert.doesNotMatch(turn, /La correction est faite|\*\*/);
+  assert.deepEqual(labels(turn), ['Répondre…', 'Tout lire', 'Marquer comme lu', 'Ouvrir la session']);
+  assert.ok(
+    turn.indexOf('at-kind') < turn.indexOf('at-title'),
+    'ce qui est attendu vient avant le titre de la session',
+  );
 });
 
 test('un seul finding à importer s’écrit au singulier', () => {
@@ -272,8 +300,8 @@ test('tant que l’état des epics n’est pas lu, la liste attend : une étape 
     const html = panel();
     assert.equal(rows(html).length, 0, 'aucune ligne avant la lecture des runs');
     assert.match(html, /<p class="empty-hint at-empty" role="status">Chargement…<\/p>/);
-    assert.match(html, /<h2>À traiter<span class="count">5<\/span><\/h2>/, 'le décompte ne dépend pas des runs');
-    assert.match(html, />Relectures 3<\/button>/);
+    assert.match(html, /<h2[^>]*>À traiter<span class="count">5<\/span><\/h2>/, 'le décompte ne dépend pas des runs');
+    assert.match(html, />Terminées 3<\/button>/);
   } finally {
     runsLoaded = true;
   }
@@ -297,18 +325,18 @@ test('l’accueil d’un projet ne liste que les éléments de ce projet, et ses
     rows(potager).map((match) => match[1]),
     ['question'],
   );
-  assert.match(potager, /<h2>À traiter<span class="count">1<\/span><\/h2>/);
-  assert.match(potager, />Questions 1<\/button>/);
-  assert.match(potager, />Relectures 0<\/button>/);
+  assert.match(potager, /<h2[^>]*>À traiter<span class="count">1<\/span><\/h2>/);
+  assert.match(potager, />Bloquées 1<\/button>/);
+  assert.match(potager, />Terminées 0<\/button>/);
 
   const fournil = panel({ projectId: 'fournil' });
   assert.deepEqual(
     rows(fournil).map((match) => match[1]),
     ['permission', 'epic-step', 'turn', 'findings'],
   );
-  assert.match(fournil, /<h2>À traiter<span class="count">4<\/span><\/h2>/);
-  assert.match(fournil, />Questions 1<\/button>/);
-  assert.match(fournil, />Relectures 3<\/button>/);
+  assert.match(fournil, /<h2[^>]*>À traiter<span class="count">4<\/span><\/h2>/);
+  assert.match(fournil, />Bloquées 1<\/button>/);
+  assert.match(fournil, />Terminées 3<\/button>/);
 
   assert.match(panel({ projectId: 'sans-session' }), /<p class="empty-hint at-empty">Rien à traiter\.<\/p>/);
   // Without a project the panel lists everything, as the bell does.
@@ -322,7 +350,7 @@ test('l’accueil pilote le filtre du panneau, qui devient une colonne pouvant r
     rows(questions).map((match) => match[1]),
     ['permission', 'question'],
   );
-  assert.match(questions, /aria-checked="true"[^>]*>Questions 2<\/button>/);
+  assert.match(questions, /aria-checked="true"[^>]*>Bloquées 2<\/button>/);
   assert.match(questions, /aria-checked="false"[^>]*>Tout<\/button>/);
 
   const reviews = panel({ filter: 'reviews', onFilterChange() {} });
@@ -335,14 +363,14 @@ test('l’accueil pilote le filtre du panneau, qui devient une colonne pouvant r
   assert.match(panel(), /<section class="at-panel" aria-label="À traiter">/);
   assert.match(panel({ variant: 'home' }), /<section class="at-panel at-home" aria-label="À traiter" tabindex="-1">/);
 
-  // On the home the filters stand in the header, to the right of the order; in the bell they come under it.
+  // On the home the filters stand in the header; in the bell they come under it. The order is in the tooltip of the title.
   const head = (html) => html.match(/<div class="at-panel-head">.*?<\/div>/)?.[0] ?? '';
   const home = head(panel({ variant: 'home' }));
   assert.match(
     home,
-    /<span class="at-order">bloquantes d’abord, puis la plus ancienne<\/span><span class="at-tools"><div class="choice-group compact"/,
+    /<h2 title="Ce qui bloque un agent ou un epic d’abord[^"]*">.*<\/h2><span class="at-tools"><div class="choice-group compact"/,
   );
-  assert.match(home, />Tout<\/button>.*Questions 2<\/button>.*Relectures 3<\/button>/);
+  assert.match(home, />Tout<\/button>.*Bloquées 2<\/button>.*Terminées 3<\/button>/);
   assert.equal(panel({ variant: 'home' }).match(/choice-group/g).length, 1);
   const bell = panel();
   assert.doesNotMatch(head(bell), /choice-group|at-tools/);
@@ -356,4 +384,37 @@ test('la session ouverte est marquée et le popover de la cloche est plus large 
   assert.match(rowOf(html, 'turn'), /^<li class="at-row turn active( colored)?"/);
   const css = await readFile(new URL('../web/src/attention/attention.css', import.meta.url), 'utf8');
   assert.match(css, /\.bell \.popover-panel \{[^}]*width: min\(540px/);
+});
+
+test('[SPEC-UI-3] a held integration is listed first, counted in the title and among « Bloquées »', () => {
+  current = sessions;
+  heldIntegrations = [
+    {
+      taskId: 't1',
+      projectId: 'p1',
+      title: 'Outils de session',
+      run: { id: 'r1', status: 'to-validate', review: false, reason: null },
+      since: now,
+      copy: copyView({
+        behind: 1,
+        integrationConflicts: ['a.txt'],
+        integrationBlocks: [{ kind: 'conflicts', text: 'Des conflits sont prévus.', files: ['a.txt'], count: 1 }],
+      }),
+    },
+  ];
+  try {
+    const html = panel();
+    assert.equal(rows(html)[0][1], 'integration');
+    assert.match(html, /<h2[^>]*>À traiter<span class="count">6<\/span><\/h2>/);
+    assert.match(html, /Bloquées 3/);
+    assert.equal(
+      rows(panel({ filter: 'reviews' })).some((row) => row[1] === 'integration'),
+      false,
+    );
+    integrationsError = 'Délai dépassé';
+    assert.match(panel(), /Intégrations en attente indisponibles : Délai dépassé/);
+  } finally {
+    heldIntegrations = [];
+    integrationsError = null;
+  }
 });

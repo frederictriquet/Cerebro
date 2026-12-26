@@ -434,11 +434,18 @@ export function SessionReviewDialog({
   );
 }
 
-// `review` : bouton « Code review » de la rangée d'actions ; `commit` : picto Commit / push de l'en-tête.
-export function SessionGitActions({ sessionId, part }: { sessionId: string; part: 'review' | 'commit' }) {
+interface SessionGitActionProps {
+  sessionId: string;
+  part: 'review' | 'commit';
+  /** The window is closed: the menu that holds the button closes too. */
+  onDone: () => void;
+}
+
+// `review` : « Code review » ; `commit` : « Commit / push », deux lignes du menu « … » de l'en-tête de session.
+export function SessionGitActions({ sessionId, part, onDone }: SessionGitActionProps) {
   // Une autre session repart d'un état vierge : ni le contexte ni le dialogue de la précédente. Changer de machine
   // remonte déjà tout l'arbre (StoreProvider par machine, App.tsx).
-  return <SessionGitActionsPanel key={sessionId} sessionId={sessionId} part={part} />;
+  return <SessionGitActionsPanel key={sessionId} sessionId={sessionId} part={part} onDone={onDone} />;
 }
 
 /** Dossier Git d'une session (partagé, copie isolée ou copie retirée), lu au montage : le composant appelant est remonté par session. */
@@ -464,21 +471,23 @@ export function useSessionGitContext(sessionId: string): {
   return { context, error };
 }
 
-function SessionGitActionsPanel({ sessionId, part }: { sessionId: string; part: 'review' | 'commit' }) {
+function SessionGitActionsPanel({ sessionId, part, onDone }: SessionGitActionProps) {
   const { sessions } = useStore();
   const session = sessions.find((s) => s.id === sessionId);
   const [open, setOpen] = useState<'review' | 'commit' | null>(null);
   const { context, error: contextError } = useSessionGitContext(sessionId);
   if (!session) return null;
-  const close = (): void => setOpen(null);
+  const close = (): void => {
+    setOpen(null);
+    onDone();
+  };
   const shared = context?.mode === 'shared';
   return (
     <>
       {part === 'review' ? (
         <button
           type="button"
-          className="icon-btn"
-          aria-label={shared ? 'Code review du projet' : 'Code review'}
+          className="sv-menu-item"
           title={
             shared
               ? 'Code review du projet : tous les changements du dossier partagé'
@@ -488,12 +497,12 @@ function SessionGitActionsPanel({ sessionId, part }: { sessionId: string; part: 
           onClick={() => setOpen('review')}
         >
           <ReviewIcon />
+          {shared ? 'Code review du projet' : 'Code review'}
         </button>
       ) : (
         <button
           type="button"
-          className="icon-btn"
-          aria-label={shared ? 'Commit / push du projet' : 'Commit / push'}
+          className="sv-menu-item"
           disabled={!context || context.mode === 'removed'}
           title={`${shared ? 'Commit / push du projet' : 'Commit / push'}. ${
             contextError ??
@@ -506,6 +515,7 @@ function SessionGitActionsPanel({ sessionId, part }: { sessionId: string; part: 
           onClick={() => setOpen('commit')}
         >
           <CommitPushIcon />
+          {shared ? 'Commit / push du projet' : 'Commit / push'}
         </button>
       )}
       {contextError && part === 'review' ? <span className="form-error">{contextError}</span> : null}

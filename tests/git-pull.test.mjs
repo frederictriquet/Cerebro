@@ -14,6 +14,7 @@ import * as sharedTypes from '../shared/types.ts';
 import * as asyncAction from '../web/src/async-action.ts';
 import * as format from '../web/src/format.ts';
 import * as scope from '../web/src/frame/scope.ts';
+import * as sessionsModel from '../web/src/sessions/model.ts';
 
 const envRoot = mkdtempSync(join(tmpdir(), 'cerebro-git-pull-env-'));
 process.env.HOME = envRoot;
@@ -544,6 +545,7 @@ test('PullDialog and mobile ProjectGit reflect repository state and pull results
     '../keys.ts': { MODIFIER_HINT: '⌘' },
     '../NewProjectForm.tsx': { NewProjectForm: stub },
     '../route.ts': { href: (path) => path },
+    '../sessions/model.ts': sessionsModel,
     '../store.tsx': { useStore: () => tabStore },
     '../async-action.ts': asyncAction,
     './scope.ts': scope,

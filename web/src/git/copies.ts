@@ -3,10 +3,12 @@ import { plural, sessionTitle } from '../format.ts';
 import {
   branchName,
   finished,
+  forecastPending,
   isConversationCopy,
   journey,
   removalBlockers,
   startingContentGroups,
+  taskAtWork,
   type Journey,
   type MergeStepState,
   type WorktreeActions,
@@ -144,6 +146,10 @@ export function copyConflicts(view: WorktreeView): ConflictCell {
       tone: 'conflict',
       title: `Conflits prévus avec ${target} : ${forecast.join(', ')}`,
     };
+  if (forecastPending(view))
+    return { text: 'calcul…', tone: 'unknown', title: `Conflits avec ${target} en cours de calcul` };
+  if (view.integrationBlocks?.some((block) => block.kind === 'unknown'))
+    return { text: 'non calculés', tone: 'unknown', title: `Les conflits avec ${target} n’ont pas pu être calculés` };
   // Without commits to integrate the server forecasts nothing: only an unread integration leaves the cell unknown.
   if (view.ahead === null) return { text: '—', tone: 'unknown', title: 'Conflits avec la cible non calculés' };
   return { text: 'aucun', tone: 'none', title: `Aucun conflit prévu avec ${target}` };
@@ -202,7 +208,8 @@ export interface CopyAction {
  * `locked`: another action of the panel is running.
  */
 export function copyAction(view: WorktreeView, locked: boolean): CopyAction | null {
-  if (view.error) return null;
+  // [SPEC-WS-2] While its task works, a copy only offers « Diff ».
+  if (view.error || taskAtWork(view)) return null;
   const plan = journey(view);
   const target = branchName(view.targetBranch);
   const { disabled, workBlocked } = copyLocks(view, locked);
@@ -239,13 +246,18 @@ export function copyAction(view: WorktreeView, locked: boolean): CopyAction | nu
       danger: false,
     };
   if (view.ahead && view.integrationConflicts?.length)
-    return work('update', 'Mettre à jour', `Mettre à jour la copie avec ${target} avant de l’intégrer`);
+    return work(
+      'update',
+      'Résoudre les conflits',
+      `Met la copie à jour avec ${target}, puis une session résout les conflits dans la copie`,
+    );
   if (view.ahead) {
     const blockers = view.mergeBlockers.join('\n');
+    const ofTask = view.taskRun?.status === 'to-validate';
     return {
       kind: 'integrate',
-      label: 'Intégrer',
-      title: blockers || `Intégrer dans ${target}`,
+      label: ofTask ? 'Valider' : 'Intégrer',
+      title: blockers || (ofTask ? `Intégrer dans ${target} et terminer la tâche` : `Intégrer dans ${target}`),
       disabled: disabled || view.mergeBlockers.length > 0,
       primary: view.mergeBlockers.length === 0,
       danger: false,
@@ -273,7 +285,7 @@ export function runCopyAction(view: WorktreeView, action: CopyAction, actions: W
       actions.commit(view);
       return;
     case 'update':
-      void actions.act(view, 'update-from-target');
+      void actions.resolve(view);
       return;
     case 'integrate':
       void actions.prepare(view, 'merge');
@@ -288,6 +300,7 @@ export function runCopyAction(view: WorktreeView, action: CopyAction, actions: W
 export function integrateReason(view: WorktreeView, locked: boolean): string | null {
   const busy = busyReason(view, locked);
   if (busy !== null) return busy;
+  if (taskAtWork(view)) return 'La tâche travaille encore dans cette copie : elle s’intègre à la fin.';
   if (view.ahead === null) return 'Les commits à intégrer ne peuvent pas être comptés.';
   if (view.ahead === 0) return 'Aucun commit à intégrer.';
   return view.mergeBlockers.length > 0 ? view.mergeBlockers.join('\n') : null;
@@ -297,6 +310,7 @@ export function integrateReason(view: WorktreeView, locked: boolean): string | n
 export function updateReason(view: WorktreeView, locked: boolean): string | null {
   const busy = busyReason(view, locked);
   if (busy !== null) return busy;
+  if (taskAtWork(view)) return 'La tâche travaille encore dans cette copie.';
   const target = branchName(view.targetBranch);
   if (view.dirty)
     return `La copie contient ${plural(view.dirty, 'fichier modifié', 'fichiers modifiés')} : commitez-les d’abord.`;

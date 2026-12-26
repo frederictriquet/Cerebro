@@ -8,8 +8,8 @@ import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as format from '../web/src/format.ts';
 import * as model from '../web/src/session-view/overview-model.ts';
 
-// [SPEC-UI-5] The sections under the sub-tasks of the Suivi tab: backlog entrusted to the session, table « Contexte »,
-// files, topics. The model is tested as it is; the component is rendered in memory with the Vite transformer.
+// [SPEC-UI-5] The sections under the sub-tasks of the Suivi tab: backlog entrusted to the session, files,
+// topics. The model is tested as it is; the component is rendered in memory with the Vite transformer.
 async function compile(name) {
   const url = new URL(`../web/src/${name}.tsx`, import.meta.url);
   const source = await readFile(url, 'utf8');
@@ -31,20 +31,13 @@ async function compile(name) {
 }
 
 const h = react.createElement;
-const getUsage = async () => [];
-const pollings = [];
-let peer = null;
 const { SessionOverview } = await (
   await compile('session-view/SessionOverview')
 )({
-  react,
   'react/jsx-runtime': jsx,
-  '../api.ts': { getUsage },
   '../backlog/tasks.ts': { taskLabel: (task, max) => task.text.slice(0, max) },
   '../format.ts': format,
-  '../polling.tsx': { usePolling: (fetcher, ms) => void pollings.push({ fetcher, ms }) },
   '../route.ts': { href: (hash) => hash, topicHash: (project, topic) => `#/p/${project}/topics/${topic}` },
-  '../SessionPeerName.tsx': { usePeerName: () => peer },
   '../topics/topic-list-model.ts': { lastContribution: () => 'dernière contribution hier' },
   './overview-model.ts': model,
 });
@@ -94,22 +87,6 @@ test('branchText counts the modified files, in the singular up to one', () => {
   assert.equal(model.branchText('master', 0), 'master · 0 modifié');
   assert.equal(model.branchText('master', 1), 'master · 1 modifié');
   assert.equal(model.branchText('master', 3), 'master · 3 modifiés');
-});
-
-test('shortPath keeps the last folders of a long path and the whole of a short one', () => {
-  assert.equal(model.shortPath('~/Code/Cerebro'), '~/Code/Cerebro');
-  assert.equal(model.shortPath('/private/tmp/claude/scratchpad/al-data/repos/fournil'), '…/al-data/repos/fournil');
-  assert.equal(model.shortPath('/home/dev/projects/client-portal/backend'), '…/client-portal/backend');
-  // The shortened form, « …/ » included, may take exactly the room.
-  assert.equal(model.shortPath('/aa/xxxxxxxxxx/yyyyyyyy/zzzzzzzz'), '…/xxxxxxxxxx/yyyyyyyy/zzzzzzzz');
-  // A path of exactly the room is whole; one more character shortens it.
-  assert.equal(model.shortPath('/home/dev/projects/client/api1'), '/home/dev/projects/client/api1');
-  assert.equal(model.shortPath('/home/dev/projects/client/api12'), '…/dev/projects/client/api12');
-  // One folder name longer than the room: it is kept whole, the row cuts it.
-  assert.equal(
-    model.shortPath('/x/une-tres-longue-racine-de-projet-nommee'),
-    '…/une-tres-longue-racine-de-projet-nommee',
-  );
 });
 
 test('usageOf finds the account of the session, or the first one of its agent when it follows the default', () => {
@@ -164,41 +141,6 @@ test('folderState takes the branch where each kind of folder records it', () => 
   });
 });
 
-test('contextRows lists what applies to the agent, in the order of the mockup', () => {
-  const input = {
-    session: session({ extensionIds: ['chrome', 'docs'] }),
-    workspace: workspace({ path: '/private/tmp/claude/scratchpad/al-data/repos/fournil' }),
-    branch: 'master',
-    modified: 3,
-    peerName: 'cerebro-aa71',
-    quota: '2 % de la fenêtre de 5 h',
-  };
-  assert.deepEqual(model.contextRows(input), [
-    {
-      name: 'Dossier',
-      value: '…/al-data/repos/fournil',
-      title: '/private/tmp/claude/scratchpad/al-data/repos/fournil',
-    },
-    { name: 'Branche', value: 'master · 3 modifiés' },
-    { name: 'Compte', value: 'principal (auto)' },
-    { name: 'Extensions', value: 'chrome, docs' },
-    { name: 'Nom', value: 'cerebro-aa71' },
-    { name: 'Quota', value: '2 % de la fenêtre de 5 h' },
-  ]);
-  // Not a Claude session: no account, no peer name. An exited one has no process to name either.
-  const names = (over) => model.contextRows({ ...input, ...over }).map((row) => row.name);
-  assert.deepEqual(names({ session: session({ agent: 'codex' }) }), ['Dossier', 'Branche', 'Extensions', 'Quota']);
-  assert.ok(!names({ session: session({ status: 'exited' }) }).includes('Nom'));
-  // Facts that are not known leave their row out; a name not yet carried by a process reads « — ».
-  assert.deepEqual(names({ workspace: undefined, branch: null, quota: null }), ['Compte', 'Extensions', 'Nom']);
-  assert.equal(model.contextRows({ ...input, peerName: null }).find((row) => row.name === 'Nom').value, '—');
-  assert.equal(
-    model.contextRows({ ...input, session: session() }).find((row) => row.name === 'Extensions').value,
-    'aucune',
-  );
-  assert.equal(model.contextRows({ ...input, session: session({ claudeAccount: 'labo' }) })[2].value, 'labo');
-});
-
 test('touchedFiles lists the changes of a copy, or the modified files of the shared folder and says whose they are', () => {
   const changes = [
     { path: 'src/a.js', certainty: 'workspace', reason: '' },
@@ -251,8 +193,7 @@ const props = (overrides = {}) => ({
 });
 const render = (overrides) => renderToStaticMarkup(h(SessionOverview, props(overrides)));
 
-test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, context, files, topics', () => {
-  pollings.length = 0;
+test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, files, topics', () => {
   const html = render({
     backlogTasks: [{ id: 't1', text: 'Page de paiement\nDétail', status: 'started' }],
     subscribed: [
@@ -265,7 +206,6 @@ test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, context
   ].map((match) => [match[1], match[2]]);
   assert.deepEqual(heads, [
     ['Backlog rattaché', '1 tâche'],
-    ['Contexte', undefined],
     ['Fichiers modifiés du dossier', '2'],
     ['Topic suivi', '2'],
   ]);
@@ -273,8 +213,6 @@ test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, context
     html,
     /<span class="sv-row-title">Page de paiement\nDétail<\/span><span class="pill task-status started">En cours<\/span>/,
   );
-  assert.match(html, /<dt>Branche<\/dt><dd title="master · 2 modifiés">master · 2 modifiés<\/dd>/);
-  assert.match(html, /<dt>Nom<\/dt><dd title="—">—<\/dd>/);
   assert.match(html, /<span class="sv-file-path" title="README.md">README.md<\/span>/);
   assert.match(html, /<a href="#\/p\/p1\/topics\/topic1">Agenda<\/a><span class="pill">abonnée<\/span>/);
   assert.match(html, /synthèse n° 2 · dernière contribution hier/);
@@ -282,17 +220,12 @@ test('[SPEC-UI-5] the sections come in the order of the mockup: backlog, context
     html,
     /Vieux sujet<\/a><span class="pill">archivé<\/span>[\s\S]*pas encore de synthèse · dernière contribution hier/,
   );
-  // The usage is read again every 30 seconds, from the same call as the status bar.
-  assert.deepEqual(
-    pollings.map(({ fetcher, ms }) => [fetcher === getUsage, ms]),
-    [[true, 30_000]],
-  );
 });
 
 test('[SPEC-UI-5] a section that has nothing to say is not drawn, and a read that failed says so', () => {
   const bare = render({ folderGit: null, provenance: { data: null, error: null, refresh: async () => {} } });
   assert.doesNotMatch(bare, /Backlog rattaché|Topic suivi|Fichiers/);
-  assert.match(bare, /<h3 class="sv-sec-head">Contexte<\/h3>/);
+  assert.doesNotMatch(bare, /<section/);
   const failing = render({
     provenance: { data: null, error: 'Provenance illisible', refresh: async () => {} },
     folderGit: { git: null, error: 'Dépôt illisible' },
@@ -310,13 +243,4 @@ test('[SPEC-UI-5] a section that has nothing to say is not drawn, and a read tha
     clean,
     /Fichiers modifiés du dossier<span class="sv-sec-count">0<\/span><\/h3><p class="empty-hint">Aucun fichier modifié\./,
   );
-});
-
-test('the peer name shows once a process carries the session', () => {
-  peer = 'cerebro-aa71';
-  try {
-    assert.match(render(), /<dt>Nom<\/dt><dd title="cerebro-aa71">cerebro-aa71<\/dd>/);
-  } finally {
-    peer = null;
-  }
 });

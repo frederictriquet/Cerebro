@@ -1,5 +1,6 @@
 import { taskExcerpt, type TaskQuestion, type TaskSubtask } from '../shared/analysis.ts';
 import type { TaskRun } from '../shared/scheduler.ts';
+import { INTEGRATION_CONFLICTS } from '../shared/worktrees.ts';
 import type { Task } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { TaskAnalysisStore } from './task-analysis-store.ts';
@@ -32,6 +33,8 @@ export interface ExecutionDeps {
   /** Raises the alert of a session « to deal with » (`SessionManager.alertAttention`). */
   alert: (sessionId: string, reason: string) => void;
   onChange: (taskId: string) => void;
+  /** Tells the owner, outside the interface, of something only they can settle. */
+  notify?: (text: string) => void;
   log: (cause: unknown, message: string) => void;
   now: () => number;
 }
@@ -41,6 +44,8 @@ export const MAX_STEP_TEXT = 4000;
 /** How long the closed sessions of a finished task are kept ([SPEC-PL-7]). */
 export const CLOSED_SESSION_DAYS = 30;
 const SWEEP_EVERY_MS = 3_600_000;
+/** How often a held integration is looked at again: each look reads the copy and its target with Git. */
+export const RECHECK_EVERY_MS = 5000;
 
 const remaining = (subtasks: readonly TaskSubtask[]): TaskSubtask[] =>
   subtasks.filter((subtask) => subtask.status !== 'done' && subtask.status !== 'cancelled');
@@ -63,6 +68,9 @@ export class TaskExecution {
   /** Tasks being committed and merged: a pass leaves them alone until it is over. */
   private readonly finishing = new Map<string, Promise<void>>();
   private lastSweep = 0;
+  /** The held integrations being watched, by run: the last look, and the state on which an attempt failed for good. */
+  private readonly watched = new Map<string, { at: number; looking: Promise<void> | null; refused: string | null }>();
+  private stopped = false;
 
   constructor(deps: ExecutionDeps) {
     this.deps = deps;
@@ -284,6 +292,8 @@ export class TaskExecution {
     if (run.status !== 'to-validate') throw new ExecutionError(409, 'Cette exécution n’attend pas de validation.');
     if (this.finishing.has(task.id)) throw new ExecutionError(409, 'La tâche est déjà en cours de réintégration.');
     if (run.keptSessionId !== null) this.closeKept(run);
+    // The review is done: if something passing holds the merge, it resumes by itself like that of any other task.
+    if (run.review) runs.update(run.id, { review: false });
     await this.track(task.id, this.finish(run, task, true));
     const after = runs.get(runId)!;
     return { done: after.status === 'done', reason: after.reason };
@@ -308,6 +318,8 @@ export class TaskExecution {
   private async finish(run: TaskRun, task: Task, validated: boolean): Promise<void> {
     const { db, runs, workspaces } = this.deps;
     const wait = (reason: string | null, kept?: string | null): void => {
+      if (reason?.includes(INTEGRATION_CONFLICTS) && !run.reason?.includes(INTEGRATION_CONFLICTS))
+        this.tellConflicts(task);
       runs.update(run.id, { status: 'to-validate', reason, ...(kept === undefined ? {} : { keptSessionId: kept }) });
       db.recordTaskEvent(
         task.id,
@@ -316,6 +328,8 @@ export class TaskExecution {
       );
       this.deps.onChange(task.id);
     };
+    const updated = validated ? await workspaces.finishUpdate(task.id) : ({ ok: true, resolver: null } as const);
+    if (!updated.ok) return wait(updated.reason);
     const committed = await workspaces.commit(task.id);
     if (!committed.ok) return wait(committed.reason);
     if (run.review && !validated) return wait(null);
@@ -332,10 +346,61 @@ export class TaskExecution {
           : 'Tâche terminée : rien à réintégrer.',
       );
     });
+    this.watched.delete(run.id);
+    if (updated.resolver !== null) {
+      const session = db.getSession(updated.resolver);
+      if (session !== null && session.status !== 'exited') this.deps.kill(session.id);
+    }
     this.deps.onChange(task.id);
     void workspaces
       .release(task.projectId)
       .catch((cause) => this.deps.log(cause, 'Nettoyage de la copie d’une tâche terminée'));
+  }
+
+  private tellConflicts(task: Task): void {
+    const project = this.deps.db.getProject(task.projectId);
+    if (project?.planningSettings.notifyOnFailure === false) return;
+    this.deps.notify?.(
+      `Intégration arrêtée par des conflits : « ${taskExcerpt(task.text)} »${project === null ? '' : ` (${project.name})`}. « Résoudre les conflits » est proposé dans Git, dans le Pipeline et dans « À traiter ».`,
+    );
+  }
+
+  /**
+   * [SPEC-PL-7] An integration held by something passing (files being worked on in the project folder, a session at
+   * work there) is attempted again as soon as nothing holds it. Conflicts wait for the owner, who is told once; so does
+   * a task to read. An attempt refused although nothing held it is not repeated on the same state of Git.
+   */
+  private resume(run: TaskRun, task: Task): void {
+    const { runs, workspaces } = this.deps;
+    const entry = this.watched.get(run.id) ?? { at: Number.NEGATIVE_INFINITY, looking: null, refused: null };
+    if (this.stopped || entry.looking !== null || this.deps.now() - entry.at < RECHECK_EVERY_MS) return;
+    this.watched.set(run.id, entry);
+    const look = async (): Promise<void> => {
+      const standing = await workspaces.standing(task.id);
+      const current = runs.get(run.id);
+      if (standing === null || this.stopped || this.finishing.has(task.id)) return;
+      if (current === null || current.status !== 'to-validate' || current.review) return;
+      if (standing.blocks.length > 0) {
+        const conflicts = standing.blocks.some((block) => block.kind === 'conflicts');
+        if (!conflicts || current.reason?.includes(INTEGRATION_CONFLICTS)) return;
+        this.tellConflicts(task);
+        runs.update(run.id, { reason: INTEGRATION_CONFLICTS });
+        this.deps.db.recordTaskEvent(task.id, 'note', `À valider : ${INTEGRATION_CONFLICTS}`);
+        this.deps.onChange(task.id);
+        return;
+      }
+      if (standing.fingerprint !== null && standing.fingerprint === entry.refused) return;
+      await this.track(task.id, this.finish(current, task, true));
+      if (runs.get(run.id)?.status !== 'to-validate') return;
+      const after = await workspaces.standing(task.id);
+      entry.refused = after !== null && after.blocks.length === 0 ? after.fingerprint : null;
+    };
+    entry.looking = look()
+      .catch((cause) => this.deps.log(cause, 'Reprise d’une intégration en attente'))
+      .finally(() => {
+        entry.at = this.deps.now();
+        entry.looking = null;
+      });
   }
 
   /**
@@ -345,9 +410,14 @@ export class TaskExecution {
   async supervise(): Promise<void> {
     const { db, runs, analyses } = this.deps;
     for (const run of runs.listOpen()) {
-      if (run.status !== 'active' || this.finishing.has(run.taskId)) continue;
+      const waiting = run.status === 'to-validate' && !run.review;
+      if ((run.status !== 'active' && !waiting) || this.finishing.has(run.taskId)) continue;
       const task = db.getTask(run.taskId);
       if (task === null) continue;
+      if (waiting) {
+        this.resume(run, task);
+        continue;
+      }
       const subtasks = analyses.subtasks(task.id);
       const current = subtasks.find((subtask) => subtask.status === 'in_progress');
       if (current !== undefined) {
@@ -437,6 +507,8 @@ export class TaskExecution {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
+    await Promise.allSettled([...this.watched.values()].map((entry) => entry.looking));
     await Promise.allSettled([...this.finishing.values()]);
   }
 }

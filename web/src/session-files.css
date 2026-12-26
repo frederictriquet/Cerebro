@@ -186,7 +186,7 @@ body.session-files-resizing .term-wrap {
 
 @media (max-width: 800px) {
   .session-files,
-  .session-files-toggle {
+  .sv-menu .sv-menu-item.session-files-toggle {
     display: none;
   }
 }

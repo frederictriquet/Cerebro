@@ -67,7 +67,64 @@ export interface WorktreeOperation {
   finishedAt: number | null;
   automatic?: boolean;
 }
+/**
+ * [SPEC-WS-2] What stands between a copy and its integration, named so that a screen can offer what lifts it.
+ * - `target-dirty`: uncommitted files in the target folder; `target-operation`: a Git operation left there.
+ * - `session`: a session taking its turn in `place`; `busy`: a commit, a push, a pull or a command, over by itself.
+ * - `copy-dirty`: uncommitted files in the copy; `conflicts`: conflicts forecast with the target.
+ * - `updating`: the target is being merged into the copy, its conflicts resolved there.
+ * - `computing`, `unknown`: the forecast is not known yet, or could not be made. Neither forbids an integration.
+ * - `nothing`: no commit left to integrate.
+ */
+export const INTEGRATION_BLOCK_KINDS = [
+  'target-dirty',
+  'target-operation',
+  'session',
+  'busy',
+  'copy-dirty',
+  'conflicts',
+  'updating',
+  'computing',
+  'unknown',
+  'nothing',
+  'other',
+] as const;
+export interface IntegrationBlock {
+  kind: (typeof INTEGRATION_BLOCK_KINDS)[number];
+  text: string;
+  /** The files concerned, the first `BLOCK_FILES_LIMIT`; `count` is their number. */
+  files?: string[];
+  count?: number;
+  session?: { id: string; title: string; status: string };
+  place?: 'copy' | 'project';
+}
+export const BLOCK_FILES_LIMIT = 100;
+/** The merge blocker of the conflicts forecast with the target. */
+export const INTEGRATION_CONFLICTS = 'Des conflits sont prévus avec la cible : mettez d’abord la copie à jour.';
+/** The open run of the task a copy was made for. */
+export interface CopyTaskRun {
+  id: string;
+  status: 'launching' | 'active' | 'failed' | 'to-validate';
+  /** Its owner asked to read it before it is integrated. */
+  review: boolean;
+  /** What the last attempt to integrate it answered. */
+  reason: string | null;
+}
+/** [SPEC-PL-7] A finished task whose copy waits to be integrated. `copy`: null when the copy no longer exists. */
+export interface PendingIntegration {
+  taskId: string;
+  projectId: string;
+  title: string;
+  run: CopyTaskRun;
+  /** Milliseconds. */
+  since: number;
+  copy: WorktreeView | null;
+}
 export interface WorktreeView extends WorktreeRecord {
+  /** Absent from an older machine. */
+  integrationBlocks?: IntegrationBlock[];
+  /** The open run of the task of the copy, if any; absent from an older machine. */
+  taskRun?: CopyTaskRun | null;
   projectExists: boolean;
   session: { id: string; title: string; status: string } | null;
   primary: boolean;
@@ -234,7 +291,27 @@ const origin: Schema<StartingOrigin> = variant<StartingOrigin, 'kind'>('kind', {
 
 const startingState = literal('inherited', 'mixed', 'settled');
 
+const taskRun = object<CopyTaskRun>({
+  id: string,
+  status: literal('launching', 'active', 'failed', 'to-validate'),
+  review: boolean,
+  reason: nullable(string),
+});
+
 const worktreeView = object<WorktreeView>({
+  integrationBlocks: optional(
+    array(
+      object<IntegrationBlock>({
+        kind: literal(...INTEGRATION_BLOCK_KINDS),
+        text: string,
+        files: optional(strings),
+        count: optional(number),
+        session: optional(sessionSummary),
+        place: optional(literal('copy', 'project')),
+      }),
+    ),
+  ),
+  taskRun: optional(nullable(taskRun)),
   id: string,
   commonDir: string,
   path: string,
@@ -318,6 +395,23 @@ const worktreeView = object<WorktreeView>({
     object<NonNullable<WorktreeView['resolver']>>({ sessionId: string, title: string, status: string }),
   ),
 });
+
+export const parseWorktreeView = parser(worktreeView);
+/** `GET /api/integrations`. */
+export const parsePendingIntegrations = parser(
+  object<{ integrations: PendingIntegration[] }>({
+    integrations: array(
+      object<PendingIntegration>({
+        taskId: string,
+        projectId: string,
+        title: string,
+        run: taskRun,
+        since: number,
+        copy: nullable(worktreeView),
+      }),
+    ),
+  }),
+);
 
 export const parseCopyChanges = parser(
   object<CopyChanges>({

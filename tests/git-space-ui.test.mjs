@@ -8,6 +8,7 @@ import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as format from '../web/src/format.ts';
 import * as ci from '../web/src/git/ci.ts';
 import * as copies from '../web/src/git/copies.ts';
+import * as copyHold from '../web/src/git/copy-hold.ts';
 import * as copyChanges from '../web/src/git/copy-changes.ts';
 import * as sharedWorktrees from '../shared/worktrees.ts';
 import * as sharedBacklog from '../shared/backlog.ts';
@@ -58,10 +59,20 @@ const { PROVIDER_LABEL, targetRef } = await (
   './pipeline-watches.css': {},
 });
 const { Step } = await (await compile('worktrees/Step'))({ 'react/jsx-runtime': jsx });
+const integration = {
+  '../integrations/IntegrationHold.tsx': {
+    IntegrationHold: ({ copy }) => h('div', { 'data-stub': 'hold', 'data-copy': copy.id }),
+  },
+  '../integrations/context.ts': {
+    useIntegrations: () => ({ pending: [], error: null, refresh: async () => {}, commit() {} }),
+  },
+  './copy-hold.ts': copyHold,
+};
 const { CopiesTable, INSPECTOR_ID } = await (
   await compile('git/CopiesTable')
 )({
   'react/jsx-runtime': jsx,
+  ...integration,
   '../route.ts': { href: (path) => path },
   '../worktrees/model.ts': model,
   './copies.ts': copies,
@@ -72,6 +83,7 @@ const { CopyInspector } = await (
   react,
   'react/jsx-runtime': jsx,
   '../CodeEditor.tsx': { copyEditor: (copy, name) => ({ key: `copy:${copy.id}`, name, path: copy.path }) },
+  ...integration,
   '../format.ts': format,
   '../GitActions.tsx': { SessionReviewDialog: marker('review-dialog') },
   '../route.ts': { href: (path) => path },

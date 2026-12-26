@@ -29,6 +29,7 @@ function session(id, patch = {}) {
     attentionDetail: null,
     pendingFindings: 0,
     epic: null,
+    subtaskId: null,
     updatedAt: now,
     ...patch,
   };
@@ -44,6 +45,8 @@ test('the strip counts the lines of the lists it leads to, and leaves the dorman
     session('idle1'),
     session('idle2', { status: 'exited' }),
     session('old', { status: 'idle', updatedAt: now - 3 * 3_600_000 }),
+    // [SPEC-PL-7] The closed session of a sub-task is in no list.
+    session('closed', { status: 'exited', subtaskId: 'st1' }),
     // Working but with an unread alert: the bell counts it, so it is not « en cours ».
     session('busy', { status: 'running', attention: true }),
   ];

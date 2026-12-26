@@ -892,12 +892,6 @@ th {
   flex-wrap: wrap;
 }
 
-.session-toggles {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .session-toggle {
   position: relative;
   display: inline-flex;
@@ -2226,21 +2220,6 @@ a.btn:hover {
   overflow: hidden;
 }
 
-.session-epic-badge {
-  display: inline-block;
-  min-width: 0;
-  max-width: 100%;
-  padding: 1px 7px;
-  border: 1px solid var(--accent-ring);
-  border-radius: var(--radius-sm);
-  background: rgba(122, 162, 247, 0.08);
-  color: var(--accent);
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .epic-progress > span {
   display: block;
   height: 100%;
@@ -3074,10 +3053,6 @@ a.btn:hover {
 .ext-secret-saved {
   flex: 1 1 0;
   margin: 0;
-}
-.mcp-pill {
-  border-color: var(--line-strong);
-  color: var(--text);
 }
 @media (max-width: 560px) {
   .ext-form-top {

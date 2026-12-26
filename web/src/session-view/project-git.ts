@@ -6,7 +6,7 @@ const REFRESH_MS = 15_000;
 
 /**
  * [SPEC-UI-5] The Git state of the project's own folder, read again every 15 seconds: the branch of the header and the
- * « n modifié » of the table « Contexte » for a session that works there. `enabled` is false for a copy of its own,
+ * « n modifié » of the menu « … » for a session that works there. `enabled` is false for a copy of its own,
  * whose branch and changes the provenance tells. A read that fails comes back as its error, for the caller to show.
  */
 export function useFolderGit(projectId: string, enabled: boolean): ProjectGit | null {

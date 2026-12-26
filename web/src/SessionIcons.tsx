@@ -70,16 +70,6 @@ export function ListPanelIcon() {
   );
 }
 
-/** Inspector of the session, as the column at the right of the session view. */
-export function InspectorPanelIcon() {
-  return (
-    <Icon>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M15 4v16M17.5 9H19M17.5 12H19M17.5 15H19" />
-    </Icon>
-  );
-}
-
 /** « Fichiers » panel: a page with a folded corner and text lines. */
 export function RefreshIcon() {
   return (

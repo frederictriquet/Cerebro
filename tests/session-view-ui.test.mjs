@@ -14,6 +14,7 @@ import * as drawers from '../web/src/session-view/drawers.ts';
 import * as findingsTab from '../web/src/session-view/findings-tab.ts';
 import * as modelLabel from '../web/src/session-view/model-label.ts';
 import * as overviewModel from '../web/src/session-view/overview-model.ts';
+import * as shownTabsModel from '../web/src/session-view/shown-tabs.ts';
 
 // [SPEC-UI-5] The session view (list of the scope, one-line header, inspector) rendered in memory with the Vite
 // transformer: no DOM, no server.
@@ -117,43 +118,61 @@ const store = {
     { agent: 'claude', models: [{ value: 'opus', label: 'Opus' }] },
     { agent: 'codex', models: [{ value: 'gpt-5.5', label: 'GPT-5.5' }] },
   ],
+  epics: [],
+  extensions: [{ id: 'ext-a', name: 'Chrome' }],
   renameSession: async () => {},
 };
-const { SessionHeader, sessionDetails } = await (
+const { SessionHeader } = await (
   await compile('session-view/SessionHeader')
 )({
   react,
   'react/jsx-runtime': jsx,
   '../../../shared/git.ts': git,
   '../api.ts': { apiParsed: async () => null },
-  '../AgentLabel.tsx': {
-    AgentLabel: ({ agent }) => h('span', { className: 'agent-label' }, format.AGENT_LABEL[agent]),
-  },
   '../async-action.ts': { useAsyncAction: (fn) => ({ run: fn }) },
+  '../format.ts': format,
+  '../frame/Popover.tsx': { Popover },
+  '../SessionActions.tsx': { SessionActions: marker('actions') },
+  '../SessionIcons.tsx': { ListPanelIcon: () => h('svg'), MoreIcon: () => h('svg') },
+  '../StatusDot.tsx': { StatusDot },
+  '../store.tsx': { useStore: () => store },
+  './overview-model.ts': overviewModel,
+  './shown-tabs.ts': shownTabsModel,
+  './session-view.css': {},
+});
+// The real button and the real refusals: the menu is tested with what the lists use.
+const { DelayedActionButton } = await (await compile('DelayedActionButton'))({ react, 'react/jsx-runtime': jsx });
+const { deletionBlock, deletionHint } = await (
+  await compile('SessionActions')
+)({
+  'react/jsx-runtime': jsx,
+  './DelayedActionButton.tsx': { DelayedActionButton },
+  './SessionIcons.tsx': {},
+  './SessionProtection.tsx': { SESSION_PROTECTED_HINT: 'Session protégée.' },
+  './format.ts': format,
+  './WorktreeLabel.tsx': { RELEASE_HINT: '', removedCopyNotice: () => null },
+});
+const { SessionMenu } = await (
+  await compile('session-view/SessionMenu')
+)({
+  react,
+  'react/jsx-runtime': jsx,
+  '../api.ts': { getUsage: async () => [] },
   '../ClaimControls.tsx': {
     ClaimTaskButton: () => h('button', { type: 'button', 'data-part': 'claim' }, 'Rattacher une tâche…'),
   },
-  '../ExtensionControls.tsx': { SessionExtensionsPill: () => null },
+  '../DelayedActionButton.tsx': { DelayedActionButton },
   '../format.ts': format,
-  '../frame/Popover.tsx': { Popover },
   '../GitActions.tsx': { SessionGitActions: marker('git') },
-  '../ModeIcon.tsx': { ModeText: ({ text }) => h('span', { className: 'mode-text' }, text) },
-  '../SessionActions.tsx': { SessionActions: marker('actions') },
+  '../polling.tsx': { usePolling() {} },
+  '../session-groups.ts': sessionGroups,
+  '../SessionActions.tsx': { deletionBlock, deletionHint },
   '../SessionCouncil.tsx': { SessionCouncilButton: marker('council') },
-  '../SessionEpicBadge.tsx': { SessionEpicBadge: () => null },
-  '../SessionIcons.tsx': {
-    FilesIcon: () => h('svg'),
-    InspectorPanelIcon: () => h('svg'),
-    ListPanelIcon: () => h('svg'),
-    MoreIcon: () => h('svg'),
-    ResizeIcon: () => h('svg'),
-  },
+  '../SessionIcons.tsx': { FilesIcon: () => h('svg'), ResizeIcon: () => h('svg'), TrashIcon: () => h('svg') },
   '../SessionPeerName.tsx': { SessionPeerName: marker('peer') },
   '../SessionPin.tsx': { SessionPin: marker('pin') },
-  '../SessionProtection.tsx': { SessionProtection: marker('protection') },
-  '../StatusDot.tsx': { StatusDot },
+  '../SessionProtection.tsx': { SessionProtection: ({ label }) => h('i', { 'data-part': 'protection' }, label) },
   '../store.tsx': { useStore: () => store },
-  '../WorktreeLabel.tsx': { WorktreeLabel: () => null },
   './model-label.ts': modelLabel,
   './overview-model.ts': overviewModel,
   './session-view.css': {},
@@ -181,6 +200,7 @@ function session(id, overrides = {}) {
     updatedAt: now - minutes(10),
     worktree: null,
     epic: null,
+    subtaskId: null,
     pendingFindings: 0,
     openSubtasks: 0,
     extensionIds: [],
@@ -213,6 +233,15 @@ test('la liste réduite montre les sessions du projet par parties, la session ou
   assert.deepEqual(heads, ['À traiter', 'En cours', 'Inactives', 'En sommeil']);
   assert.match(html, /<a class="sl-item active" href="#\/s\/repos" aria-current="page"/);
   assert.equal(html.match(/aria-current="page"/g).length, 1);
+});
+
+test('[SPEC-PL-7] the counts of the list leave out the closed sessions of the sub-tasks', () => {
+  storedFilter = null;
+  foldedGroups = false;
+  const html = panel([session('a'), session('closed', { status: 'exited', subtaskId: 'st1' })]);
+  assert.match(html, /<h2>Sessions<\/h2><span class="st-count">1<\/span>/);
+  assert.match(html, />Actives 1</);
+  assert.deepEqual(hrefs(html), ['#/s/a']);
 });
 
 test('le contrôle À traiter, Actives, Toutes porte les décomptes et le filtre mémorisé s’applique', () => {
@@ -446,16 +475,22 @@ test('l’inspecteur ne monte que l’onglet choisi et signale ce qui demande de
 });
 
 const headerProps = (overrides = {}) => ({
-  session: session('s1', {
-    title: 'Migrer le stockage',
-    status: 'running',
-    model: 'opus',
-    effort: 'high',
-    mode: 'plan',
-    claudeAccount: 'labo',
-    pinned: true,
-  }),
+  session: session('s1', { title: 'Migrer le stockage', status: 'running' }),
   now,
+  drawer: null,
+  onDrawer() {},
+  tabs: [{ id: 'tasks', label: 'Suivi' }],
+  inspectorOpen: false,
+  onToggleInspector() {},
+  menu: () => h('p', null, 'contenu du menu'),
+  onKill() {},
+  onResume() {},
+  ...overrides,
+});
+const header = (overrides) => renderToStaticMarkup(h(SessionHeader, headerProps(overrides)));
+
+const menuProps = (overrides = {}) => ({
+  session: session('s1', { model: 'opus', effort: 'high', mode: 'plan', claudeAccount: 'labo' }),
   provenance: {
     data: {
       workspace: {
@@ -472,51 +507,89 @@ const headerProps = (overrides = {}) => ({
     error: null,
     refresh: async () => {},
   },
-  folderBranch: null,
+  branch: 'feat/stockage',
+  modified: 2,
   backlogTasks: [],
   filesOpen: false,
   onToggleFiles() {},
-  canResize: true,
   onResize() {},
-  onOpenBacklog() {},
-  drawer: null,
-  onDrawer() {},
-  onKill() {},
-  onResume() {},
+  addable: [],
+  onOpenTab() {},
+  onDelete() {},
   onError() {},
+  close() {},
   ...overrides,
 });
-const header = (overrides) => renderToStaticMarkup(h(SessionHeader, headerProps(overrides)));
+const menu = (overrides) => renderToStaticMarkup(h(SessionMenu, menuProps(overrides)));
 
-test('l’en-tête tient sur deux lignes avec tout ce que la spec y met', () => {
+test('[SPEC-UI-5] l’en-tête tient sur une ligne : état, titre, Suivi, « … », Arrêter', () => {
   const html = header();
   assert.equal(html.match(/<header /g).length, 1);
-  // First line: title and tools. Second line: the facts and the task, at the right end.
   assert.match(
     html,
-    /<div class="sv-line">.*<h1[ >].*sv-tools.*<\/div><div class="sv-meta">.*sv-p1.*sv-more.*sv-task.*<\/div><\/header>/,
+    /<div class="sv-line">.*<h1 title="Double-clic pour renommer">Migrer le stockage<\/h1>.*aria-label="Renommer".*<span class="sv-state">En cours<\/span>.*sv-inspector-btn.*sv-more.*data-part="actions" data-flags="emphasizeResume hideDelete".*<\/div><\/header>$/,
   );
-  assert.doesNotMatch(html.slice(0, html.indexOf('class="sv-meta"')), /sv-p1|sv-task/);
-  assert.equal(html.match(/<h1[ >]/g).length, 1);
-  assert.match(html, /<h1 title="Double-clic pour renommer">Migrer le stockage<\/h1>/);
-  assert.match(html, /aria-label="Renommer"/);
-  // Stop or resume, without deletion (it lives in the lists).
-  assert.match(html, /data-part="actions" data-flags="emphasizeResume hideDelete"/);
-  // Agent, model, effort, mode, account, folder and branch, start.
-  assert.match(html, /<span class="pill sv-p1"><span class="agent-label">claude<\/span><\/span>/);
-  assert.match(html, /<span class="pill sv-p2 sv-cut">Opus<\/span>/);
-  assert.match(html, /<span class="pill sv-p3 sv-cut">effort high<\/span>/);
-  assert.match(html, /<span class="mode-text">/);
-  assert.match(html, /<span class="pill sv-p4 sv-cut" title="Compte Claude de la session">labo<\/span>/);
-  assert.match(html, /copie isolée · feat\/stockage<\/button>/);
-  assert.match(html, /<span class="pill sv-p4" title="Démarrée le /);
-  // The task, then the tools.
-  assert.match(html, /data-part="claim">Rattacher une tâche…</);
-  for (const part of ['protection', 'pin', 'peer', 'council']) assert.match(html, new RegExp(`data-part="${part}"`));
-  assert.match(html, /data-part="git" data-flags="">review</);
-  assert.match(html, /data-part="git" data-flags="">commit</);
-  assert.match(html, /aria-label="Fichiers"/);
-  assert.match(html, /aria-label="Redimensionner"/);
+  assert.equal(html.match(/<button /g).length, 4, 'list drawer (narrow window), rename, Suivi, « … »');
+  // The menu is closed: nothing of what it holds is drawn.
+  assert.doesNotMatch(html, /contenu du menu|class="pill/);
+  assert.match(html, /aria-label="Actions et détails de la session" aria-expanded="false"/);
+});
+
+test('[SPEC-UI-5] le bouton Suivi porte le décompte des sous-tâches et nomme ce qui attend l’utilisateur', () => {
+  assert.match(
+    header(),
+    /class="btn sv-inspector-btn" aria-expanded="false" title="Ouvrir le panneau : Suivi">Suivi<\/button>/,
+  );
+  const tabs = [
+    { id: 'tasks', label: 'Suivi', badge: '2/5' },
+    { id: 'backlog', label: 'Backlog', badge: '0/1' },
+    { id: 'findings', label: 'Findings', badge: '3', tone: 'alert' },
+  ];
+  assert.match(
+    header({ tabs }),
+    />Suivi<span class="inspector-badge">2\/5<\/span><span class="inspector-badge alert">Findings 3<\/span><\/button>/,
+  );
+  // Open, its own tabs say it: the button does not repeat them.
+  assert.match(
+    header({ tabs, inspectorOpen: true }),
+    /class="btn sv-inspector-btn active" aria-expanded="true" title="Fermer le panneau : Suivi, Backlog, Findings">Suivi<span class="inspector-badge">2\/5<\/span><\/button>/,
+  );
+});
+
+test('[SPEC-UI-5] le panneau ne montre que les onglets qui ont un contenu, et celui que l’on demande', () => {
+  const { shownTabs, activeTab, alertTabs } = shownTabsModel;
+  const candidates = [
+    { id: 'tasks', label: 'Suivi', filled: false },
+    { id: 'backlog', label: 'Backlog', filled: true, badge: '0/1' },
+    { id: 'slack', label: 'Slack', filled: false },
+    { id: 'ci', label: 'CI', filled: true, tone: 'alert' },
+    { id: 'topics', label: 'Topics', filled: false },
+  ];
+  const ids = (asked) => shownTabs(candidates, asked).map((tab) => tab.id);
+  assert.deepEqual(ids(null), ['tasks', 'backlog', 'ci'], 'Suivi is always there');
+  assert.deepEqual(ids('topics'), ['tasks', 'backlog', 'ci', 'topics']);
+  const shown = shownTabs(candidates, null);
+  assert.equal('filled' in shown[0], false);
+  assert.equal(activeTab(shown, 'ci'), 'ci');
+  assert.equal(activeTab(shown, 'slack'), 'tasks', 'the session opened since then has no such tab');
+  assert.deepEqual(
+    alertTabs(shown).map((tab) => tab.id),
+    ['ci'],
+  );
+});
+
+test('[SPEC-UI-5] l’état à côté du titre ; une raison qui se lit garde sa ligne', () => {
+  const state = (overrides) => overviewModel.headerState(session('s', overrides), now);
+  assert.deepEqual(state({ status: 'running' }), { text: 'En cours', reason: null });
+  assert.deepEqual(state({ attentionReason: 'Tour terminé' }), { text: 'Tour terminé', reason: null });
+  assert.deepEqual(state({ attentionReason: 'Inactif (heuristique)' }), { text: 'Inactif', reason: null });
+  assert.deepEqual(state({ status: 'waiting', attentionReason: 'Autorisation demandée' }), {
+    text: 'En attente',
+    reason: 'Autorisation demandée',
+  });
+  assert.deepEqual(state({ attentionReason: 'API en erreur' }), { text: 'Inactif', reason: 'API en erreur' });
+  assert.equal(state({ status: 'exited', exitCode: 2 }).text, 'Terminé · code 2');
+  assert.equal(state({ status: 'exited', exitCode: 0 }).text, 'Terminé');
 });
 
 test('[SPEC-UI-5] en fenêtre étroite, l’en-tête ouvre la liste et l’inspecteur en tiroirs', async () => {
@@ -525,16 +598,8 @@ test('[SPEC-UI-5] en fenêtre étroite, l’en-tête ouvre la liste et l’inspe
     html,
     /<button type="button" class="icon-btn sv-drawer-btn sv-list-btn" aria-label="Sessions du projet" aria-expanded="false"/,
   );
-  assert.match(
-    html,
-    /<button type="button" class="icon-btn sv-drawer-btn sv-inspector-btn" aria-label="Inspecteur de la session" aria-expanded="false"/,
-  );
   // The button of the drawer that is open says so.
   assert.match(header({ drawer: 'list' }), /sv-list-btn active" aria-label="Sessions du projet" aria-expanded="true"/);
-  assert.match(
-    header({ drawer: 'inspector' }),
-    /sv-inspector-btn active" aria-label="Inspecteur de la session" aria-expanded="true"/,
-  );
 
   // A drawer is shown only while its panel is out of the grid.
   const narrow = (list, inspector) => ({ list, inspector });
@@ -549,11 +614,10 @@ test('[SPEC-UI-5] en fenêtre étroite, l’en-tête ouvre la liste et l’inspe
   for (const query of Object.values(drawers.DRAWER_QUERY)) assert.ok(css.includes(`@media ${query} {`), query);
   assert.match(css, /\.session-screen\[data-drawer='list'\] \.session-list \{[^}]*position: absolute/);
   assert.match(css, /\.session-screen\[data-drawer='inspector'\] \.inspector \{[^}]*position: absolute/);
-  // Each button shows only below the width where its panel leaves the grid.
+  // The button of the list shows only below the width where the list leaves the grid; « Suivi » is always there.
   // The header prefix keeps `.icon-btn` (styles.css, as specific as one class) from winning whatever the load order.
   assert.match(css, /\.sv-head \.sv-drawer-btn \{[^}]*display: none/);
   assert.match(css, /@media \(max-width: 1200px\) \{[^@]*\.sv-head \.sv-list-btn \{\s*display: inline-flex/);
-  assert.match(css, /@media \(max-width: 800px\) \{[^@]*\.sv-head \.sv-inspector-btn \{\s*display: inline-flex/);
 });
 
 test('[SPEC-UI-5] Échap ferme la couche la plus interne : le tiroir laisse la touche à une fenêtre modale et à ce qui se ferme seul', async () => {
@@ -611,97 +675,104 @@ test('[SPEC-UI-5] l’onglet Findings ne s’affiche que s’il y a une review �
   assert.equal(findingsTab.findingsTabs(0, 0, 'ci').length, 0);
 });
 
-test('le popover de détails énumère tout ce que l’en-tête retire faute de place', () => {
-  const props = headerProps();
-  const workspace = props.provenance.data.workspace;
-  assert.deepEqual(sessionDetails(props.session, 'Opus', workspace, 'feat/stockage', '15 janv., 00:40'), [
+test('[SPEC-UI-5] le menu « … » nomme chaque geste que l’en-tête ne montre plus', () => {
+  const html = menu();
+  for (const part of ['council', 'peer', 'pin', 'claim']) assert.match(html, new RegExp(`data-part="${part}"`));
+  assert.match(html, /data-part="git" data-flags="">review</);
+  assert.match(html, /data-part="git" data-flags="">commit</);
+  assert.match(html, /data-part="protection">Protéger contre la suppression</);
+  assert.match(html, /aria-pressed="false"><svg><\/svg>Afficher les fichiers</);
+  assert.match(menu({ filesOpen: true }), /aria-pressed="true"><svg><\/svg>Masquer les fichiers</);
+  assert.match(html, />Redimensionner le terminal</);
+  assert.doesNotMatch(menu({ onResize: null }), /Redimensionner/, 'a session that is over');
+  // An empty tab of the panel is reached from here.
+  assert.match(menu({ addable: [{ tab: 'topics', label: 'Suivre un topic…' }] }), />Suivre un topic…<\/button>/);
+  const tasks = ['done', 'started', 'done'].map((status, index) => ({ id: `t${index}`, status }));
+  const entrusted = menu({ backlogTasks: tasks });
+  assert.match(entrusted, />Backlog · 2\/3<\/button>/);
+  assert.doesNotMatch(entrusted, /Rattacher une tâche…/);
+  // A reading that failed says so without opening the provenance.
+  const failed = menu({ provenance: { data: null, error: 'Provenance illisible', refresh: async () => {} } });
+  assert.match(failed, /<p class="form-error" role="alert">Provenance illisible<\/p><details/);
+});
+
+test('[SPEC-UI-5] le menu « … » supprime la session, sauf protégée ou avec des sous-tâches à finir', () => {
+  const button = (overrides, props = {}) =>
+    /<button type="button" class="sv-menu-item delayed-btn"[^>]*>.*?<\/button>/.exec(
+      menu({ session: session('s1', overrides), ...props }),
+    )?.[0] ?? '';
+  const idle = button({});
+  assert.match(idle, /title="Arrête puis supprime la conversation"/);
+  assert.match(idle, /<svg><\/svg>Supprimer la session</);
+  assert.match(idle, />Annuler \(5 s\)</, 'the click can be taken back');
+  assert.doesNotMatch(idle, / disabled=""/);
+  assert.match(button({ status: 'exited' }), /title="Supprime la conversation"/);
+  const isolated = button({ worktree: { name: 'c', path: '/c', branch: null, removed: false } });
+  assert.match(isolated, /Sa copie de travail est nettoyée si elle ne contient rien à conserver/);
+  assert.match(button({ protected: true }), / disabled="" title="Session protégée\."/);
+  assert.match(button({ openSubtasks: 2 }), / disabled="" title="2 sous-tâches non terminées\. /);
+});
+
+test('[SPEC-UI-5] le menu « … » énumère les détails de la session, et seulement ceux qui s’appliquent', () => {
+  const { sessionDetails } = overviewModel;
+  const { session: full, provenance } = menuProps();
+  const workspace = provenance.data.workspace;
+  const input = {
+    session: full,
+    modelLabel: 'Opus',
+    workspace,
+    branch: 'feat/stockage',
+    modified: 2,
+    epicTitle: null,
+    extensionNames: [],
+    quota: '2 % de la fenêtre de 5 h',
+  };
+  const started = format.formatDateTime(full.createdAt);
+  assert.deepEqual(sessionDetails(input), [
     ['Agent', 'claude'],
     ['Modèle', 'Opus'],
     ['Effort', 'high'],
     ['Mode', 'plan mode on'],
-    ['Compte Claude', 'labo'],
+    ['Compte', 'labo'],
+    ['Quota', '2 % de la fenêtre de 5 h'],
     ['Dossier', 'copie isolée · /demo/copie'],
-    ['Branche', 'feat/stockage'],
-    ['Démarrage', '15 janv., 00:40'],
+    ['Branche', 'feat/stockage · 2 modifiés'],
+    ['Démarrage', started],
   ]);
-  // Nothing known yet: defaults are named, no account and no folder rows.
-  const bare = session('s3', { model: null, effort: null, claudeAccount: null });
+  const bare = {
+    ...input,
+    session: session('s3', { agent: 'codex' }),
+    modelLabel: null,
+    workspace: undefined,
+    branch: null,
+    quota: null,
+  };
   assert.deepEqual(
-    sessionDetails(bare, null, undefined, null, 'hier').map(([name]) => name),
+    sessionDetails(bare).map(([name]) => name),
     ['Agent', 'Modèle', 'Effort', 'Mode', 'Démarrage'],
   );
-  assert.deepEqual(sessionDetails(bare, null, undefined, null, 'hier')[1], ['Modèle', 'par défaut']);
-  // Shared folder: the folder row says it, and the branch row exists only when the branch is known.
-  const shared = { ...workspace, mode: 'shared' };
-  assert.deepEqual(sessionDetails(bare, null, shared, null, 'hier').slice(-2), [
-    ['Dossier', 'dossier du projet · /demo/copie'],
-    ['Démarrage', 'hier'],
-  ]);
-  assert.deepEqual(sessionDetails(bare, null, shared, 'main', 'hier').slice(-3), [
-    ['Dossier', 'dossier du projet · /demo/copie'],
-    ['Branche', 'main'],
-    ['Démarrage', 'hier'],
-  ]);
-  assert.ok(!sessionDetails(bare, null, shared, null, 'hier').some(([name]) => name === 'Branche'));
-  // What the header shows as pills of its own (copy, epic, extensions, exit code) is listed too.
-  const rich = session('s4', {
-    status: 'exited',
-    exitCode: 2,
-    worktree: { name: 'copie-stockage' },
-    epic: { id: 'e1', title: 'Refonte du stockage' },
-    extensionIds: ['ext-a', 'ext-b'],
-  });
-  assert.deepEqual(sessionDetails(rich, null, undefined, null, 'hier').slice(-4), [
-    ['Copie de travail', 'copie-stockage'],
+  assert.deepEqual(sessionDetails(bare)[1], ['Modèle', 'par défaut']);
+  assert.deepEqual(sessionDetails({ ...input, session: session('s4') })[4], ['Compte', 'principal (auto)']);
+  const rich = {
+    ...bare,
+    session: session('s5', {
+      agent: 'codex',
+      status: 'exited',
+      exitCode: 2,
+      worktree: { name: 'copie', removed: true },
+    }),
+    epicTitle: 'Refonte du stockage',
+    extensionNames: ['Chrome', 'Docs'],
+  };
+  assert.deepEqual(sessionDetails(rich).slice(4), [
+    ['Copie de travail', 'copie (retirée)'],
     ['Epic', 'Refonte du stockage'],
-    ['Extensions', 'ext-a, ext-b'],
+    ['Extensions', 'Chrome, Docs'],
+    ['Démarrage', started],
     ['Code de sortie', '2'],
   ]);
-  // The button that opens it is part of the header, closed by default.
-  const html = header();
-  assert.match(html, /<button type="button" class="icon-btn sv-more-btn" aria-label="Détails de la session"/);
-  assert.doesNotMatch(html, /class="sv-details"/);
-});
-
-test('l’en-tête propose le backlog de la session quand des tâches lui sont confiées, « Fichiers » reflète son état', () => {
-  const tasks = [
-    { id: 't1', status: 'done' },
-    { id: 't2', status: 'started' },
-    { id: 't3', status: 'done' },
-  ];
-  const html = header({ backlogTasks: tasks, filesOpen: true });
-  assert.match(html, /Backlog · 2\/3/);
-  assert.doesNotMatch(html, /Rattacher une tâche…/);
-  assert.match(html, /class="icon-btn session-files-toggle active" aria-pressed="true"/);
-  assert.match(header(), /class="icon-btn session-files-toggle" aria-pressed="false"/);
-});
-
-test('[SPEC-UI-5] la pastille du dossier du projet porte la branche lue dans son état Git', () => {
-  const shared = {
-    data: {
-      workspace: { mode: 'shared', path: '/demo/projet', branch: null, initialDirty: [], reason: '' },
-      warning: '',
-      changes: [],
-      commits: [],
-    },
-    error: null,
-    refresh: async () => {},
-  };
-  assert.match(header({ provenance: shared, folderBranch: 'master' }), /dossier du projet · master<\/button>/);
-  // The state of the folder is not read yet: the pill says the folder and no branch.
-  assert.match(header({ provenance: shared }), /dossier du projet<\/button>/);
-  // A copy of its own records its branch: the folder's is not used.
-  assert.match(header({ folderBranch: 'master' }), /copie isolée · feat\/stockage<\/button>/);
-});
-
-test('une session terminée garde son code de sortie et perd « Redimensionner »', () => {
-  const html = header({
-    session: session('s2', { status: 'exited', exitCode: 2 }),
-    canResize: false,
-    provenance: { data: null, error: null, refresh: async () => {} },
-  });
-  assert.match(html, /<span class="pill">code 2<\/span>/);
-  assert.doesNotMatch(html, /Redimensionner/);
-  // Provenance not read yet: no folder pill rather than an empty one.
-  assert.doesNotMatch(html, /copie isolée|dossier du projet|provenance inconnue/);
+  // The menu draws them, with the extensions under their names.
+  const html = menu({ session: session('s6', { extensionIds: ['ext-a', 'gone'] }) });
+  assert.match(html, /<dt>Extensions<\/dt><dd>Chrome, supprimée<\/dd>/);
+  assert.match(html, /<dt>Dossier<\/dt><dd>copie isolée · \/demo\/copie<\/dd>/);
 });

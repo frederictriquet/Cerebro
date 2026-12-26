@@ -1,20 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { TopicListEntry } from '../../../shared/topic-api.ts';
-import type { AgentUsage } from '../../../shared/machine.ts';
 import type { Session, Task } from '../../../shared/types.ts';
-import { getUsage } from '../api.ts';
 import { taskLabel } from '../backlog/tasks.ts';
-import { errorMessage, plural, TASK_STATUS_LABEL } from '../format.ts';
+import { plural, TASK_STATUS_LABEL } from '../format.ts';
 import type { ProjectGit } from '../git/useProjectGits.ts';
-import { usePolling } from '../polling.tsx';
 import { href, topicHash } from '../route.ts';
-import { usePeerName } from '../SessionPeerName.tsx';
 import { lastContribution } from '../topics/topic-list-model.ts';
 import type { InspectorTab } from './Inspector.tsx';
-import { contextRows, folderState, quotaText, touchedFiles, usageOf } from './overview-model.ts';
+import { touchedFiles } from './overview-model.ts';
 import type { ProvenanceState } from './SessionHeader.tsx';
-
-const USAGE_REFRESH_MS = 30_000;
 
 function Section({ title, count, children }: { title: string; count?: string; children: ReactNode }) {
   return (
@@ -30,7 +24,8 @@ function Section({ title, count, children }: { title: string; count?: string; ch
 
 /**
  * [SPEC-UI-5] Under the sub-tasks of the Suivi tab, as in the mockup: the backlog tasks entrusted to the session, the
- * table « Contexte », the files touched and the topics the session reads. Each part leads to the tab that manages it.
+ * files touched and the topics the session reads. Each part leads to the tab that manages it. The facts of the session
+ * are in the menu « … » of the header.
  */
 export function SessionOverview({
   session,
@@ -50,28 +45,12 @@ export function SessionOverview({
   now: number;
   onOpenTab: (tab: InspectorTab) => void;
 }) {
-  const [usage, setUsage] = useState<AgentUsage[] | null>(null);
-  const [usageError, setUsageError] = useState<string | null>(null);
-  const [peerError, setPeerError] = useState<string | null>(null);
-  usePolling(getUsage, USAGE_REFRESH_MS, {
-    onData: (next) => {
-      setUsage(next);
-      setUsageError(null);
-    },
-    onError: (cause) => setUsageError(errorMessage(cause)),
-  });
-  const peerName = usePeerName(session, setPeerError);
   const workspace = provenance.data?.workspace;
   const changes = provenance.data?.changes ?? [];
-  const { branch, modified } = folderState(workspace, changes, folderGit?.git ?? null);
-  const quota =
-    usageError !== null ? `indisponible : ${usageError}` : usage === null ? null : quotaText(usageOf(usage, session));
-  const rows = contextRows({ session, workspace, branch, modified, peerName, quota });
   const files = touchedFiles(workspace, changes, folderGit?.git ?? null);
   const problems = [
     provenance.error === null ? null : `Dossier : ${provenance.error}`,
     folderGit === null || folderGit.error === null ? null : `Branche : ${folderGit.error}`,
-    peerError === null ? null : `Nom : ${peerError}`,
   ].filter((problem): problem is string => problem !== null);
   return (
     <div className="sv-overview">
@@ -94,21 +73,11 @@ export function SessionOverview({
           </ul>
         </Section>
       ) : null}
-      <Section title="Contexte">
-        <dl className="sv-kv">
-          {rows.map(({ name, value, title }) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd title={title ?? value}>{value}</dd>
-            </div>
-          ))}
-        </dl>
-        {problems.map((problem) => (
-          <p key={problem} className="form-error" role="alert">
-            {problem}
-          </p>
-        ))}
-      </Section>
+      {problems.map((problem) => (
+        <p key={problem} className="form-error" role="alert">
+          {problem}
+        </p>
+      ))}
       {files !== null ? (
         <Section title={files.title} count={String(files.paths.length) + (files.truncated ? '+' : '')}>
           {files.paths.length === 0 ? (

@@ -14,6 +14,10 @@ export function registerWorktreeRoutes(app: FastifyInstance, db: CerebroDatabase
   const manager = new WorktreeManager(db, services, { listFreshMs: LIST_FRESH_MS });
   const { attempt } = routeErrors(statusCodeOf(WorktreeError, 409));
   app.get('/api/worktrees', async (_request, reply) => attempt(reply, () => manager.list()));
+  // [SPEC-PL-7] The finished tasks that wait to be integrated, with what holds each of them now.
+  app.get('/api/integrations', async (_request, reply) =>
+    attempt(reply, async () => ({ integrations: await manager.pendingIntegrations() })),
+  );
   app.delete('/api/worktrees/history', async (request, reply) =>
     attempt(
       reply,

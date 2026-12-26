@@ -14,6 +14,14 @@ export function originLabel(origin: StartingOrigin | null, target: string): stri
   return 'conservé par Cerebro à la création de la copie';
 }
 
+/** The conflicts with the target are being forecast: they are known within seconds. */
+export const forecastPending = (view: WorktreeView): boolean =>
+  view.integrationBlocks?.some((block) => block.kind === 'computing') ?? false;
+
+/** The task of the copy is at work in it: a sub-task is starting or running. */
+export const taskAtWork = (view: WorktreeView): boolean =>
+  view.taskRun?.status === 'launching' || view.taskRun?.status === 'active';
+
 export type MergeStepState = 'done' | 'todo' | 'blocked' | 'waiting';
 /** Status of a copy whose commits can be integrated into their target now: nothing is left to do first. */
 const READY_TO_INTEGRATE = 'Prêt à intégrer';
@@ -105,6 +113,9 @@ export function journey(view: WorktreeView): Journey {
   } else if (view.ahead && otherBlockers.length) {
     status = 'Intégration bloquée';
     next = otherBlockers[0];
+  } else if (view.ahead && forecastPending(view)) {
+    status = 'Calcul des conflits';
+    next = `Recherche des conflits avec ${target}…`;
   } else if (view.ahead) {
     status = READY_TO_INTEGRATE;
     next = `Intégrez ${view.ahead === 1 ? 'le commit' : `les ${view.ahead} commits`} dans ${target}.`;
@@ -177,6 +188,8 @@ export interface WorktreeActions {
   /** `deleteIgnored`: the removal also deletes the ignored files to keep, listed in the confirmation. */
   prepare: (view: WorktreeView, kind: 'merge' | 'remove', deleteIgnored?: boolean) => Promise<void>;
   act: (view: WorktreeView, action: string) => Promise<void>;
+  /** Merges the target into the copy, then a session resolves the conflicts left there. */
+  resolve: (view: WorktreeView) => Promise<void>;
   chooseTarget: (view: WorktreeView, branch: string) => Promise<void>;
   discard: (view: WorktreeView) => void;
   commit: (view: WorktreeView, reviewed?: Reviewed) => void;
