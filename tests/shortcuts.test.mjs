@@ -55,12 +55,29 @@ test('⌘1 à ⌘9 se lisent sur la touche, pas sur le caractère : un clavier A
   assert.equal(resolveShortcut(digit(0, { metaKey: true }), idle).shortcut, null);
 });
 
-test('⌘1 à ⌘9 restent au navigateur dans un champ de saisie, dans le terminal, avec Alt ou Maj', () => {
-  assert.equal(resolveShortcut(digit(2, { metaKey: true }), { ...idle, typing: true }).shortcut, null);
-  assert.equal(resolveShortcut(digit(2, { metaKey: true }), { ...idle, typing: true, terminal: true }).shortcut, null);
+test('⌘1 à ⌘9 sont pris dans un champ de saisie et dans le terminal ; Ctrl+chiffre reste au terminal', () => {
+  const field = { ...idle, typing: true };
+  const terminal = { ...idle, typing: true, terminal: true };
+  for (let n = 1; n <= 9; n += 1) {
+    const open = { shortcut: { kind: 'project', index: n - 1 }, armed: false };
+    assert.deepEqual(resolveShortcut(digit(n, { metaKey: true }), field), open, `⌘${n} dans un champ`);
+    assert.deepEqual(resolveShortcut(digit(n, { metaKey: true }), terminal), open, `⌘${n} dans le terminal`);
+    assert.deepEqual(resolveShortcut(digit(n, { ctrlKey: true }), field), open, `Ctrl+${n} dans un champ`);
+    assert.deepEqual(
+      resolveShortcut(digit(n, { ctrlKey: true }), terminal),
+      { shortcut: null, armed: false },
+      `Ctrl+${n} appartient au terminal`,
+    );
+  }
+});
+
+test('⌘1 à ⌘9 restent au navigateur avec Alt ou Maj et sous une fenêtre ouverte, terminal et champ compris', () => {
   assert.equal(resolveShortcut(digit(2, { metaKey: true, altKey: true }), idle).shortcut, null);
   assert.equal(resolveShortcut(digit(2, { metaKey: true, shiftKey: true }), idle).shortcut, null);
-  assert.equal(resolveShortcut(digit(2, { metaKey: true }), { ...idle, modalOpen: true }).shortcut, null);
+  for (const focus of [{}, { typing: true }, { typing: true, terminal: true }]) {
+    const context = { ...idle, ...focus, modalOpen: true };
+    assert.equal(resolveShortcut(digit(2, { metaKey: true }), context).shortcut, null);
+  }
   assert.equal(resolveShortcut(digit(2), idle).shortcut, null, 'sans ⌘, un chiffre reste un chiffre');
 });
 
@@ -329,9 +346,20 @@ test('le hook désarme G quand le délai passe', async () => {
 
 test('le hook lit la cible de l’événement et l’état des fenêtres', async () => {
   const field = element({ tagName: 'TEXTAREA' });
+  const terminal = element({ tagName: 'TEXTAREA' }, { inTerminal: true });
   const hook = await mountHook();
   try {
-    assert.equal(hook.press(digit(1, { metaKey: true }), field), false);
+    assert.equal(hook.press(digit(1, { metaKey: true }), field), true, '⌘1 marche depuis un champ');
+    assert.equal(hook.press(digit(2, { metaKey: true }), terminal), true, '⌘2 marche depuis le terminal');
+    assert.deepEqual(hook.calls, [
+      ['project', 0],
+      ['project', 1],
+    ]);
+    assert.equal(hook.press(digit(1, { ctrlKey: true }), terminal), false, 'Ctrl+1 reste au terminal');
+    assert.equal(hook.calls.length, 2);
+    // No fifth tab: the browser keeps ⌘5, wherever the focus is.
+    assert.equal(hook.press(digit(5, { metaKey: true }), field), false);
+    assert.equal(hook.press(digit(5, { metaKey: true }), terminal), false);
     assert.equal(hook.press(key('g'), field), false);
     assert.equal(hook.updates.length, 0, 'G dans un champ ne signale rien');
     assert.equal(hook.press(key('k', { metaKey: true }), field), true, '⌘K marche depuis un champ');
@@ -342,6 +370,8 @@ test('le hook lit la cible de l’événement et l’état des fenêtres', async
   try {
     assert.equal(modal.press(key('k', { metaKey: true })), false);
     assert.equal(modal.press(digit(1, { metaKey: true })), false);
+    assert.equal(modal.press(digit(1, { metaKey: true }), field), false);
+    assert.equal(modal.press(digit(1, { metaKey: true }), terminal), false);
     assert.deepEqual(modal.calls, []);
   } finally {
     modal.restore();

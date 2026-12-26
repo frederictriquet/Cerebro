@@ -30,7 +30,7 @@ export interface KeyEventLike {
 export interface ShortcutContext {
   /** Focus is in a field where one types text, or in the terminal. */
   typing: boolean;
-  /** Focus is in the terminal, which owns every key, Ctrl+K included (the terminal also counts as `typing`). */
+  /** Focus is in the terminal, which owns every key but ⌘K and ⌘1 to ⌘9 (the terminal also counts as `typing`). */
   terminal: boolean;
   /** A modal window is open, the palette included: the page behind it does not take keys. */
   modalOpen: boolean;
@@ -55,8 +55,9 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'A
 
 /**
  * What a key press does. `armed` in the context says that G was pressed before; the result says whether it still is.
- * The modifier shortcuts need the modifier alone (⌘ or Ctrl, no Alt, no Shift). ⌘1 to ⌘9 and the sequences stay out of
- * the text fields and the terminal; ⌘K works from a text field but never takes Ctrl+K from the terminal.
+ * The modifier shortcuts need the modifier alone (⌘ or Ctrl, no Alt, no Shift) and work wherever the focus is, text
+ * fields and terminal included, except that Ctrl+K and Ctrl+1 to Ctrl+9 stay with the terminal. The sequences stay out of
+ * the text fields and the terminal.
  */
 export function resolveShortcut(event: KeyEventLike, context: ShortcutContext): ShortcutResult {
   if (event.isComposing === true || event.defaultPrevented === true) return NOTHING(false);
@@ -64,13 +65,11 @@ export function resolveShortcut(event: KeyEventLike, context: ShortcutContext): 
 
   const modifier = event.metaKey || event.ctrlKey;
   if (modifier && !event.altKey && !event.shiftKey) {
-    if (event.key.toLowerCase() === 'k') {
-      // Ctrl+K is « kill line » in a shell: only ⌘K opens the palette from the terminal.
-      if (context.terminal && !event.metaKey) return NOTHING(false);
-      return { shortcut: { kind: 'palette' }, armed: false };
-    }
+    // Ctrl+K is « kill line » in a shell, and Ctrl+3 to Ctrl+8 are control characters: from the terminal, only ⌘ counts.
+    if (context.terminal && !event.metaKey) return NOTHING(false);
+    if (event.key.toLowerCase() === 'k') return { shortcut: { kind: 'palette' }, armed: false };
     const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
-    if (digit !== undefined && !context.typing) {
+    if (digit !== undefined) {
       return { shortcut: { kind: 'project', index: Number(digit) - 1 }, armed: false };
     }
     return NOTHING(false);

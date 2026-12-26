@@ -1235,7 +1235,9 @@ Un refus s'écrit dans la fenêtre avec le message du serveur, le texte reste po
 Une lecture d'agenda ou du backlog global qui échoue s'écrit sous les résultats, sur sa ligne.
 Les topics et « Planifier une tâche récurrente… » viennent avec les lots qui les créent.
 
-Les raccourcis ne jouent ni dans un champ de saisie, ni dans le terminal, ni quand une fenêtre est ouverte ; ⌘K fait exception pour les champs de saisie.
+⌘K et ⌘1 à ⌘9 jouent aussi dans un champ de saisie et dans le terminal ; Ctrl+K et Ctrl+chiffre restent au terminal quand il a le focus.
+Les séquences « G puis une lettre » ne jouent ni dans un champ de saisie ni dans le terminal.
+Aucun de ces raccourcis ne joue quand une fenêtre est ouverte ; ⌘K ferme la palette.
 ⌘1 à ⌘9 ouvrent les neuf premiers onglets de projet, dans l'ordre affiché, en gardant l'espace affiché.
 Ils suivent la position de la touche, donc ⌘& pour le premier sur un clavier AZERTY ; « Tous » n'a pas de chiffre et un projet en pause n'a d'onglet que lorsque sa portée est ouverte.
 G puis A, T, C ou G ouvrent l'Agenda, la liste des Tâches, la Carte des dépendances ou Git de la portée en cours (celle du projet d'une session ouverte), dans la seconde et demie qui suit.
