@@ -491,6 +491,18 @@ export interface SkillExtensionInput {
 export type ExtensionInput = McpExtensionInput | SkillExtensionInput;
 
 export const EXTENSION_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+
+/** [SPEC-MCP-1] Name of the MCP server Cerebro injects into every interactive session: no catalog entry may take it. */
+export const RESERVED_EXTENSION_NAME = 'cerebro';
+
+export function isReservedExtensionName(name: string): boolean {
+  return name.toLowerCase() === RESERVED_EXTENSION_NAME;
+}
+
+/** An MCP entry saved before the name was reserved: Cerebro's own server replaces it in every session. */
+export function isShadowedExtension(ext: { kind: Extension['kind']; name: string }): boolean {
+  return ext.kind === 'mcp' && isReservedExtensionName(ext.name);
+}
 export const MAX_EXTENSION_NAME_LENGTH = 64;
 export const MAX_EXTENSION_DESCRIPTION_LENGTH = 300;
 export const MAX_MCP_URL_LENGTH = 2048;

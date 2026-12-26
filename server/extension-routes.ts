@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import {
   EXTENSION_NAME_PATTERN,
+  isReservedExtensionName,
   MAX_EXTENSION_DESCRIPTION_LENGTH,
   MAX_EXTENSION_NAME_LENGTH,
   MAX_MCP_ARG_LENGTH,
@@ -100,6 +101,13 @@ export function validateExtensionInput(
     return {
       ok: false,
       message: `Le nom doit contenir de 1 à ${MAX_EXTENSION_NAME_LENGTH} caractères (lettres, chiffres, tirets ou underscores, ex. data-gouv)`,
+    };
+  }
+  // [SPEC-MCP-1]
+  if (isReservedExtensionName(name)) {
+    return {
+      ok: false,
+      message: `Le nom « ${name} » est réservé au serveur MCP intégré de Cerebro : choisissez un autre nom`,
     };
   }
 

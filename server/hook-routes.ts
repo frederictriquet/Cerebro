@@ -125,9 +125,10 @@ export function registerHookRoutes(ctx: RouteContext): void {
       event: body.event,
       payload: body.payload,
     });
-    handleHook(sessions, session.id, body.agent, body.event, body.payload, (sessionId, prompt) =>
+    const answer = handleHook(sessions, session.id, body.agent, body.event, body.payload, (sessionId, prompt) =>
       topics.userPrompt(sessionId, prompt),
     );
+    if (answer !== undefined) return reply.send(answer);
     if (body.event === 'PostToolUse') notifier.watchAfterPost(session.id, body.payload);
     // [SPEC-TP-5] Only the hook of Claude can add context to the turn; the answer is the one it reads, else nothing.
     if (body.agent === 'claude' && body.event === 'UserPromptSubmit') {

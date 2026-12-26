@@ -196,6 +196,7 @@ test('prepareSessionExtensions : injection par agent sans polluer le dépôt Git
   assert.equal(codexPrep.args.join(' ').includes('super-secret-http-token'), false);
   assert.equal(codexPrep.env.CEREBRO_MCP_HDR_0, 'Bearer super-secret-http-token');
   assert.deepEqual(codexPrep.args, [
+    '--no-daemon',
     '-c',
     'mcp_servers.data-gouv={url="https://mcp.data.gouv.fr/mcp",env_http_headers={Authorization="CEREBRO_MCP_HDR_0"}}',
     '-c',
@@ -213,6 +214,7 @@ test('prepareSessionExtensions : injection par agent sans polluer le dépôt Git
     notifications: true,
     trustedWorkspaces: [projectRepo, agyDir],
   });
+  // [SPEC-MCP-1] `url` is the field agy 1.6.4 reads for an HTTP server (`serverUrl` is its legacy name).
   const agyMcpPath = join(agyDir, '.agents', 'plugins', 'cerebro-mcp', 'mcp_config.json');
   assert.equal(statSync(agyMcpPath).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(readFileSync(agyMcpPath, 'utf8')), {
@@ -231,10 +233,9 @@ test('prepareSessionExtensions : injection par agent sans polluer le dépôt Git
   cleanupSessionExtensions(sessionsDir, 's-gemini', grokHome);
   assert.equal(existsSync(agyDir), false);
 
-  // 4. Grok: isolated GROK_HOME with shared symlinks, merged 0600 config.toml, short leader socket, OAuth sync on cleanup.
+  // 4. Grok: isolated GROK_HOME with shared symlinks, merged 0600 config.toml, no shared leader, OAuth sync on cleanup.
   const grokPrep = prepareSessionExtensions('grok', extensions, sessionsDir, 's-grok', grokHome);
-  assert.equal(grokPrep.args[0], '--leader-socket');
-  assert.ok(Buffer.byteLength(`${grokPrep.args[1]}.daemon`) < 108, 'leader socket path fits in Linux sun_path');
+  assert.deepEqual(grokPrep.args, ['--no-leader']);
   const isolatedGrok = grokPrep.env.GROK_HOME;
   assert.ok(isolatedGrok);
   assert.ok(lstatSync(join(isolatedGrok, 'sessions')).isSymbolicLink());
@@ -281,6 +282,16 @@ test('API /api/extensions, réglages par projet, surcharge ponctuelle par sessio
   });
   assert.equal(badName.statusCode, 400);
 
+  // [SPEC-MCP-1] The name of the built-in server is refused in any case, for every kind of extension.
+  for (const payload of [
+    { kind: 'mcp', name: 'CeReBrO', transport: { type: 'http', url: 'https://mcp.data.gouv.fr/mcp' } },
+    { kind: 'skill', name: ' cerebro ', path: '~/mes-skills' },
+  ]) {
+    const reserved = await app.inject({ method: 'POST', url: '/api/extensions', payload });
+    assert.equal(reserved.statusCode, 400);
+    assert.match(reserved.json().error, /réservé au serveur MCP intégré/);
+  }
+
   const badUrl = await app.inject({
     method: 'POST',
     url: '/api/extensions',
@@ -323,6 +334,16 @@ test('API /api/extensions, réglages par projet, surcharge ponctuelle par sessio
     url: 'https://mcp.data.gouv.fr/mcp',
     headerNames: ['Authorization'],
   });
+
+  // [SPEC-MCP-1] Renaming to the reserved name is refused too, and leaves the extension as it was.
+  const reservedRename = await app.inject({
+    method: 'PUT',
+    url: `/api/extensions/${dataGouv.id}`,
+    payload: { kind: 'mcp', name: 'CeReBrO', transport: { type: 'http', url: 'https://mcp.data.gouv.fr/mcp' } },
+  });
+  assert.equal(reservedRename.statusCode, 400);
+  assert.match(reservedRename.json().error, /réservé au serveur MCP intégré/);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/extensions' })).json()[0].name, 'data-gouv');
 
   // Case-insensitive duplicate name rejected with 409.
   const duplicate = await app.inject({

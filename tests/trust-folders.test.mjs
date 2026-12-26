@@ -247,7 +247,11 @@ test('SessionManager.launch : respecte le réglage global trust_folders sur les 
     } else if (agent === 'gemini') {
       const idx = cfg.args.indexOf('--settings');
       assert.notEqual(idx, -1);
-      assert.deepEqual(JSON.parse(cfg.args[idx + 1]), { notifications: true });
+      // [SPEC-MCP-1] Cerebro's own folder, which carries its MCP server, is approved whatever the setting.
+      assert.deepEqual(JSON.parse(cfg.args[idx + 1]), {
+        notifications: true,
+        trustedWorkspaces: [join(sessionExtensionsDir(SESSIONS_DIR, s.id), 'agy')],
+      });
     }
     manager.finishSession(s.id, 0);
   }

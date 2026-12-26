@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -24,7 +24,7 @@ const ps = (flags, field) =>
 const holder = process.platform === 'linux'
   ? { entries: fs.readFileSync('/proc/' + process.ppid + '/environ', 'utf8').split('\\0').filter(Boolean) }
   : { args: ps('-ww', 'args'), command: ps('-wwE', 'command') };
-fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ env: process.env, holder }));
+fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ env: process.env, args: process.argv.slice(2), holder }));
 `,
   { mode: 0o755 },
 );
@@ -73,8 +73,8 @@ async function withSession(check) {
       undefined,
       { rememberDefaults: false },
     );
-    const { env, holder } = JSON.parse(await writtenBy(capture));
-    await check({ db, session, env, holder });
+    const { env, args, holder } = JSON.parse(await writtenBy(capture));
+    await check({ db, session, env, args, holder });
   } finally {
     await manager.shutdown();
     db.close();
@@ -96,6 +96,26 @@ test('le PTY d’une session ne reçoit que les variables Cerebro de la liste bl
     for (const value of Object.values(secrets)) assert.ok(!JSON.stringify(env).includes(value));
     for (const [key, value] of Object.entries(secrets))
       assert.equal(process.env[key], value, 'L’environnement du serveur reste intact.');
+  }));
+
+// [SPEC-MCP-1]
+test('claude reçoit le MCP cerebro par un fichier 0600 : ni jeton dans ses arguments, ni variable d’en-tête', () =>
+  withSession(({ db, session, env, args }) => {
+    const token = db.getHookToken(session.id);
+    const file = args[args.indexOf('--mcp-config') + 1];
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).mcpServers, {
+      cerebro: {
+        type: 'http',
+        url: `${INTERNAL_URL}/api/mcp/${session.id}`,
+        headers: { 'x-cerebro-token': token },
+      },
+    });
+    assert.ok(!args.join('\n').includes(token));
+    assert.deepEqual(
+      Object.keys(env).filter((key) => key.startsWith('CEREBRO_MCP_HDR_')),
+      [],
+    );
   }));
 
 test('le holder, parent direct de l’agent, ne porte aucune variable Cerebro', () =>

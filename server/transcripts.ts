@@ -131,6 +131,9 @@ function grokMessages(text: string): TranscriptMessage[] {
   });
 }
 
+/** [SPEC-MCP-1] Typed by Cerebro after the first turn of an agy process, cut before the model (see `handleGeminiHook`). */
+export const GEMINI_RELAUNCH = 'Les outils MCP de la session sont prêts : traite la demande ci-dessus.';
+
 // Steps of agy: the user's own inputs (USER_EXPLICIT) wrap the request in <USER_REQUEST>, followed by metadata the CLI
 // adds; the model's text answers are PLANNER_RESPONSE steps (empty when the step only calls tools).
 function geminiMessages(text: string): TranscriptMessage[] {
@@ -138,7 +141,8 @@ function geminiMessages(text: string): TranscriptMessage[] {
     if (typeof record.content !== 'string') return [];
     if (record.type === 'USER_INPUT' && record.source === 'USER_EXPLICIT') {
       const request = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(record.content);
-      return [{ role: 'user', text: request === null ? record.content : (request[1] ?? '') }];
+      const text = request === null ? record.content : (request[1] ?? '');
+      return text.trim().endsWith(GEMINI_RELAUNCH) ? [] : [{ role: 'user', text }];
     }
     if (record.type === 'PLANNER_RESPONSE' && record.source === 'MODEL')
       return [{ role: 'assistant', text: record.content }];

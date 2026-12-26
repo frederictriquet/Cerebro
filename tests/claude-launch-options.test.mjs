@@ -21,7 +21,7 @@ const { buildServer } = await import('../server/index.ts');
 const { PeerSync } = await import('../server/peers.ts');
 const { SessionManager } = await import('../server/sessions.ts');
 const { UpdateManager } = await import('../server/updates.ts');
-const { parseSession } = await import('../shared/types.ts');
+const { MODES, parseSession } = await import('../shared/types.ts');
 
 mock.method(UpdateManager.prototype, 'start', () => {});
 mock.method(PeerSync.prototype, 'sync', async function () {
@@ -92,6 +92,48 @@ test('buildAgentCommand : mode code par --settings, Chrome par --chrome / --no-c
     const code = buildAgentCommand('claude', 'auto', '', 'id', resume, tuning, { codeMode: true, chrome: false });
     assert.deepEqual(settingsOf(code.args).env, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' });
     assert.ok(code.args.includes('--no-chrome') && !code.args.includes('--chrome'));
+  }
+});
+
+// [SPEC-MCP-1]
+test('buildAgentCommand : outils du seul serveur cerebro approuvés pour Claude, prompt laissé en dernier', () => {
+  const tuning = { model: 'claude-sonnet-4-6', effort: 'high' };
+  const allowed = (args) => args.filter((arg) => /^--allowed-?tools/i.test(arg));
+  for (const mode of MODES) {
+    for (const resume of [null, 'previous']) {
+      for (const options of [null, { codeMode: true, chrome: false }]) {
+        const { args } = buildAgentCommand('claude', mode, 'Corrige le test', 'id', resume, tuning, options, 'demo-1');
+        const label = `${mode}, ${resume === null ? 'création' : 'reprise'}`;
+        // One argument holding its only value: nothing after it can be read as another tool.
+        assert.deepEqual(allowed(args), ['--allowedTools=mcp__cerebro__*'], label);
+        assert.ok(!args.some((arg) => arg !== '--allowedTools=mcp__cerebro__*' && arg.includes('mcp__')), label);
+        assert.ok(args[args.indexOf('--allowedTools=mcp__cerebro__*') + 1].startsWith('--'), label);
+        if (resume === null) {
+          assert.equal(args.at(-1), 'Corrige le test', label);
+          assert.equal(args.at(-3), '--append-system-prompt', label);
+        } else assert.ok(!args.includes('Corrige le test'), label);
+      }
+    }
+  }
+  for (const agent of ['codex', 'gemini', 'grok'])
+    assert.deepEqual(
+      allowed(buildAgentCommand(agent, 'plan', 'x', 'id', null, { model: null, effort: null }).args),
+      [],
+    );
+});
+
+test('buildAgentCommand : outils du seul serveur cerebro approuvés pour Grok, dans tous les modes', () => {
+  for (const mode of MODES) {
+    for (const resume of [null, 'previous']) {
+      const { args } = buildAgentCommand('grok', mode, 'Corrige le test', 'id', resume, { model: null, effort: null });
+      assert.deepEqual(
+        args.filter((arg) => arg.startsWith('--allow')),
+        ['--allow=MCPTool(cerebro__*)'],
+        mode,
+      );
+      assert.equal(args.includes('--always-approve'), false);
+      assert.equal(args.at(-1) === 'Corrige le test', resume === null);
+    }
   }
 });
 

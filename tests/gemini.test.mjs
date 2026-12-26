@@ -21,7 +21,7 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { geminiFinalAnswer, handleHook, installGeminiHook } = await import('../server/hooks.ts');
 const { runHeadless } = await import('../server/headless.ts');
 const { TokenAccumulator } = await import('../server/token-usage.ts');
-const { parseTranscript } = await import('../server/transcripts.ts');
+const { GEMINI_RELAUNCH, parseTranscript } = await import('../server/transcripts.ts');
 const { parseGeminiUsage } = await import('../server/usage.ts');
 const { AGENT_COMMAND, isAgent } = await import('../shared/types.ts');
 
@@ -210,9 +210,10 @@ test('fin de tour agy : la réponse finale n’est lue qu’une fois écrite en 
 });
 
 /** Ce que les hooks agy font de la session, sans PTY ni serveur. */
-function recorder(agentSessionId = null) {
+function recorder(agentSessionId = null, firstTurn = undefined) {
   const calls = [];
-  const session = { agentSessionId };
+  const session = { agentSessionId, status: 'running' };
+  const typed = [];
   const sessions = {
     db: { getSession: () => session },
     setAgentSessionId: (_id, value) => {
@@ -224,8 +225,18 @@ function recorder(agentSessionId = null) {
     setRunning: () => calls.push(['running']),
     setReliableState: (_id, status, reason, detail) => calls.push([status, reason, detail]),
     reportTurnComplete: (_id, message) => calls.push(['turnComplete', message]),
+    mcpFirstTurn: () => firstTurn,
+    setMcpFirstTurn: (_id, value) => {
+      firstTurn = value;
+    },
+    draft: false,
+    hasDraft: () => sessions.draft,
+    writeInput: (_id, data) => {
+      typed.push(data);
+      return true;
+    },
   };
-  return { calls, sessions };
+  return { calls, sessions, session, typed };
 }
 
 function waitFor(predicate) {
@@ -294,6 +305,87 @@ test('hooks agy : un tour repris avant la lecture différée du Stop n’est pas
   hook('PreInvocation', { invocationNum: 0 });
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.deepEqual(calls, [['clearAsked'], ['running']]);
+});
+
+// [SPEC-MCP-1] agy lists the tools of its first turn before the MCP servers of the session are loaded.
+test('premier tour agy : coupé avant le modèle puis relancé, sans fin de tour annoncée', async () => {
+  const { calls, sessions, typed } = recorder('conv-3', 'pending');
+  const hook = (event, payload) =>
+    handleHook(sessions, 'sid-3', 'gemini', event, { conversationId: 'conv-3', ...payload });
+  // The first call of a subagent is not the one of the session.
+  assert.equal(hook('PreInvocation', { conversationId: 'subagent', invocationNum: 0 }), undefined);
+  assert.deepEqual(hook('PreInvocation', { invocationNum: 0 }), { terminationBehavior: 'terminate' });
+  assert.equal(hook('Stop', { terminationReason: 'TERMINAL_CUSTOM_HOOK' }), undefined);
+  assert.equal(sessions.mcpFirstTurn('sid-3'), 'cut');
+  await waitFor(() => typed.length === 2);
+  assert.deepEqual(typed, [GEMINI_RELAUNCH, '\r']);
+  assert.equal(hook('PreInvocation', { invocationNum: 0 }), undefined, 'le tour relancé va au modèle');
+  assert.equal(sessions.mcpFirstTurn('sid-3'), undefined);
+  await new Promise((resolve) => setTimeout(resolve, 2_300));
+  assert.equal(typed.length, 2, 'tour démarré : pas d’Alt+M');
+  assert.deepEqual(calls, [['clearAsked'], ['running'], ['clearAsked'], ['running']]);
+});
+
+test('premier tour agy : message resté en file envoyé par Alt+M, puis demande signalée si rien ne démarre', async () => {
+  const { calls, sessions, typed } = recorder('conv-4', 'pending');
+  const hook = (event, payload) =>
+    handleHook(sessions, 'sid-4', 'gemini', event, { conversationId: 'conv-4', ...payload });
+  hook('PreInvocation', { invocationNum: 0 });
+  hook('Stop', { terminationReason: 'TERMINAL_CUSTOM_HOOK' });
+  await waitFor(() => calls.some(([kind]) => kind === 'waiting'));
+  assert.deepEqual(typed, [GEMINI_RELAUNCH, '\r', '\x1bm']);
+  assert.deepEqual(calls.at(-1), ['waiting', 'Demande non traitée : envoie un message pour la relancer', null]);
+});
+
+test('premier tour agy : un brouillon retarde la relance, un tour commencé ou une session arrêtée l’annule', async () => {
+  const start = (id, setup) => {
+    const recorded = recorder(id, 'pending');
+    setup(recorded);
+    const hook = (event, payload) =>
+      handleHook(recorded.sessions, id, 'gemini', event, { conversationId: id, ...payload });
+    hook('PreInvocation', { invocationNum: 0 });
+    hook('Stop', { terminationReason: 'TERMINAL_CUSTOM_HOOK' });
+    return { ...recorded, hook };
+  };
+  const drafting = start('draft', ({ sessions }) => (sessions.draft = true));
+  const started = start('started', () => {});
+  started.hook('PreInvocation', { invocationNum: 0 });
+  const exited = start('exited', ({ session }) => (session.status = 'exited'));
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  for (const { typed } of [drafting, started, exited]) assert.deepEqual(typed, []);
+  drafting.sessions.draft = false;
+  await waitFor(() => drafting.typed.length === 2);
+  drafting.hook('PreInvocation', { invocationNum: 0 });
+  assert.deepEqual(started.typed.concat(exited.typed), []);
+});
+
+test('premier tour agy : réponse du hook non appliquée ou tour annulé, la fin de tour reste ordinaire', async () => {
+  for (const [id, end] of [
+    ['conv-5', (hook) => hook('PreInvocation', { invocationNum: 1 })],
+    ['conv-6', (hook) => hook('Stop', { terminationReason: 'USER_CANCELED' })],
+  ]) {
+    const { calls, sessions, typed } = recorder(id, 'pending');
+    const hook = (event, payload) => handleHook(sessions, id, 'gemini', event, { conversationId: id, ...payload });
+    hook('PreInvocation', { invocationNum: 0 });
+    end(hook);
+    assert.equal(sessions.mcpFirstTurn(id), undefined);
+    if (id === 'conv-5') hook('Stop', { terminationReason: 'USER_CANCELED' });
+    await waitFor(() => calls.some(([kind]) => kind === 'turnComplete'));
+    assert.deepEqual(typed, []);
+  }
+});
+
+test('transcript agy : la relance tapée par Cerebro n’est pas une demande de l’utilisateur', () => {
+  const relaunch = step({
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    content: `<USER_REQUEST>\n${GEMINI_RELAUNCH}\n</USER_REQUEST>`,
+  });
+  const lines = TRANSCRIPT.split('\n');
+  assert.deepEqual(
+    parseTranscript('gemini', [lines[0], relaunch, ...lines.slice(1)].join('\n')),
+    parseTranscript('gemini', TRANSCRIPT),
+  );
 });
 
 test('quotas agy : part consommée de chaque limite, par groupe de modèles', () => {

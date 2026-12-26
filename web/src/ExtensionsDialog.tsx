@@ -15,6 +15,7 @@ import {
   MAX_MCP_SECRET_VALUE_LENGTH,
   MAX_MCP_URL_LENGTH,
   MAX_SKILL_PATH_LENGTH,
+  isShadowedExtension,
   type Extension,
   type ExtensionInput,
   type SecretEntriesInput,
@@ -486,6 +487,19 @@ function ExtensionSubLine({ ext }: { ext: Extension }) {
     );
   }
 
+  // [SPEC-MCP-1]
+  if (isShadowedExtension(ext)) {
+    return (
+      <p className="extension-sub">
+        {ext.description ? <span>{ext.description} · </span> : null}
+        <span className="ext-missing-note">
+          Ce nom est réservé au serveur MCP intégré de Cerebro : cette extension est ignorée dans les sessions tant
+          qu’elle n’est pas renommée.
+        </span>
+      </p>
+    );
+  }
+
   const secretNames = ext.transport.type === 'http' ? ext.transport.headerNames : ext.transport.envNames;
   const secretLabel = ext.transport.type === 'http' ? 'En-têtes' : 'Variables';
   if (!ext.description && secretNames.length === 0) return null;
@@ -589,6 +603,7 @@ export function ExtensionsDialog({ onClose }: { onClose: () => void }) {
                           {ext.kind === 'skill' && ext.missing ? (
                             <span className="pill ext-missing-pill">Dossier introuvable</span>
                           ) : null}
+                          {isShadowedExtension(ext) ? <span className="pill ext-missing-pill">Nom réservé</span> : null}
                           <code className="extension-target">{extensionTargetSummary(ext)}</code>
                           {usedBy.length > 0 ? (
                             <span className="meta" title={usedBy.map((p) => p.name).join(', ')}>

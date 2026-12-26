@@ -1665,10 +1665,14 @@ encombrer le contexte des autres projets :
   le formulaire de lancement propose aussi une rangée **Extensions** permettant de cocher ou décocher
   une extension ponctuellement pour la session lancée sans modifier le défaut du projet ; la sélection
   est conservée sur la session pour ses reprises (`resume`).
+- **Serveur MCP de Cerebro** : chaque session reçoit aussi, sans réglage, le serveur MCP `cerebro` qui
+  donne à l'agent les outils de Cerebro. Claude les utilise sans demander d'autorisation, sauf en
+  mode plan pour ceux qui écrivent ; Codex, Grok et Gemini les utilisent sans en demander, quel que soit le mode (Codex doit être en version 0.160 ou plus récente) ; une session Gemini commence, au lancement comme à la reprise, par un tour coupé aussitôt et une relance tapée par Cerebro (« Les outils MCP de la session sont prêts… »), car `agy` ne donne pas encore ces outils au premier tour ; les autres serveurs MCP gardent leurs règles. Le nom `cerebro` est réservé : une extension MCP qui le portait déjà est
+  signalée « Nom réservé » et ignorée tant qu'elle n'est pas renommée.
 - **Injection sans polluer Git** : au lancement et à la reprise, Cerebro monte uniquement les
   extensions sélectionnées dans `~/.cerebro/sessions/<id>.ext/` pour Claude (`--mcp-config` et
   `--plugin-dir`), Codex (`-c mcp_servers.*` et `CODEX_HOME` isolé partageant les sessions et bases
   SQLite de `~/.codex`), Gemini/`agy` (`--add-dir` avec `.agents/plugins/` et `.agents/skills/`) et
-  Grok (`GROK_HOME` et socket de session isolés), sans jamais écrire de fichier dans le dépôt du
-  projet. Les artefacts temporaires de session (`0700`/`0600`) sont supprimés dès la fin du processus,
+  Grok (`GROK_HOME` isolé partageant les sessions et la connexion de `~/.grok`), sans jamais écrire de fichier dans le dépôt du
+  projet. Un réglage changé dans une session Grok (thème, modèle) est reporté dans `~/.grok/config.toml` à la fermeture de la session. Les artefacts temporaires de session (`0700`/`0600`) sont supprimés dès la fin du processus,
   tandis que les dossiers sources de skills restent intacts.

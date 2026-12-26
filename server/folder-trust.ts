@@ -1,42 +1,14 @@
-import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Agent } from '../shared/types.ts';
 import { tomlKey } from './mcp.ts';
 import { claudeStateFile, type ClaudeAccount } from './claude-accounts.ts';
-import { errorMessage, isRecord } from './util.ts';
+import { errorMessage, isRecord, readExistingText, writeAtomic } from './util.ts';
 
 function grokTrustedFoldersFile(): string {
   const grokHome = process.env.GROK_HOME ?? join(homedir(), '.grok');
   return join(grokHome, 'trusted_folders.toml');
-}
-
-function writeAtomic(filePath: string, content: string, mode: number): void {
-  mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    writeFileSync(tmpPath, content, { mode });
-    renameSync(tmpPath, filePath);
-  } catch (error) {
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // Temp file never created or already moved.
-    }
-    throw error;
-  }
-}
-
-function readExistingText(filePath: string): { text: string | null; mode: number } {
-  try {
-    const text = readFileSync(filePath, 'utf8');
-    const mode = statSync(filePath).mode & 0o777;
-    return { text, mode: mode === 0 ? 0o600 : mode };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { text: null, mode: 0o600 };
-    throw error;
-  }
 }
 
 /**
