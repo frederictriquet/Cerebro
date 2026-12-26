@@ -235,13 +235,30 @@ export interface ColumnCount {
   count: number;
 }
 
+/**
+ * [SPEC-PL-10] The number a column says, on the board and on the home: the optional reviews are left out, they block
+ * nothing and have their own count under « Relectures facultatives ».
+ */
+export function columnCount(view: PipelineView, column: PipelineColumn): number {
+  return view.columns[column].filter((card) => !card.optional).length;
+}
+
 /** [SPEC-PL-10] « Pipeline » panel of the home: one count per column, in the order of the screen. */
 export function columnCounts(view: PipelineView): ColumnCount[] {
   return PIPELINE_COLUMNS.map((column) => ({
     column,
     label: PIPELINE_COLUMN_LABELS[column],
-    count: view.columns[column].length,
+    count: columnCount(view, column),
   }));
+}
+
+/** [SPEC-PL-10] A column with nothing to show, neither card nor history: the board draws it as a narrow band. */
+export function isBlank(view: PipelineView, column: BoardColumn): boolean {
+  if (view.columns[column].length > 0) return false;
+  if (column === 'answer') return (view.answeredToday ?? []).length === 0;
+  if (column === 'validate') return view.columns.done.length === 0;
+  // « Analyse » keeps its line « Nouvelle tâche… » and « En cours » the places.
+  return column === 'task' || column === 'queue';
 }
 
 /** Departures the home lists; the rest is behind « et N de plus ». */

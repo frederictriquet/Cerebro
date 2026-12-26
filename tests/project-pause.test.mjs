@@ -13,6 +13,7 @@ import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as asyncAction from '../web/src/async-action.ts';
 import * as format from '../web/src/format.ts';
 import * as scope from '../web/src/frame/scope.ts';
+import * as sessionsModel from '../web/src/sessions/model.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'cerebro-project-pause-'));
 process.env.HOME = root;
@@ -277,6 +278,7 @@ test('ScopeTabs masque les projets en pause, expose le compteur [⏸ N] avec ale
     '../keys.ts': { MODIFIER_HINT: '⌘' },
     '../NewProjectForm.tsx': { NewProjectForm: stub },
     '../route.ts': { href: (path) => path, go() {} },
+    '../sessions/model.ts': sessionsModel,
     '../store.tsx': { useStore: () => store },
     '../async-action.ts': asyncAction,
     './scope.ts': scope,

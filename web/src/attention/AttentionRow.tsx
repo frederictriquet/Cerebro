@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { AgentLabel } from '../AgentLabel.tsx';
 import { PermissionKeys, QuestionsForm, ValidateStepButton } from '../AttentionDetail.tsx';
 import { apiParsed, apiPath } from '../api.ts';
-import { ATTENTION_KIND_LABEL, attentionQuote, type AttentionItem } from '../attention-items.ts';
+import { attentionQuote, attentionState, readTurn, turnMessage, type AttentionItem } from '../attention-items.ts';
 import { errorMessage, plural, relativeTime, sessionTitle } from '../format.ts';
+import { Markdown } from '../Markdown.tsx';
 import { href, scopeHash } from '../route.ts';
 import { StatusDot } from '../StatusDot.tsx';
 import { useStore } from '../store.tsx';
@@ -14,8 +15,8 @@ import type { Project } from '../../../shared/types.ts';
 const ENTER_DELAY_MS = 150;
 
 /**
- * [SPEC-UI-3] One counted session of the « À traiter » panel: what it is, what it asks, and the direct answers of its
- * kind. « Ouvrir » is on every row. Relancer, Annuler, Lancer and Sauter come with the lot that creates what they act on.
+ * [SPEC-UI-3] One counted session of the « À traiter » panel: what is expected from the owner, for which session, the
+ * request itself, and the direct answers of its kind. « Ouvrir la session » is on every row. Relancer, Annuler, Lancer and Sauter come with the lot that creates what they act on.
  */
 export function AttentionRow({
   item,
@@ -35,6 +36,8 @@ export function AttentionRow({
   const { session, kind, run } = item;
   const quote = attentionQuote(item);
   const [expanded, setExpanded] = useState(false);
+  const message = turnMessage(session);
+  const turn = kind === 'turn' ? readTurn(message) : null;
   const color = project?.color ?? null;
   const tone = session.status === 'waiting' ? 'waiting' : 'idle';
   const title = sessionTitle(session.title);
@@ -49,10 +52,13 @@ export function AttentionRow({
     >
       <div className="at-head">
         <StatusDot status={tone} />
-        <a className="at-title" href={href(`#/s/${session.id}`)} title={title} onClick={onNavigate}>
-          {title}
-        </a>
-        <span className={`at-kind ${kind}`}>{ATTENTION_KIND_LABEL[kind]}</span>
+        <span className={`at-kind ${kind}${turn === null ? '' : ` ${turn.expects}`}`}>{attentionState(item)}</span>
+        <time
+          dateTime={Number.isFinite(item.since) ? new Date(item.since).toISOString() : undefined}
+          title={new Date(item.since).toLocaleString('fr-FR')}
+        >
+          {relativeTime(item.since, now)}
+        </time>
       </div>
       <div className="at-meta">
         {project ? <span className="at-project">{project.name}</span> : null}
@@ -62,18 +68,19 @@ export function AttentionRow({
             epic {session.epic.title}
           </span>
         ) : null}
-        <span aria-hidden="true">·</span>
-        <time
-          dateTime={Number.isFinite(item.since) ? new Date(item.since).toISOString() : undefined}
-          title={new Date(item.since).toLocaleString('fr-FR')}
-        >
-          {relativeTime(item.since, now)}
-        </time>
+        <a className="at-title" href={href(`#/s/${session.id}`)} title={`Session : ${title}`} onClick={onNavigate}>
+          {title}
+        </a>
       </div>
       {kind === 'question' && questions !== null ? (
         <QuestionsForm session={session} questions={questions} />
+      ) : quote !== null && (quote.tone === 'message' || quote.tone === 'accent') ? (
+        <Markdown
+          className={`at-quote ${quote.tone}${turn === null ? '' : ` ${turn.expects}`}${expanded ? ' open' : ''}`}
+          text={expanded && message !== null ? message : quote.text}
+        />
       ) : quote !== null ? (
-        <p className={`at-quote ${quote.tone}${expanded ? ' open' : ''}`} title={quote.text}>
+        <p className={`at-quote ${quote.tone}`} title={quote.text}>
           {quote.text}
         </p>
       ) : null}
@@ -100,10 +107,15 @@ export function AttentionRow({
           </>
         ) : null}
         {kind === 'turn' ? (
-          <TurnActions sessionId={session.id} expanded={expanded} onToggle={() => setExpanded((open) => !open)} />
+          <TurnActions
+            sessionId={session.id}
+            more={turn?.more ?? false}
+            expanded={expanded}
+            onToggle={() => setExpanded((open) => !open)}
+          />
         ) : null}
         <a className="btn at-open" href={href(`#/s/${session.id}`)} onClick={onNavigate}>
-          Ouvrir
+          Ouvrir la session
         </a>
       </div>
     </li>
@@ -154,13 +166,16 @@ function ImportFindingsButton({
   );
 }
 
-/** « Relire » shows the whole message, « Répondre… » answers in place, « Acquitter » marks the alert as read. */
+/** « Répondre… » answers in place, « Tout lire » unfolds the message, « Marquer comme lu » clears the alert. */
 function TurnActions({
   sessionId,
+  more,
   expanded,
   onToggle,
 }: {
   sessionId: string;
+  /** The message says more than the excerpt of the row. */
+  more: boolean;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -176,7 +191,7 @@ function TurnActions({
 
   const acknowledge = (): void => {
     setError(null);
-    void markSeen(sessionId).catch((cause: unknown) => setError(errorMessage(cause, 'Acquittement impossible')));
+    void markSeen(sessionId).catch((cause: unknown) => setError(errorMessage(cause, 'Impossible de marquer comme lu')));
   };
   const reply = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -199,14 +214,21 @@ function TurnActions({
 
   return (
     <>
-      <button type="button" className="btn" aria-expanded={expanded} onClick={onToggle}>
-        Relire
-      </button>
       <button type="button" className="btn" aria-expanded={replying} onClick={() => setReplying((open) => !open)}>
         Répondre…
       </button>
-      <button type="button" className="btn" onClick={acknowledge}>
-        Acquitter
+      {more ? (
+        <button type="button" className="btn" aria-expanded={expanded} onClick={onToggle}>
+          {expanded ? 'Réduire' : 'Tout lire'}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="btn"
+        title="Retire la session de cette liste sans lui répondre"
+        onClick={acknowledge}
+      >
+        Marquer comme lu
       </button>
       {replying ? (
         <form className="at-reply" onSubmit={(event) => void reply(event)}>

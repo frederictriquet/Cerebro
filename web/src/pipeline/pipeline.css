@@ -147,10 +147,39 @@
 
 /* The columns. */
 .pl-cols {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  display: flex;
   gap: 8px;
   min-height: 0;
+}
+
+.pl-col {
+  flex: 1 1 0;
+}
+
+/* A column with nothing to show keeps its name, written upwards, and its count; the others share its width. */
+.pl-col.blank {
+  flex: 0 0 36px;
+}
+
+.pl-col.blank .pl-ph {
+  flex-direction: column;
+  height: auto;
+  padding: 10px 0;
+  border-bottom: 0;
+}
+
+.pl-col.blank h3 {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+/* The help opened from the name stays horizontal. */
+.pl-col.blank .help-tip {
+  writing-mode: horizontal-tb;
+}
+
+.pl-col.blank .pl-pb {
+  display: none;
 }
 
 .pl-col,

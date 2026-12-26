@@ -4,7 +4,7 @@ import type { InspectorTab, InspectorTabInfo } from './Inspector.tsx';
 
 /**
  * The tab shows only when there is a review to read: findings waiting to be imported, a report already read, or the
- * route `#/s/<id>/findings` that asked for it. A session without review keeps the five other tabs on one row.
+ * route `#/s/<id>/findings` that asked for it. A session without review does not show the tab.
  */
 export const findingsTabShown = (pending: number, reports: number, current: InspectorTab): boolean =>
   pending > 0 || reports > 0 || current === 'findings';

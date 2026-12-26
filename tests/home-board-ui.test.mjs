@@ -68,6 +68,7 @@ function session(id, patch = {}) {
     attentionDetail: null,
     pendingFindings: 0,
     epic: null,
+    subtaskId: null,
     updatedAt: now,
     worktree: null,
     ...patch,
@@ -902,6 +903,15 @@ test('the Sessions panel draws the sessions of an epic as one group, where its m
   } finally {
     panelEpics = [];
   }
+});
+
+test('[SPEC-PL-7] « Toutes » counts the sessions it lists, without the closed sessions of the sub-tasks', () => {
+  panelProjects = projects;
+  const closed = session('fermee', { status: 'exited', subtaskId: 'st1', updatedAt: now - 3 * 3_600_000 });
+  const html = renderToStaticMarkup(h(SessionsPanel, { projectId: null, sessions: [...sessions, closed] }));
+  assert.match(html, /Actives 4<\/button>/);
+  assert.match(html, /En sommeil 1<\/button>/);
+  assert.match(html, /Toutes 5<\/button>/);
 });
 
 test('in a project the Sessions panel drops the project column, and an empty list says so', () => {

@@ -15,7 +15,7 @@ export function SessionPin({ session, onError }: { session: Session; onError: (m
 
   return (
     <label
-      className={`session-toggle${session.pinned ? ' active' : ''}`}
+      className={`session-toggle sv-menu-item${session.pinned ? ' active' : ''}`}
       title={
         session.pinned
           ? 'Session épinglée : ouvrir le projet mène à elle. Cliquer pour la désépingler'
@@ -30,6 +30,7 @@ export function SessionPin({ session, onError }: { session: Session; onError: (m
         onChange={(event) => void change(event.target.checked)}
       />
       <PinIcon filled={session.pinned} />
+      {session.pinned ? 'Épinglée dans son projet' : 'Épingler dans son projet'}
     </label>
   );
 }

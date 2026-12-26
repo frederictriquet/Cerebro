@@ -9,6 +9,7 @@ import {
   filterAttentionItems,
   isBlocking,
   matchesAttentionFilter,
+  readTurn,
   stepToValidate,
 } from '../web/src/attention-items.ts';
 import { attentionCounts, needsAttention } from '../web/src/format.ts';
@@ -201,11 +202,11 @@ test('each item quotes what it is about', () => {
   assert.deepEqual(quote({ pendingFindings: 4 }), { text: '4 findings non importés', tone: 'review' });
   assert.deepEqual(quote({ attention: true, attentionDetail: { kind: 'turn', message: ' La fiche est prête. ' } }), {
     text: 'La fiche est prête.',
-    tone: 'italic',
+    tone: 'message',
   });
   assert.deepEqual(quote({ attention: true, attentionReason: 'Tour terminé' }), {
-    text: 'Tour terminé',
-    tone: 'italic',
+    text: 'Cerebro n’a pas reçu le texte de la réponse : ouvre la session pour la lire.',
+    tone: 'message',
   });
 
   const step = { epic: inEpic, attention: true, attentionDetail: { kind: 'turn', message: 'Quartiers regroupés.' } };
@@ -216,4 +217,41 @@ test('each item quotes what it is about', () => {
     quote({ epic: inEpic, attention: true }, { run: run({ sessionId: 's' }) }).text,
     'L’étape est terminée et attend sa validation.',
   );
+});
+
+test('[SPEC-UI-3] the end of a turn is read for what it expects from the owner', () => {
+  const expects = (closing) => readTurn(`La correction est faite.\n\n${closing}`).expects;
+  for (const closing of [
+    'Rien n’est commité. Veux-tu que je commite ?',
+    "Rien n'est commité. J'attends seulement ton accord si tu veux que je commite sur `master`.",
+    'Je m’arrête car c’est terminé. Recharge l’accueil et dis-moi si « Toutes » correspond.',
+    'Je n’attends rien de ta part. Dis-moi si tu veux que je les commite.',
+    'Should I push it?',
+    'Let me know which one you prefer.',
+  ]) {
+    assert.equal(expects(closing), 'answer', closing);
+  }
+  for (const closing of [
+    "Je n'ai rien modifié. Je n'attends rien de toi.",
+    'J’attends la fin du pipeline. Je n’attends rien de toi.',
+  ]) {
+    assert.equal(expects(closing), 'nothing', closing);
+  }
+  for (const closing of ['Les 42 tests passent.', 'Le test confirme la cause.', 'Voir `GET /x?` dans la doc.']) {
+    assert.equal(expects(closing), 'reading', closing);
+  }
+});
+
+test('[SPEC-UI-3] the excerpt is the request when there is one, the result otherwise', () => {
+  assert.deepEqual(readTurn('# Bilan\n\nC’est fait.\n\nJe n’attends rien de toi.'), {
+    expects: 'nothing',
+    excerpt: 'C’est fait.',
+    more: true,
+  });
+  const choices = 'Laquelle préfères-tu ?\n\n1. La courte\n\n2. La longue';
+  assert.deepEqual(readTurn(`Deux pistes.\n\n${choices}`), { expects: 'answer', excerpt: choices, more: true });
+  assert.deepEqual(readTurn('On continue ?'), { expects: 'answer', excerpt: 'On continue ?', more: false });
+  assert.equal(readTurn('Fait.\n\n```sh\nls ?\n\nls ?\n```').expects, 'reading', 'a code block asks nothing');
+  assert.equal(readTurn('Fait.\n\nVeux-tu que je continue ? Sinon je…').expects, 'reading', 'the end was cut');
+  assert.deepEqual(readTurn(null), { expects: 'reading', excerpt: null, more: false });
 });

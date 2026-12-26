@@ -3,7 +3,7 @@ import type { Project, Session } from '../../../shared/types.ts';
 import { countdown } from '../calendar.ts';
 import { attentionCounts } from '../format.ts';
 import { failingTargets, latestTargets, targetsOfSessions, type CiTarget } from '../git/ci.ts';
-import { sessionBucket } from '../sessions/model.ts';
+import { listedSessions, sessionBucket } from '../sessions/model.ts';
 
 // [SPEC-UI-4] What the indicator strip and the panels of the home read from the data the machine serves. Whatever
 // has no source yet (indicator « topics enrichis ») is not computed here: the frame does not show an element before the
@@ -26,7 +26,7 @@ export function homeIndicators(sessions: readonly Session[], now: number): HomeI
   const { total, waiting } = attentionCounts(sessions);
   let running = 0;
   let inactive = 0;
-  for (const session of sessions) {
+  for (const session of listedSessions(sessions)) {
     const bucket = sessionBucket(session, now);
     if (bucket === 'running') running += 1;
     else if (bucket === 'inactive') inactive += 1;

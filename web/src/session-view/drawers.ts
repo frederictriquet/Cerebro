@@ -49,12 +49,16 @@ export function useDrawers(resetKey: string): {
   open: Drawer | null;
   screen: RefObject<HTMLDivElement | null>;
   toggle: (which: Drawer) => void;
+  show: (which: Drawer) => void;
   close: () => void;
+  /** The panels that are out of the grid at this width. */
+  narrow: Readonly<Record<Drawer, boolean>>;
 } {
   const [asked, setAsked] = useState<Drawer | null>(null);
   const list = useMatches(DRAWER_QUERY.list);
   const inspector = useMatches(DRAWER_QUERY.inspector);
-  const open = visibleDrawer(asked, { list, inspector });
+  const narrow = { list, inspector };
+  const open = visibleDrawer(asked, narrow);
   const screen = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
 
@@ -72,6 +76,10 @@ export function useDrawers(resetKey: string): {
     if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
     setAsked((current) => (current === which ? null : which));
   }, []);
+  const show = useCallback((which: Drawer): void => {
+    if (document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
+    setAsked(which);
+  }, []);
 
   useEffect(() => {
     if (open === null) return undefined;
@@ -87,5 +95,5 @@ export function useDrawers(resetKey: string): {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open, close]);
 
-  return { open, screen, toggle, close };
+  return { open, screen, toggle, show, close, narrow };
 }

@@ -30,16 +30,6 @@
   font-weight: 650;
 }
 
-.at-order {
-  min-width: 0;
-  margin-left: auto;
-  overflow: hidden;
-  color: var(--faint);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .at-panel > .choice-group {
   flex: none;
   align-self: flex-start;
@@ -103,7 +93,8 @@
   background: color-mix(in srgb, var(--project-color) 40%, var(--bg-1));
 }
 
-.at-row.colored .at-meta {
+.at-row.colored .at-meta,
+.at-row.colored .at-title {
   color: color-mix(in srgb, var(--text) 82%, var(--muted));
 }
 
@@ -114,12 +105,12 @@
   min-width: 0;
 }
 
+/* The session the row is about: its title is often the first request typed, so it stays under what is expected. */
 .at-title {
-  flex: 1 1 auto;
+  flex: 1 1 180px;
   min-width: 0;
   overflow: hidden;
-  color: var(--text);
-  font-weight: 600;
+  color: var(--muted);
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -130,9 +121,16 @@
 }
 
 .at-kind {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.at-head time {
   flex: none;
+  color: var(--faint);
   font-size: 11px;
-  font-weight: 600;
 }
 
 .at-kind.permission,
@@ -150,6 +148,14 @@
 
 .at-kind.turn {
   color: var(--idle);
+}
+
+.at-kind.turn.answer {
+  color: var(--waiting);
+}
+
+.at-kind.turn.nothing {
+  color: var(--muted);
 }
 
 .at-meta {
@@ -203,8 +209,22 @@
   font-size: 11px;
 }
 
-.at-quote.italic {
-  font-style: italic;
+.at-quote.message {
+  color: var(--text);
+}
+
+/* The request is shown whole or nearly: three lines would cut the question that ends it. */
+.at-quote.message.answer {
+  -webkit-line-clamp: 8;
+}
+
+.at-quote.md:not(.open) > * {
+  margin: 0;
+}
+
+/* The home dims its own paragraphs; those of a message are what there is to read. */
+.at-quote.md p {
+  color: inherit;
 }
 
 .at-quote.accent {
@@ -237,6 +257,12 @@
 
 .at-open {
   margin-left: auto;
+}
+
+/* The field and the errors come under the whole row of buttons, « Ouvrir la session » included. */
+.at-actions .at-reply,
+.at-actions .at-error {
+  order: 1;
 }
 
 .at-reply {

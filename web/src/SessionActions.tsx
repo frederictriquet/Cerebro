@@ -9,7 +9,6 @@ import { RELEASE_HINT, removedCopyNotice } from './WorktreeLabel.tsx';
 export function SessionActions({
   session,
   emphasizeResume = false,
-  explainDelete = false,
   icons = false,
   hideDelete = false,
   onKill,
@@ -18,31 +17,19 @@ export function SessionActions({
 }: {
   session: Session;
   emphasizeResume?: boolean;
-  // Infobulle de suppression détaillée, même pour une session sans copie isolée.
-  explainDelete?: boolean;
   // Pictos de l'en-tête de session (à côté de l'épingle et du cadenas) au lieu des boutons à libellé.
   icons?: boolean;
-  // Session header: deletion belongs to the lists, where it sits with protecting and resuming ([SPEC-UI-2]).
+  // Session header: deletion is in its menu « … », with its words ([SPEC-UI-5]).
   hideDelete?: boolean;
   onKill: () => void;
   onResume: () => void;
   onDelete: () => void;
 }) {
   const isolated = session.worktree !== null && !session.worktree.removed;
-  const deleteHint = !explainDelete
-    ? undefined
-    : isolated
-      ? `Supprime la conversation. ${RELEASE_HINT} Sinon, elle reste dans l’inventaire des copies de travail.`
-      : 'Supprime la conversation';
   const killTitle = isolated ? `Arrête la conversation. ${RELEASE_HINT}` : undefined;
   const resumeTitle = removedCopyNotice(session.worktree) ?? undefined;
   const canResume = session.status === 'exited' && session.agentSessionId;
-  // Même refus que le serveur : rien à supprimer tant qu'une sous-tâche reste à faire, en cours ou bloquée.
-  const deleteBlocked = session.protected
-    ? SESSION_PROTECTED_HINT
-    : session.openSubtasks > 0
-      ? openSubtasksHint(session.openSubtasks)
-      : null;
+  const deleteBlocked = deletionBlock(session);
   return (
     <>
       {session.status !== 'exited' ? (
@@ -92,7 +79,7 @@ export function SessionActions({
           className={icons ? 'icon-btn danger' : undefined}
           iconLabel={icons ? 'Supprimer' : undefined}
           disabled={deleteBlocked !== null}
-          title={deleteBlocked ?? deleteHint ?? (icons ? 'Supprimer la conversation' : undefined)}
+          title={deleteBlocked ?? (icons ? 'Supprimer la conversation' : undefined)}
           onAction={onDelete}
         >
           {icons ? <TrashIcon /> : 'Supprimer'}
@@ -100,6 +87,20 @@ export function SessionActions({
       )}
     </>
   );
+}
+
+/** Why the session cannot be deleted, null when it can. Même refus que le serveur : protection, puis sous-tâches à faire, en cours ou bloquées. */
+export function deletionBlock(session: Session): string | null {
+  if (session.protected) return SESSION_PROTECTED_HINT;
+  return session.openSubtasks > 0 ? openSubtasksHint(session.openSubtasks) : null;
+}
+
+/** What deleting the session does to its process and to its isolated copy. */
+export function deletionHint(session: Session): string {
+  const effect = session.status === 'exited' ? 'Supprime la conversation' : 'Arrête puis supprime la conversation';
+  return session.worktree !== null && !session.worktree.removed
+    ? `${effect}. Sa copie de travail est nettoyée si elle ne contient rien à conserver ; sinon elle reste dans l’inventaire des copies de travail.`
+    : effect;
 }
 
 export function openSubtasksHint(count: number): string {

@@ -10,6 +10,7 @@ import * as attentionItems from '../web/src/attention-items.ts';
 import * as format from '../web/src/format.ts';
 import * as scope from '../web/src/frame/scope.ts';
 import * as routeModule from '../web/src/route.ts';
+import * as sessionsModel from '../web/src/sessions/model.ts';
 import * as backlog from '../shared/backlog.ts';
 
 // Composants rendus en mémoire avec le transformateur Vite : aucun DOM ni serveur.
@@ -95,6 +96,7 @@ const { ScopeTabs } = await (
   '../keys.ts': { MODIFIER_HINT: '⌘' },
   '../NewProjectForm.tsx': { NewProjectForm: stub },
   '../route.ts': { go() {}, href: (path) => path },
+  '../sessions/model.ts': sessionsModel,
   '../store.tsx': { useStore: () => store },
   '../async-action.ts': asyncAction,
   './scope.ts': scope,
@@ -110,6 +112,7 @@ const { AttentionRow } = await (
   '../api.ts': { apiParsed: async () => [], apiPath: String.raw },
   '../attention-items.ts': attentionItems,
   '../format.ts': format,
+  '../Markdown.tsx': { Markdown: stub },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot: stub },
   '../store.tsx': { useStore: () => store },
@@ -142,6 +145,19 @@ test('le panneau À traiter et l’onglet du projet portent la couleur du projet
   );
   assert.match(tabs, /<a class="scope-tab alert idle" href="#\/p\/plain"/);
   assert.doesNotMatch(tabs, /--project-color:[^"]*" href="#\/p\/plain"/);
+});
+
+test('[SPEC-PL-7] the tabs do not count the closed sessions of the sub-tasks', () => {
+  const [red] = sessions;
+  const closed = { ...red, id: 's-closed', status: 'exited', attention: false, subtaskId: 'st1' };
+  store.sessions = [...sessions, closed];
+  try {
+    const tabs = renderToStaticMarkup(react.createElement(ScopeTabs, { route: { kind: 'home' } }));
+    const counts = [...tabs.matchAll(/class="scope-tab-count"[^>]*>(\d+)</g)].map((match) => match[1]);
+    assert.deepEqual(counts, ['2', '1', '1'], '« Tous », then each project');
+  } finally {
+    store.sessions = sessions;
+  }
 });
 
 test('un onglet de portée garde l’espace affiché et « Tous » ouvre le même espace pour tous les projets', () => {

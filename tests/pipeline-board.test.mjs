@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createTree, expand, fakeReact, findAll, h, settle, textOf } from './fixtures/component-harness.mjs';
 import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
 
-// [SPEC-PL-10] The board of the Pipeline screen as the mockup draws it: six columns of the same width, compact cards,
+// [SPEC-PL-10] The board of the Pipeline screen as the mockup draws it: six columns, compact cards,
 // what each column explains under its cards, the strip above, and the two panels under the columns.
 globalThis.window = { location: { hash: '' } };
 const nothing = async () => {};
@@ -102,9 +102,10 @@ const html = async (filled, over, extra, projectId = 'p1') => {
 };
 /** The columns of the board: one entry per column, in order, with its heading, its count and its cards. */
 const columnsIn = (markup) =>
-  [...markup.matchAll(/<section class="pl-col" data-column="([a-z]+)"[^>]*>(.*?)<\/section>/gs)].map(
-    ([, column, body]) => ({
+  [...markup.matchAll(/<section class="pl-col( blank)?" data-column="([a-z]+)"[^>]*>(.*?)<\/section>/gs)].map(
+    ([, blank, column, body]) => ({
       column,
+      blank: blank !== undefined,
       heading: foldHelp(/<h3>(.*?)<\/h3>/s.exec(body)?.[1] ?? ''),
       count: /<span class="pl-cnt[^"]*">(.*?)<\/span>/s.exec(body)?.[1] ?? null,
       // What the column explains opens from its title: the rule that brings a card in, then what happens to it.
@@ -114,7 +115,7 @@ const columnsIn = (markup) =>
     }),
   );
 
-test('the board has six columns of the same width, each with its rule in the help of its title, whether it holds cards or not', async () => {
+test('the board has six columns, each with its rule in the help of its title, whether it holds cards or not', async () => {
   const markup = await html({ answer: ['a', 'b'], running: ['r'], validate: ['c'], done: ['d'] });
   const columns = columnsIn(markup);
   assert.deepEqual(
@@ -143,7 +144,6 @@ test('the board has six columns of the same width, each with its rule in the hel
     assert.ok(column.help?.startsWith(rules[index]), `${column.column}: ${column.help}`),
   );
   assert.doesNotMatch(markup, /class="pl-rule"/, 'no rule is written under a title');
-  assert.doesNotMatch(markup, /pipeline-column|class="pl-col [^"]*"/, 'no column collapses into a band');
   assert.match(
     columns[1].body,
     /<span class="pl-cnt w">2<\/span>/,
@@ -217,10 +217,59 @@ test('the cards of « À valider » always have their buttons, and a finished ca
   assert.equal(validate.body.match(/>Relire<\/button>/g)?.length, 2);
   assert.match(validate.body, />Classer<\/button>/);
   assert.doesNotMatch(validate.body, />Ouvrir<\/button>/);
+  assert.equal(validate.count, '1', 'the optional review is not counted with what waits for the owner');
   assert.match(
     validate.body,
     /<div class="pl-sec">Terminées 48 h<span class="pl-end">1<\/span><\/div><div class="pl-hist"[^>]*><span>\d\d:\d\d<\/span><span class="pl-trunc"><span class="pl-id">a800<\/span> Panier<\/span><\/div>/,
   );
+});
+
+test('« À valider » puts what waits for the owner first and the optional reviews in a group with its own count', async () => {
+  const review = (id) => ({
+    optional: true,
+    detail: 'Relecture facultative',
+    subtask: { id, title: `Facultative ${id}`, status: 'done' },
+    sessionId: 's2',
+  });
+  const over = {
+    o1: review('x1'),
+    v: { runId: 'run1', sessionId: 's1', waits: 'you', detail: 'Relecture demandée' },
+    o2: review('x2'),
+  };
+  // The server sends the most recent first: here an optional review is the first card.
+  const validate = columnsIn(await html({ validate: ['o1', 'v', 'o2'] }, over))[5];
+  const at = (text) => {
+    const index = validate.body.indexOf(text);
+    assert.notEqual(index, -1, text);
+    return index;
+  };
+  const heading = at('<div class="pl-sec">Relectures facultatives<span class="pl-end">2</span></div>');
+  assert.ok(at('>Tâche v<') < heading, 'the review asked for is above the group');
+  assert.ok(heading < at('>Facultative x1<'));
+  assert.ok(at('>Facultative x1<') < at('>Facultative x2<'), 'the group keeps the order of the server');
+  assert.match(validate.body, /<span class="pl-cnt w">1<\/span>/, 'the title counts what waits, in the warn tone');
+  assert.match(validate.body, />Relecture demandée</);
+  assert.doesNotMatch(validate.body, />Relecture facultative</, 'the heading says it, the cards do not repeat it');
+
+  const onlyOptional = columnsIn(await html({ validate: ['o1'] }, over))[5];
+  assert.match(onlyOptional.body, /<span class="pl-cnt">0<\/span>/, 'nothing waits: no warn tone');
+  assert.equal(onlyOptional.blank, false);
+  const asked = columnsIn(await html({ validate: ['v'] }, over))[5];
+  assert.doesNotMatch(asked.body, /<div class="pl-sec">Relectures facultatives/, 'no optional review, no heading');
+});
+
+test('a column with nothing to show is a narrow band; a history, a line or the places keep it open', async () => {
+  const blanks = async (filled, extra) =>
+    columnsIn(await html(filled, {}, extra))
+      .filter((column) => column.blank)
+      .map((column) => column.column);
+  assert.deepEqual(await blanks({}), ['answer', 'task', 'queue', 'validate']);
+  assert.deepEqual(await blanks({ task: ['a'], queue: ['b'] }), ['answer', 'validate']);
+  const answered = { answeredToday: [{ at: NOW, label: '118f', text: 'Samedi' }] };
+  assert.deepEqual(await blanks({ done: ['d'] }, answered), ['task', 'queue']);
+  const queue = columnsIn(await html({}))[3];
+  assert.equal(queue.heading, 'En file');
+  assert.equal(queue.count, '0');
 });
 
 test('a column says what it does in the help of its title, and the running one counts the places', async () => {

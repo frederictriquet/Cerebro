@@ -16,8 +16,10 @@ import {
   cardGestures,
   cardWhy,
   COLUMN_RULES,
+  columnCount,
   elapsed,
   historyTime,
+  isBlank,
   isMovable,
   stepOrders,
   type BoardColumn,
@@ -135,6 +137,7 @@ function Card({
           </span>
         ) : null}
       </div>
+      {/* An optional review has no second line: the heading over the group already says what it is. */}
       {card.byHand ? null : working ? (
         <div className="pl-r2">
           {card.agent == null ? null : <span className={`pl-agent ${card.agent}`}>{card.agent}</span>}
@@ -151,7 +154,7 @@ function Card({
           )}
           <span className="pl-faint pl-end">{elapsed(now - card.at)}</span>
         </div>
-      ) : (
+      ) : card.optional ? null : (
         <div className="pl-r2">
           <span className={`pl-why pl-trunc ${why.tone}`} title={why.text}>
             {why.text}
@@ -326,11 +329,33 @@ export function Column({
   const cards = view.columns[column];
   const queue = view.columns.queue;
   const label = PIPELINE_COLUMN_LABELS[column];
-  const count = column === 'running' ? `${cards.length}/${view.places.machine.max}` : String(cards.length);
+  const waiting = columnCount(view, column);
+  const count = column === 'running' ? `${waiting}/${view.places.machine.max}` : String(waiting);
   const done = column === 'validate' ? view.columns.done : [];
+  const optional = cards.filter((card) => card.optional);
+  const blank = isBlank(view, column);
+  const list = (shown: readonly PipelineCard[]): ReactNode =>
+    shown.length === 0 ? null : (
+      <ul className="pl-cards">
+        {shown.map((card) => (
+          <Card
+            key={card.key}
+            card={card}
+            queue={queue}
+            picked={card.taskId !== null && card.taskId === pickedTask}
+            color={colors.get(card.projectId)}
+            now={now}
+            decisions={view.decisions}
+            onPick={onPick}
+            onAct={onAct}
+            onDropOn={onDropOn}
+          />
+        ))}
+      </ul>
+    );
   return (
     <section
-      className="pl-col"
+      className={blank ? 'pl-col blank' : 'pl-col'}
       data-column={column}
       aria-label={label}
       onDragOver={column === 'queue' ? (event) => event.preventDefault() : undefined}
@@ -347,7 +372,9 @@ export function Column({
         <h3>
           <Help text={columnHelp(column)}>{label}</Help>
         </h3>
-        <span className={column === 'answer' && cards.length > 0 ? 'pl-cnt w' : 'pl-cnt'}>{count}</span>
+        <span className={(column === 'answer' || column === 'validate') && waiting > 0 ? 'pl-cnt w' : 'pl-cnt'}>
+          {count}
+        </span>
       </header>
       <div className="pl-pb">
         {column === 'analysis' && view.analysisWaiting != null ? (
@@ -356,24 +383,13 @@ export function Column({
           </p>
         ) : null}
         {column === 'analysis' ? <UnanalyzedLine projectId={projectId} /> : null}
-        {cards.length === 0 ? null : (
-          <ul className="pl-cards">
-            {cards.map((card) => (
-              <Card
-                key={card.key}
-                card={card}
-                queue={queue}
-                picked={card.taskId !== null && card.taskId === pickedTask}
-                color={colors.get(card.projectId)}
-                now={now}
-                decisions={view.decisions}
-                onPick={onPick}
-                onAct={onAct}
-                onDropOn={onDropOn}
-              />
-            ))}
-          </ul>
+        {list(cards.filter((card) => !card.optional))}
+        {optional.length === 0 ? null : (
+          <div className="pl-sec">
+            Relectures facultatives<span className="pl-end">{optional.length}</span>
+          </div>
         )}
+        {list(optional)}
         {column === 'analysis' ? <NewTaskLine projectId={projectId} /> : null}
         {column === 'analysis' ? (
           <History title="Dernières analyses" lines={view.recentAnalyses ?? []} now={now} />

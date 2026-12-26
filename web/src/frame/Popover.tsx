@@ -44,6 +44,8 @@ export function Popover({
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
+      // A modal window opened from the panel takes the key: closing the panel would remove it with what it holds.
+      if (wrap.current?.querySelector('dialog[open]')) return;
       giveFocusBack.current = true;
       requestClose();
     };

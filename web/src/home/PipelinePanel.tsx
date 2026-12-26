@@ -4,7 +4,7 @@ import type { PipelineColumn } from '../../../shared/pipeline.ts';
 import type { Project } from '../../../shared/types.ts';
 import { setTasksView } from '../backlog/tasks-view.ts';
 import { taskTitle } from '../backlog/tasks.ts';
-import { cardWhy, headFacts, nextDepartures } from '../pipeline/pipeline-model.ts';
+import { cardWhy, columnCount, headFacts, nextDepartures } from '../pipeline/pipeline-model.ts';
 import type { PipelineState } from '../pipeline/usePipeline.ts';
 import { plural } from '../format.ts';
 import { useNow } from '../polling.tsx';
@@ -103,7 +103,7 @@ export function PipelinePanel({
           )}
           <ul className="home-pipeline-counts" aria-label="Tâches par colonne">
             {CELLS.map(({ column, label }) => {
-              const count = view.columns[column].length;
+              const count = columnCount(view, column);
               const shown = column === 'running' ? `${count}/${view.places.machine.max}` : String(count);
               const tone = column === 'answer' && count > 0 ? ' warn' : column === 'running' && count > 0 ? ' run' : '';
               return (

@@ -14,17 +14,17 @@ import {
 import { AttentionRow } from './AttentionRow.tsx';
 import './attention.css';
 
-const FILTER_LABEL: Record<AttentionFilter, string> = { all: 'Tout', questions: 'Questions', reviews: 'Relectures' };
+const FILTER_LABEL: Record<AttentionFilter, string> = { all: 'Tout', questions: 'Bloquées', reviews: 'Terminées' };
 const EMPTY_HINT: Record<AttentionFilter, string> = {
   all: 'Rien à traiter.',
-  questions: 'Aucune question en attente.',
-  reviews: 'Aucune relecture en attente.',
+  questions: 'Aucune session bloquée.',
+  reviews: 'Aucune session terminée à voir.',
 };
 
 /**
  * [SPEC-UI-3] « À traiter » panel, shared by the bell and the home: every session the single count includes, blocking
- * ones first then from the oldest to the newest, with the direct answers of each kind and the filters Tout, Questions
- * and Relectures.
+ * ones first then from the oldest to the newest, with the direct answers of each kind and the filters Tout, Bloquées
+ * and Terminées.
  */
 export function AttentionPanel({
   activeSessionId = null,
@@ -90,11 +90,10 @@ export function AttentionPanel({
       ref={panelRef}
     >
       <div className="at-panel-head">
-        <h2>
+        <h2 title="Ce qui bloque un agent ou un epic d’abord, puis du plus ancien au plus récent">
           À traiter
           {items.length > 0 ? <span className="count">{items.length}</span> : null}
         </h2>
-        <span className="at-order">bloquantes d’abord, puis la plus ancienne</span>
         {variant === 'home' ? <span className="at-tools">{filters}</span> : null}
       </div>
       {variant === 'home' ? null : filters}

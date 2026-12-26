@@ -5,7 +5,16 @@ import type { Session } from '../../shared/types.ts';
 
 export const SESSION_PROTECTED_HINT = 'Session protégée. Décochez sa protection avant de la supprimer.';
 
-export function SessionProtection({ session, onError }: { session: Session; onError: (message: string) => void }) {
+export function SessionProtection({
+  session,
+  label,
+  onError,
+}: {
+  session: Session;
+  /** Words beside the shield, in the menu of the session header; the lists show the shield alone. */
+  label?: string;
+  onError: (message: string) => void;
+}) {
   const { setSessionProtected } = useStore();
   // Seuls les échecs remontent : le lancement n'efface pas l'erreur affichée par le parent.
   const { run: change, busy } = useAsyncAction((value: boolean) => setSessionProtected(session.id, value), {
@@ -17,7 +26,7 @@ export function SessionProtection({ session, onError }: { session: Session; onEr
 
   return (
     <label
-      className={`session-toggle${session.protected ? ' active' : ''}`}
+      className={`${label === undefined ? 'session-toggle' : 'session-toggle sv-menu-item'}${session.protected ? ' active' : ''}`}
       title={
         session.protected
           ? 'Session protégée — cliquer pour autoriser sa suppression'
@@ -32,6 +41,7 @@ export function SessionProtection({ session, onError }: { session: Session; onEr
         onChange={(event) => void change(event.target.checked)}
       />
       <ShieldIcon checked={session.protected} />
+      {label}
     </label>
   );
 }

@@ -13,6 +13,7 @@ import { readStored, useStoredFlag, writeStored } from '../storage.ts';
 import {
   epicGroupOpenByDefault,
   filterSessionList,
+  listedSessions,
   parseSessionListFilter,
   sessionSections,
   sessionSuivi,
@@ -63,11 +64,12 @@ export function SessionListPanel({
     [sessions],
   );
   const { runs, error: runsError } = useEpicRuns(epicIds);
-  const attention = sessions.filter(needsAttention).length;
-  const active = filterSessionList(sessions, 'active', now).length;
+  const listed = useMemo(() => listedSessions(sessions), [sessions]);
+  const attention = listed.filter(needsAttention).length;
+  const active = filterSessionList(listed, 'active', now).length;
   const shown = useMemo(
-    () => sessionSections(filterSessionList(sessions, filter, now), epics, now),
-    [sessions, epics, filter, now],
+    () => sessionSections(filterSessionList(listed, filter, now), epics, now),
+    [listed, epics, filter, now],
   );
   const activeItem = useRef<HTMLAnchorElement | null>(null);
   useEffect(() => {
@@ -115,7 +117,7 @@ export function SessionListPanel({
     <aside className="session-list" aria-label="Sessions">
       <div className="sl-head">
         <h2>Sessions</h2>
-        <span className="st-count">{sessions.length}</span>
+        <span className="st-count">{listed.length}</span>
         <span className="sl-scope" title={scopeName}>
           {scopeName}
         </span>

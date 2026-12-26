@@ -190,8 +190,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.home-panel-sub,
-.at-home .at-order {
+.home-panel-sub {
   min-width: 0;
   margin: 0;
   overflow: hidden;
@@ -304,15 +303,8 @@
   color: var(--faint);
 }
 
-.at-home .at-title {
-  font-size: 13px;
-}
-
-.at-home .at-kind {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+.at-home .at-row.colored .at-title {
+  color: var(--muted);
 }
 
 .at-home .at-project {
@@ -358,6 +350,10 @@
 
 .at-home .at-row.turn .at-quote {
   border-left-color: var(--idle);
+}
+
+.at-home .at-row.turn .at-quote.answer {
+  border-left-color: var(--waiting);
 }
 
 .at-home .at-quote.mono {

@@ -68,26 +68,3 @@ export function ExtensionLaunchPicker({
     </div>
   );
 }
-
-function sessionPillPrefix(resolved: readonly (Extension | undefined)[]): string {
-  const known = resolved.filter((ext): ext is Extension => ext !== undefined);
-  if (known.length === 0) return 'Ext.';
-  if (known.every((ext) => ext.kind === 'mcp')) return 'MCP';
-  if (known.every((ext) => ext.kind === 'skill')) return known.length > 1 ? 'Skills' : 'Skill';
-  return 'Ext.';
-}
-
-/** Pill summarizing the extensions enabled on a session in session lists and headers. */
-export function SessionExtensionsPill({ extensionIds }: { extensionIds: readonly string[] }) {
-  const { extensions } = useStore();
-  if (extensionIds.length === 0) return null;
-  const byId = new Map(extensions.map((ext) => [ext.id, ext]));
-  const resolved = extensionIds.map((id) => byId.get(id));
-  const names = resolved.map((ext) => ext?.name ?? 'supprimé');
-  const prefix = sessionPillPrefix(resolved);
-  return (
-    <span className="pill mcp-pill" title={`Fonctionnalités actives : ${names.join(', ')}`}>
-      {prefix} · {names.join(', ')}
-    </span>
-  );
-}

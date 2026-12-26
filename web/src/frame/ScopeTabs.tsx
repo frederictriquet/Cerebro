@@ -5,6 +5,7 @@ import { MODIFIER_HINT } from '../keys.ts';
 import { attentionCounts, plural } from '../format.ts';
 import { NewProjectForm } from '../NewProjectForm.tsx';
 import { go, href, type Route } from '../route.ts';
+import { listedSessions } from '../sessions/model.ts';
 import { useStore } from '../store.tsx';
 import { routeProjectId, scopeTabHash, visibleProjects } from './scope.ts';
 
@@ -182,6 +183,7 @@ export function ScopeTabs({ route }: { route: Route }) {
     contextMenu === null ? undefined : projects.find((project) => project.id === contextMenu.projectId);
 
   const allActive = route.kind === 'home';
+  const totalCount = listedSessions(sessions).length;
   const clearDropTargets = (): void => {
     setDropTarget(null);
     setPauseDrop(false);
@@ -217,17 +219,14 @@ export function ScopeTabs({ route }: { route: Route }) {
           title="Tous les projets"
         >
           <span className="scope-tab-name">Tous</span>
-          <span
-            className="scope-tab-count"
-            aria-label={`${sessions.length} ${sessions.length > 1 ? 'sessions' : 'session'}`}
-          >
-            {sessions.length}
+          <span className="scope-tab-count" aria-label={`${totalCount} ${totalCount > 1 ? 'sessions' : 'session'}`}>
+            {totalCount}
           </span>
         </a>
         {tabProjects.map((project, position) => {
           const active = project.id === activeProjectId;
           const projectSessions = sessions.filter((session) => session.projectId === project.id);
-          const sessionCount = projectSessions.length;
+          const sessionCount = listedSessions(projectSessions).length;
           const { total: alerts, waiting: questions } = attentionCounts(projectSessions);
           const alertTone = questions > 0 ? 'waiting' : 'idle';
           const alertLabel =
@@ -443,7 +442,8 @@ export function ScopeTabs({ route }: { route: Route }) {
                             <span className="scope-paused-info">
                               <span className="scope-paused-name">{project.name}</span>
                               <span className="scope-paused-meta">
-                                {plural(openTasks, 'tâche')} · {plural(projectSessions.length, 'session')}
+                                {plural(openTasks, 'tâche')} ·{' '}
+                                {plural(listedSessions(projectSessions).length, 'session')}
                               </span>
                             </span>
                           </a>

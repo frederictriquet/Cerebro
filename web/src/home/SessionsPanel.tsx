@@ -39,7 +39,7 @@ export function SessionsPanel({ projectId, sessions }: { projectId: string | nul
     () => ({
       active: filterSessions(sessions, 'active', now).length,
       dormant: filterSessions(sessions, 'dormant', now).length,
-      all: sessions.length,
+      all: filterSessions(sessions, 'all', now).length,
     }),
     [sessions, now],
   );
