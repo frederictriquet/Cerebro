@@ -1277,7 +1277,7 @@ test('[SPEC-UI-8] the inspector column is drawn only while a copy is selected, a
   assert.match(gitSpaceCss, /\.git-main \{[^}]*container: gitmain \/ inline-size;/s);
   assert.match(
     gitSpaceCss,
-    /@container gitmain \(max-width: 1000px\) \{\s*\.git-main \.git-copies \.git-optional,\s*\.git-main \.git-repositories \.git-optional \{\s*display: none;/,
+    /@container gitmain \(max-width: 1000px\) \{[^@]*?\.git-table col\.git-optional \{\s*width: 0;\s*\}\s*\.git-main \.git-table tr > \.git-optional \{\s*padding: 0;\s*visibility: hidden;/,
   );
   // « Quand » of a repository is one of the columns that leave the table in a narrow column; the others take its width.
   assert.match(gitSpaceCss, /\.git-main \.git-repositories \{\s*min-width: 0;/);

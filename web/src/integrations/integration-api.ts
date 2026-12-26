@@ -1,5 +1,10 @@
 import { parseSession } from '../../../shared/types.ts';
-import { parsePendingIntegrations, parseWorktreeView, type PendingIntegration } from '../../../shared/worktrees.ts';
+import {
+  parsePendingIntegrations,
+  parseWorktreeView,
+  type FolderOperation,
+  type PendingIntegration,
+} from '../../../shared/worktrees.ts';
 import { api, ApiError, apiParsed, apiPath } from '../api.ts';
 
 /** `null`: the machine runs a version that does not list them. */
@@ -29,6 +34,18 @@ export async function resolveConflicts(copyId: string): Promise<void> {
     method: 'POST',
   });
   if (view.mergeInProgress) await resolveWithSession(copyId);
+}
+
+/** Ends the Git operation left in the project folder: finished as it is there, or given up. */
+export async function settleOperation(
+  copyId: string,
+  action: 'finish' | 'abort',
+  kind: FolderOperation['kind'],
+): Promise<void> {
+  await api(apiPath`/api/worktrees/${copyId}/target-operation/${action}`, {
+    method: 'POST',
+    body: JSON.stringify({ kind }),
+  });
 }
 
 export async function finishUpdate(copyId: string): Promise<void> {

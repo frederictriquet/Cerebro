@@ -7,6 +7,14 @@ import type { CerebroDatabase } from './db.ts';
 import { directoriesOf, type GitDirectories } from './git-directories.ts';
 import { runGit } from './git-process.ts';
 import { sharedDependencyLinks } from './git-plan.ts';
+import {
+  abortOperation,
+  finishOperation,
+  readOperation,
+  rebases,
+  remainingConflictMarkers,
+  type OperationReading,
+} from './git-operation.ts';
 import { mergeCommitReflog } from './git-reflog.ts';
 import type { Services } from './services.ts';
 import { canonicalWorktreePath, pathWithin } from './worktree-gate.ts';
@@ -316,8 +324,8 @@ interface BranchReading {
 interface TargetReading {
   /** `git status` of the target folder. */
   status: string;
-  /** Operations in progress there (merge, rebase, lock). */
-  pending: string[];
+  /** The Git operation left there (merge, rebase, lock…). */
+  operation: OperationReading | null;
 }
 const newPass = (): PassReading => ({ listings: new Map(), refs: new Map(), targets: new Map() });
 function once<T>(cache: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
@@ -516,19 +524,15 @@ async function inspectIdentity(
   view.targetHead = await targetHead(record, pass);
   return entry;
 }
-/** The status of a target folder and the operations in progress there. */
+/** The folder the target branch is open in, or the project folder while a rebase of that branch detaches it; or null. */
+async function targetFolder(view: WorktreeView): Promise<string | null> {
+  if (view.targetPath) return view.targetPath;
+  return view.targetBranch !== null && (await rebases(view.source, view.targetBranch)) ? view.source : null;
+}
+/** The status of a target folder and the operation in progress there. */
 async function readTarget(path: string): Promise<TargetReading> {
   const status = await git(path, STATUS);
-  const { gitDir } = await directoriesOf(path);
-  const pending = [
-    'MERGE_HEAD',
-    'CHERRY_PICK_HEAD',
-    'REVERT_HEAD',
-    'rebase-merge',
-    'rebase-apply',
-    'index.lock',
-  ].filter((name) => existsSync(join(gitDir, name)));
-  return { status, pending };
+  return { status, operation: await readOperation(path) };
 }
 /** The branches open in a worktree of each repository of an inventory, by common directory. */
 async function repositoriesOf(
@@ -603,40 +607,6 @@ async function inspectMergeInProgress(path: string, gitDir: string, view: Worktr
   if (!view.mergeInProgress) return;
   view.conflicts = splitZ(await git(path, ['diff', '--name-only', '-z', '--diff-filter=U']));
   view.remainingMarkers = await remainingConflictMarkers(path, view.conflicts);
-}
-const CONFLICT_MARKER = /^(<{7}|>{7})( |$)/m;
-/** Files of `files` whose version in `source` (a revision, or `--cached` for the index) has a conflict marker line. */
-async function filesWithMarkers(path: string, source: string, files: string[]): Promise<Set<string>> {
-  if (!files.length) return new Set();
-  const pattern = ['-l', '-z', '-E', '^(<<<<<<<|>>>>>>>)( |$)'];
-  const args = source === '--cached' ? ['grep', '--cached', ...pattern] : ['grep', ...pattern, source];
-  const output = await git(path, [...args, '--', ...files.map((file) => `:(literal)${file}`)]).catch((cause) => {
-    // Exit code 1: no match. A missing revision has nothing to compare with either.
-    if ((cause instanceof GitError && cause.code === 1) || source !== '--cached') return '';
-    throw cause;
-  });
-  return new Set(splitZ(output).map((name) => (source === '--cached' ? name : name.slice(source.length + 1))));
-}
-/**
- * Files a merge in progress would commit with conflict markers: the files in conflict, as they are in the copy, and
- * the files already staged, as they are in the index (staging a file takes it out of the conflicts). A staged file
- * whose markers already were in one side of the merge keeps them as content.
- */
-async function remainingConflictMarkers(path: string, conflicts: string[]): Promise<string[]> {
-  const remaining: string[] = [];
-  for (const file of conflicts) {
-    const content = await readFile(join(path, file), 'utf8').catch(() => null);
-    if (content !== null && CONFLICT_MARKER.test(content)) remaining.push(file);
-  }
-  const staged = splitZ(await git(path, ['diff', '--cached', '--name-only', '-z', '--diff-filter=d'])).filter(
-    (file) => !conflicts.includes(file),
-  );
-  const marked = [...(await filesWithMarkers(path, '--cached', staged))];
-  if (marked.length) {
-    const sides = await Promise.all(['HEAD', 'MERGE_HEAD'].map((side) => filesWithMarkers(path, side, marked)));
-    remaining.push(...marked.filter((file) => !sides.some((side) => side.has(file))));
-  }
-  return remaining;
 }
 type ConflictSideState = 'modified' | 'added' | 'deleted' | 'renamed' | 'unchanged';
 /** One file left in conflict: what each side did to it since the merge base, and the commits that touched it. */
@@ -1641,8 +1611,6 @@ export class WorktreeManager {
       view.removeBlockers.push('Des commits restent à intégrer, ou leur intégration ne peut pas être vérifiée.');
     if (view.ignored) view.removeBlockers.push(ignoredReason(view.ignored));
     hold(view, [...common, ...activityBlocks(activity, 'copy')]);
-    if (!view.targetPath)
-      hold(view, [{ kind: 'other', text: 'La branche cible doit être ouverte dans un worktree Git.' }]);
     if (view.ahead === 0) hold(view, [{ kind: 'nothing', text: 'Aucun nouveau commit à intégrer.' }]);
     // The conflicts are resolved in the copy, never in the project folder; an unknown forecast does not block.
     if (view.integrationConflicts?.length)
@@ -1659,32 +1627,43 @@ export class WorktreeManager {
    * work there. Returns the target's state for the fingerprint, empty without a target worktree.
    */
   private async inspectTarget(view: WorktreeView, pass?: PassReading): Promise<string> {
-    if (!view.targetPath) return '';
-    const path = view.targetPath;
+    const path = await targetFolder(view);
+    const closed: IntegrationBlock = {
+      kind: 'other',
+      text: 'La branche cible doit être ouverte dans un worktree Git.',
+    };
+    if (path === null) {
+      hold(view, [closed]);
+      return '';
+    }
     // Every copy of a project has the same target folder: a pass reads it once.
     const reading = pass === undefined ? readTarget(path) : once(pass.targets, path, () => readTarget(path));
-    const { status: dirty, pending } = await reading;
+    const { status: dirty, operation } = await reading;
     const targetFiles = parseStatusZ(dirty);
     view.targetDirty = targetFiles.length;
     if (view.targetDirty)
       hold(view, [
         {
           kind: 'target-dirty',
-          text: `Le dossier cible doit être propre : ${view.targetPath} contient ${view.targetDirty} fichier(s) non commité(s). Commitez-les d’abord (« Commit / push du projet »).`,
+          text: `Le dossier cible doit être propre : ${path} contient ${view.targetDirty} fichier(s) non commité(s). Commitez-les d’abord (« Commit / push du projet »).`,
           ...firstFiles(targetFiles),
         },
       ]);
-    if (pending.length)
+    if (operation !== null)
       hold(view, [
         {
           kind: 'target-operation',
-          text: `Le dossier cible doit être propre : une opération Git est en cours dans ${view.targetPath}.`,
+          text: `Le dossier cible doit être propre : une opération Git est en cours dans ${path}.`,
+          operation: { kind: operation.kind, ready: operation.ready },
+          ...firstFiles(operation.files),
         },
       ]);
-    if ((await this.services.pulls?.current(view.targetPath))?.status === 'running')
+    // Its rebase ended between the two readings.
+    else if (!view.targetPath) hold(view, [closed]);
+    if ((await this.services.pulls?.current(path))?.status === 'running')
       hold(view, [{ kind: 'busy', text: 'Un pull est en cours dans le dossier cible.', place: 'project' }]);
-    hold(view, activityBlocks(repositoryActivity(this.db, view.targetPath), 'project'));
-    return hash(dirty + '\0' + JSON.stringify(pending));
+    hold(view, activityBlocks(repositoryActivity(this.db, path), 'project'));
+    return hash(dirty + '\0' + JSON.stringify(operation));
   }
   async target(id: string, branch: unknown): Promise<WorktreeView> {
     if (typeof branch !== 'string' || !branch.startsWith('refs/heads/'))
@@ -1941,6 +1920,34 @@ export class WorktreeManager {
     } finally {
       release();
     }
+  }
+  /**
+   * [SPEC-PL-7] Ends the Git operation that holds the integration in the target folder: finished with the changes made
+   * there, or given up. `kind` is the operation the user saw: another one is not touched.
+   */
+  async settleTargetOperation(id: string, action: 'finish' | 'abort', kind: unknown): Promise<WorktreeView> {
+    if (this.closed) throw new WorktreeError('Serveur en cours d’arrêt.');
+    const view = await this.get(id);
+    if (view.error) throw new WorktreeError(view.error);
+    if (view.operation?.status === 'running') throw new WorktreeError('Une opération utilise ce worktree.');
+    const folder = await targetFolder(view);
+    if (folder === null) throw new WorktreeError('La branche cible n’est ouverte dans aucun dossier.');
+    const busy = activityReasons(repositoryActivity(this.db, folder), false);
+    if (busy.length) throw new WorktreeError(busy.join('\n'));
+    for (const running of [this.services.pushes, this.services.pulls])
+      if ((await running?.current(folder))?.status === 'running')
+        throw new WorktreeError('Un push ou un pull est en cours dans le dossier cible.');
+    const release = this.services.gate.lock([folder]);
+    try {
+      const operation = await readOperation(folder);
+      if (operation === null || operation.kind !== kind)
+        throw new WorktreeError('L’opération Git en cours dans le dossier cible n’est plus la même.');
+      await (action === 'finish' ? finishOperation : abortOperation)(folder, operation);
+    } finally {
+      release();
+      this.listed.clear();
+    }
+    return this.get(id);
   }
   /** Commits a merge whose conflicts were resolved in the copy. */
   async finishTargetUpdate(id: string): Promise<WorktreeView> {

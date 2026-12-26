@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -377,4 +377,73 @@ test('[SPEC-PL-7] the supervision integrates a held copy by itself once the proj
   assert.equal(f.db.getTask(f.task.id).status, 'done');
   assert.equal(git(f.repo, 'status', '--porcelain'), '');
   await scheduler.execution.stop();
+});
+
+/** The project folder in the middle of `operation`, in conflict on `file`, with the copy of the task to integrate. */
+async function interrupted(operation) {
+  const f = await fixture();
+  await finishedCopy(f);
+  git(f.repo, 'checkout', '-b', 'other');
+  writeFileSync(join(f.repo, 'file'), 'from the other branch\n');
+  git(f.repo, 'commit', '-am', 'other');
+  git(f.repo, 'checkout', 'main');
+  writeFileSync(join(f.repo, 'file'), 'from the project\n');
+  git(f.repo, 'commit', '-am', 'project');
+  assert.throws(() => git(f.repo, operation, 'other'));
+  return { ...f, id: f.worktrees.taskCopy(f.task.id).id, head: git(f.repo, 'rev-parse', 'main') };
+}
+const operationOf = async (f) => {
+  const { blocks } = await f.workspaces.standing(f.task.id);
+  const block = blocks.find(({ kind }) => kind === 'target-operation');
+  return block && [block.operation.kind, block.operation.ready, block.files];
+};
+
+for (const operation of ['merge', 'rebase', 'cherry-pick'])
+  test(`[SPEC-PL-7] a ${operation} left in the project folder is finished or given up from the copy it holds`, async () => {
+    const given = await interrupted(operation);
+    assert.deepEqual(await operationOf(given), [operation, false, ['file']]);
+    await assert.rejects(
+      given.worktrees.settleTargetOperation(given.id, 'finish', operation),
+      /encore en conflit : file/,
+    );
+    await assert.rejects(given.worktrees.settleTargetOperation(given.id, 'abort', 'revert'), /plus la même/);
+    await given.worktrees.settleTargetOperation(given.id, 'abort', operation);
+    assert.equal(await operationOf(given), undefined);
+    assert.equal(git(given.repo, 'symbolic-ref', '--short', 'HEAD'), 'main');
+    assert.equal(git(given.repo, 'rev-parse', 'HEAD'), given.head);
+    assert.equal(git(given.repo, 'status', '--porcelain'), '');
+
+    const done = await interrupted(operation);
+    writeFileSync(join(done.repo, 'file'), 'both\n');
+    assert.deepEqual(await operationOf(done), [operation, true, ['file']]);
+    await done.worktrees.settleTargetOperation(done.id, 'finish', operation);
+    assert.equal(await operationOf(done), undefined);
+    assert.equal(git(done.repo, 'symbolic-ref', '--short', 'HEAD'), 'main');
+    assert.equal(git(done.repo, 'show', 'HEAD:file'), 'both');
+    assert.equal(git(done.repo, 'status', '--porcelain'), '');
+  });
+
+test('[SPEC-PL-7] the lock of a Git at work is left alone, the one of a Git that died is removed', async () => {
+  const f = await fixture();
+  await finishedCopy(f);
+  const { id } = f.worktrees.taskCopy(f.task.id);
+  const lock = join(f.repo, '.git', 'index.lock');
+  writeFileSync(lock, '');
+  assert.deepEqual(await operationOf(f), ['lock', false, []]);
+  await assert.rejects(f.worktrees.settleTargetOperation(id, 'abort', 'lock'), /récent/);
+  assert.equal(existsSync(lock), true);
+  const old = new Date(Date.now() - 11 * 60_000);
+  utimesSync(lock, old, old);
+  assert.deepEqual(await operationOf(f), ['lock', true, []]);
+  await f.worktrees.settleTargetOperation(id, 'abort', 'lock');
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual((await f.workspaces.standing(f.task.id)).blocks, []);
+});
+
+test('[SPEC-PL-7] a session at work in the project folder keeps its Git operation', async () => {
+  const f = await interrupted('merge');
+  const id = f.session();
+  f.db.connection.prepare("UPDATE sessions SET status = 'running' WHERE id = ?").run(id);
+  await assert.rejects(f.worktrees.settleTargetOperation(f.id, 'abort', 'merge'), /Session/);
+  assert.deepEqual(await operationOf(f), ['merge', false, ['file']]);
 });

@@ -74,6 +74,15 @@
 .git-table .git-hold-row > td {
   padding-top: 2px;
   padding-bottom: 9px;
+  overflow: visible;
+}
+
+/* Where the table scrolls, the block stays in view with its buttons. */
+.git-hold-row .ih {
+  position: sticky;
+  left: 8px;
+  box-sizing: border-box;
+  width: min(100%, calc(100cqw - 16px));
 }
 
 .git-table .git-copy.held > td {

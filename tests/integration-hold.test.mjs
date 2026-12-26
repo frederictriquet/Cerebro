@@ -118,3 +118,33 @@ test('the block shows its reasons, the files on demand and its buttons', async (
   assert.doesNotMatch(html, />Valider</);
   assert.equal(renderToStaticMarkup(h(IntegrationHold, { copy: blocked([]), run: null })), '');
 });
+
+test('a Git operation left in the project folder has its two ways out, and replaces its files', () => {
+  const operation = (kind, ready, files = []) => ({
+    kind: 'target-operation',
+    text: 'x',
+    files,
+    count: files.length,
+    operation: { kind, ready },
+  });
+  const buttons = (blocks) =>
+    holdOf(blocked(blocks), run()).lines.map((line) => [line.text, line.action?.label, line.abandon?.label]);
+  assert.deepEqual(buttons([dirty, operation('merge', false, ['a.ts'])]), [
+    ['Fusion en cours dans le dossier du projet, 1 fichier encore en conflit.', undefined, 'Annuler la fusion'],
+  ]);
+  assert.deepEqual(buttons([operation('rebase', true, ['a.ts'])]), [
+    ['Rebase en cours dans le dossier du projet, sans conflit restant.', 'Terminer le rebase', 'Annuler le rebase'],
+  ]);
+  assert.deepEqual(
+    buttons([operation('merge', true), session])[0].slice(1),
+    [undefined, undefined],
+    'it may be its own',
+  );
+  assert.equal(holdOf(blocked([operation('lock', false)]), run()).lines[0].passing, true);
+  assert.deepEqual(
+    buttons([dirty, operation('lock', true)]).map((line) => line[2]),
+    [undefined, 'Retirer le verrou'],
+  );
+  const older = { kind: 'target-operation', text: 'Une opération Git est en cours.' };
+  assert.deepEqual(buttons([older]), [['Une opération Git est en cours.', undefined, undefined]]);
+});

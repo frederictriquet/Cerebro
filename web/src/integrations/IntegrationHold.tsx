@@ -2,11 +2,18 @@ import { useState } from 'react';
 import type { CopyTaskRun, WorktreeView } from '../../../shared/worktrees.ts';
 import { ActivityStatus } from '../ActivityStatus.tsx';
 import { useAsyncAction } from '../async-action.ts';
+import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { cancelRun } from '../pipeline/pipeline-api.ts';
 import { useNow } from '../polling.tsx';
 import { href } from '../route.ts';
-import { finishUpdate, resolveConflicts, resolveWithSession, validateIntegration } from './integration-api.ts';
-import { holdOf, type HoldAction } from './integration-model.ts';
+import {
+  finishUpdate,
+  resolveConflicts,
+  resolveWithSession,
+  settleOperation,
+  validateIntegration,
+} from './integration-api.ts';
+import { holdOf, type HoldAction, type HoldLine } from './integration-model.ts';
 import { useIntegrations } from './context.ts';
 import './integrations.css';
 
@@ -63,6 +70,11 @@ export function IntegrationHold({
     else if (action.kind === 'resolve') void perform(action.label, () => resolveConflicts(copy.id));
     else if (action.kind === 'resolve-ai') void perform(action.label, () => resolveWithSession(copy.id));
     else if (action.kind === 'finish-update') void perform(action.label, () => finishUpdate(copy.id));
+    else if (action.kind === 'finish-operation' && action.operation !== undefined)
+      void perform(action.label, () => settleOperation(copy.id, 'finish', action.operation!));
+  };
+  const abandon = ({ label, operation }: NonNullable<HoldLine['abandon']>): void => {
+    if (copy !== null) void perform(label, () => settleOperation(copy.id, 'abort', operation));
   };
   const label = (text: string) => (
     <ActivityStatus active={busy && doing === text}>{busy && doing === text ? `${text}…` : text}</ActivityStatus>
@@ -92,6 +104,16 @@ export function IntegrationHold({
                     {line.more > 0 ? <li>et {line.more} de plus</li> : null}
                   </ul>
                 </details>
+              )}
+              {line.abandon === null ? null : (
+                <DelayedActionButton
+                  className="btn sm danger-ghost"
+                  title={line.abandon.title}
+                  disabled={busy}
+                  onAction={() => abandon(line.abandon!)}
+                >
+                  {label(line.abandon.label)}
+                </DelayedActionButton>
               )}
               {line.action === null ? null : line.action.kind === 'open-session' ? (
                 <a

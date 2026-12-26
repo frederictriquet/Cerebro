@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, mock, test } from 'node:test';
@@ -112,6 +112,16 @@ test('« Résoudre avec l’IA » launches a session on the merge left in confli
       .json()
       .worktrees.find((w) => w.sessionId === conversation.id);
     const url = `/api/worktrees/${own.id}/resolve-conflicts`;
+    // [SPEC-PL-7] The lock of a Git that died in the project folder is removed from the copy it holds.
+    const lock = join(repo, '.git', 'index.lock');
+    writeFileSync(lock, '');
+    const old = new Date(Date.now() - 11 * 60_000);
+    utimesSync(lock, old, old);
+    const settle = (kind) => send('POST', `/api/worktrees/${own.id}/target-operation/abort`, { kind });
+    assert.equal((await settle('merge')).statusCode, 409);
+    const unlocked = await settle('lock');
+    assert.equal(unlocked.statusCode, 200, unlocked.body);
+    assert.equal(existsSync(lock), false);
     // No merge in progress: nothing to resolve.
     let refused = await send('POST', url);
     assert.equal(refused.statusCode, 409);

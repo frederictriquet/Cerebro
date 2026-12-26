@@ -1,4 +1,10 @@
-import type { CopyTaskRun, IntegrationBlock, PendingIntegration, WorktreeView } from '../../../shared/worktrees.ts';
+import type {
+  CopyTaskRun,
+  FolderOperation,
+  IntegrationBlock,
+  PendingIntegration,
+  WorktreeView,
+} from '../../../shared/worktrees.ts';
 import { plural, sessionTitle } from '../format.ts';
 import { branchName } from '../worktrees/model.ts';
 
@@ -6,13 +12,21 @@ import { branchName } from '../worktrees/model.ts';
 // button. The Git space, the Pipeline, the inspector of a task and « À traiter » all read it here. No state, no network.
 
 export type HoldActionKind =
-  'commit-project' | 'commit-copy' | 'open-session' | 'resolve' | 'resolve-ai' | 'finish-update' | 'cancel';
+  | 'commit-project'
+  | 'commit-copy'
+  | 'open-session'
+  | 'resolve'
+  | 'resolve-ai'
+  | 'finish-update'
+  | 'finish-operation'
+  | 'cancel';
 
 export interface HoldAction {
   kind: HoldActionKind;
   label: string;
   title: string;
   sessionId?: string;
+  operation?: FolderOperation['kind'];
 }
 
 export interface HoldLine {
@@ -23,6 +37,8 @@ export interface HoldLine {
   /** Files beyond those listed. */
   more: number;
   action: HoldAction | null;
+  /** Gives up the Git operation the line is about; it cannot be undone. */
+  abandon: { label: string; title: string; operation: FolderOperation['kind'] } | null;
   /** Ends by itself: nothing is expected from the owner. */
   passing: boolean;
 }
@@ -41,7 +57,7 @@ export const STUCK_AFTER_MS = 30_000;
 const atWork = (status: string): boolean => status !== 'idle' && status !== 'exited';
 
 function line(key: string, text: string, more: Partial<HoldLine> = {}): HoldLine {
-  return { key, text, files: [], more: 0, action: null, passing: false, ...more };
+  return { key, text, files: [], more: 0, action: null, abandon: null, passing: false, ...more };
 }
 
 function openSession(id: string, title: string): HoldAction {
@@ -106,14 +122,80 @@ function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>,
   );
 }
 
+const OPERATIONS: Record<Exclude<FolderOperation['kind'], 'lock'>, [name: string, withArticle: string]> = {
+  merge: ['Fusion', 'la fusion'],
+  rebase: ['Rebase', 'le rebase'],
+  'cherry-pick': ['Cherry-pick', 'le cherry-pick'],
+  revert: ['Revert', 'le revert'],
+  am: ['Application de patchs', 'l’application des patchs'],
+};
+
+const atProject = (block: IntegrationBlock): boolean =>
+  (block.kind === 'session' || block.kind === 'busy') && block.place === 'project';
+
+/** The Git operation left in the project folder. Something at work there may be running it: it has no button then. */
+function operationLine(
+  key: string,
+  operation: FolderOperation,
+  place: string,
+  files: Pick<HoldLine, 'files' | 'more'>,
+  free: boolean,
+): HoldLine {
+  const { kind, ready } = operation;
+  if (kind === 'lock') {
+    if (!ready) return line(key, `Git travaille dans ${place}.`, { passing: true });
+    const title = 'Supprime index.lock, laissé par un Git interrompu ; aucun fichier de travail n’est touché';
+    return line(key, `Un verrou Git est resté dans ${place} depuis plus de 10 minutes.`, {
+      abandon: free ? { label: 'Retirer le verrou', title, operation: kind } : null,
+    });
+  }
+  const [name, article] = OPERATIONS[kind];
+  const count = files.files.length + files.more;
+  return line(
+    key,
+    `${name} en cours dans ${place}, ${ready ? 'sans conflit restant' : plural(count, 'fichier encore en conflit', 'fichiers encore en conflit')}.`,
+    {
+      ...files,
+      action:
+        free && ready
+          ? {
+              kind: 'finish-operation',
+              label: `Terminer ${article}`,
+              title: 'Commite le résultat tel qu’il est dans le dossier',
+              operation: kind,
+            }
+          : null,
+      abandon: free
+        ? {
+            label: `Annuler ${article}`,
+            title: 'Le dossier revient à son état d’avant ; les conflits déjà résolus sont perdus',
+            operation: kind,
+          }
+        : null,
+    },
+  );
+}
+
 function blockLine(block: IntegrationBlock, index: number, copy: WorktreeView, ofTask: boolean): HoldLine | null {
   const target = branchName(copy.targetBranch);
   const listed = block.files ?? [];
   const count = block.count ?? listed.length;
   const files = { files: listed, more: Math.max(0, count - listed.length) };
   const key = `${block.kind}-${index}`;
+  const all = copy.integrationBlocks ?? [];
   switch (block.kind) {
+    case 'target-operation':
+      if (block.operation === undefined) return line(key, block.text);
+      return operationLine(
+        key,
+        block.operation,
+        copy.targetPath === null || copy.targetPath === copy.source ? 'le dossier du projet' : copy.targetPath,
+        files,
+        !all.some(atProject),
+      );
     case 'target-dirty':
+      // The files of a merge or a rebase left there: they go with it, and cannot be committed before.
+      if (all.some(({ operation }) => operation !== undefined && operation.kind !== 'lock')) return null;
       return line(
         key,
         copy.targetPath === copy.source
@@ -213,7 +295,7 @@ export function holdOf(
     note = held ? 'Relecture demandée. Une fois validée, l’intégration part dès que possible.' : 'Relecture demandée.';
   else if (resolved) note = null;
   else if (held)
-    note = lines.every((entry) => entry.passing || entry.key.startsWith('target-dirty'))
+    note = lines.every((entry) => entry.passing || entry.key.startsWith('target-'))
       ? 'L’intégration part toute seule dès que c’est levé.'
       : null;
   else if (lines.length === 0)

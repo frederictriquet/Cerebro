@@ -136,9 +136,15 @@
    the branch of a copy are in the inspector, and « Quand » of a repository leaves the table; the tables take the width of
    the column instead of scrolling. */
 @container gitmain (max-width: 1000px) {
-  .git-main .git-copies .git-optional,
-  .git-main .git-repositories .git-optional {
-    display: none;
+  /* Emptied, not removed: a row that spans the table (the block « Intégration », the details of a repository) counts
+     these columns too, and would add one at the right of the actions for each column removed. */
+  .git-main .git-table col.git-optional {
+    width: 0;
+  }
+
+  .git-main .git-table tr > .git-optional {
+    padding: 0;
+    visibility: hidden;
   }
 
   .git-main .git-repositories {

@@ -62,6 +62,17 @@ export function registerWorktreeRoutes(app: FastifyInstance, db: CerebroDatabase
   app.post<{ Params: { id: string } }>('/api/worktrees/:id/update-from-target/finish', async (request, reply) =>
     attempt(reply, () => manager.finishTargetUpdate(request.params.id)),
   );
+  // [SPEC-PL-7] The Git operation left in the project folder, that holds the integration of the copy.
+  for (const action of ['finish', 'abort'] as const)
+    app.post<{ Params: { id: string } }>(`/api/worktrees/:id/target-operation/${action}`, async (request, reply) =>
+      attempt(reply, () =>
+        manager.settleTargetOperation(
+          request.params.id,
+          action,
+          (request.body as { kind?: unknown } | undefined)?.kind,
+        ),
+      ),
+    );
   app.post<{ Params: { id: string } }>('/api/worktrees/:id/discard-inherited', async (request, reply) =>
     attempt(reply, () =>
       manager.discardInherited(

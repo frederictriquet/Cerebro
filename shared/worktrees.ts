@@ -89,6 +89,12 @@ export const INTEGRATION_BLOCK_KINDS = [
   'nothing',
   'other',
 ] as const;
+/** A Git operation left in a folder; `lock` is the `index.lock` of a Git at work, or that died. */
+export interface FolderOperation {
+  kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'am' | 'lock';
+  /** No conflict left: it can be finished. For a lock: old enough to have been left by a Git that died. */
+  ready: boolean;
+}
 export interface IntegrationBlock {
   kind: (typeof INTEGRATION_BLOCK_KINDS)[number];
   text: string;
@@ -97,6 +103,8 @@ export interface IntegrationBlock {
   count?: number;
   session?: { id: string; title: string; status: string };
   place?: 'copy' | 'project';
+  /** Of a `target-operation`; `files` are then those in conflict. */
+  operation?: FolderOperation;
 }
 export const BLOCK_FILES_LIMIT = 100;
 /** The merge blocker of the conflicts forecast with the target. */
@@ -298,6 +306,11 @@ const taskRun = object<CopyTaskRun>({
   reason: nullable(string),
 });
 
+const folderOperation = object<FolderOperation>({
+  kind: literal('merge', 'rebase', 'cherry-pick', 'revert', 'am', 'lock'),
+  ready: boolean,
+});
+
 const worktreeView = object<WorktreeView>({
   integrationBlocks: optional(
     array(
@@ -308,6 +321,7 @@ const worktreeView = object<WorktreeView>({
         count: optional(number),
         session: optional(sessionSummary),
         place: optional(literal('copy', 'project')),
+        operation: optional(folderOperation),
       }),
     ),
   ),
