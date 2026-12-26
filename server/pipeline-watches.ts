@@ -1167,7 +1167,7 @@ export function finishedText(watch: Described, observation: Observation): string
 }
 
 function failureText(watch: PipelineWatch): string {
-  return `${header(watch)} lecture impossible ${watch.failures} fois de suite : ${watch.lastError ?? 'erreur inconnue'}. La surveillance continue ; « cerebro-pipeline-watch remove ${watch.id} » l'arrête.`;
+  return `${header(watch)} lecture impossible ${watch.failures} fois de suite : ${watch.lastError ?? 'erreur inconnue'}. La surveillance continue ; pour l'arrêter : \`cerebro_watch\` avec \`target: "pipeline"\`, \`action: "remove"\` et \`ref: "${watch.id}"\` (sans cet outil : cerebro-pipeline-watch remove ${watch.id}).`;
 }
 
 function expiredText(watch: PipelineWatch): string {

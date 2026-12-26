@@ -154,6 +154,7 @@ test('the open questions list and the answer of a question read back', async (t)
   assert.equal(pending.projectId, project.id);
   assert.equal(pending.taskTitle, 'Paiement');
   assert.equal(pending.blockedSubtasks, 2, 'the question holds a, and b which waits for a');
+  assert.equal(new Set(pending.blockedIds).size, 2, 'and names them');
   assert.equal(pending.subtaskLabels.length, 1);
   const response = await app.inject({
     method: 'POST',

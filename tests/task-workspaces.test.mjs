@@ -22,6 +22,7 @@ const { automaticCommitContexts } = await import('../server/automatic-commit-rou
 const { createServices } = await import('../server/services.ts');
 const { SessionManager } = await import('../server/sessions.ts');
 const { TaskWorkspaces, retryWhileProjectChanges } = await import('../server/task-workspaces.ts');
+const { holdOf } = await import('../web/src/integrations/integration-model.ts');
 
 const git = (path, ...args) =>
   execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -319,6 +320,47 @@ test('[SPEC-PL-7] the integrations that wait say what holds them now, with its f
   assert.deepEqual((await f.workspaces.standing(f.task.id)).blocks, []);
   f.closeRuns();
   assert.deepEqual(await f.worktrees.pendingIntegrations(), []);
+});
+
+test('[SPEC-PL-7] a copy made from a project with uncommitted files is integrated once its starting content is removed', async () => {
+  const f = await fixture();
+  const lines = (first, last) => [first, ...Array.from({ length: 8 }, (_, i) => `line ${i}`), last, ''].join('\n');
+  writeFileSync(join(f.repo, 'file'), lines('top', 'bottom'));
+  git(f.repo, 'commit', '-am', 'lines');
+  writeFileSync(join(f.repo, 'file'), lines('top of the project', 'bottom'));
+  writeFileSync(join(f.repo, 'draft'), 'work in the project folder\n');
+  const copy = await createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id });
+  await rememberWorktree(f.db, copy);
+  writeFileSync(join(copy.path, 'file'), lines('top of the project', 'bottom of the task'));
+  writeFileSync(join(copy.path, 'added'), 'new file\n');
+  assert.match((await f.workspaces.commit(f.task.id)).reason, /incomplet/, 'only the new file is committed');
+  f.openRun('to-validate');
+
+  const hold = async () => {
+    const [entry] = await f.worktrees.pendingIntegrations();
+    return { id: entry.copy.id, ...holdOf(entry.copy, entry.run) };
+  };
+  const offered = (state) => state.lines.map((line) => [line.action?.label, line.files]);
+  const held = await hold();
+  assert.deepEqual(offered(held), [
+    ['Retirer le contenu de départ…', ['file']],
+    ['Commiter…', ['file', 'draft']],
+  ]);
+  // The button offered before could not succeed: this commit is always refused.
+  assert.match((await f.workspaces.commit(f.task.id)).reason, /Tous les fichiers demandent une vérification/);
+
+  await f.worktrees.discardInherited(held.id);
+  assert.deepEqual(offered(await hold()), [
+    ['Commiter la copie…', ['file']],
+    ['Commiter…', ['file', 'draft']],
+  ]);
+  assert.equal(readFileSync(join(f.repo, 'draft'), 'utf8'), 'work in the project folder\n', 'the project is untouched');
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  git(f.repo, 'add', '.');
+  git(f.repo, 'commit', '-m', 'the work of the project');
+  assert.deepEqual((await f.workspaces.standing(f.task.id)).blocks, [], 'nothing holds it: it goes by itself');
+  assert.equal((await f.workspaces.integrate(f.task.id)).ok, true);
+  assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), lines('top of the project', 'bottom of the task'));
 });
 
 test('[SPEC-PL-7] conflicts are known before an integration starts, resolved in the copy, then « Valider » finishes', async () => {

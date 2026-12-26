@@ -5,6 +5,7 @@ import { errorMessage } from '../format.ts';
 import { usePolling } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { copyTitle } from '../worktrees/model.ts';
+import { StartingContentDialog } from '../worktrees/StartingContentDialog.tsx';
 import { IntegrationsContext } from './context.ts';
 import { loadIntegrations } from './integration-api.ts';
 
@@ -19,6 +20,7 @@ export function IntegrationsProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   // The window stays while its commit runs, even when the line that opened it is gone.
   const [committing, setCommitting] = useState<{ view: WorktreeView; scope: 'project' | 'copy' } | null>(null);
+  const [discarding, setDiscarding] = useState<WorktreeView | null>(null);
   const refresh = usePolling(loadIntegrations, REFRESH_MS, {
     onData: (list) => {
       setPending(list ?? []);
@@ -36,15 +38,22 @@ export function IntegrationsProvider({ children }: { children: ReactNode }) {
     (view: WorktreeView, scope: 'project' | 'copy'): void => setCommitting({ view, scope }),
     [],
   );
-  const value = useMemo(() => ({ pending, error, refresh, commit }), [pending, error, refresh, commit]);
+  const value = useMemo(
+    () => ({ pending, error, refresh, commit, removeStarting: setDiscarding }),
+    [pending, error, refresh, commit],
+  );
   const project = projects.find((candidate) => candidate.id === committing?.view.projectId);
   const close = (): void => {
     setCommitting(null);
+    setDiscarding(null);
     void refresh();
   };
   return (
     <IntegrationsContext.Provider value={value}>
       {children}
+      {discarding === null ? null : (
+        <StartingContentDialog view={discarding} onClose={close} onDone={close} onResolving={close} />
+      )}
       {committing === null ? null : committing.scope === 'copy' ? (
         <AutomaticCommitDialog
           projectId={committing.view.projectId ?? ''}

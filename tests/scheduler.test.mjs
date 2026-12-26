@@ -144,9 +144,11 @@ test('a validated task with a ready sub-task starts, and the run, the sub-task a
   assert.equal(f.launched.length, 1);
   const { overrides, options } = f.launched[0];
   assert.match(overrides.prompt, /Étape 1/);
-  assert.match(overrides.prompt, /cerebro-backlog --step-done/);
-  assert.match(overrides.prompt, /cerebro-notify --ask/);
-  assert.match(overrides.prompt, /--step-fail/);
+  // [SPEC-MCP-1] The MCP tools first, then the commands for a session without them.
+  assert.match(overrides.prompt, /`cerebro_backlog` avec `action: "step_done"`[^]*cerebro-backlog --step-done/);
+  assert.match(overrides.prompt, /`cerebro_notify` avec `ask: true`[^]*cerebro-notify --ask/);
+  assert.match(overrides.prompt, /`action: "step_fail"`[^]*cerebro-backlog --step-fail/);
+  assert.match(overrides.prompt, /L’action `done` est refusée dans cette session/);
   assert.equal(options.title, 'Faire le travail ·1');
   assert.equal(options.subtaskId, subtasks[0]);
   assert.equal(options.rememberDefaults, false);

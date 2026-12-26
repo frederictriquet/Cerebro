@@ -14,6 +14,7 @@ import { branchName } from '../worktrees/model.ts';
 export type HoldActionKind =
   | 'commit-project'
   | 'commit-copy'
+  | 'remove-starting'
   | 'open-session'
   | 'resolve'
   | 'resolve-ai'
@@ -126,6 +127,37 @@ function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>,
   );
 }
 
+/** Files copied from the project when the copy was made are still there: the automatic commit always sets them aside. */
+const holdsStarting = (copy: WorktreeView): boolean =>
+  !!copy.dirty && !copy.mergeInProgress && (copy.startingContent ?? []).length > 0;
+
+/** The uncommitted files of a copy that still holds starting content: only what changed in the copy is listed. */
+function startingLine(key: string, copy: WorktreeView): HoldLine {
+  const { count, files, inheritedCount } = copy.changesSinceCreation ?? {
+    count: 0,
+    files: [],
+    inheritedCount: copy.startingContent?.length ?? 0,
+  };
+  const own = plural(count, 'fichier modifié', 'fichiers modifiés');
+  const copied = plural(inheritedCount, 'fichier recopié', 'fichiers recopiés');
+  const text =
+    count === 0
+      ? `${copied} du projet à la création de la copie, sans changement depuis.`
+      : inheritedCount === 0
+        ? `${own} dans la copie, avec du contenu recopié du projet à sa création.`
+        : `${own} dans la copie, et ${copied} du projet à sa création.`;
+  return holdLine(key, text, {
+    files,
+    more: Math.max(0, count - files.length),
+    action: {
+      kind: 'remove-starting',
+      label: 'Retirer le contenu de départ…',
+      title:
+        'À faire avant de commiter la copie : n’y laisse que ce qui a changé depuis sa création. Le dossier du projet n’est pas modifié.',
+    },
+  });
+}
+
 /** The copy has no usable target: its branch is missing, or open in no folder. */
 export const needsTarget = (copy: WorktreeView): boolean =>
   copy.error === null &&
@@ -225,6 +257,7 @@ export function blockLine(
         },
       );
     case 'copy-dirty':
+      if (holdsStarting(copy)) return startingLine(key, copy);
       return holdLine(key, `${plural(count, 'fichier non commité', 'fichiers non commités')} dans la copie.`, {
         ...files,
         action: { kind: 'commit-copy', label: 'Commiter la copie…', title: 'Commiter les changements de la copie' },
@@ -311,11 +344,13 @@ export function holdOf(
   const resolved = blocks.some((block) => block.kind === 'updating') && copy.remainingMarkers.length === 0;
   const working = copy.resolver !== null && atWork(copy.resolver.status);
   const unresolved = copy.mergeInProgress && (!resolved || working);
-  // « Valider » commits what the copy still holds and tries without a forecast that cannot be made.
+  // « Valider » commits what the copy still holds and tries without a forecast that cannot be made. Its commit is refused
+  // as long as starting content is left.
+  const starting = holdsStarting(copy);
   const held = blocks.some((block) => !['nothing', 'unknown', 'copy-dirty'].includes(block.kind));
-  const validate = !conflicts && !unresolved && (run.review || resolved || !held);
+  const validate = !conflicts && !unresolved && !starting && (run.review || resolved || !held);
   let note: string | null = null;
-  if (conflicts || unresolved) note = null;
+  if (conflicts || unresolved || starting) note = null;
   else if (run.review)
     note = held ? 'Relecture demandée. Une fois validée, l’intégration part dès que possible.' : 'Relecture demandée.';
   else if (resolved) note = null;

@@ -4,9 +4,7 @@ import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from '../backlog/decision-api.ts';
 import { taskTitle } from '../backlog/tasks.ts';
 import { relativeTime } from '../format.ts';
-
-/** The word before a question, as the mockup writes it (« Confirmer » asks for a go, not for a confirmation page). */
-const KIND_WORDS = { question: 'Question', action: 'Action', confirm: 'Confirmer', session: 'Session' } as const;
+import { KIND_WORDS } from './pipeline-model.ts';
 
 /**
  * [SPEC-PL-3] [SPEC-PL-10] A question to settle in one dense block, as the Pipeline screen draws it: its kind, the

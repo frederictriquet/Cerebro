@@ -592,6 +592,46 @@
   font-size: 12.5px;
 }
 
+/* « À trancher »: a task, then a line per question it asks. */
+.home-decision {
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.home-decision > .home-line {
+  border-bottom: 0;
+}
+
+.home-questions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-question {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 10px 2px 20px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.home-question-kind {
+  flex: none;
+  width: 66px;
+  color: var(--waiting);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.home-question-kind.action,
+.home-question-kind.confirm {
+  color: var(--review);
+}
+
 .home-line-main {
   display: flex;
   flex: 1 1 auto;

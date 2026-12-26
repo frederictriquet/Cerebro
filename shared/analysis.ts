@@ -524,6 +524,8 @@ export interface PendingQuestion {
   taskTitle: string;
   /** Sub-tasks it blocks, directly or through the sub-tasks that wait for them. */
   blockedSubtasks: number;
+  /** Ids of those sub-tasks, to count once a sub-task that several questions block; empty from an older server. */
+  blockedIds: string[];
   /** Names (`c2d8·2`) of the sub-tasks it blocks directly; empty when it blocks the whole task. */
   subtaskLabels: string[];
 }

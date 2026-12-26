@@ -65,7 +65,7 @@ test('the prompt forbids staging, committing and aborting, and asks before guess
   assert.match(prompt, /Ne fais ni `git add`, ni commit, ni `git merge --abort`, ni checkout/);
   assert.match(prompt, /Ne modifie pas le dossier du projet \(\/projet\)/);
   assert.match(prompt, /Ne modifie que les fichiers listés/);
-  assert.match(prompt, /cerebro-notify --ask/);
+  assert.match(prompt, /`cerebro_notify` avec `ask: true` \(sans cet outil : `cerebro-notify --ask "question"`\)/);
   assert.match(prompt, /reporte le changement de la copie à son nouvel emplacement/);
   assert.match(prompt, /typecheck et les tests du projet/);
   assert.match(prompt, /« Terminer la mise à jour »/);

@@ -28,6 +28,7 @@ export function pendingQuestions(db: CerebroDatabase, store: TaskAnalysisStore):
       projectId: task.projectId,
       taskTitle: taskExcerpt(task.text),
       blockedSubtasks: blocked.length,
+      blockedIds: blocked,
       subtaskLabels: direct,
     });
   }

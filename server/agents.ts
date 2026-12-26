@@ -18,28 +18,39 @@ import {
 export type { Tuning } from './agent-args.ts';
 
 const execFileAsync = promisify(execFile);
+// [SPEC-MCP-1] Shared by the four agents: tools are named as the server declares them, never with one agent's prefix.
+// Parameters are described by the schemas of the tools; only the rules they cannot carry are written here.
+const ASK_INSTRUCTIONS =
+  "Tu tournes dans Cerebro. Ses outils MCP `cerebro_*` sont l'interface normale de cette session avec lui. Pour une question dont la réponse conditionne la suite, appelle `cerebro_notify` avec `ask: true` puis termine ton tour, même si l'outil signale que Slack est indisponible : la réponse arrivera comme prochain message. Les questions sémantiques et blocages métier restent à expliquer par toi. Une fin de tour ne prouve jamais la réussite d'une tâche.";
 const NOTIFY_INSTRUCTIONS =
-  'Tu tournes dans Cerebro. Les fins de tour et résultats connus sont notifiés automatiquement selon les préférences de l’utilisateur. Réserve `cerebro-notify "message"` aux messages apportant un contexte supplémentaire utile, sans répéter ces alertes factuelles. Pour une question dont la réponse conditionne la suite, utilise `cerebro-notify --ask "question"` puis termine ton tour : la réponse arrivera comme prochain message. Les questions sémantiques et blocages métier restent à expliquer par toi. Une fin de tour ne prouve jamais la réussite d’une tâche.';
-const BACKLOG_INSTRUCTIONS =
-  "Cerebro tient un backlog de tâches par projet. Si l'utilisateur demande de mettre des éléments (par exemple les findings d'une review) dans le backlog, envoie-les sur l'entrée standard de `cerebro-backlog`, une tâche par élément, séparées par une ligne `---` ; chaque tâche doit se suffire à elle-même (fichier:ligne, problème, scénario, correctif attendu), car elle sera confiée telle quelle à une nouvelle session. Quand plusieurs tâches relèvent d'un même sujet (par exemple les findings d'une même review), regroupe-les dans un epic : `cerebro-backlog --new-epic \"Titre\" --description \"contexte commun\"` suivi des tâches, ou `--epic <id>` pour un epic existant. Chaque tâche doit rester autonome ; l'utilisateur peut traiter l'epic d'un bloc. Pour le backlog d'un autre projet (par exemple une limite de Cerebro lui-même repérée en travaillant ici), place `--project <nom>` en tête de la commande : ajout et consultation seulement. `cerebro-backlog --help` décrit les dépendances entre tâches, les epics et les autres commandes. Si l'utilisateur te demande de retrouver dans le backlog les tâches ou epics qu'il traite, ou prévoit de traiter, dans cette session (travail commencé sans passer par le backlog) : consulte `cerebro-backlog --list --full` et `cerebro-backlog --epics --full`, propose-lui la liste (identifiant, titre, raison du rapprochement) et ne rattache avec `cerebro-backlog --claim <id>...` (tâche ou epic) qu'après sa validation ; `--done <id>` clôt une tâche rattachée une fois le travail terminé et vérifié, `--release <id>` rend au backlog une tâche rattachée par erreur.";
-const SESSION_TASK_INSTRUCTIONS =
-  'Pour un travail comportant plusieurs sous-tâches ou sous-objectifs, tiens une liste synthétique et exhaustive dans le suivi persistant de cette session via `cerebro-tasks` (aide : `cerebro-tasks --help`). Consulte `cerebro-tasks list` au début du travail, après une reprise ou une compaction et avant ton bilan final. Ajoute les points importants à mesure qu’ils sont recensés, puis actualise leur statut (todo, in_progress, blocked, done, cancelled) pendant le travail. Renseigne une note de résultat, de vérification ou de blocage quand elle est utile. Marque done uniquement le travail effectivement réalisé et vérifié ; une fin de tour ou l’arrêt de la session ne clôture rien. Conserve les éléments terminés et utilise cancelled pour les objectifs abandonnés, avec la raison ; réserve delete aux erreurs de saisie ou doublons. Ce suivi appartient à la conversation, sans créer ni clôturer de tâches du backlog du projet.';
-const USAGE_INSTRUCTIONS =
-  'Pour connaître les quotas restants des comptes Claude, Codex, Gemini et Grok de cette machine (pourcentage utilisé par limite, date de réinitialisation, compte de cette session), lance `cerebro-usage` (aide : `cerebro-usage --help`).';
+  "Les fins de tour et résultats connus sont notifiés automatiquement selon les préférences de l'utilisateur. Réserve `cerebro_notify` avec `ask: false` aux messages apportant un contexte supplémentaire utile, sans répéter ces alertes factuelles.";
 const SLACK_WATCH_INSTRUCTIONS =
-  'Par défaut, Cerebro surveille les fils Slack où cette session poste avec le connecteur Slack : les réponses des autres y arrivent seules comme prochain message. Ne lance donc aucune boucle pour surveiller Slack. Pour suivre un fil ou un canal existant, utilise `cerebro-slack-watch add <permalien>` (aide : `cerebro-slack-watch --help`).';
+  'Par défaut, Cerebro surveille les fils Slack où cette session poste avec le connecteur Slack : les réponses des autres y arrivent seules comme prochain message. Ne lance donc aucune boucle pour surveiller Slack. Pour suivre un fil ou un canal existant, donne son permalien à `cerebro_watch` (cible `slack`).';
 // [SPEC-PW-5] Toujours donnée : glab et gh sont vérifiés à l'ajout, avec un message d'erreur pour l'agent.
 const PIPELINE_WATCH_INSTRUCTIONS =
-  "Pour attendre la fin d'un pipeline GitLab ou d'un run GitHub Actions, utilise `cerebro-pipeline-watch add <url>` (pipeline, merge request, run ou pull request ; aide : `cerebro-pipeline-watch --help`) puis termine ton tour : Cerebro lit son état sans modèle et t'envoie l'état final, la durée et les jobs en échec comme prochain message. Ne relis pas son état en boucle avec glab ou gh et n'attends pas avec sleep.";
-// Le suivi et le backlog fonctionnent toujours ; cerebro-notify seulement si Slack est configuré, la surveillance
-// Slack seulement avec le jeton utilisateur.
+  "Pour attendre la fin d'un pipeline GitLab ou d'un run GitHub Actions, donne son URL (pipeline, merge request, run ou pull request) à `cerebro_watch` (cible `pipeline`) puis termine ton tour : Cerebro lit son état sans modèle et t'envoie l'état final, la durée et les jobs en échec comme prochain message. Ne relis pas son état en boucle avec glab ou gh et n'attends pas avec sleep.";
+const BACKLOG_INSTRUCTIONS =
+  "Cerebro tient un backlog de tâches par projet, accessible par `cerebro_backlog`. Si l'utilisateur demande d'y mettre des éléments (par exemple les findings d'une review), ajoute une tâche par élément ; chacune doit se suffire à elle-même (fichier:ligne, problème, scénario, correctif attendu), car elle sera confiée telle quelle à une nouvelle session. Quand plusieurs tâches relèvent d'un même sujet, regroupe-les dans un epic dont la description porte le contexte commun : l'utilisateur peut le traiter d'un bloc, mais chaque tâche reste autonome. Le backlog d'un autre projet (par exemple une limite de Cerebro lui-même repérée en travaillant ici) n'est ouvert qu'à l'ajout et à la consultation. Si l'utilisateur te demande de retrouver dans le backlog les tâches ou epics qu'il traite, ou prévoit de traiter, dans cette session (travail commencé sans passer par le backlog) : consulte les textes complets des tâches et des epics, propose-lui la liste (identifiant, titre, raison du rapprochement) et ne les rattache avec `claim` qu'après sa validation ; `done` clôt une tâche rattachée une fois le travail terminé et vérifié, `release` rend au backlog une tâche rattachée par erreur.";
+const SESSION_TASK_INSTRUCTIONS =
+  "Pour un travail comportant plusieurs sous-tâches ou sous-objectifs, tiens une liste synthétique et exhaustive dans le suivi persistant de cette session avec `cerebro_tasks`. Relis-la (`list`) au début du travail, après une reprise ou une compaction et avant ton bilan final. Ajoute les points importants à mesure qu'ils sont recensés, puis actualise leur statut pendant le travail. Renseigne une note de résultat, de vérification ou de blocage quand elle est utile. Marque `done` uniquement le travail effectivement réalisé et vérifié ; une fin de tour ou l'arrêt de la session ne clôture rien. Conserve les éléments terminés et utilise `cancelled` pour les objectifs abandonnés, avec la raison ; réserve `delete` aux erreurs de saisie ou doublons. Ce suivi appartient à la conversation, sans créer ni clôturer de tâches du backlog du projet.";
+const TOPIC_INSTRUCTIONS =
+  "Pour le contexte d'un sujet en cours, `cerebro_topic` liste les topics actifs, ceux que suit cette session en tête, et donne la synthèse complète de l'un d'eux.";
+const USAGE_INSTRUCTIONS =
+  'Les quotas restants des comptes Claude, Codex, Gemini et Grok de cette machine se lisent avec `cerebro_usage`.';
+const CLI_FALLBACK_INSTRUCTIONS =
+  'En repli, dans un terminal, un sous-processus ou une session sans ces outils MCP, les commandes `cerebro-*` du `PATH` (`cerebro-tasks`, `cerebro-backlog`, `cerebro-notify`, `cerebro-pipeline-watch`…) rendent les mêmes services et leur aide en donne la syntaxe.';
+// La question bloquante est marquée dans Cerebro même sans Slack ([SPEC-PL-18]) ; les messages de contexte exigent
+// Slack, et la surveillance Slack le jeton utilisateur.
 export const AGENT_INSTRUCTIONS = [
-  SLACK_ENABLED ? NOTIFY_INSTRUCTIONS : 'Tu tournes dans Cerebro.',
+  ASK_INSTRUCTIONS,
+  ...(SLACK_ENABLED ? [NOTIFY_INSTRUCTIONS] : []),
   ...(SLACK_WATCH_ENABLED ? [SLACK_WATCH_INSTRUCTIONS] : []),
   PIPELINE_WATCH_INSTRUCTIONS,
   BACKLOG_INSTRUCTIONS,
   SESSION_TASK_INSTRUCTIONS,
+  TOPIC_INSTRUCTIONS,
   USAGE_INSTRUCTIONS,
+  CLI_FALLBACK_INSTRUCTIONS,
 ].join(' ');
 
 /**

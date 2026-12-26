@@ -90,7 +90,7 @@ Pour lire les trois versions d’un fichier :
 - Ne modifie pas le dossier du projet (${view.targetPath ?? 'dossier cible'}).
 - Ne modifie que les fichiers listés ci-dessus, sauf nécessité que tu expliques (par exemple un import à corriger ailleurs après un déplacement de code).
 
-Si un conflit demande une décision humaine (les deux intentions sont incompatibles, ou l’une n’est pas claire), ne devine pas : pose la question avec \`cerebro-notify --ask "question"\`, puis termine ton tour et attends la réponse.
+Si un conflit demande une décision humaine (les deux intentions sont incompatibles, ou l’une n’est pas claire), ne devine pas : pose la question par \`cerebro_notify\` avec \`ask: true\` (sans cet outil : \`cerebro-notify --ask "question"\`), puis termine ton tour et attends la réponse.
 
 Termine par un bilan court, fichier par fichier : résolu (quelle intention de chaque côté est gardée, ce que tu as adapté) ou laissé avec ses marqueurs (pourquoi). Rappelle ensuite l’étape suivante dans Cerebro : relire tes changements dans la copie, puis cliquer « Terminer la mise à jour ».`;
 }

@@ -43,7 +43,7 @@ export function IntegrationHold({
   /** Opens the detail of the copy on this screen; without it the button leads to the Git space. */
   onInspect?: () => void;
 }) {
-  const { refresh, commit } = useIntegrations();
+  const { refresh, commit, removeStarting } = useIntegrations();
   const now = useNow();
   const [doing, setDoing] = useState<string | null>(null);
   const hold = given ?? holdOf(copy, run, since === null ? null : { since, now });
@@ -80,6 +80,7 @@ export function IntegrationHold({
     if (copy === null) return;
     if (action.kind === 'commit-project') commit(copy, 'project');
     else if (action.kind === 'commit-copy') commit(copy, 'copy');
+    else if (action.kind === 'remove-starting') removeStarting(copy);
     else if (action.kind === 'resolve') void perform(action.label, () => resolveConflicts(copy.id));
     else if (action.kind === 'resolve-ai') void perform(action.label, () => resolveWithSession(copy.id));
     else if (action.kind === 'finish-update') void perform(action.label, () => finishUpdate(copy.id));

@@ -210,7 +210,7 @@ Les tests et l'essai du 25/12/2026 emploient des charges de compte simulées et 
 
 ### Accueil et jauges
 
-1. Accueil : le panneau « Pipeline » compte les cartes par colonne ; cliquer un compte ouvre la vue Pipeline de l'espace Tâches. « Prochains départs, sans toi » liste au plus 5 cartes de « En file » puis « et N autres en file ».
+1. Accueil : le panneau « Pipeline » compte les cartes par colonne ; cliquer un compte ouvre la vue Pipeline de l'espace Tâches. « Prochains départs, sans toi » liste au plus 5 cartes de « En file » puis « et N autres en file ». Avec une tâche qui pose deux questions, « À trancher · 2 décisions » montre son titre une fois, puis une ligne par question.
 2. Barre d'état : un trait marque le plafond de quota sur chaque jauge de compte. Régler le quota du planificateur à 1 %. Attendu : « hors lancements » apparaît à côté de tout compte déjà au-dessus de 1 %, aussi dans le panneau des quotas. Remettre 90 %.
 
 ### Seconde machine

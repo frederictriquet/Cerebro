@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { CerebroDatabase } from './db.ts';
 import type { Task } from '../shared/types.ts';
 import type { FindingReport, SavedReport } from '../shared/backlog.ts';
+// [SPEC-MCP-1] The fields are described by the schema of the tool, not repeated here.
 export const FINDING_INSTRUCTIONS =
-  'Si des findings sont établis, publie aussi un JSON structuré via `cerebro-findings` sur son entrée standard : {title,findings:[{id,title,severity:"critical|high|medium|low",file,line,problem,scenario,expectedFix,dependsOn:[],taskDependencies:[]}]}. dependsOn référence des ids de findings ; taskDependencies des ids existants du backlog. Chaque finding doit être autonome et étayé. Cerebro permettra leur sélection et leur enregistrement direct dans le backlog. Pour un texte libre ou incomplet, conserve le flux habituel de discussion/reformulation. Ne crée pas de tâches sans demande explicite.';
+  "Si des findings sont établis, publie-les aussi avec l'outil MCP `cerebro_findings` (en repli dans un terminal, la commande `cerebro-findings` lit le même objet JSON sur son entrée standard). Chaque finding doit être autonome et étayé ; indique ceux à corriger avant lui et les tâches existantes du backlog dont il dépend. Cerebro permettra leur sélection et leur enregistrement direct dans le backlog. Pour un texte libre ou incomplet, conserve le flux habituel de discussion/reformulation. Ne crée pas de tâches sans demande explicite.";
 function string(v: unknown, max: number): string {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw new Error('Champ de finding absent ou trop long.');
   return v.trim();
