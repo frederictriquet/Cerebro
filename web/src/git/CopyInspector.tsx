@@ -5,11 +5,13 @@ import { formatDateTime } from '../format.ts';
 import { SessionReviewDialog } from '../GitActions.tsx';
 import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
 import { useIntegrations } from '../integrations/context.ts';
+import { needsTarget } from '../integrations/integration-model.ts';
 import { copyHold } from './copy-hold.ts';
 import { href } from '../route.ts';
 import { IntegrateStep } from '../worktrees/IntegrateStep.tsx';
 import {
   branchName,
+  copyHash,
   copyTitle,
   createdLabel,
   journey,
@@ -21,6 +23,7 @@ import { SaveStep } from '../worktrees/SaveStep.tsx';
 import { Step } from '../worktrees/Step.tsx';
 import { UpdateStep } from '../worktrees/UpdateStep.tsx';
 import {
+  copyAtWork,
   copyChecks,
   copyLocks,
   copyState,
@@ -70,7 +73,9 @@ export function CopyInspector({
   const plan = journey(view);
   const target = branchName(view.targetBranch);
   const title = copyTitle(view);
+  const hash = copyHash(view);
   const state = copyState(view, plan);
+  const working = copyAtWork(view);
   const { disabled, workBlocked } = copyLocks(view, locked);
   const integrateWhy = integrateReason(view, locked);
   const updateWhy = updateReason(view, locked);
@@ -110,7 +115,7 @@ export function CopyInspector({
           </button>
         </div>
         <strong className="git-inspector-title" title={title}>
-          {view.session ? <a href={href(`#/s/${view.session.id}`)}>{title}</a> : title}
+          {hash !== null ? <a href={href(hash)}>{title}</a> : title}
         </strong>
       </header>
       <div className="git-inspector-actions">
@@ -155,16 +160,21 @@ export function CopyInspector({
         </button>
       </div>
       {hold !== null ? (
-        <IntegrationHold {...hold} onDone={onChanged} />
+        <IntegrationHold copy={hold.copy} run={hold.run} since={hold.since} hold={hold.hold} onDone={onChanged} />
+      ) : working !== null ? (
+        <p className="worktree-guidance">
+          {working.title}{' '}
+          {working.session === null ? null : <a href={href(`#/s/${working.session.id}`)}>Ouvrir la session</a>}
+        </p>
       ) : plan.next ? (
         <p className="worktree-guidance">{plan.next}</p>
       ) : null}
-      {view.error ? (
+      {view.error && hold === null ? (
         <p className="form-error" role="alert">
           {view.error}
         </p>
       ) : null}
-      {notice ? (
+      {notice && !(notice.tone === 'error' && hold?.hold !== undefined) ? (
         <div
           className={`worktree-operation-status ${notice.tone === 'error' ? 'worktree-operation-error' : ''}`}
           role="status"
@@ -208,7 +218,7 @@ export function CopyInspector({
       <p className="meta git-inspector-origin">
         Créée le {createdLabel(view)} · <span className="path">{view.path}</span>
       </p>
-      <details className="git-journey">
+      <details className="git-journey" open={needsTarget(view)}>
         <summary>Parcours en quatre étapes</summary>
         <ol className="worktree-steps">
           <SaveStep

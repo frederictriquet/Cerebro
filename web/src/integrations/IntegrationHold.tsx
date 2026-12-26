@@ -3,17 +3,18 @@ import type { CopyTaskRun, WorktreeView } from '../../../shared/worktrees.ts';
 import { ActivityStatus } from '../ActivityStatus.tsx';
 import { useAsyncAction } from '../async-action.ts';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
-import { cancelRun } from '../pipeline/pipeline-api.ts';
+import { cancelRun, retryRun } from '../pipeline/pipeline-api.ts';
 import { useNow } from '../polling.tsx';
-import { href } from '../route.ts';
+import { href, scopeHash } from '../route.ts';
 import {
+  endSession,
   finishUpdate,
   resolveConflicts,
   resolveWithSession,
   settleOperation,
   validateIntegration,
 } from './integration-api.ts';
-import { holdOf, type HoldAction, type HoldLine } from './integration-model.ts';
+import { holdOf, type Hold, type HoldAction, type HoldLine } from './integration-model.ts';
 import { useIntegrations } from './context.ts';
 import './integrations.css';
 
@@ -25,21 +26,27 @@ export function IntegrationHold({
   copy,
   run,
   since = null,
+  hold: given,
   onDone,
   onNavigate,
+  onInspect,
 }: {
   copy: WorktreeView | null;
   /** The run of the task of the copy; null for the copy of a plain conversation. */
   run: CopyTaskRun | null;
   since?: number | null;
+  /** What to show instead of the reasons of the integration: another thing stops the copy. */
+  hold?: Hold;
   /** After an action: the screen reads again what it shows besides this block. */
   onDone?: () => void;
   onNavigate?: () => void;
+  /** Opens the detail of the copy on this screen; without it the button leads to the Git space. */
+  onInspect?: () => void;
 }) {
   const { refresh, commit } = useIntegrations();
   const now = useNow();
   const [doing, setDoing] = useState<string | null>(null);
-  const hold = holdOf(copy, run, since === null ? null : { since, now });
+  const hold = given ?? holdOf(copy, run, since === null ? null : { since, now });
   const {
     run: perform,
     busy,
@@ -64,6 +71,12 @@ export function IntegrationHold({
   };
   const act = (action: HoldAction): void => {
     if (action.kind === 'cancel' && run !== null) void perform(action.label, () => cancelRun(run.id));
+    else if (action.kind === 'retry' && run !== null) void perform(action.label, () => retryRun(run.id));
+    else if (action.kind === 'end-session' && action.sessionId !== undefined)
+      void perform(action.label, () => endSession(action.sessionId!));
+    // The reading that follows every action is all it takes.
+    else if (action.kind === 'refresh') void perform(action.label, async () => {});
+    else if (action.kind === 'inspect') onInspect?.();
     if (copy === null) return;
     if (action.kind === 'commit-project') commit(copy, 'project');
     else if (action.kind === 'commit-copy') commit(copy, 'copy');
@@ -74,7 +87,9 @@ export function IntegrationHold({
       void perform(action.label, () => settleOperation(copy.id, 'finish', action.operation!));
   };
   const abandon = ({ label, operation }: NonNullable<HoldLine['abandon']>): void => {
-    if (copy !== null) void perform(label, () => settleOperation(copy.id, 'abort', operation));
+    if (operation === null) {
+      if (run !== null) void perform(label, () => cancelRun(run.id));
+    } else if (copy !== null) void perform(label, () => settleOperation(copy.id, 'abort', operation));
   };
   const label = (text: string) => (
     <ActivityStatus active={busy && doing === text}>{busy && doing === text ? `${text}…` : text}</ActivityStatus>
@@ -84,7 +99,7 @@ export function IntegrationHold({
     <div
       className={`ih${hold.lines.some((line) => !line.passing) ? '' : ' calm'}`}
       role="group"
-      aria-label="Intégration"
+      aria-label={given === undefined ? 'Intégration' : 'État de la copie'}
     >
       {hold.lines.length === 0 ? null : (
         <ul className="ih-lines">
@@ -115,11 +130,16 @@ export function IntegrationHold({
                   {label(line.abandon.label)}
                 </DelayedActionButton>
               )}
-              {line.action === null ? null : line.action.kind === 'open-session' ? (
+              {line.action === null ? null : line.action.kind === 'open-session' ||
+                (line.action.kind === 'inspect' && onInspect === undefined) ? (
                 <a
                   className="btn sm"
                   title={line.action.title}
-                  href={href(`#/s/${line.action.sessionId}`)}
+                  href={href(
+                    line.action.kind === 'inspect'
+                      ? scopeHash(copy?.projectId ?? null, 'git')
+                      : `#/s/${line.action.sessionId}`,
+                  )}
                   onClick={onNavigate}
                 >
                   {line.action.label}
@@ -127,7 +147,7 @@ export function IntegrationHold({
               ) : (
                 <button
                   type="button"
-                  className={`btn sm${hold.validate ? '' : ' primary'}`}
+                  className={`btn sm${hold.validate || line.passing ? '' : ' primary'}`}
                   title={line.action.title}
                   disabled={busy}
                   onClick={() => act(line.action!)}

@@ -156,8 +156,8 @@ test('an action is disabled, with the reason as its title, while something else 
     view({ ...writing, activeSessions: [{ id: 's9', title: 'Rédaction', status: 'running' }] }),
     false,
   );
-  assert.equal(working.disabled, true);
-  assert.equal(working.title, 'La session « Rédaction » travaille dans la copie.');
+  assert.deepEqual([working.label, working.hash, working.disabled], ['Ouvrir la session', '#/s/s9', false]);
+  assert.match(working.title, /« Rédaction » travaille dans la copie/);
   // An idle session does not hold the copy.
   assert.equal(
     copyAction(view({ ...writing, activeSessions: [{ id: 's9', title: 'Rédaction', status: 'idle' }] }), false)
@@ -479,18 +479,19 @@ test('the copies to integrate are the rows of the Git table whose action is « I
     .map((copy) => copy.id);
   assert.deepEqual(
     offering.filter((id) => !ids(null).includes(id)),
-    ['working', 'blocked', 'merging'],
+    ['blocked', 'merging'],
   );
   assert.ok(ids(null).every((id) => offering.includes(id)));
   assert.deepEqual(
-    ['working', 'blocked', 'merging'].map((id) => copyAction(copies[id], false)?.disabled),
-    [true, true, true],
+    ['blocked', 'merging'].map((id) => copyAction(copies[id], false)?.disabled),
+    [true, true],
   );
   // The others offer another action, or none: that is why the Git space does not list them under « Intégrer ».
   const left = Object.entries(copies)
     .filter(([name]) => !offering.includes(name) && name !== 'primary' && name !== 'foreign')
     .map(([name, copy]) => [name, copyAction(copy, false)?.label ?? null]);
   assert.deepEqual(left, [
+    ['working', 'Ouvrir la session'],
     ['empty', null],
     ['unsaved', 'Créer le commit'],
     ['unchecked', 'Diff'],
@@ -532,10 +533,42 @@ test('the phase of an integration comes from the operation and the blockers the 
   assert.equal(phase({ ahead: 0, integration: 'integrated', head: 'x', operation: merge('failed') }), 'ready');
 });
 
-test('[SPEC-WS-2] the copy of a task: « Diff » only while it works, « Valider » once it is finished', () => {
+test('[SPEC-WS-2] the copy of a task: who works in it while it works, « Valider » once it is finished', () => {
   const run = (status) => ({ id: 'r1', status, review: false, reason: null });
-  assert.equal(copyAction(view({ taskRun: run('active') }), false), null);
-  assert.equal(copyAction(view({ taskRun: run('launching') }), false), null);
+  // The report of 2026-12-26: 22 files not committed by a sub-task at work, shown as work to save, without any button.
+  const own = { count: 22, files: ['a.ts'], inheritedCount: 0, needsReviewCount: 0 };
+  const atWork = (sessions, status = 'active') =>
+    view({
+      taskId: 't1',
+      dirty: 22,
+      ahead: 0,
+      changesSinceCreation: own,
+      taskRun: run(status),
+      activeSessions: sessions.map((state, index) => ({ id: `s${index}`, title: 'Étape ·5', status: state })),
+    });
+  const row = (copy) => {
+    const action = copyAction(copy, false);
+    return [copyState(copy).text, copyState(copy).tone, action.label, action.hash, action.primary];
+  };
+  assert.deepEqual(row(atWork(['running'])), ['Tâche en cours', 'running', 'Ouvrir la session', '#/s/s0', false]);
+  assert.match(copyState(atWork(['running'])).title, /Rien à faire/);
+  assert.equal(cycleMarks(atWork(['running']))[0].state, 'waiting');
+  assert.deepEqual(row(atWork(['idle', 'waiting'])), [
+    'Attend ta réponse',
+    'pending',
+    'Ouvrir la session',
+    '#/s/s1',
+    true,
+  ]);
+  assert.deepEqual(row(atWork(['idle'])), ['Tour terminé', 'pending', 'Ouvrir la session', '#/s/s0', true]);
+  assert.deepEqual(row(atWork([], 'launching')), [
+    'Suite en attente',
+    'running',
+    'Voir la tâche',
+    '#/p/p1/tasks/t1',
+    false,
+  ]);
+  assert.deepEqual(row(atWork([], 'failed')), ['Tâche arrêtée', 'error', 'Voir la tâche', '#/p/p1/tasks/t1', false]);
   assert.match(integrateReason(view({ taskRun: run('active') }), false), /La tâche travaille encore/);
   const ready = copyAction(view({ taskRun: run('to-validate') }), false);
   assert.deepEqual([ready.kind, ready.label, ready.disabled], ['integrate', 'Valider', false]);

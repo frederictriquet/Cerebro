@@ -3,7 +3,14 @@ import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
 import { useIntegrations } from '../integrations/context.ts';
 import { copyHold } from './copy-hold.ts';
 import { href } from '../route.ts';
-import { branchName, copyTitle, journey, type MergeStepState, type WorktreeActions } from '../worktrees/model.ts';
+import {
+  branchName,
+  copyHash,
+  copyTitle,
+  journey,
+  type MergeStepState,
+  type WorktreeActions,
+} from '../worktrees/model.ts';
 import { copyAction, copyConflicts, copyDiff, copyState, cycleMarks, runCopyAction, type CycleMark } from './copies.ts';
 
 const MARK: Record<MergeStepState, string> = { done: '✓', todo: '●', blocked: '✕', waiting: '○' };
@@ -47,15 +54,16 @@ function CopyRow({
   const hold = copyHold(view, pending);
   // What holds the integration is under the row, with the button that lifts it: the row does not offer it twice.
   const next = copyAction(view, locked);
-  const action = hold !== null && next !== null && next.kind !== 'commit' ? null : next;
+  const action = hold !== null && !hold.keepsAction && next?.kind !== 'commit' ? null : next;
   const title = copyTitle(view);
+  const hash = copyHash(view);
   const branch = branchName(view.branch ?? view.expectedBranch);
   return (
     <>
       <tr className={`git-copy${selected ? ' selected' : ''}${hold === null ? '' : ' held'}`}>
         <td title={title}>
-          {view.session ? (
-            <a className="git-copy-title" href={href(`#/s/${view.session.id}`)}>
+          {hash !== null ? (
+            <a className="git-copy-title" href={href(hash)}>
               {title}
             </a>
           ) : (
@@ -95,7 +103,11 @@ function CopyRow({
           {conflicts.text}
         </td>
         <td className="git-actions-cell">
-          {action ? (
+          {action?.hash !== undefined ? (
+            <a className={`btn${action.primary ? ' primary' : ''}`} title={action.title} href={href(action.hash)}>
+              {action.label}
+            </a>
+          ) : action ? (
             <button
               type="button"
               className={`btn${action.primary ? ' primary' : ''}${action.danger ? ' danger-ghost' : ''}`}
@@ -121,7 +133,14 @@ function CopyRow({
       {hold === null ? null : (
         <tr className="git-hold-row">
           <td colSpan={showProject ? 8 : 7}>
-            <IntegrationHold {...hold} onDone={onChanged} />
+            <IntegrationHold
+              copy={hold.copy}
+              run={hold.run}
+              since={hold.since}
+              hold={hold.hold}
+              onDone={onChanged}
+              onInspect={() => actions.open(view.id)}
+            />
           </td>
         </tr>
       )}

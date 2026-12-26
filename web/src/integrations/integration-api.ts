@@ -48,6 +48,10 @@ export async function settleOperation(
   });
 }
 
+export async function endSession(sessionId: string): Promise<void> {
+  await api(apiPath`/api/sessions/${sessionId}/kill`, { method: 'POST' });
+}
+
 export async function finishUpdate(copyId: string): Promise<void> {
   await api(apiPath`/api/worktrees/${copyId}/update-from-target/finish`, { method: 'POST' });
 }

@@ -126,7 +126,7 @@ function WorktreesPanel({
   /** The copy whose inspector is open. */
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<'active' | 'history'>('active');
-  const { projects, updateProject } = useStore();
+  const { projects, updateProject, sessions } = useStore();
   // No apiBase() check after the requests: switching machines remounts the whole tree (StoreProvider keyed by machine).
   const prepare = async (view: WorktreeView, kind: 'merge' | 'remove', deleteIgnored = false): Promise<void> => {
     await perform(async () => {
@@ -232,6 +232,19 @@ function WorktreesPanel({
   // Missing from servers older than automatic cleanup.
   const cleaned = visibleInventory?.cleaned ?? [];
   const inventoryErrors = visibleInventory?.errors ?? [];
+  // [SPEC-UI-8] A session that starts, waits or ends in a copy changes what its row says: it does not wait for the poll.
+  const inCopies = new Set(copies.flatMap((view) => view.activeSessions.map((session) => session.id)));
+  const working = sessions
+    .filter((session) => inCopies.has(session.id) || (session.subtaskId && session.status !== 'exited'))
+    .map((session) => `${session.id} ${session.status}`)
+    .sort()
+    .join('|');
+  const lastWorking = useRef(working);
+  useEffect(() => {
+    if (lastWorking.current === working) return;
+    lastWorking.current = working;
+    void refreshInventory();
+  }, [working, refreshInventory]);
   const historyOnly =
     !!projectId &&
     workspaceMode === 'shared' &&

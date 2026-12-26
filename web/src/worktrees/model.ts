@@ -1,12 +1,25 @@
 import type { Session } from '../../../shared/types.ts';
 import type { StartingContentStep, StartingOrigin, WorktreeView } from '../../../shared/worktrees.ts';
 import { formatDateTime, plural, pluralize, sessionTitle } from '../format.ts';
+import { taskHash } from '../route.ts';
 
 export const branchName = (branch: string | null): string =>
   branch?.replace(/^refs\/heads\//, '') ?? 'branche inconnue';
 export const createdLabel = (view: WorktreeView): string => formatDateTime(view.createdAt);
-export const copyTitle = (view: WorktreeView): string =>
-  sessionTitle(view.session?.title ?? view.sessionTitle ?? `Conversation supprimée · ${createdLabel(view)}`);
+/** The copy of a task has the title of its first session: without « ·1 », since all its sub-tasks work there. */
+export const copyTitle = (view: WorktreeView): string => {
+  const title = sessionTitle(
+    view.session?.title ?? view.sessionTitle ?? `Conversation supprimée · ${createdLabel(view)}`,
+  );
+  return view.taskId === undefined ? title : title.replace(/ ·\d+$/, '');
+};
+/** Where the title of a copy leads: its task, whose sessions follow one another in it, else its conversation. */
+export const copyHash = (view: WorktreeView): string | null =>
+  view.taskId !== undefined && view.projectId !== null
+    ? taskHash(view.projectId, view.taskId)
+    : view.session === null
+      ? null
+      : `#/s/${view.session.id}`;
 export function originLabel(origin: StartingOrigin | null, target: string): string {
   if (!origin) return 'ce contenu n’existe plus que dans cette copie';
   if (origin.kind === 'target-commit') return `déjà dans ${target} · ${origin.commit.slice(0, 7)} ${origin.subject}`;

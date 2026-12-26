@@ -1,5 +1,6 @@
 import type { WorktreeView } from '../../../shared/worktrees.ts';
 import { plural, sessionTitle } from '../format.ts';
+import { taskHash } from '../route.ts';
 import {
   branchName,
   finished,
@@ -19,6 +20,56 @@ import {
 /** Step 4 of the journey: the work is in its target and still has to reach the remote repository. */
 export function publishState(view: WorktreeView): MergeStepState {
   return view.integration === 'integrated' && !view.ahead ? (view.published ? 'done' : 'todo') : 'waiting';
+}
+
+/** The state of a copy whose task or conversation is at work, and the session doing it. */
+export interface CopyAtWork {
+  text: string;
+  tone: 'pending' | 'running';
+  title: string;
+  session: { id: string; title: string } | null;
+}
+
+/**
+ * [SPEC-UI-8] [SPEC-WS-2] Who works in the copy now; null when nobody does. Its uncommitted files are then work being
+ * done, not work the owner has to save: Cerebro commits and integrates the copy of a task by itself at the end.
+ */
+export function copyAtWork(view: WorktreeView): CopyAtWork | null {
+  if (view.error) return null;
+  const ofTask = taskAtWork(view);
+  // A finished or failed task, and an update in progress, have their own state and their own block.
+  if (!ofTask && (view.taskRun || view.mergeInProgress)) return null;
+  const waiting = view.activeSessions.find((session) => session.status === 'waiting');
+  const session = waiting ?? view.activeSessions.find((candidate) => candidate.status !== 'idle');
+  if (waiting)
+    return {
+      text: 'Attend ta réponse',
+      tone: 'pending',
+      title: `« ${sessionTitle(waiting.title)} » attend ta réponse pour continuer.`,
+      session: waiting,
+    };
+  if (session)
+    return {
+      text: ofTask ? 'Tâche en cours' : 'Session au travail',
+      tone: 'running',
+      title: `« ${sessionTitle(session.title)} » travaille dans la copie. ${ofTask ? 'Rien à faire : Cerebro commite et intègre la copie à la fin de la tâche.' : 'Son travail s’enregistre une fois son tour terminé.'}`,
+      session,
+    };
+  if (!ofTask) return null;
+  const idle = view.activeSessions[0];
+  if (idle)
+    return {
+      text: 'Tour terminé',
+      tone: 'pending',
+      title: `« ${sessionTitle(idle.title)} » a terminé son tour. Si la suite ne part pas dans quelques secondes, ouvre la session pour lui dire de continuer.`,
+      session: idle,
+    };
+  return {
+    text: 'Suite en attente',
+    tone: 'running',
+    title: 'La prochaine sous-tâche part dès que la file le permet ; la tâche dit ce qu’elle attend.',
+    session: null,
+  };
 }
 
 export type CycleKey = 'commit' | 'update' | 'integrate' | 'publish';
@@ -56,7 +107,8 @@ export function cycleMarks(view: WorktreeView, plan: Journey = journey(view)): C
   if (view.error)
     return CYCLE.map(({ key, label }) => ({ key, label, state: 'waiting', title: `${label} : état indisponible` }));
   const states: Record<CycleKey, MergeStepState> = {
-    commit: plan.save,
+    // While the copy is at work its commit is not a step for the owner.
+    commit: plan.save === 'todo' && copyAtWork(view) !== null ? 'waiting' : plan.save,
     update: plan.update,
     integrate: plan.integrate,
     publish: publishState(view),
@@ -192,7 +244,8 @@ export function removeButton(view: WorktreeView, locked: boolean): { disabled: b
   };
 }
 
-export type CopyActionKind = 'resolve' | 'remove-starting' | 'commit' | 'examine' | 'update' | 'integrate' | 'remove';
+export type CopyActionKind =
+  'open' | 'resolve' | 'remove-starting' | 'commit' | 'examine' | 'update' | 'integrate' | 'remove';
 export interface CopyAction {
   kind: CopyActionKind;
   label: string;
@@ -200,6 +253,23 @@ export interface CopyAction {
   disabled: boolean;
   primary: boolean;
   danger: boolean;
+  /** Of `open`: the session or the task the button leads to. */
+  hash?: string;
+}
+
+function openAction(
+  view: WorktreeView,
+  session: { id: string } | null,
+  title: string,
+  primary: boolean,
+): CopyAction | null {
+  const target =
+    session !== null
+      ? { label: 'Ouvrir la session', hash: `#/s/${session.id}` }
+      : view.projectId !== null && view.taskId !== undefined
+        ? { label: 'Voir la tâche', hash: taskHash(view.projectId, view.taskId) }
+        : null;
+  return target === null ? null : { kind: 'open', ...target, title, disabled: false, primary, danger: false };
 }
 
 /**
@@ -208,8 +278,12 @@ export interface CopyAction {
  * `locked`: another action of the panel is running.
  */
 export function copyAction(view: WorktreeView, locked: boolean): CopyAction | null {
-  // [SPEC-WS-2] While its task works, a copy only offers « Diff ».
-  if (view.error || taskAtWork(view)) return null;
+  if (view.error) return null;
+  const working = copyAtWork(view);
+  if (working !== null) return openAction(view, working.session, working.title, working.tone === 'pending');
+  // Its block says why it stopped and relaunches it.
+  if (view.taskRun?.status === 'failed')
+    return openAction(view, view.activeSessions[0] ?? null, 'Voir où la tâche s’est arrêtée', false);
   const plan = journey(view);
   const target = branchName(view.targetBranch);
   const { disabled, workBlocked } = copyLocks(view, locked);
@@ -273,6 +347,9 @@ export function copyAction(view: WorktreeView, locked: boolean): CopyAction | nu
 /** What a click on the action of a row does: the handler of the panel that owns the dialogs and the refresh. */
 export function runCopyAction(view: WorktreeView, action: CopyAction, actions: WorktreeActions): void {
   switch (action.kind) {
+    // Drawn as a link.
+    case 'open':
+      return;
     // Both lead to the inspector, where the update in progress and the diffs are.
     case 'resolve':
     case 'examine':
@@ -414,6 +491,10 @@ export function copyState(view: WorktreeView, plan: Journey = journey(view)): Co
     return { text, tone: notice.tone, title: notice.text };
   }
   if (view.error) return { text: plan.status, tone: 'error', title: view.error };
+  const working = copyAtWork(view);
+  if (working !== null) return { text: working.text, tone: working.tone, title: working.title };
+  if (view.taskRun?.status === 'failed')
+    return { text: 'Tâche arrêtée', tone: 'error', title: view.taskRun.reason ?? 'La tâche s’est arrêtée.' };
   return { text: plan.status, tone: SETTLED.has(plan.status) ? 'done' : 'pending', title: plan.next ?? plan.status };
 }
 

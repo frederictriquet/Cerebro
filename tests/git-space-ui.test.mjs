@@ -9,6 +9,7 @@ import * as format from '../web/src/format.ts';
 import * as ci from '../web/src/git/ci.ts';
 import * as copies from '../web/src/git/copies.ts';
 import * as copyHold from '../web/src/git/copy-hold.ts';
+import * as integrationModel from '../web/src/integrations/integration-model.ts';
 import * as copyChanges from '../web/src/git/copy-changes.ts';
 import * as sharedWorktrees from '../shared/worktrees.ts';
 import * as sharedBacklog from '../shared/backlog.ts';
@@ -66,6 +67,7 @@ const integration = {
   '../integrations/context.ts': {
     useIntegrations: () => ({ pending: [], error: null, refresh: async () => {}, commit() {} }),
   },
+  '../integrations/integration-model.ts': integrationModel,
   './copy-hold.ts': copyHold,
 };
 const { CopiesTable, INSPECTOR_ID } = await (
@@ -853,6 +855,17 @@ test('« Copies de travail » : la colonne Projet n’existe que pour la portée
   assert.match(selected, /<tr class="git-copy selected">/);
   assert.match(selected, new RegExp(`aria-controls="${INSPECTOR_ID}"`));
   assert.match(button(selected, 'Fermer'), /title="Fermer l’inspecteur de la copie"/);
+  // The copy of a task leads to the task: its first session is over while the next ones work there.
+  const ofTask = html(
+    h(CopiesTable, {
+      copies: [view({ taskId: 't1', session: { id: 's1', title: 'Injection ·1', status: 'exited' } })],
+      showProject: false,
+      selectedId: null,
+      locked: false,
+      actions,
+    }),
+  );
+  assert.match(ofTask, /<a class="git-copy-title" href="#\/p\/p1\/tasks\/t1">Injection<\/a>/);
   // A copy whose conversation is gone is not a link.
   assert.match(one, /<span class="git-copy-title">Conversation supprimée/);
 });
@@ -966,7 +979,9 @@ test('l’inspecteur dit ce qui bloque : fusion en cours, session au travail, co
   assert.match(working, /<p class="git-check-reason">Une session travaille dans la copie : Autre session\.<\/p>/);
   assert.match(working, /data-blocked="true"/);
   const broken = inspector({ error: 'Dossier introuvable' });
-  assert.match(broken, /role="alert">Dossier introuvable</);
+  // The block « État de la copie » says the error, with « Réessayer » ; it is not said twice.
+  assert.match(broken, /data-stub="hold"/);
+  assert.doesNotMatch(broken, /role="alert"/);
   assert.match(
     broken,
     /class="pill git-check error" title="État de la copie : Dossier introuvable">[^]*?État illisible<\/span>/,

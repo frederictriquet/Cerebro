@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { holdOf, integrationsToSettle, STUCK_AFTER_MS } from '../web/src/integrations/integration-model.ts';
 import { parsePendingIntegrations } from '../shared/worktrees.ts';
+import { copyHold } from '../web/src/git/copy-hold.ts';
+import { copyAction, copyAtWork } from '../web/src/git/copies.ts';
 import { createTree, h } from './fixtures/component-harness.mjs';
 import { view } from './fixtures/worktree-view.mjs';
 
@@ -147,4 +149,71 @@ test('a Git operation left in the project folder has its two ways out, and repla
   );
   const older = { kind: 'target-operation', text: 'Une opération Git est en cours.' };
   assert.deepEqual(buttons([older]), [['Une opération Git est en cours.', undefined, undefined]]);
+});
+
+test('[SPEC-UI-8] whatever stops a copy is written under its row with the button that lifts it', () => {
+  const block = (overrides) => {
+    const hold = copyHold(blocked([], overrides), []);
+    return hold?.hold?.lines.map((line) => [line.text, line.action?.label]) ?? null;
+  };
+  const done = { ahead: 0, integration: 'integrated' };
+  const open = { id: 's3', title: 'Étape ·3', status: 'idle' };
+  assert.equal(block(done), null);
+  assert.deepEqual(
+    block({
+      ...done,
+      ignored: 2,
+      activeSessions: [open],
+      removeBlockers: ['Session Étape ·3 (idle).', 'Un push est en cours.', '2 fichier(s) ignoré(s).'],
+    }),
+    [
+      ['« Étape ·3 » est encore ouverte : la copie ne peut pas être retirée.', 'Terminer la session'],
+      ['Un push est en cours.', 'Vérifier à nouveau'],
+    ],
+  );
+  assert.deepEqual(block({ error: 'Dossier introuvable' }), [
+    ['La copie n’a pas pu être lue : Dossier introuvable', 'Réessayer'],
+  ]);
+  const failed = { taskRun: run({ status: 'failed', reason: 'Sous-tâche 2 : code 1.' }) };
+  assert.deepEqual(block(failed), [['La tâche s’est arrêtée. Sous-tâche 2 : code 1.', 'Relancer']]);
+  assert.equal(copyHold(view(failed), []).hold.lines[0].abandon.label, 'Annuler l’exécution');
+  const merge = { kind: 'merge', status: 'failed', error: 'hook refused', sourceHead: 'x' };
+  assert.deepEqual(block({ operation: merge }), [['Intégration échouée · hook refused', undefined]]);
+  assert.equal(copyHold(view({ operation: merge }), []).keepsAction, true, 'the row still offers « Intégrer »');
+  const lost = blocked([{ kind: 'other', text: 'Choisissez une branche cible.' }], { targetHead: null, ahead: null });
+  assert.deepEqual(copyHold(lost, []).hold.lines[0].action.label, 'Choisir la branche…');
+  // A task at work needs nothing: its row says who works, without a block.
+  assert.equal(block({ taskRun: run({ status: 'active' }), dirty: 3 }), null);
+  assert.notEqual(copyHold(view({ taskRun: run({ reason: 'hook refused' }) }), []), null, 'the last refusal is shown');
+});
+
+test('[SPEC-UI-8] no state leaves the row of a copy without a usable button', () => {
+  const sessions = [[], ['idle'], ['running'], ['waiting']];
+  const runs = [null, ...['launching', 'active', 'failed', 'to-validate'].map((status) => run({ status }))];
+  const own = { count: 2, files: ['a'], inheritedCount: 0, needsReviewCount: 0 };
+  const works = [
+    { dirty: 2, ahead: 0, changesSinceCreation: own },
+    { ahead: 2 },
+    { ahead: 0, integration: 'integrated' },
+    { mergeInProgress: true, conflicts: ['a'], remainingMarkers: ['a'] },
+    { error: 'Dossier introuvable' },
+  ];
+  for (const statuses of sessions)
+    for (const taskRun of runs)
+      for (const work of works) {
+        const activeSessions = statuses.map((status, i) => ({ id: `s${i}`, title: 'T', status }));
+        const removeBlockers = activeSessions.map((session) => `Session T (${session.status}).`);
+        // The server names a session at work in the copy among the reasons of the integration.
+        const integrationBlocks = activeSessions
+          .filter((session) => session.status !== 'idle')
+          .map((session) => ({ kind: 'session', text: 'x', place: 'copy', session }));
+        const copy = view({ taskId: 't1', taskRun, activeSessions, removeBlockers, integrationBlocks, ...work });
+        const hold = copyHold(copy, []);
+        const own = hold === null || hold.keepsAction ? copyAction(copy, false) : null;
+        const lifted = hold?.hold?.lines.some((line) => line.action !== null) ?? hold !== null;
+        assert.ok(
+          (own !== null && !own.disabled) || lifted,
+          JSON.stringify({ statuses, run: taskRun?.status, work, state: copyAtWork(copy)?.text }),
+        );
+      }
 });

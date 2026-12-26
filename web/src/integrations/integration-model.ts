@@ -19,7 +19,11 @@ export type HoldActionKind =
   | 'resolve-ai'
   | 'finish-update'
   | 'finish-operation'
-  | 'cancel';
+  | 'cancel'
+  | 'retry'
+  | 'end-session'
+  | 'refresh'
+  | 'inspect';
 
 export interface HoldAction {
   kind: HoldActionKind;
@@ -37,9 +41,9 @@ export interface HoldLine {
   /** Files beyond those listed. */
   more: number;
   action: HoldAction | null;
-  /** Gives up the Git operation the line is about; it cannot be undone. */
-  abandon: { label: string; title: string; operation: FolderOperation['kind'] } | null;
-  /** Ends by itself: nothing is expected from the owner. */
+  /** Gives up the Git operation the line is about, or the run of the task (`null`); it cannot be undone. */
+  abandon: { label: string; title: string; operation: FolderOperation['kind'] | null } | null;
+  /** Ends by itself, or can wait: nothing is expected from the owner. */
   passing: boolean;
 }
 
@@ -56,7 +60,7 @@ export const STUCK_AFTER_MS = 30_000;
 
 const atWork = (status: string): boolean => status !== 'idle' && status !== 'exited';
 
-function line(key: string, text: string, more: Partial<HoldLine> = {}): HoldLine {
+export function holdLine(key: string, text: string, more: Partial<HoldLine> = {}): HoldLine {
   return { key, text, files: [], more: 0, action: null, abandon: null, passing: false, ...more };
 }
 
@@ -75,7 +79,7 @@ function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>,
   const { resolver } = copy;
   const marked = copy.remainingMarkers.length;
   if (resolver !== null && atWork(resolver.status))
-    return line(
+    return holdLine(
       'updating',
       resolver.status === 'waiting'
         ? `« ${sessionTitle(resolver.title)} » attend ta réponse pour résoudre les conflits.`
@@ -87,7 +91,7 @@ function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>,
       },
     );
   if (marked === 0 && (copy.conflicts.length === 0 || resolver !== null))
-    return line(
+    return holdLine(
       'updating',
       ofTask
         ? `Conflits avec ${target} résolus : relis-les, puis valide.`
@@ -105,7 +109,7 @@ function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>,
             },
       },
     );
-  return line(
+  return holdLine(
     'updating',
     `${plural(marked || copy.conflicts.length, 'fichier encore en conflit', 'fichiers encore en conflit')} avec ${target}.`,
     {
@@ -121,6 +125,12 @@ function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>,
     },
   );
 }
+
+/** The copy has no usable target: its branch is missing, or open in no folder. */
+export const needsTarget = (copy: WorktreeView): boolean =>
+  copy.error === null &&
+  (!copy.targetHead ||
+    (copy.targetPath === null && !copy.integrationBlocks?.some((block) => block.kind === 'target-operation')));
 
 const OPERATIONS: Record<Exclude<FolderOperation['kind'], 'lock'>, [name: string, withArticle: string]> = {
   merge: ['Fusion', 'la fusion'],
@@ -143,15 +153,15 @@ function operationLine(
 ): HoldLine {
   const { kind, ready } = operation;
   if (kind === 'lock') {
-    if (!ready) return line(key, `Git travaille dans ${place}.`, { passing: true });
+    if (!ready) return holdLine(key, `Git travaille dans ${place}.`, { passing: true });
     const title = 'Supprime index.lock, laissé par un Git interrompu ; aucun fichier de travail n’est touché';
-    return line(key, `Un verrou Git est resté dans ${place} depuis plus de 10 minutes.`, {
+    return holdLine(key, `Un verrou Git est resté dans ${place} depuis plus de 10 minutes.`, {
       abandon: free ? { label: 'Retirer le verrou', title, operation: kind } : null,
     });
   }
   const [name, article] = OPERATIONS[kind];
   const count = files.files.length + files.more;
-  return line(
+  return holdLine(
     key,
     `${name} en cours dans ${place}, ${ready ? 'sans conflit restant' : plural(count, 'fichier encore en conflit', 'fichiers encore en conflit')}.`,
     {
@@ -176,7 +186,12 @@ function operationLine(
   );
 }
 
-function blockLine(block: IntegrationBlock, index: number, copy: WorktreeView, ofTask: boolean): HoldLine | null {
+export function blockLine(
+  block: IntegrationBlock,
+  index: number,
+  copy: WorktreeView,
+  ofTask: boolean,
+): HoldLine | null {
   const target = branchName(copy.targetBranch);
   const listed = block.files ?? [];
   const count = block.count ?? listed.length;
@@ -185,7 +200,7 @@ function blockLine(block: IntegrationBlock, index: number, copy: WorktreeView, o
   const all = copy.integrationBlocks ?? [];
   switch (block.kind) {
     case 'target-operation':
-      if (block.operation === undefined) return line(key, block.text);
+      if (block.operation === undefined) return holdLine(key, block.text);
       return operationLine(
         key,
         block.operation,
@@ -196,7 +211,7 @@ function blockLine(block: IntegrationBlock, index: number, copy: WorktreeView, o
     case 'target-dirty':
       // The files of a merge or a rebase left there: they go with it, and cannot be committed before.
       if (all.some(({ operation }) => operation !== undefined && operation.kind !== 'lock')) return null;
-      return line(
+      return holdLine(
         key,
         copy.targetPath === copy.source
           ? `${plural(count, 'fichier non commité', 'fichiers non commités')} dans le dossier du projet.`
@@ -210,24 +225,24 @@ function blockLine(block: IntegrationBlock, index: number, copy: WorktreeView, o
         },
       );
     case 'copy-dirty':
-      return line(key, `${plural(count, 'fichier non commité', 'fichiers non commités')} dans la copie.`, {
+      return holdLine(key, `${plural(count, 'fichier non commité', 'fichiers non commités')} dans la copie.`, {
         ...files,
         action: { kind: 'commit-copy', label: 'Commiter la copie…', title: 'Commiter les changements de la copie' },
       });
     case 'session': {
       const session = block.session;
-      if (session === undefined) return line(key, block.text, { passing: true });
+      if (session === undefined) return holdLine(key, block.text, { passing: true });
       // The session resolving the conflicts has its own line.
       if (copy.mergeInProgress && copy.resolver?.sessionId === session.id) return null;
       const waiting = session.status === 'waiting';
-      return line(
+      return holdLine(
         key,
         `« ${sessionTitle(session.title)} » ${waiting ? 'attend ta réponse' : 'travaille'} dans ${block.place === 'copy' ? 'la copie' : 'le dossier du projet'}.`,
         { action: openSession(session.id, session.title), passing: !waiting },
       );
     }
     case 'conflicts':
-      return line(key, `${plural(count, 'fichier en conflit', 'fichiers en conflit')} avec ${target}.`, {
+      return holdLine(key, `${plural(count, 'fichier en conflit', 'fichiers en conflit')} avec ${target}.`, {
         ...files,
         action: {
           kind: 'resolve',
@@ -238,13 +253,23 @@ function blockLine(block: IntegrationBlock, index: number, copy: WorktreeView, o
     case 'updating':
       return updateLine(copy, files, ofTask);
     case 'computing':
-      return line(key, `Calcul des conflits avec ${target}…`, { passing: true });
+      return holdLine(key, `Calcul des conflits avec ${target}…`, { passing: true });
     case 'busy':
-      return line(key, block.text, { passing: true });
+      return holdLine(key, block.text, { passing: true });
     case 'nothing':
       return null;
+    case 'other':
+      return holdLine(key, block.text, {
+        action: needsTarget(copy)
+          ? {
+              kind: 'inspect',
+              label: 'Choisir la branche…',
+              title: 'Choisir la branche cible dans le détail de la copie',
+            }
+          : { kind: 'inspect', label: 'Ouvrir la copie', title: 'Ouvrir le détail de la copie dans Git' },
+      });
     default:
-      return line(key, block.text);
+      return holdLine(key, block.text);
   }
 }
 
@@ -267,7 +292,7 @@ export function holdOf(
       title: 'La tâche revient dans la liste, à lancer ou à marquer terminée',
     };
     return {
-      lines: [line('missing', 'La copie de travail de la tâche est introuvable.', { action: cancel })],
+      lines: [holdLine('missing', 'La copie de travail de la tâche est introuvable.', { action: cancel })],
       note: null,
       validate: false,
     };

@@ -38,14 +38,17 @@ const OtherWorktrees = stub('other');
 const calls = [];
 const inventoryArguments = [];
 let inventoryWorktrees = [view()];
+let sessions = [];
+let mounted = null;
 const { Worktrees, placeInspector } = await (
   await compile('worktrees/Worktrees')
 )({
   // Hooks run with their initial state: the component is called as a plain function and its tree read.
   react: {
     useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
-    useRef: (current) => ({ current }),
-    useEffect() {},
+    // `mounted`: refs kept from one render to the next, and the effects of the last one, for a test that renders twice.
+    useRef: (current) => (mounted === null ? { current } : (mounted.refs[mounted.next++] ??= { current })),
+    useEffect: (effect) => void mounted?.effects.push(effect),
   },
   'react/jsx-runtime': jsx,
   'react-dom': { createPortal: (child, host) => ({ type: 'portal', props: { host: host.name, children: child } }) },
@@ -75,7 +78,7 @@ const { Worktrees, placeInspector } = await (
   '../integrations/context.ts': {
     useIntegrations: () => ({ pending: [], refresh: async () => void calls.push('integrations reading') }),
   },
-  '../store.tsx': { useStore: () => ({ projects: [], updateProject() {} }) },
+  '../store.tsx': { useStore: () => ({ projects: [], updateProject() {}, sessions }) },
   '../worktrees.css': {},
   './CleanedHistory.tsx': { CleanedHistory: stub('history') },
   './ConfirmationDialog.tsx': { ConfirmationDialog: stub('confirmation') },
@@ -187,4 +190,28 @@ test('[SPEC-WS-2] integrating the copy of a task to validate is « Valider », w
   calls.length = 0;
   await table.props.actions.resolve(view({ id: 'copy-9' }));
   assert.equal(calls[0], 'resolve copy-9');
+});
+
+test('[SPEC-UI-8] the rows are read again when a session at work in a copy changes state, not at each render', () => {
+  mounted = { refs: [], next: 0, effects: [] };
+  const render = (status) => {
+    sessions = [
+      { id: 's5', status, subtaskId: 'st5' },
+      { id: 'elsewhere', status, subtaskId: null },
+    ];
+    Object.assign(mounted, { next: 0, effects: [] });
+    calls.length = 0;
+    panel();
+    for (const effect of mounted.effects) effect();
+    return calls.length;
+  };
+  try {
+    assert.equal(render('running'), 0);
+    assert.equal(render('running'), 0);
+    assert.equal(render('waiting'), 1);
+    assert.equal(render('exited'), 1);
+  } finally {
+    mounted = null;
+    sessions = [];
+  }
 });
