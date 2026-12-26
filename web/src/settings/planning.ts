@@ -24,7 +24,7 @@ export const PLANNING_NOTIFY_FAILURE_LABEL = 'me notifier';
 export const PLANNING_NOTIFY_FAILURE_TITLE = 'Une exécution en échec est notifiée comme une session à regarder';
 export const PLANNING_PROPOSE_QUOTA_LABEL = 'quota atteint : proposer une nouvelle session';
 export const PLANNING_PROPOSE_QUOTA_TITLE =
-  'Quand le compte est au plafond de quota, Cerebro propose d’ouvrir une session sur un autre compte';
+  'Quand un compte Claude atteint le plafond de quota, ses sessions ouvertes et les sous-tâches qui l’attendent proposent un autre compte. Rien ne part sans ton clic.';
 
 /** A whole number from 0 to `max`, typed as digits only; null for anything else. */
 export function parseWhole(text: string, max: number): number | null {

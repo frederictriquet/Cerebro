@@ -11,6 +11,7 @@ import { api, apiPath } from '../api.ts';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { displayStatus, errorMessage, isAwaiting, STATUS_LABEL } from '../format.ts';
 import { useNow, usePolling } from '../polling.tsx';
+import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { go, href } from '../route.ts';
 import { attentionTone } from '../SessionMeta.tsx';
 import { StatusDot } from '../StatusDot.tsx';
@@ -395,6 +396,7 @@ function SessionDetail({ session }: { session: Session }) {
       {isAwaiting(session) && session.attentionReason ? (
         <p className={`m-card-reason ${attentionTone(session)}`}>{session.attentionReason}</p>
       ) : null}
+      <QuotaProposalNotice key={`quota:${id}`} subject={{ sessionId: id }} buttonClass="m-button" />
       {error === null ? null : (
         <p className="m-form-error" role="alert">
           {error}

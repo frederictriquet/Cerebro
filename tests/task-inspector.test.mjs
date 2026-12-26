@@ -25,6 +25,7 @@ const store = {
     },
   ],
   tasks: [],
+  quotaProposals: [],
   updateTask: async (id, patch) => calls.push(['updateTask', id, patch]),
   deleteTask: async (id) => calls.push(['deleteTask', id]),
 };

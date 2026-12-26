@@ -88,7 +88,7 @@ export interface PlanningSettings {
   parallel: number;
   /** A failed run is notified like a session to look at ([SPEC-PL-7]). */
   notifyOnFailure: boolean;
-  /** At the quota cap, offer to open a new session ([SPEC-AG-3]). */
+  /** At the quota cap, offer a new session on another Claude account ([SPEC-PL-19]). */
   proposeSessionOnQuota: boolean;
 }
 

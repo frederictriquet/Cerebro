@@ -3,6 +3,7 @@
 import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parseItems } from './parse.ts';
 import type { CommandRun, EpicRun } from './backlog.ts';
 import { parseTaskTriage, type TaskTriage } from './analysis.ts';
+import { parseQuotaProposals, type QuotaProposal } from './quota-proposals.ts';
 import { parsePlanningSettings, type PlanningSettings } from './scheduler.ts';
 import { parseTopicProjectSettings, type TopicProjectSettings } from './topics.ts';
 
@@ -717,6 +718,9 @@ export type EventsMessage =
   // [SPEC-UI-1] `ps` cannot be read (the cause, « ps a échoué (code 2) »), or can be again (null). A server from before
   // this message sends none.
   | { type: 'proc-failure'; failure: string | null }
+  // [SPEC-PL-19] The whole list, each time it changes, and after the snapshot when it is not empty. A server from before
+  // this message sends none.
+  | { type: 'quota-proposals'; proposals: QuotaProposal[] }
   | { type: 'epic-run'; run: EpicRun }
   | { type: 'command-run'; run: Omit<CommandRun, 'output'> };
 
@@ -1576,6 +1580,10 @@ export function parseEventsMessage(v: unknown): EventsMessage | null {
     case 'proc-failure':
       return v.failure === null || (typeof v.failure === 'string' && v.failure !== '')
         ? { type: 'proc-failure', failure: v.failure }
+        : null;
+    case 'quota-proposals':
+      return Array.isArray(v.proposals)
+        ? { type: 'quota-proposals', proposals: parseQuotaProposals(v.proposals) }
         : null;
     // Runs d'epic et de commande : le serveur et cette interface partagent leur type.
     case 'epic-run':

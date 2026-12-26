@@ -1,0 +1,49 @@
+/* [SPEC-PL-19] The proposal made at the quota cap, on the session or the task it is about. */
+
+.quota-proposal {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.quota-proposal-loads {
+  min-width: 0;
+  color: var(--waiting);
+  overflow-wrap: anywhere;
+}
+
+.quota-proposal .form-error {
+  flex: 1 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The size of the other gestures of a row of « À traiter ». */
+.at-row .quota-proposal .btn {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+/* Under the header of a session, as the reason it stops for. */
+.quota-proposal.in-session {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+}
+
+.quota-proposal.in-inspector {
+  margin-top: 6px;
+}
+
+.m-app .quota-proposal {
+  font-size: 13px;
+}
+
+.quota-proposal.in-card {
+  padding: 2px 0;
+  font-size: 11px;
+}

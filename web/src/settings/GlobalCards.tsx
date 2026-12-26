@@ -359,9 +359,11 @@ function GlobalExtensionRow({ ext, state }: { ext: Extension; state: ToggleState
           type="checkbox"
           checked={state === true}
           disabled={busy}
-          onChange={(event) =>
-            void run((project) => ({ extensionIds: extensionIdsFor(project, ext.id, event.target.checked) }))
-          }
+          onChange={(event) => {
+            // Read now: the patches are computed later, once React has put the box back to its stored state.
+            const next = event.target.checked;
+            void run((project) => ({ extensionIds: extensionIdsFor(project, ext.id, next) }));
+          }}
         />
         <ExtensionItemBody ext={ext} />
       </label>

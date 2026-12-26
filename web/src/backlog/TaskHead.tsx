@@ -8,6 +8,7 @@ import { errorMessage } from '../format.ts';
 import { planTaskKey, requestFocus } from '../focus-request.ts';
 import { useIntegrations } from '../integrations/context.ts';
 import { TaskIntegrationHold } from '../integrations/IntegrationHold.tsx';
+import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { go, href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { useBacklog } from './context.ts';
@@ -243,6 +244,7 @@ export function TaskHead({
           </a>
         </div>
       ) : null}
+      <QuotaProposalNotice key={`quota:${task.id}`} subject={{ taskId: task.id }} className="in-inspector" />
       <TaskIntegrationHold taskId={task.id} />
       <div className="insp-gestures">
         {chips.map((chip, index) =>

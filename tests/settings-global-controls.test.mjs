@@ -10,7 +10,7 @@ import {
 } from '../shared/types.ts';
 import { DEFAULT_PLANNING_SETTINGS } from '../shared/scheduler.ts';
 import { appCss } from './fixtures/app-css.mjs';
-import { createTree, expand, findAll, h, HelpStub, settle } from './fixtures/component-harness.mjs';
+import { clickBox, createTree, expand, findAll, h, HelpStub, settle } from './fixtures/component-harness.mjs';
 import { chromePath, openPage } from './fixtures/headless-chrome.mjs';
 import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
 
@@ -565,7 +565,7 @@ test('un clic envoie immédiatement un PATCH à chacun des projets, pause compri
     toPatch: (checked, project) => ({ extensionIds: extensionIdsFor(project, 'mcp-github', checked) }),
   });
   const [box] = findAll(toggleTree, (node) => node.type === 'input' && node.props.type === 'checkbox');
-  box.props.onChange({ target: { checked: true } });
+  clickBox(box);
   await settle();
 
   assert.deepEqual(patchRequests, [
@@ -797,7 +797,7 @@ test('échec partiel ou complet : « N projets sur M enregistrés » reste visib
 
     const tree = harness.renderTree(controls.GlobalToggle, props);
     const [box] = findAll(tree, (node) => node.type === 'input' && node.props.type === 'checkbox');
-    box.props.onChange({ target: { checked: true } });
+    clickBox(box);
     await settle();
 
     const markup = harness.renderHtml(controls.GlobalToggle, props);

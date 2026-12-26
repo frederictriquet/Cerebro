@@ -373,7 +373,7 @@ export async function createWorkspaceInContext(
     branch: null,
     initialDirty: [],
     baseline: {},
-    reason: 'Dossier d’origine de l’epic, conservé indépendamment du réglage des nouvelles conversations.',
+    reason: 'Dossier d’origine, conservé indépendamment du réglage des nouvelles conversations.',
     createdAt: Date.now(),
   });
 }

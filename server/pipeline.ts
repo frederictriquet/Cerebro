@@ -625,6 +625,7 @@ export async function buildPipeline(
           used: used.get(project.id) ?? 0,
           max: project.planningSettings.parallel,
         })),
+      quotaPercent: plan.settings.quotaPercent,
     },
     waitingForYou: waiting.size,
     blockedSubtasks: tasks.reduce(

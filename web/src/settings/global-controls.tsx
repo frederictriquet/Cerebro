@@ -164,7 +164,11 @@ export function GlobalToggle({
         type="checkbox"
         checked={checked === true}
         disabled={busy}
-        onChange={(event) => void run((project) => toPatch(event.target.checked, project))}
+        onChange={(event) => {
+          // Read now: the patches are computed later, once React has put the box back to its stored state.
+          const next = event.target.checked;
+          void run((project) => toPatch(next, project));
+        }}
       />
       {label}
     </label>

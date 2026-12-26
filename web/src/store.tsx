@@ -58,6 +58,7 @@ import {
 } from '../../shared/types.ts';
 import { parseCompletedBacklogDeletion, parseEpicRun, type EpicRun } from '../../shared/backlog.ts';
 import { isRecord } from '../../shared/parse.ts';
+import type { QuotaProposal } from '../../shared/quota-proposals.ts';
 import { inputPayload, type InputOptions } from './session-input.ts';
 
 export interface Store {
@@ -77,6 +78,10 @@ export interface Store {
   // [SPEC-UI-1] Pourquoi le serveur ne lit plus les processus (`ps` en échec), null tant qu'il les lit : la barre d'état
   // l'écrit, sinon des sessions semblent mortes sans cause visible.
   procFailure: string | null;
+  // [SPEC-PL-19] Les sessions et sous-tâches au plafond de quota, avec le compte proposé pour chacune.
+  quotaProposals: readonly QuotaProposal[];
+  /** Opens the session of a proposal, on the account it proposes. */
+  openQuotaProposal: (id: string) => Promise<Session>;
   // Vrai dès le premier snapshot : les listes reflètent alors le serveur.
   loaded: boolean;
   // Vrai dès que les listes montrent un état de la machine : son dernier état connu dans cette page, sinon le snapshot.
@@ -251,6 +256,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [connected, setConnected] = useState(false);
   const [procFailure, setProcFailure] = useState<string | null>(null);
+  const [quotaProposals, setQuotaProposals] = useState<readonly QuotaProposal[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [hasData, setHasData] = useState(cached !== undefined);
   // null : snapshot de la connexion courante pas encore reçu.
@@ -350,6 +356,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setRunEvents(null);
         // The server tells an ongoing failure again after the snapshot: one that ended meanwhile is not kept.
         setProcFailure(null);
+        // The same for the proposals: the server sends the list after the snapshot only when it holds one.
+        setQuotaProposals([]);
         setConnected(true);
       },
       onMessage: (raw) => {
@@ -418,6 +426,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             break;
           case 'proc-failure':
             setProcFailure(msg.failure);
+            break;
+          case 'quota-proposals':
+            setQuotaProposals(msg.proposals);
             break;
           case 'alert':
             setSessions((list) => upsertSession(list, msg.session));
@@ -583,6 +594,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         method: 'POST',
         body: JSON.stringify(spec),
       });
+      setSessions((list) => upsertSession(list, session));
+      markProjectActive(session.projectId);
+      return session;
+    },
+    [markProjectActive],
+  );
+
+  const openQuotaProposal = useCallback(
+    async (id: string): Promise<Session> => {
+      const session = await apiParsed(apiPath`/api/quota-proposals/${id}/open`, parseSession, { method: 'POST' });
       setSessions((list) => upsertSession(list, session));
       markProjectActive(session.projectId);
       return session;
@@ -888,6 +909,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       watchAgents,
       connected,
       procFailure,
+      quotaProposals,
+      openQuotaProposal,
       loaded,
       hasData,
       runPollMs,
@@ -958,6 +981,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       watchAgents,
       connected,
       procFailure,
+      quotaProposals,
+      openQuotaProposal,
       loaded,
       hasData,
       runPollMs,

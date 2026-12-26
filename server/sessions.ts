@@ -16,7 +16,7 @@ import type { Socket } from 'node:net';
 import { delimiter, join } from 'node:path';
 import type { SerializeAddon } from '@xterm/addon-serialize';
 import { withoutCerebroVariables } from './agent-env.ts';
-import { claudeAccountEnv, requireClaudeAccount } from './claude-accounts.ts';
+import { claudeAccountEnv, requireClaudeAccount, runningClaudeSessions } from './claude-accounts.ts';
 import { chooseClaudeAccount, chooseResumeClaudeAccount } from './usage.ts';
 import { trustSessionFolders } from './folder-trust.ts';
 import { cleanupSessionExtensions, prepareSessionExtensions } from './mcp.ts';
@@ -450,11 +450,7 @@ export class SessionManager {
    * `resumed` (the account of a resumed conversation), that account unless it is saturated or signed out.
    */
   private async chooseClaudeAccount(resumed?: string | null): Promise<string | null> {
-    const running = new Map<string | null, number>();
-    for (const session of this.db.listSessions()) {
-      if (session.agent === 'claude' && session.status !== 'exited')
-        running.set(session.claudeAccount, (running.get(session.claudeAccount) ?? 0) + 1);
-    }
+    const running = runningClaudeSessions(this.db.listSessions());
     return resumed === undefined ? chooseClaudeAccount(running) : chooseResumeClaudeAccount(resumed, running);
   }
 

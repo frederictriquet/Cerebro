@@ -89,6 +89,8 @@ export interface PipelineHistoryLine {
 export interface PipelinePlaces {
   machine: { used: number; max: number };
   projects: { projectId: string; name: string; used: number; max: number }[];
+  /** [SPEC-PL-5] The quota ceiling of the machine (percent, `scheduler.json`); absent from an older machine. */
+  quotaPercent?: number;
 }
 
 export interface PipelineView {
@@ -152,6 +154,7 @@ const viewSchema = object<PipelineView>({
     projects: array(
       object<PipelinePlaces['projects'][number]>({ projectId: string, name: string, used: number, max: number }),
     ),
+    quotaPercent: optional(number),
   }),
   waitingForYou: number,
   blockedSubtasks: number,

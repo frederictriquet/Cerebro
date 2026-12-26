@@ -113,6 +113,7 @@ const { AttentionRow } = await (
   '../attention-items.ts': attentionItems,
   '../format.ts': format,
   '../Markdown.tsx': { Markdown: stub },
+  '../QuotaProposalNotice.tsx': { QuotaProposalNotice: stub },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot: stub },
   '../store.tsx': { useStore: () => store },

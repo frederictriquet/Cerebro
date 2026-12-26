@@ -39,6 +39,7 @@ const store = () => ({
   tasks: state.tasks,
   epics: state.epics,
   agents: [],
+  quotaProposals: [],
   updateTask: act('updateTask'),
   deleteTask: act('deleteTask'),
   updateEpic: act('updateEpic'),

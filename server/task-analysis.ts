@@ -16,7 +16,7 @@ import type { Agent, Project, Task } from '../shared/types.ts';
 import type { CerebroDatabase, TaskChange } from './db.ts';
 import { runHeadless, type HeadlessOptions, type JsonSchema } from './headless.ts';
 import { TaskAnalysisStore, taskVersion } from './task-analysis-store.ts';
-import { listClaudeAccounts } from './claude-accounts.ts';
+import { claudeAccountName } from './claude-accounts.ts';
 import { chooseClaudeAccount, usageTracker } from './usage.ts';
 
 /** [SPEC-PL-2] */
@@ -112,9 +112,7 @@ async function pickAccountFromUsage(agent: Agent): Promise<{ account: string | n
   if (agent !== 'claude') return { account: null, load: 0 };
   const account = await chooseClaudeAccount();
   const load = usageTracker.claudeLoads().find((candidate) => candidate.id === account)?.load ?? 0;
-  // [SPEC Comptes Claude] The usage bar names the accounts « claude », « claude 2 »… in the order of the list.
-  const rank = listClaudeAccounts().findIndex((candidate) => candidate.id === account);
-  return { account, load, name: rank > 0 ? `claude ${rank + 1}` : 'claude' };
+  return { account, load, name: claudeAccountName(account) };
 }
 
 /** The prompt of an analysis: the instructions, then the task and what surrounds it as data. */

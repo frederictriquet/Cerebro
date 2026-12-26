@@ -2,6 +2,7 @@ import { AgentLabel } from '../AgentLabel.tsx';
 import { AttentionDetail } from '../AttentionDetail.tsx';
 import { displayStatus, isAwaiting, relativeTime, sessionTitle, STATUS_LABEL } from '../format.ts';
 import { useNow } from '../polling.tsx';
+import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { href } from '../route.ts';
 import { StatusDot } from '../StatusDot.tsx';
 import { useStore } from '../store.tsx';
@@ -39,6 +40,7 @@ export function SessionCard({ session, showProject = false }: { session: Session
       {isAwaiting(session) && (session.attentionReason || session.attentionDetail) ? (
         <AttentionDetail session={session} reason={session.attentionReason} withKeys explicitKeys />
       ) : null}
+      {isAwaiting(session) ? <QuotaProposalNotice subject={{ sessionId: session.id }} buttonClass="m-button" /> : null}
     </div>
   );
 }

@@ -126,6 +126,7 @@ Corps de `POST /api/mcp/:id` : limité à `BACKLOG_BODY_LIMIT` (`server/backlog-
 - `{type:'session-deleted', id}` ; `{type:'projects', projects: Project[]}` quand la liste change
 - `{type:'alert', session: Session}` quand une session passe à `waiting` ou `idle` avec `attention=true` (signal fiable) → le front affiche une notification navigateur
 - `{type:'proc-failure', failure}` quand `ps` ne peut plus être lu (`failure` : « ps a échoué (code 2) », jamais ce que `ps` a écrit) ou qu'il peut l'être de nouveau (`failure: null`) ; redit juste après le snapshot à une page qui se connecte pendant la panne
+- `{type:'quota-proposals', proposals: QuotaProposal[]}` ([SPEC-PL-19]) : la liste entière à chaque changement, et juste après le snapshot quand elle n'est pas vide
 - `{type:'epic-run', run}` et `{type:'command-run', run}` (sans la sortie) à chaque changement d'exécution d'epic ou de commande ; le snapshot porte `runEvents: true` pour les annoncer. Sans ce champ (machine distante de même majeure antérieure), l'UI relit `/api/epics/:id/runs` et `/api/tasks/:id/runs` toutes les 5 s, onglet visible
 
 `/ws/term/:id` — terminal d'une session :
@@ -883,6 +884,15 @@ Migration : les tables et colonnes se créent à l'ouverture de la base, sans to
 - Quota : le compte retenu par `chooseClaudeAccount` (ou imposé par `runSettings.account`), sa charge lue dans `usageTracker.claudeLoads()` ; autres agents : la plus haute fenêtre de `usageTracker.get()`, charge inconnue 0. Au plafond `quotaPercent`, la sous-tâche attend et le Pipeline écrit pourquoi.
 - Fenêtre horaire du projet (`PlanningSettings.window`) : hors fenêtre, rien ne part tout seul. « Lancer » (`POST /api/tasks/:id/launch`) ne regarde ni plafonds, ni quota, ni fenêtre, ni pause.
 - Un lancement refusé par « Le projet a changé pendant son isolation » (HEAD, fichiers ou contenu de l'index changés pendant la copie, `assertProjectUnchanged` compare `git ls-files --stage` et non les octets du fichier d'index) est repris 3 fois, 1 s entre deux ; tout autre échec passe l'exécution en `failed` avec sa raison, sans relance automatique.
+
+## Proposition au plafond de quota ([SPEC-PL-19])
+
+`QuotaProposals` (`server/quota-proposals.ts`, types et lecture dans `shared/quota-proposals.ts`) recalcule toutes les 5 s les propositions des projets dont `planningSettings.proposeSessionOnQuota` est coché ; son minuteur ne démarre que sur l'option `quotaProposals` de `buildServer`, que `startServer` renseigne.
+- Entrées : sessions Claude ouvertes, éléments de `Scheduler.plan()` retenus par le quota (`holdKind: 'quota'`) dont la tâche impose un compte Claude, charges de `freshClaudeLoads` (relevé de moins de 2 min, attendu 3 s au plus), plafond `quotaPercent`. Sans projet coché, ni la file ni les charges ne sont lues.
+- Compte proposé : `pickClaudeAccount` sur les seuls comptes sous le plafond.
+- Clic : `POST /api/quota-proposals/:id/open` (`server/quota-proposal-routes.ts`, relayée vers les autres machines). Cas « session » : `SessionManager.create` dans l'espace de travail de la session d'origine, prompt vide, `rememberDefaults: false`. Cas « tâche » : `Scheduler.launch(taskId, false, compte)`, qui écrit `runSettings.account` seulement quand une sous-tâche est prête. Réponse 201 avec la session ; 409 (proposition absente ou déjà en cours de lancement) ; 500 avec la cause d'un lancement qui n'a pas abouti.
+- Interface : `QuotaProposalNotice` (`web/src/QuotaProposalNotice.tsx`) dans la vue session, les lignes « À traiter », l'inspecteur de tâche, les cartes « En file » et les écrans mobiles. Le store vide la liste à chaque connexion : le serveur ne la renvoie que si elle n'est pas vide.
+- `settle(id)` retire une proposition suivie d'effet jusqu'au franchissement suivant du plafond par son compte d'origine ; gardé en mémoire seulement.
 
 ## Exécution d'une tâche ([SPEC-PL-7], [SPEC-PL-14])
 

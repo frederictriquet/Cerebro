@@ -147,6 +147,8 @@ const { AttentionRow } = await (
   '../attention-items.ts': attentionItems,
   '../format.ts': format,
   '../Markdown.tsx': { Markdown },
+  // Its own test is tests/quota-proposal-ui.test.mjs.
+  '../QuotaProposalNotice.tsx': { QuotaProposalNotice: () => null },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot },
   '../store.tsx': { useStore: () => store },

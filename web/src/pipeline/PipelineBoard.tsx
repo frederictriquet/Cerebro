@@ -11,6 +11,8 @@ import { errorMessage } from '../format.ts';
 import { Help } from '../Help.tsx';
 import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
 import { useIntegrations } from '../integrations/context.ts';
+import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
+import { formatPercent } from '../settings/planning.ts';
 import { readStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import {
@@ -169,6 +171,9 @@ function Card({
           </span>
         </div>
       )}
+      {card.column === 'queue' && card.taskId !== null ? (
+        <QuotaProposalNotice subject={{ taskId: card.taskId }} className="in-card" reasonShown />
+      ) : null}
       {shown.length === 0 ? null : (
         <div className="pl-r3">
           {shown.map((gesture) => (
@@ -300,13 +305,15 @@ function Places({ view, colors }: { view: PipelineView; colors: Colors }) {
 }
 
 function Ceilings({ view }: { view: PipelineView }) {
-  const caps = [`machine ${view.places.machine.max}`, ...view.places.projects.map((p) => `${p.name} ${p.max}`)];
+  const { machine, projects, quotaPercent } = view.places;
+  const caps = [`machine ${machine.max}`, ...projects.map((p) => `${p.name} ${p.max}`)];
+  if (quotaPercent !== undefined) caps.push(`quota ${formatPercent(quotaPercent)} %`);
   return (
     <>
       <div className="pl-sec">
         <Help text="Sessions ouvertes à la main comprises (Réglages : Planificateur, Planification).">Plafonds</Help>
       </div>
-      <p className="pl-note">{caps.join(' · ')} · quota 90 %</p>
+      <p className="pl-note">{caps.join(' · ')}</p>
     </>
   );
 }

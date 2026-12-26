@@ -23,6 +23,7 @@ const PROJECTS = [
   { id: 'p1', name: 'Alpha', color: '#e25c6a' },
   { id: 'p2', name: 'Beta', color: null },
 ];
+let quotaProposals = [];
 const stubs = {
   'backlog/tasks-view.ts': { useTasksView: () => ['pipeline', (view) => setViews.push(view)] },
   'backlog/decision-api.ts': { analyzeTask: nothing, answerQuestion: nothing },
@@ -30,6 +31,7 @@ const stubs = {
     useStore: () => ({
       tasks: heldTasks,
       projects: PROJECTS,
+      quotaProposals,
       pipelineVersion: 0,
       connected: true,
       createTask: async (projectId, text) => {
@@ -284,6 +286,7 @@ test('a column says what it does in the help of its title, and the running one c
           { projectId: 'p1', name: 'Alpha', used: 2, max: 3 },
           { projectId: 'p2', name: 'Beta', used: 0, max: 2 },
         ],
+        quotaPercent: 72.5,
       },
     },
   );
@@ -299,11 +302,17 @@ test('a column says what it does in the help of its title, and the running one c
   assert.match(running, /<span>machine<\/span>.*?<i style="width:50%"><\/i>.*?<span class="[^"]*pl-num">2\/4<\/span>/s);
   assert.match(running, /<span class="pl-proj" style="--c:#e25c6a">Alpha<\/span>.*?<i style="width:67%"><\/i>/s);
   assert.match(running, /Prochaine place : fin de 9a77·3\./);
-  assert.match(running, /machine 4 · Alpha 3 · Beta 2 · quota 90 %<\/p>/);
+  assert.match(running, /machine 4 · Alpha 3 · Beta 2 · quota 72,5 %<\/p>/, 'the ceiling of the machine');
   assert.match(
     helpsOf(running).find((help) => help.label === 'Plafonds').text,
     /^Sessions ouvertes à la main comprises/,
   );
+});
+
+test('a machine too old to send its quota ceiling shows none', async () => {
+  const running = columnsIn(await html({}, {}, { places: { machine: { used: 0, max: 4 }, projects: [] } }))[4].body;
+  assert.match(running, /<p class="pl-note">machine 4<\/p>/);
+  assert.doesNotMatch(running, /quota/);
 });
 
 test('the analyses and the answers of the day are listed under their column, newest first as the server sent them', async () => {
@@ -443,6 +452,28 @@ test('a card dropped on the column « En file » goes to the end of the queue; n
     assert.equal(element.props.onDrop, undefined, `${column} takes no drop`);
     assert.equal(element.props.onDragOver, undefined, `${column} takes no drag`);
   }
+});
+
+test('a card of the queue held by the quota offers the other account without being picked [SPEC-PL-19]', async (t) => {
+  t.after(() => {
+    quotaProposals = [];
+  });
+  const account = (id, name, percent) => ({ id, name, percent });
+  quotaProposals = [
+    {
+      kind: 'task',
+      taskId: 'a',
+      subtaskId: 's1',
+      id: 'task:s1:',
+      projectId: 'p1',
+      cap: 90,
+      from: account(null, 'claude', 95),
+      to: account('second', 'claude 2', 10),
+    },
+  ];
+  const [, , , queue] = columnsIn(await html({ queue: ['a', 'b'] }, { a: { waits: 'quota' } }));
+  assert.equal(queue.body.split('>Lancer sur claude 2</button>').length, 2, 'on its card only');
+  assert.match(queue.body, />claude à 95 %, claude 2 à 10 %</, 'the line of the card already names the quota');
 });
 
 test('a card dropped on another card of the queue goes in front of it, a card out of the queue is not draggable', async () => {

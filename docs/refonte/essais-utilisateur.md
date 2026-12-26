@@ -198,6 +198,16 @@ Une colonne sans carte se réduit à un bandeau de 36 px (SPEC.md, espace Tâche
 3. Réglages › Machine › Planificateur : « Lancement automatique » sur « suspendu ». Attendu : le bouton de l'écran Pipeline devient « Reprendre » et le panneau « Pipeline » de l'accueil écrit « rien ne part tout seul ». Remettre « actif ».
 4. Saisir un quota de 101. Attendu : refusé avec un message.
 
+### Quota atteint : proposition d'un autre compte
+
+Les tests et l'essai du 25/12/2026 emploient des charges de compte simulées et un faux agent. Cet essai-ci lance de vraies sessions : il consomme du quota sur le second compte. Deux comptes Claude connectés sont nécessaires, et le compte proposé doit être sous le plafond : avec un plafond à 1 %, le second compte doit être à 0 %. Sinon, régler le plafond entre les charges des deux comptes, lues dans la barre d'état.
+
+1. Réglages › Tous › Planification : cocher « quota atteint : proposer une nouvelle session ». Attendu : la case reste cochée. Réglages › Machine › Planificateur : régler le quota entre les deux charges.
+2. Ouvrir une session Claude en cours sur le compte le plus chargé. Attendu, en cinq secondes environ : sous l'en-tête, « Quota atteint : claude à N %, claude 2 à M % » et « Nouvelle session sur claude 2 » ; l'infobulle du bouton dit ce que fait le clic. Quand cette session est « À traiter », sa ligne de l'accueil et de la cloche porte le même bouton.
+3. Cliquer. Attendu : une session vide s'ouvre sur « claude 2 », même dossier, même modèle, même effort et même mode ; la première reste ouverte et sa proposition a disparu.
+4. Imposer le compte chargé à une tâche analysée et validée (inspecteur, « Exécution »). Attendu : l'inspecteur et la carte « En file » du Pipeline portent « Lancer sur claude 2 ». Cliquer : la session de la sous-tâche s'ouvre et le compte de la tâche est devenu « claude 2 ».
+5. Décocher la case. Attendu : plus aucune proposition dans les cinq secondes. Remettre le quota du planificateur à sa valeur.
+
 ### Accueil et jauges
 
 1. Accueil : le panneau « Pipeline » compte les cartes par colonne ; cliquer un compte ouvre la vue Pipeline de l'espace Tâches. « Prochains départs, sans toi » liste au plus 5 cartes de « En file » puis « et N autres en file ».

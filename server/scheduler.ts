@@ -295,15 +295,20 @@ export class Scheduler {
     return this.exclusive(async () => this.agenda.confirm(runId));
   }
 
-  /** « Lancer » ([SPEC-PL-4]): the first sub-task of the task that is ready starts at once, outside the caps. */
-  launch(taskId: string, anyway = false): Promise<LaunchResult> {
+  /**
+   * « Lancer » ([SPEC-PL-4]): the first sub-task of the task that is ready starts at once, outside the caps. With
+   * `account` ([SPEC-PL-19]), that Claude account becomes the one the task imposes; a task with nothing ready keeps its own.
+   */
+  launch(taskId: string, anyway = false, account?: string | null): Promise<LaunchResult> {
     return this.exclusive(async () => {
       const task = this.db.getTask(taskId);
       if (task === null) return { started: false, reason: 'Tâche introuvable', runId: null, sessionId: null };
       const pass = this.pass([task]);
       const found = this.examine(task, pass, { validated: true, dependencies: anyway, project: true });
       if ('reason' in found) return { started: false, reason: found.reason, runId: null, sessionId: null };
-      return this.begin(found.candidate);
+      if (account === undefined) return this.begin(found.candidate);
+      const moved = this.db.updateTask(taskId, { runSettings: { ...task.runSettings, account } });
+      return this.begin({ ...found.candidate, task: moved ?? task });
     });
   }
 
