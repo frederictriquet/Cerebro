@@ -19,12 +19,12 @@ const { DEFAULT_PLANNING_SETTINGS } = await import('../shared/scheduler.ts');
 after(() => rmSync(root, { recursive: true, force: true }));
 
 let counter = 0;
-function fixture({ maxSessions = 4 } = {}) {
+function fixture({ maxSessions = 4, quotaPercent = 90 } = {}) {
   const directory = join(root, `case-${counter++}`);
   mkdirSync(directory, { recursive: true });
   const db = new CerebroDatabase(join(directory, 'db.sqlite'));
   const settings = new SchedulerSettingsStore(join(directory, 'settings'));
-  settings.update({ maxSessions, quotaPercent: 90 });
+  settings.update({ maxSessions, quotaPercent });
   const scheduler = new Scheduler(
     db,
     settings,
@@ -300,7 +300,7 @@ test('a task whose answer waits to be typed gets a card at the head of the queue
 });
 
 test('finished tasks stay 48 hours, sessions opened by hand show as « à la main », places and projects are counted', async () => {
-  const f = fixture({ maxSessions: 4 });
+  const f = fixture({ maxSessions: 4, quotaPercent: 72.5 });
   const alpha = f.project('Alpha', { parallel: 2 });
   const beta = f.project('Beta', { parallel: 3 });
   const recent = f.task(alpha, { subtasks: ['done'] });
@@ -319,6 +319,9 @@ test('finished tasks stay 48 hours, sessions opened by hand show as « à la mai
   assert.equal(hand.taskId, null);
   assert.equal(hand.detail, 'à la main');
   assert.equal(view.places.machine.used, 2, 'the session by hand counts');
+  assert.equal(view.places.quotaPercent, 72.5, 'the quota ceiling of scheduler.json');
+  const { parsePipelineView } = await import('../shared/pipeline.ts');
+  assert.equal(parsePipelineView(view).places.quotaPercent, 72.5, 'the contract keeps it');
   assert.deepEqual(
     view.places.projects.map((p) => [p.name, p.used, p.max]),
     [
