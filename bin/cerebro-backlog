@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { firstLine, formatAdded, formatEpics, formatProjects, formatTasks } from './backlog-format.mjs';
 import { inSession, request, run, sessionPath } from './cerebro-client.mjs';
 
 const USAGE = `Usage : cerebro-backlog [commande]
@@ -106,11 +107,6 @@ function call(method, suffix, body) {
   });
 }
 
-function firstLine(text) {
-  const line = text.split('\n', 1)[0];
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
-}
-
 // Sur l'entrée standard, des lignes « after: … » et « epic: … » en tête de tâche déclarent ses
 // dépendances et son epic.
 function parseBlock(block) {
@@ -152,20 +148,6 @@ function takeOptions(args, names) {
   return { options, rest };
 }
 
-// Texte complet décalé sous son identifiant.
-function indent(text) {
-  return text
-    .trim()
-    .split('\n')
-    .map((line) => `      | ${line}`)
-    .join('\n');
-}
-
-function epicLabel(epics, id) {
-  const epic = epics.find((e) => e.id === id);
-  return epic === undefined ? id : `${firstLine(epic.title)} (${id})`;
-}
-
 async function add(args, epic) {
   let tasks = args;
   if (tasks.length === 0) {
@@ -181,51 +163,18 @@ async function add(args, epic) {
   }
   if (tasks.length === 0)
     throw new Error('aucune tâche (argument ou entrée standard, séparateur « --- ») ; voir --help');
-  const { tasks: created, epic: newEpic } = await call('POST', '', epic === undefined ? { tasks } : { tasks, epic });
-  if (newEpic !== null && newEpic !== undefined)
-    process.stdout.write(`Epic créé : ${newEpic.id}  ${firstLine(newEpic.title)}\n`);
-  const where = project === null ? 'du projet' : `de ${project}`;
-  process.stdout.write(`${created.length} tâche(s) ajoutée(s) au backlog ${where} :\n`);
-  created.forEach((task, index) => {
-    const deps = task.dependsOn.length > 0 ? ` (après ${task.dependsOn.join(', ')})` : '';
-    const inEpic = task.epicId !== null && task.epicId !== undefined ? ` [epic ${task.epicId}]` : '';
-    process.stdout.write(`${index + 1}. ${task.id}  ${firstLine(task.text)}${deps}${inEpic}\n`);
-  });
+  const added = await call('POST', '', epic === undefined ? { tasks } : { tasks, epic });
+  process.stdout.write(`${formatAdded(added, project)}\n`);
 }
 
 async function list(full = false) {
   const [tasks, epics] = await Promise.all([call('GET', ''), call('GET', '/epics')]);
-  if (tasks.length === 0) {
-    process.stdout.write('Backlog vide.\n');
-    return;
-  }
-  for (const task of tasks) {
-    const deps = task.dependsOn.length > 0 ? `\n    après : ${task.dependsOn.join(', ')}` : '';
-    const inEpic = task.epicId ? `\n    epic : ${epicLabel(epics, task.epicId)}` : '';
-    const mine = task.mine ? ' [créée par cette session]' : '';
-    const assigned = task.assigned ? ' [confiée à cette session]' : '';
-    process.stdout.write(`${task.id}  ${task.status}${mine}${assigned}  ${firstLine(task.text)}${inEpic}${deps}\n`);
-    if (full) process.stdout.write(`${indent(task.text)}\n`);
-  }
+  process.stdout.write(`${formatTasks(tasks, epics, full)}\n`);
 }
 
 async function listEpics(full = false) {
   const [epics, tasks] = await Promise.all([call('GET', '/epics'), call('GET', '')]);
-  if (epics.length === 0) {
-    process.stdout.write('Aucun epic.\n');
-    return;
-  }
-  const byId = new Map(tasks.map((task) => [task.id, task]));
-  for (const epic of epics) {
-    const mine = epic.mine ? ' [cette session]' : '';
-    process.stdout.write(`${epic.id}${mine}  ${firstLine(epic.title)}\n`);
-    if (epic.description !== '')
-      process.stdout.write(full ? `${indent(epic.description)}\n` : `    ${firstLine(epic.description)}\n`);
-    for (const id of epic.tasks) {
-      const task = byId.get(id);
-      process.stdout.write(`    - ${id}  ${task?.status ?? '?'}  ${task === undefined ? '' : firstLine(task.text)}\n`);
-    }
-  }
+  process.stdout.write(`${formatEpics(epics, tasks, full)}\n`);
 }
 
 async function setEpic(epicId, taskIds) {
@@ -247,8 +196,7 @@ async function main(args) {
   }
   switch (command) {
     case '--projects': {
-      for (const { id, name, current } of await call('GET', '/projects'))
-        process.stdout.write(`${id}  ${name}${current ? ' [projet de la session]' : ''}\n`);
+      process.stdout.write(`${formatProjects(await call('GET', '/projects'))}\n`);
       return;
     }
     case '--help':

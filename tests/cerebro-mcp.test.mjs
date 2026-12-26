@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -50,7 +51,10 @@ syncBuiltinESMExports();
 
 const { CerebroDatabase } = await import('../server/db.ts');
 const { TopicStore } = await import('../server/topic-store.ts');
+const { listReports } = await import('../server/findings.ts');
+const { BACKLOG_BODY_LIMIT } = await import('../server/backlog-routes.ts');
 const { SessionManager } = await import('../server/sessions.ts');
+const { Scheduler } = await import('../server/scheduler.ts');
 const { UpdateManager } = await import('../server/updates.ts');
 const { PeerSync } = await import('../server/peers.ts');
 const { usageTracker } = await import('../server/usage.ts');
@@ -564,6 +568,31 @@ test('tools/list annonce cerebro_usage et cerebro_topic avec leurs annotations e
   for (const key of ['url', 'permalink', 'channel', 'ref', 'label', 'since']) {
     assert.equal(watchTool.inputSchema.properties[key].type, 'string', key);
   }
+
+  const findingsTool = tools.find((entry) => entry.name === 'cerebro_findings');
+  assert.ok(findingsTool, 'cerebro_findings présent dans tools/list');
+  assert.deepEqual(findingsTool.annotations, {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  });
+  assert.deepEqual(findingsTool.inputSchema.required, ['title', 'findings']);
+  assert.equal(findingsTool.inputSchema.additionalProperties, false);
+  const findingSchema = findingsTool.inputSchema.properties.findings.items;
+  assert.deepEqual(findingSchema.required, [
+    'id',
+    'title',
+    'severity',
+    'file',
+    'line',
+    'problem',
+    'scenario',
+    'expectedFix',
+  ]);
+  assert.deepEqual(findingSchema.properties.severity.enum, ['critical', 'high', 'medium', 'low']);
+  assert.equal(findingSchema.properties.dependsOn.type, 'array');
+  assert.equal(findingSchema.properties.taskDependencies.type, 'array');
 });
 
 test('cerebro_usage : texte compact, marqueur (cette session) selon agent et claudeAccount, validation stricte', async (t) => {
@@ -1762,6 +1791,738 @@ test('cerebro_watch : pipeline (glab/gh factices : actif, déjà terminé, list,
     assert.equal(invalidRes.statusCode, 200, JSON.stringify(invalidArgs));
     assert.equal(invalidRes.json().error?.code, JSON_RPC_INVALID_PARAMS, JSON.stringify(invalidArgs));
   }
+});
+
+const finding = (id, extra = {}) => ({
+  id,
+  title: `Bug ${id}`,
+  severity: 'high',
+  file: 'server/file.ts',
+  line: 12,
+  problem: 'Valeur non vérifiée',
+  scenario: 'Entrée vide',
+  expectedFix: 'Valider la valeur avant traitement',
+  ...extra,
+});
+
+function createFindingsSession(token) {
+  return db.createSession(
+    {
+      id: randomUUID(),
+      projectId: project.id,
+      agent: 'claude',
+      mode: 'plan',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: 'Session Findings',
+      status: 'idle',
+      agentSessionId: `fake-${token}`,
+    },
+    token,
+  );
+}
+
+const findingsCall = (args) => ({
+  jsonrpc: '2.0',
+  id: 'findings-call',
+  method: 'tools/call',
+  params: { name: 'cerebro_findings', arguments: args },
+});
+
+test('cerebro_findings : publication (identifiant rendu, rapport en base, diffusion /ws/events), idempotence et rejets', async (t) => {
+  const token = 'findings-session-token';
+  const source = createFindingsSession(token);
+  const publish = async (args) => {
+    const res = await mcpPost(findingsCall(args), { sessionId: source.id, token });
+    assert.equal(res.statusCode, 200);
+    return res.json();
+  };
+
+  await app.ready();
+  const messages = [];
+  const socket = await app.injectWS(
+    '/ws/events',
+    { headers: { authorization: 'Bearer browser-token' } },
+    { onInit: (ws) => ws.on('message', (data) => messages.push(JSON.parse(data.toString()))) },
+  );
+  t.after(() => socket.terminate());
+  const events = () =>
+    messages.filter((msg) => ['session', 'findings-available'].includes(msg.type) && msg.session.id === source.id);
+  const waitForEvents = async (count) => {
+    const deadline = Date.now() + 5_000;
+    while (events().length < count) {
+      assert.ok(Date.now() < deadline, `${count} diffusion(s) attendue(s), ${events().length} reçue(s)`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return events();
+  };
+
+  // Les rejets n'enregistrent et ne diffusent rien : la première diffusion reçue est celle de la publication valide.
+  for (const [args, message] of [
+    [{ title: 'Cycle', findings: [finding('a', { dependsOn: ['b'] }), finding('b', { dependsOn: ['a'] })] }, /Cycle/],
+    [{ title: 'Répété', findings: [finding('a'), finding('a')] }, /répétés/],
+    [{ title: 'Inconnue', findings: [finding('a', { dependsOn: ['z'] })] }, /inconnue/],
+    [{ title: 'Champ long', findings: [finding('a', { problem: 'x'.repeat(5_001) })] }, /trop long/],
+    [{ title: 'Ligne', findings: [finding('a', { line: 0 })] }, /ligne invalide/],
+    [{ title: 'Vide', findings: [] }, /Entre 1 et 100/],
+    [{ title: 'Trop', findings: Array.from({ length: 101 }, (_, i) => finding(String(i))) }, /Entre 1 et 100/],
+    [{ title: ' ', findings: [finding('a')] }, /absent/],
+  ]) {
+    const { result } = await publish(args);
+    assert.equal(result.isError, true, args.title);
+    assert.match(result.content[0].text, message);
+  }
+  const { id: _id, ...withoutId } = finding('a');
+  for (const args of [
+    {},
+    { title: 'Sans findings' },
+    { title: 'Sans id', findings: [withoutId] },
+    { title: 'Gravité', findings: [finding('a', { severity: 'urgent' })] },
+    { title: 'Ligne', findings: [finding('a', { line: '12' })] },
+    { title: 'Champ inconnu', findings: [finding('a', { fix: 'x' })] },
+    { title: 'Dépendances', findings: [finding('a', { dependsOn: 'b' })] },
+  ]) {
+    assert.equal((await publish(args)).error?.code, JSON_RPC_INVALID_PARAMS, JSON.stringify(args));
+  }
+  assert.deepEqual(listReports(db, source.id), []);
+
+  const report = {
+    title: 'Review MCP',
+    findings: [finding('a'), finding('b', { dependsOn: ['a'], taskDependencies: ['task-1'] })],
+  };
+  const published = (await publish(report)).result;
+  const [saved, ...others] = listReports(db, source.id);
+  assert.equal(others.length, 0);
+  assert.deepEqual(published, {
+    content: [{ type: 'text', text: `Rapport ${saved.id} enregistré ; sélection disponible dans la session.` }],
+  });
+  assert.equal(saved.title, 'Review MCP');
+  assert.deepEqual(saved.findings, [
+    finding('a', { dependsOn: [], taskDependencies: [] }),
+    finding('b', { dependsOn: ['a'], taskDependencies: ['task-1'] }),
+  ]);
+  assert.equal(db.listTasks().filter((task) => task.sourceSessionId === source.id).length, 0);
+  const [first] = await waitForEvents(1);
+  assert.equal(first.type, 'findings-available');
+  assert.equal(first.session.pendingFindings, 2);
+
+  // Un rapport identique rend le même identifiant et ne signale pas de nouveaux findings.
+  assert.deepEqual((await publish(report)).result, published);
+  assert.equal(listReports(db, source.id).length, 1);
+  assert.deepEqual(
+    (await waitForEvents(2)).map((msg) => msg.type),
+    ['findings-available', 'session'],
+  );
+});
+
+function createBacklogSession(owner, token, extra = {}) {
+  return db.createSession(
+    {
+      id: randomUUID(),
+      projectId: owner.id,
+      agent: 'claude',
+      mode: 'plan',
+      model: null,
+      effort: null,
+      prompt: '',
+      title: `Session ${token}`,
+      status: 'idle',
+      agentSessionId: `fake-${token}`,
+      ...extra,
+    },
+    token,
+  );
+}
+
+/** Calls cerebro_backlog as `source`, or as the session a call names. */
+function backlogCaller(source, token) {
+  const backlog = async (args, as = { sessionId: source.id, token }) => {
+    const res = await mcpPost(
+      { jsonrpc: '2.0', id: 'backlog', method: 'tools/call', params: { name: 'cerebro_backlog', arguments: args } },
+      as,
+    );
+    assert.equal(res.statusCode, 200);
+    return res.json();
+  };
+  const text = async (args, as) => {
+    const { result } = await backlog(args, as);
+    assert.ok(result !== undefined && result.isError !== true, JSON.stringify({ args, result }));
+    return result.content[0].text;
+  };
+  const refusal = async (args, message, as) => {
+    const { result } = await backlog(args, as);
+    assert.equal(result?.isError, true, JSON.stringify(args));
+    assert.match(result.content[0].text, message);
+    assert.doesNotMatch(result.content[0].text, /cerebro-backlog|--[a-z]/);
+  };
+  return { backlog, text, refusal };
+}
+
+/** Listens to /ws/events; the function returned waits for an event that matches. */
+async function listenEvents(t) {
+  await app.ready();
+  const messages = [];
+  const socket = await app.injectWS(
+    '/ws/events',
+    { headers: { authorization: 'Bearer browser-token' } },
+    { onInit: (ws) => ws.on('message', (data) => messages.push(JSON.parse(data.toString()))) },
+  );
+  t.after(() => socket.terminate());
+  return (matches) => until(() => messages.some(matches), 'diffusion attendue');
+}
+
+async function until(condition, message) {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, message);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+test('cerebro_backlog : add, consultation, epics, restrictions sur project et rejets sans écriture', async (t) => {
+  const home = db.createProject('Backlog MCP', root);
+  const other = db.createProject('Autre MCP', root);
+  const token = 'backlog-session-token';
+  const source = createBacklogSession(home, token);
+  const neighbour = createBacklogSession(home, 'backlog-neighbour-token');
+
+  const { backlog, text, refusal } = backlogCaller(source, token);
+  const tasksOf = (projectId) => db.listTasks().filter((task) => task.projectId === projectId);
+  const epicsOf = (projectId) => db.listEpics().filter((epic) => epic.projectId === projectId);
+  const snapshot = () => JSON.stringify([db.listTasks(), db.listEpics()]);
+
+  const waitForEvent = await listenEvents(t);
+
+  assert.equal(await text({ action: 'list' }), 'Backlog vide.');
+  assert.equal(await text({ action: 'epics' }), 'Aucun epic.');
+  const projects = (await text({ action: 'projects' })).split('\n');
+  assert.ok(projects.includes(`${home.id}  Backlog MCP [projet de la session]`));
+  assert.ok(projects.includes(`${other.id}  Autre MCP`));
+
+  // [SPEC-DP-2] add : nouvel epic, dépendances par numéro du lot et vers une tâche d'un autre projet. Un séparateur
+  // « --- » ou une ligne « after: » reste du texte.
+  const foreign = db.createTask(other.id, 'Tâche ailleurs', null);
+  const markdown = 'after: ceci est du texte\n\n---\n\n+ ligne de diff';
+  const added = await text({
+    action: 'add',
+    epic: { title: 'Epic MCP', description: 'Contexte commun' },
+    tasks: [
+      'Première\ndétail',
+      { text: markdown, dependsOn: [1, foreign.id] },
+      { text: 'Hors epic', dependsOn: [2], epicId: null },
+    ],
+  });
+  const [epic] = epicsOf(home.id);
+  assert.equal(epic.title, 'Epic MCP');
+  assert.equal(epic.description, 'Contexte commun');
+  assert.equal(epic.sourceSessionId, source.id);
+  const created = tasksOf(home.id);
+  assert.equal(created.length, 3);
+  const byText = (wanted) => created.find((task) => task.text === wanted);
+  const [first, second, third] = [byText('Première\ndétail'), byText(markdown), byText('Hors epic')];
+  assert.deepEqual(first.dependsOn, []);
+  assert.deepEqual([...second.dependsOn].sort(), [first.id, foreign.id].sort());
+  assert.deepEqual(third.dependsOn, [second.id]);
+  assert.deepEqual([first.epicId, second.epicId, third.epicId], [epic.id, epic.id, null]);
+  assert.ok(created.every((task) => task.sourceSessionId === source.id));
+  assert.equal(
+    added,
+    [
+      `Epic créé : ${epic.id}  Epic MCP`,
+      '3 tâche(s) ajoutée(s) au backlog du projet :',
+      `1. ${first.id}  Première [epic ${epic.id}]`,
+      `2. ${second.id}  after: ceci est du texte (après ${second.dependsOn.join(', ')}) [epic ${epic.id}]`,
+      `3. ${third.id}  Hors epic (après ${second.id})`,
+    ].join('\n'),
+  );
+  await waitForEvent((msg) => msg.type === 'epic' && msg.epic.id === epic.id);
+  await waitForEvent((msg) => msg.type === 'task' && msg.task.id === third.id);
+
+  // Consultation : première ligne par défaut, texte complet avec full.
+  const listed = await text({ action: 'list' });
+  assert.ok(
+    listed.includes(`${first.id}  todo [créée par cette session]  Première\n    epic : Epic MCP (${epic.id})`),
+    listed,
+  );
+  assert.doesNotMatch(listed, /détail/);
+  assert.match(await text({ action: 'list', full: true }), /^ {6}\| détail$/m);
+  const epicsText = await text({ action: 'epics' });
+  assert.ok(epicsText.startsWith(`${epic.id} [cette session]  Epic MCP\n    Contexte commun\n`), epicsText);
+  assert.ok(epicsText.includes(`    - ${first.id}  todo  Première`));
+  assert.match(await text({ action: 'epics', full: true }), /^ {6}\| Contexte commun$/m);
+
+  // Autre projet : ajout et consultation, par nom (sans casse) ou identifiant.
+  assert.match(
+    await text({ action: 'add', project: 'autre mcp', epic: { title: 'Epic ailleurs' }, tasks: ['Limite repérée'] }),
+    /^1 tâche\(s\) ajoutée\(s\) au backlog de autre mcp :$/m,
+  );
+  const [remoteEpic] = epicsOf(other.id);
+  const remote = tasksOf(other.id).find((task) => task.text === 'Limite repérée');
+  assert.equal(remote.epicId, remoteEpic.id);
+  assert.match(await text({ action: 'list', project: other.id }), /Limite repérée/);
+  assert.match(await text({ action: 'epics', project: 'Autre MCP' }), /Epic ailleurs/);
+  assert.doesNotMatch(await text({ action: 'list' }), /Limite repérée/);
+  assert.match(await text({ action: 'epic_create', project: 'Autre MCP', title: 'Vide ailleurs' }), /^Epic créé : /);
+  assert.equal(epicsOf(other.id).length, 2);
+
+  // Refus métier (isError) et contrat d'entrée (-32602) : aucune écriture, même quand seule la dernière tâche est fautive.
+  const before = snapshot();
+  const newEpic = { title: 'Jamais créé' };
+  for (const [args, message] of [
+    [{ action: 'add', epic: newEpic, tasks: ['Valide', { text: 'Avant', dependsOn: [2] }] }, /Tâche 2 : dépendance/],
+    [{ action: 'add', epic: newEpic, tasks: ['Valide', { text: 'Id', dependsOn: ['x'] }] }, /Tâche 2 : dépendance/],
+    [{ action: 'add', epic: newEpic, tasks: ['Valide', '  '] }, /Tâche 2 : le texte/],
+    [{ action: 'add', epic: newEpic, tasks: ['Valide', { text: 'E', epicId: remoteEpic.id }] }, /Tâche 2 : Epic/],
+    [{ action: 'add', epic: { title: ' ' }, tasks: ['Valide'] }, /titre de l'epic/],
+    [{ action: 'add', epic: remoteEpic.id, tasks: ['Valide'] }, /Epic introuvable/],
+    [{ action: 'add', tasks: [] }, /entre 1 et 100/],
+    [{ action: 'add', project: 'Inconnu', tasks: ['Valide'] }, /Projet introuvable : Inconnu/],
+    [{ action: 'list', project: 'Inconnu' }, /Projet introuvable/],
+    [{ action: 'epics', project: 'Inconnu' }, /Projet introuvable/],
+    [
+      { action: 'epic_create', project: 'Autre MCP', title: 'Non', taskIds: [remote.id] },
+      /se crée vide ou avec ses nouvelles tâches \(action add avec 'epic'\)/,
+    ],
+    [{ action: 'epic_create', title: 'Non', taskIds: [first.id, remote.id] }, /tâches de ce projet/],
+    [{ action: 'epic_add', epicId: epic.id, taskIds: [third.id, remote.id] }, new RegExp(`introuvable.*${remote.id}`)],
+    [{ action: 'epic_add', epicId: remoteEpic.id, taskIds: [third.id] }, /Epic introuvable/],
+    [{ action: 'epic_remove', taskIds: [first.id, 'inconnue'] }, /introuvable.*inconnue/],
+    [{ action: 'epic_edit', epicId: remoteEpic.id, title: 'Non' }, /Epic introuvable/],
+    [{ action: 'epic_edit', epicId: epic.id, title: 'x'.repeat(201) }, /titre de l'epic/],
+    [{ action: 'epic_delete', epicId: 'inconnu' }, /Epic introuvable/],
+  ]) {
+    await refusal(args, message);
+  }
+  for (const args of [
+    {},
+    { action: 'purge' },
+    { action: 'add' },
+    { action: 'add', tasks: 'texte' },
+    { action: 'add', tasks: [{ dependsOn: [] }] },
+    { action: 'add', tasks: [{ text: 'a', after: [1] }] },
+    { action: 'add', tasks: ['a'], epic: { description: 'sans titre' } },
+    { action: 'add', tasks: ['a'], epicId: epic.id },
+    { action: 'list', epicId: epic.id },
+    { action: 'list', project: ' ' },
+    { action: 'projects', full: true },
+    { action: 'epic_create' },
+    { action: 'epic_create', title: 'a', tasks: ['a'] },
+    { action: 'epic_add', epicId: epic.id },
+    { action: 'epic_add', epicId: epic.id, taskIds: [] },
+    { action: 'epic_remove', epicId: epic.id, taskIds: [first.id] },
+    { action: 'epic_edit', epicId: epic.id },
+    { action: 'epic_edit', epicId: epic.id, title: 'a', taskIds: [first.id] },
+    { action: 'epic_delete' },
+    { action: 'epic_delete', epicId: epic.id, title: 'a' },
+  ]) {
+    assert.equal((await backlog(args)).error?.code, JSON_RPC_INVALID_PARAMS, JSON.stringify(args));
+  }
+  // project n'est accepté que par les actions de PROJECT_COMMANDS (bin/cerebro-backlog), même pour le projet courant.
+  for (const args of [
+    { action: 'epic_add', epicId: epic.id, taskIds: [third.id] },
+    { action: 'epic_remove', taskIds: [first.id] },
+    { action: 'epic_edit', epicId: epic.id, title: 'Non' },
+  ]) {
+    const { error } = await backlog({ ...args, project: home.id });
+    assert.equal(error?.code, JSON_RPC_INVALID_PARAMS, args.action);
+    assert.match(error.message, /'project' non accepté .* projet de la session/);
+  }
+  assert.equal(snapshot(), before);
+
+  // Epics du projet de la session.
+  const grouped = await text({ action: 'epic_create', title: 'Regroupement', taskIds: [third.id, third.id] });
+  const group = epicsOf(home.id).find((entry) => entry.title === 'Regroupement');
+  assert.equal(grouped, `Epic créé : ${group.id}  Regroupement (1 tâche(s))`);
+  assert.equal(db.getTask(third.id).epicId, group.id);
+  assert.equal(
+    await text({ action: 'epic_add', epicId: group.id, taskIds: [first.id, second.id] }),
+    `2 tâche(s) rangée(s) dans l'epic ${group.id}.`,
+  );
+  assert.deepEqual(
+    [first, second, third].map((task) => db.getTask(task.id).epicId),
+    [group.id, group.id, group.id],
+  );
+  await waitForEvent((msg) => msg.type === 'task' && msg.task.id === second.id && msg.task.epicId === group.id);
+  assert.equal(
+    await text({ action: 'epic_remove', taskIds: [first.id, second.id] }),
+    '2 tâche(s) sortie(s) de leur epic.',
+  );
+  assert.deepEqual([db.getTask(first.id).epicId, db.getTask(second.id).epicId], [null, null]);
+  assert.equal(
+    await text({ action: 'epic_edit', epicId: group.id, title: 'Renommé', description: 'Nouveau' }),
+    `Epic ${group.id} : Renommé`,
+  );
+  assert.equal(db.getEpic(group.id).description, 'Nouveau');
+  await text({ action: 'epic_edit', epicId: group.id, description: '' });
+  assert.equal(db.getEpic(group.id).title, 'Renommé');
+  assert.equal(db.getEpic(group.id).description, '');
+
+  // Suppression : seulement un epic créé par la session, dans tout projet ; ses tâches restent.
+  const asNeighbour = { sessionId: neighbour.id, token: 'backlog-neighbour-token' };
+  await refusal({ action: 'epic_delete', epicId: group.id }, /Seuls les epics créés par cette session/, asNeighbour);
+  await refusal({ action: 'epic_delete', epicId: remoteEpic.id }, /Epic introuvable/, asNeighbour);
+  assert.notEqual(db.getEpic(group.id), null);
+  assert.notEqual(db.getEpic(remoteEpic.id), null);
+  assert.match(await text({ action: 'epic_delete', epicId: group.id }), /supprimé \(ses tâches restent/);
+  assert.equal(db.getEpic(group.id), null);
+  assert.equal(db.getTask(third.id).epicId, null);
+  await text({ action: 'epic_delete', epicId: remoteEpic.id, project: 'Autre MCP' });
+  assert.equal(db.getEpic(remoteEpic.id), null);
+  assert.notEqual(db.getTask(remote.id), null);
+});
+
+test('cerebro_backlog : claim, release (retour en automatique), depends, note, delete et done', async (t) => {
+  const home = db.createProject('Rattachement MCP', root);
+  const other = db.createProject('Ailleurs MCP', root);
+  const token = 'claim-session-token';
+  const source = createBacklogSession(home, token);
+  const neighbour = createBacklogSession(home, 'claim-neighbour-token');
+  const { backlog, text, refusal } = backlogCaller(source, token);
+  const waitForEvent = await listenEvents(t);
+  const snapshot = () => JSON.stringify([db.listTasks(), db.listEpics()]);
+  const stateOf = (id) => {
+    const { status, sessionId, automation, queueRank } = db.getTask(id);
+    return { status, sessionId, automation, queueRank };
+  };
+  const mine = { status: 'started', sessionId: source.id, automation: 'manual' };
+  const free = { status: 'todo', sessionId: null, automation: 'auto', queueRank: null };
+
+  const epic = db.createEpic(home.id, 'Epic à prendre', '', null);
+  const alone = db.createTask(home.id, 'Seule\ndétail', null);
+  const member = db.createTask(home.id, 'Membre', null, epic.id);
+  const closed = db.createTask(home.id, 'Membre terminé', null, epic.id);
+  db.updateTask(closed.id, { status: 'done' });
+  const held = db.createTask(home.id, 'Tenue par la voisine', null);
+  db.updateTask(held.id, { status: 'started', sessionId: neighbour.id });
+  const foreign = db.createTask(other.id, 'Tâche ailleurs', null);
+  db.updateTask(alone.id, { queueRank: 3 });
+
+  // claim : tâches et tâches ouvertes d'un epic, sorties de l'automatisation.
+  assert.equal(
+    await text({ action: 'claim', ids: [alone.id, epic.id] }),
+    `2 tâche(s) rattachée(s) à cette session :\n${alone.id}  Seule\n${member.id}  Membre`,
+  );
+  for (const id of [alone.id, member.id]) {
+    const { queueRank: _rank, ...state } = stateOf(id);
+    assert.deepEqual(state, mine);
+  }
+  assert.equal(db.getTask(closed.id).status, 'done');
+  await waitForEvent((msg) => msg.type === 'task' && msg.task.id === member.id && msg.task.sessionId === source.id);
+  assert.equal(await text({ action: 'claim', ids: [alone.id] }), `Déjà rattachée(s) : ${alone.id}`);
+
+  // [SPEC-PL-4] release : à faire, sans session, en automatique et sans rang manuel.
+  assert.equal(
+    await text({ action: 'release', ids: [alone.id, epic.id] }),
+    `2 tâche(s) rendue(s) au backlog (à faire, en automatique).\n${alone.id}  Seule\n${member.id}  Membre`,
+  );
+  assert.deepEqual(stateOf(alone.id), free);
+  assert.deepEqual(stateOf(member.id), free);
+  await waitForEvent((msg) => msg.type === 'task' && msg.task.id === alone.id && msg.task.automation === 'auto');
+
+  // [SPEC-DP-2] depends : tâches de tout projet, cycle refusé même à travers un autre projet, [] vide la liste.
+  assert.equal(
+    await text({ action: 'depends', id: alone.id, dependsOn: [member.id] }),
+    `${alone.id} : après ${member.id}.`,
+  );
+  assert.equal(
+    await text({ action: 'depends', id: alone.id, dependsOn: [foreign.id] }),
+    `${alone.id} : après ${foreign.id}.`,
+  );
+  assert.deepEqual(db.getTask(alone.id).dependsOn, [foreign.id]);
+  db.updateTask(foreign.id, { dependsOn: [member.id] });
+  await refusal({ action: 'depends', id: member.id, dependsOn: [alone.id] }, /créerait un cycle.*Ailleurs MCP/s);
+  assert.deepEqual(db.getTask(member.id).dependsOn, []);
+  assert.equal(await text({ action: 'depends', id: alone.id, dependsOn: [] }), `${alone.id} : plus aucune dépendance.`);
+  assert.deepEqual(db.getTask(alone.id).dependsOn, []);
+
+  // note : paragraphe daté à la fin du texte, titre inchangé.
+  assert.equal(
+    await text({ action: 'note', id: alone.id, text: ' Vu en review ' }),
+    `Note ajoutée à ${alone.id}  Seule`,
+  );
+  assert.match(db.getTask(alone.id).text, /^Seule\ndétail\n\nNote du \d{4}-\d{2}-\d{2} : Vu en review$/);
+  assert.ok(db.listTaskEvents(alone.id).some((event) => event.kind === 'note' && event.text === 'Vu en review'));
+
+  // delete : tâche non démarrée créée par la session, dans tout projet.
+  const created = db.createTask(home.id, 'Créée ici', source.id);
+  const createdElsewhere = db.createTask(other.id, 'Créée ailleurs', source.id);
+  const startedHere = db.createTask(home.id, 'Créée et démarrée', source.id);
+  db.updateTask(startedHere.id, { status: 'started' });
+  assert.equal(await text({ action: 'delete', id: created.id }), `${created.id} supprimée.`);
+  assert.equal(db.getTask(created.id), null);
+  await waitForEvent((msg) => msg.type === 'task-deleted' && msg.id === created.id);
+  await text({ action: 'delete', id: createdElsewhere.id, project: 'Ailleurs MCP' });
+  assert.equal(db.getTask(createdElsewhere.id), null);
+
+  // Refus métier (isError) et contrat d'entrée (-32602) : aucune écriture.
+  const before = snapshot();
+  for (const [args, message] of [
+    [{ action: 'claim', ids: [alone.id, held.id] }, /déjà confiée à une autre session en cours : « Tenue/],
+    [{ action: 'claim', ids: [alone.id, foreign.id] }, new RegExp(`Introuvable dans ce projet : ${foreign.id}`)],
+    [{ action: 'claim', ids: [closed.id] }, /Tâche déjà terminée/],
+    [{ action: 'claim', ids: Array.from({ length: 101 }, () => alone.id) }, /entre 1 et 100/],
+    [{ action: 'release', ids: [alone.id] }, /non rattachée à cette session : « Seule »/],
+    [{ action: 'release', ids: [epic.id] }, /Aucune tâche concernée dans l'epic/],
+    [{ action: 'release', ids: [held.id] }, /non rattachée à cette session/],
+    [{ action: 'depends', id: alone.id, dependsOn: ['inconnue'] }, /Dépendance introuvable sur cette machine/],
+    [{ action: 'depends', id: alone.id, dependsOn: [alone.id] }, /ne peut pas dépendre d'elle-même/],
+    [{ action: 'depends', id: foreign.id, dependsOn: [] }, /Tâche introuvable dans ce projet/],
+    [{ action: 'note', id: foreign.id, text: 'Non' }, /Tâche introuvable dans ce projet/],
+    [{ action: 'note', id: alone.id, text: 'x'.repeat(20_000) }, /Note trop longue/],
+    [{ action: 'delete', id: alone.id }, /Seules les tâches créées par cette session/],
+    [{ action: 'delete', id: startedHere.id }, /Tâche déjà démarrée/],
+    [{ action: 'delete', id: foreign.id, project: 'Ailleurs MCP' }, /Tâche introuvable dans ce projet/],
+    [{ action: 'done', id: alone.id }, /n'est pas confiée à cette session/],
+    [{ action: 'done', id: held.id }, /n'est pas confiée à cette session/],
+    [{ action: 'done', id: 'inconnue' }, /Tâche introuvable dans ce projet/],
+    [{ action: 'step_done', text: 'Fini' }, /step_done et step_fail ne servent/],
+    [{ action: 'step_fail', text: 'Raté' }, /step_done et step_fail ne servent/],
+    [{ action: 'epic_result', id: alone.id, status: 'failed', message: 'Non' }, /pas confiée à cette session/],
+  ]) {
+    await refusal(args, message);
+  }
+  for (const args of [
+    { action: 'claim' },
+    { action: 'claim', ids: [] },
+    { action: 'claim', ids: alone.id },
+    { action: 'claim', ids: [1] },
+    { action: 'claim', taskIds: [alone.id] },
+    { action: 'release' },
+    { action: 'release', ids: [] },
+    { action: 'depends', id: alone.id },
+    { action: 'depends', dependsOn: [] },
+    { action: 'depends', id: alone.id, dependsOn: [1] },
+    { action: 'note', id: alone.id },
+    { action: 'note', id: alone.id, text: '  ' },
+    { action: 'note', text: 'Sans tâche' },
+    { action: 'delete' },
+    { action: 'delete', id: alone.id, text: 'a' },
+    { action: 'done' },
+    { action: 'done', id: ' ' },
+    { action: 'done', ids: [alone.id] },
+    { action: 'step_done' },
+    { action: 'step_done', text: ' ' },
+    { action: 'step_done', text: 'a', id: alone.id },
+    { action: 'step_fail' },
+    { action: 'epic_result', id: alone.id, status: 'failed' },
+    { action: 'epic_result', id: alone.id, message: 'a' },
+    { action: 'epic_result', status: 'failed', message: 'a' },
+    { action: 'epic_result', id: alone.id, status: 'done', message: 'a' },
+    { action: 'epic_result', id: alone.id, status: 'failed', message: 'x'.repeat(2_001) },
+  ]) {
+    assert.equal((await backlog(args)).error?.code, JSON_RPC_INVALID_PARAMS, JSON.stringify(args).slice(0, 200));
+  }
+  // Hors consultation, ajout et suppression, project est refusé, même pour le projet courant.
+  for (const args of [
+    { action: 'claim', ids: [alone.id] },
+    { action: 'release', ids: [alone.id] },
+    { action: 'depends', id: alone.id, dependsOn: [] },
+    { action: 'note', id: alone.id, text: 'Non' },
+    { action: 'done', id: alone.id },
+    { action: 'step_done', text: 'Non' },
+    { action: 'step_fail', text: 'Non' },
+    { action: 'epic_result', id: alone.id, status: 'failed', message: 'Non' },
+  ]) {
+    const { error } = await backlog({ ...args, project: home.id });
+    assert.equal(error?.code, JSON_RPC_INVALID_PARAMS, args.action);
+    assert.match(error.message, /'project' non accepté .* projet de la session/);
+  }
+  assert.equal(snapshot(), before);
+
+  // done : une tâche rattachée à la session.
+  await text({ action: 'claim', ids: [alone.id] });
+  assert.equal(await text({ action: 'done', id: alone.id }), `${alone.id} terminée.`);
+  assert.equal(db.getTask(alone.id).status, 'done');
+  await waitForEvent((msg) => msg.type === 'task' && msg.task.id === alone.id && msg.task.status === 'done');
+});
+
+test('[SPEC-PL-7] cerebro_backlog : done refusé, step_done et step_fail dans une session de sous-tâche du Pipeline', async (t) => {
+  const poke = t.mock.method(Scheduler.prototype, 'poke', () => {});
+  const owner = db.createProject('Pipeline MCP', root);
+  const subtaskRow = (id) => ({
+    ...db.connection.prepare('SELECT status, summary FROM task_subtasks WHERE id = ?').get(id),
+  });
+  const runRow = (id) => ({ ...db.connection.prepare('SELECT status, reason FROM task_runs WHERE id = ?').get(id) });
+
+  const finished = working(db, owner);
+  const closing = backlogCaller(finished.session, 'token');
+  await closing.refusal({ action: 'done', id: finished.task.id }, /clos la sous-tâche avec l'action step_done/);
+  assert.equal(db.getTask(finished.task.id).status, 'started');
+  await closing.refusal({ action: 'step_done', text: 'x'.repeat(4_001) }, /Le résumé dépasse 4000 caractères/);
+  assert.deepEqual(subtaskRow(finished.subtaskId), { status: 'in_progress', summary: null });
+  assert.equal(poke.mock.callCount(), 0);
+
+  assert.equal(
+    await closing.text({ action: 'step_done', text: ' Outil ajouté ' }),
+    'Sous-tâche terminée (0 restante(s) dans la tâche) : termine ton tour.',
+  );
+  assert.deepEqual(subtaskRow(finished.subtaskId), { status: 'done', summary: 'Outil ajouté' });
+  assert.equal(runRow(finished.runId).status, 'active');
+  assert.equal(poke.mock.callCount(), 1, 'le planificateur est réveillé');
+  await closing.refusal({ action: 'step_done', text: 'Encore' }, /n’est plus en cours/);
+  await closing.refusal({ action: 'step_fail', text: 'Encore' }, /n’est plus en cours/);
+  assert.equal(poke.mock.callCount(), 1);
+
+  const failing = working(db, owner);
+  assert.equal(
+    await backlogCaller(failing.session, 'token').text({ action: 'step_fail', text: 'Accès manquant' }),
+    'Échec de la sous-tâche signalé : termine ton tour.',
+  );
+  assert.deepEqual(runRow(failing.runId), { status: 'failed', reason: 'Sous-tâche 1 : Accès manquant' });
+  assert.equal(subtaskRow(failing.subtaskId).status, 'in_progress');
+});
+
+test('[SPEC-PL-8] cerebro_backlog : step_done, step_fail et epic_result sur un epic confié à la session', async (t) => {
+  // The sessions of these tests have no terminal: what is typed into them is taken.
+  let submitted = 0;
+  t.mock.method(SessionManager.prototype, 'writeInput', (_id, data) => {
+    if (data === '\r') submitted += 1;
+    return true;
+  });
+  const owner = db.createProject('Epic confié MCP', root);
+  /** An epic of one analyzed task with `count` sub-tasks, entrusted to a new session that has received the first one. */
+  const entrusted = async (token, count) => {
+    const epic = db.createEpic(owner.id, `Epic ${token}`, '', null);
+    const task = db.createTask(owner.id, 'Tâche', null, epic.id);
+    db.connection
+      .prepare(
+        `INSERT INTO task_analyses (id, task_id, "trigger", status, verdict, created_at) VALUES (?, ?, 'created', 'done', 'autonomous', 1)`,
+      )
+      .run(randomUUID(), task.id);
+    const subtasks = Array.from({ length: count }, (_, index) => {
+      const id = randomUUID();
+      db.connection
+        .prepare(
+          `INSERT INTO task_subtasks (id, task_id, position, title, detail, done_criterion, confidence, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, '', 'Critère', 0.5, 'todo', 1, 1)`,
+        )
+        .run(id, task.id, index + 1, `Étape ${index + 1}`);
+      return id;
+    });
+    const holder = createBacklogSession(owner, token, { mode: 'auto' });
+    const sent = submitted;
+    const started = await app.inject({
+      method: 'POST',
+      url: `/api/epics/${epic.id}/entrust`,
+      headers: { authorization: 'Bearer browser-token' },
+      payload: { sessionId: holder.id },
+    });
+    assert.equal(started.statusCode, 202, started.body);
+    const run = () =>
+      JSON.parse(db.connection.prepare('SELECT data FROM epic_runs WHERE epic_id = ?').get(epic.id).data);
+    const received = async (subtaskId, count) => {
+      await until(
+        () => run().currentSubtaskId === subtaskId && run().sessionId === holder.id && submitted >= sent + count,
+        'sous-tâche envoyée',
+      );
+    };
+    await received(subtasks[0], 1);
+    return { task, subtasks, holder, run, received, ...backlogCaller(holder, token) };
+  };
+
+  const steps = await entrusted('entrusted-steps-token', 2);
+  assert.equal(
+    await steps.text({ action: 'step_done', text: 'Premier résumé' }),
+    'Sous-tâche terminée (1 restante(s) dans la tâche) : termine ton tour.',
+  );
+  const first = db.connection.prepare('SELECT status, summary FROM task_subtasks WHERE id = ?').get(steps.subtasks[0]);
+  assert.deepEqual({ ...first }, { status: 'done', summary: 'Premier résumé' });
+  db.updateSession(steps.holder.id, { status: 'idle' });
+  await steps.received(steps.subtasks[1], 2);
+  await steps.text({ action: 'step_fail', text: 'Je suis bloqué' });
+  assert.equal(steps.run().status, 'failed');
+  assert.equal(steps.run().error, 'Sous-tâche 2 : Je suis bloqué');
+
+  const result = await entrusted('entrusted-result-token', 1);
+  const id = result.task.id;
+  await result.refusal(
+    { action: 'epic_result', id, status: 'blocked', message: 'Non' },
+    /n’est pas confiée à cette session/,
+    { sessionId: steps.holder.id, token: 'entrusted-steps-token' },
+  );
+  assert.equal(result.run().status, 'running');
+  const longest = 'x'.repeat(2_000);
+  for (const [status, message] of [
+    ['blocked', 'Accès manquant'],
+    ['waiting-validation', longest],
+    ['failed', 'Tests en échec'],
+  ]) {
+    assert.equal(await result.text({ action: 'epic_result', id, status, message }), `${id} : ${status}.`);
+    const run = result.run();
+    assert.deepEqual([run.status, run.results[id], run.error], [status, status, message]);
+    assert.equal(run.validationReason, status === 'waiting-validation' ? message : null);
+  }
+  await result.refusal({ action: 'epic_result', id, status: 'failed', message: 'Trop tard' }, /n’est pas confiée/);
+});
+
+test('/api/mcp/:id : corps de plus de 1 Mio accepté, limite BACKLOG_BODY_LIMIT, jeton vérifié avant la lecture du corps', async () => {
+  const token = 'findings-large-token';
+  const source = createFindingsSession(token);
+  const MIB = 1024 * 1024;
+  // Report whose JSON weighs exactly `bytes`, by filling `problem`, `scenario` and `expectedFix` up to their maximum.
+  const reportOf = (bytes) => {
+    const report = {
+      title: 'Grand rapport',
+      findings: Array.from({ length: 100 }, (_, i) =>
+        finding(String(i), { problem: 'x', scenario: 'x', expectedFix: 'x' }),
+      ),
+    };
+    let missing = bytes - Buffer.byteLength(JSON.stringify(report));
+    for (const entry of report.findings) {
+      for (const key of ['problem', 'scenario', 'expectedFix']) {
+        const added = Math.min(missing, 4_999);
+        entry[key] += 'x'.repeat(added);
+        missing -= added;
+      }
+    }
+    assert.equal(Buffer.byteLength(JSON.stringify(report)), bytes);
+    return report;
+  };
+
+  const payload = JSON.stringify(findingsCall(reportOf(MIB)));
+  assert.ok(Buffer.byteLength(payload) > MIB);
+  const accepted = await mcpPost(payload, { sessionId: source.id, token });
+  assert.equal(accepted.statusCode, 200);
+  const [saved] = listReports(db, source.id);
+  assert.match(accepted.json().result.content[0].text, new RegExp(saved.id));
+  assert.equal(saved.findings.length, 100);
+
+  const tooLarge = await mcpPost(findingsCall(reportOf(MIB + 1)), { sessionId: source.id, token });
+  assert.equal(tooLarge.statusCode, 200);
+  assert.equal(tooLarge.json().result.isError, true);
+  assert.match(tooLarge.json().result.content[0].text, /trop volumineux/);
+  assert.equal(listReports(db, source.id).length, 1);
+
+  const beyond = 'x'.repeat(BACKLOG_BODY_LIMIT + 1);
+  assert.equal((await mcpPost(beyond, { sessionId: source.id, token })).statusCode, 413);
+
+  // Seuls les en-têtes sont envoyés : une réponse prouve que le serveur n'attend pas le corps annoncé.
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const statusBeforeBody = (sessionId, sentToken) =>
+    new Promise((resolve, reject) => {
+      const req = httpRequest(
+        `${address}/api/mcp/${sessionId}`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': MIB,
+            ...(sentToken === null ? {} : { 'x-cerebro-token': sentToken }),
+          },
+          signal: AbortSignal.timeout(5_000),
+        },
+        (res) => {
+          resolve(res.statusCode);
+          req.destroy();
+        },
+      );
+      req.on('error', reject);
+      req.flushHeaders();
+    });
+  assert.equal(await statusBeforeBody(source.id, 'wrong'), 403);
+  assert.equal(await statusBeforeBody(source.id, null), 403);
+  assert.equal(await statusBeforeBody('unknown-session', token), 404);
 });
 
 test('stateless : tools/call direct sur une nouvelle instance buildServer après fermeture de la première (même base, sans réinitialisation)', async (t) => {

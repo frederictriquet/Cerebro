@@ -1,9 +1,34 @@
+import { firstLine, formatAdded, formatEpics, formatProjects, formatTasks } from '../bin/backlog-format.mjs';
 import { parseSlackPermalink } from '../bin/slack-permalink.mjs';
 import { SESSION_TASK_STATUSES, type SessionTask } from '../shared/backlog.ts';
 import { WATCH_DELIVERIES, type Session } from '../shared/types.ts';
+import {
+  addEpic,
+  addNote,
+  addTasks,
+  claimTasks,
+  closeStep,
+  closeTask,
+  editEpic,
+  EPIC_RESULTS,
+  failStep,
+  listEpics,
+  listProjects,
+  listTasks,
+  moveTasksToEpic,
+  releaseTasks,
+  removeEpic,
+  removeTask,
+  reportEpicResult,
+  updateTaskLinks,
+  MAX_EPIC_RESULT_MESSAGE,
+  type BacklogWording,
+  type ClaimedTasks,
+} from './backlog-ops.ts';
+import { BACKLOG_BODY_LIMIT } from './backlog-routes.ts';
 import { PipelineWatchError, type PipelineWatch } from './pipeline-watches.ts';
 import type { IdRequest, RouteContext } from './route-context.ts';
-import { error } from './routes-util.ts';
+import { error, type OpResult } from './routes-util.ts';
 import { notifySession, type SessionNotifyResult } from './session-notify.ts';
 import {
   deleteSessionTask,
@@ -726,12 +751,363 @@ export const cerebroWatchTool: McpToolDefinition = {
   },
 };
 
+const FINDING_SEVERITIES = ['critical', 'high', 'medium', 'low'] as const;
+
+// Lengths, counts, unique ids and cycles belong to `parseReport` alone, shared with `bin/cerebro-findings`: the
+// descriptions state them for the model, and a violation comes back as `isError` with the message of `parseReport`.
+export const cerebroFindingsTool: McpToolDefinition = {
+  name: 'cerebro_findings',
+  description:
+    "Publie les findings structurés d'une review dans la session : l'utilisateur les sélectionne ensuite pour les enregistrer dans le backlog (aucune tâche n'est créée par cet outil). De 1 à 100 findings par rapport, 1 Mio au plus ; chaque finding doit être autonome et étayé. Republier un rapport identique rend le même identifiant.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'Titre du rapport, de 1 à 200 caractères.' },
+      findings: {
+        type: 'array',
+        description: 'Findings du rapport, de 1 à 100.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Identifiant unique dans le rapport, de 1 à 100 caractères.' },
+            title: { type: 'string', description: 'Titre du finding, de 1 à 200 caractères.' },
+            severity: { type: 'string', enum: [...FINDING_SEVERITIES], description: 'Gravité.' },
+            file: { type: 'string', description: 'Chemin du fichier concerné, de 1 à 1 000 caractères.' },
+            line: { type: 'integer', description: 'Ligne concernée, à partir de 1.' },
+            problem: { type: 'string', description: 'Problème constaté, de 1 à 5 000 caractères.' },
+            scenario: { type: 'string', description: 'Scénario qui le déclenche, de 1 à 5 000 caractères.' },
+            expectedFix: { type: 'string', description: 'Correctif attendu, de 1 à 5 000 caractères.' },
+            dependsOn: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Identifiants des findings de ce rapport à corriger avant celui-ci, sans cycle.',
+            },
+            taskDependencies: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Identifiants de tâches existantes du backlog du projet à terminer avant ce finding.',
+            },
+          },
+          required: ['id', 'title', 'severity', 'file', 'line', 'problem', 'scenario', 'expectedFix'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['title', 'findings'],
+    additionalProperties: false,
+  },
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  handler: (args, call) => {
+    const report = call.ctx.publishFindings(call.session.id, args);
+    return `Rapport ${report.id} enregistré ; sélection disponible dans la session.`;
+  },
+};
+
+// Parameters of each action besides `action`; any other one is refused (`-32602`). `project` is accepted by the same
+// commands as `PROJECT_COMMANDS` of bin/cerebro-backlog: reading, adding, and deleting what the session created.
+const BACKLOG_ACTION_PARAMS = {
+  list: ['full', 'project'],
+  epics: ['full', 'project'],
+  projects: ['project'],
+  add: ['tasks', 'epic', 'project'],
+  epic_create: ['title', 'description', 'taskIds', 'project'],
+  epic_add: ['epicId', 'taskIds'],
+  epic_remove: ['taskIds'],
+  epic_edit: ['epicId', 'title', 'description'],
+  epic_delete: ['epicId', 'project'],
+  claim: ['ids'],
+  release: ['ids'],
+  depends: ['id', 'dependsOn'],
+  note: ['id', 'text'],
+  delete: ['id', 'project'],
+  done: ['id'],
+  step_done: ['text'],
+  step_fail: ['text'],
+  epic_result: ['id', 'status', 'message'],
+} as const satisfies Record<string, readonly string[]>;
+type BacklogAction = keyof typeof BACKLOG_ACTION_PARAMS;
+
+const isBacklogAction = (value: unknown): value is BacklogAction =>
+  typeof value === 'string' && Object.hasOwn(BACKLOG_ACTION_PARAMS, value);
+
+const MCP_WORDING: BacklogWording = {
+  stepDone: "l'action step_done",
+  steps: 'step_done et step_fail',
+  newEpic: "action add avec 'epic'",
+};
+
+function checkBacklogArgs(args: Record<string, unknown>, action: BacklogAction): void {
+  const accepted: readonly string[] = BACKLOG_ACTION_PARAMS[action];
+  for (const key of Object.keys(args)) {
+    if (key === 'action' || args[key] === undefined || accepted.includes(key)) continue;
+    const reason = key === 'project' ? " : elle n'agit que sur le projet de la session" : '';
+    throw new McpInvalidParamsError(`Paramètre '${key}' non accepté avec l'action '${action}'${reason}.`);
+  }
+}
+
+function requireBacklogIds(value: unknown, name: 'taskIds' | 'ids', action: BacklogAction): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new McpInvalidParamsError(`Paramètre '${name}' requis (au moins un identifiant) pour l'action '${action}'.`);
+  }
+  return value as string[];
+}
+
+const opOutput = <T>(result: OpResult<T>, format: (value: T) => string): McpToolOutput =>
+  result.ok ? format(result.value) : mcpTextResult(result.message, true);
+
+const taskLine = ({ id, text }: { id: string; text: string }): string => `${id}  ${firstLine(text)}`;
+
+function formatClaimed({ claimed, already }: ClaimedTasks): string {
+  const lines: string[] = [];
+  if (claimed.length > 0)
+    lines.push(`${claimed.length} tâche(s) rattachée(s) à cette session :`, ...claimed.map(taskLine));
+  if (already.length > 0) lines.push(`Déjà rattachée(s) : ${already.join(', ')}`);
+  return lines.join('\n');
+}
+
+export const cerebroBacklogTool: McpToolDefinition = {
+  name: 'cerebro_backlog',
+  description:
+    "Backlog du projet de la session : 'list' (tâches), 'epics', 'projects' (projets de Cerebro), 'add' (ajouter des tâches), 'epic_create', 'epic_add', 'epic_remove', 'epic_edit', 'epic_delete', 'claim' et 'release' (rattacher des tâches à cette session, les rendre), 'depends', 'note', 'delete', 'done' (clore une tâche confiée à cette session), 'step_done' et 'step_fail' (terminer la sous-tâche de cette session), 'epic_result' (étape d'epic non terminée). Chaque tâche ajoutée doit se suffire à elle-même : elle sera confiée telle quelle à une nouvelle session. Un appel refusé n'écrit rien.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: {
+        type: 'string',
+        enum: Object.keys(BACKLOG_ACTION_PARAMS),
+        description:
+          "Opération : 'list' et 'epics' (full?, project?), 'projects', 'add' (tasks, epic?, project?), 'epic_create' (title, description?, taskIds?, project?), 'epic_add' (epicId, taskIds), 'epic_remove' (taskIds : sort des tâches de leur epic), 'epic_edit' (epicId, title?, description?), 'epic_delete' (epicId d'un epic créé par cette session ; ses tâches restent dans le backlog), 'claim' (ids : tâches, ou epics pour leurs tâches ouvertes), 'release' (ids : de nouveau à faire et en automatique), 'depends' (id, dependsOn), 'note' (id, text : paragraphe daté ajouté au texte), 'delete' (id d'une tâche non démarrée créée par cette session), 'done' (id ; refusé dans une session de sous-tâche, utiliser 'step_done'), 'step_done' (text : résumé), 'step_fail' (text : raison), 'epic_result' (id, status, message).",
+      },
+      project: {
+        type: 'string',
+        description:
+          "Nom ou identifiant d'un autre projet, pour 'list', 'epics', 'add' et 'epic_create' sans taskIds. Sans effet sur 'projects', 'epic_delete' et 'delete', qui portent sur tous les projets. Refusé ailleurs.",
+      },
+      full: {
+        type: 'boolean',
+        description: "Pour 'list' et 'epics' : texte complet au lieu de la première ligne. Défaut : false.",
+      },
+      tasks: {
+        type: 'array',
+        description: "Pour 'add' : de 1 à 100 tâches, chacune en texte ou en objet.",
+        items: {
+          type: ['string', 'object'],
+          properties: {
+            text: { type: 'string', description: 'Texte de la tâche, de 1 à 20 000 caractères.' },
+            dependsOn: {
+              type: 'array',
+              items: { type: ['string', 'integer'] },
+              description:
+                "Tâches à terminer avant celle-ci : numéro (à partir de 1) d'une tâche précédente du même appel, ou identifiant d'une tâche de n'importe quel projet de cette machine.",
+            },
+            epicId: {
+              type: ['string', 'null'],
+              description: "Epic existant de cette tâche, prioritaire sur 'epic' ; null : aucun.",
+            },
+          },
+          required: ['text'],
+          additionalProperties: false,
+        },
+      },
+      epic: {
+        type: ['string', 'object'],
+        description:
+          "Pour 'add' : epic de toutes les tâches, par l'identifiant d'un epic existant ou par { title, description? } pour en créer un.",
+        properties: {
+          title: { type: 'string', description: 'Titre, de 1 à 200 caractères.' },
+          description: { type: 'string', description: 'Contexte commun aux tâches.' },
+        },
+        required: ['title'],
+        additionalProperties: false,
+      },
+      epicId: { type: 'string', description: "Identifiant de l'epic visé." },
+      taskIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Identifiants de tâches existantes du projet de la session.',
+      },
+      ids: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          "Pour 'claim' et 'release' : de 1 à 100 identifiants de tâches ou d'epics du projet de la session. Un identifiant refusé annule tout l'appel.",
+      },
+      id: {
+        type: 'string',
+        description: "Identifiant de la tâche visée par 'depends', 'note', 'delete', 'done' et 'epic_result'.",
+      },
+      dependsOn: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          "Pour 'depends' : toutes les tâches à terminer avant 'id', de n'importe quel projet de cette machine ; remplace la liste actuelle, [] la vide.",
+      },
+      text: {
+        type: 'string',
+        description:
+          "Note ('note'), résumé de ce qui a été fait ('step_done') ou raison de l'échec ('step_fail'), ces deux derniers de 4 000 caractères au plus.",
+      },
+      status: {
+        type: 'string',
+        enum: [...EPIC_RESULTS],
+        description:
+          "Pour 'epic_result' : 'failed' (échec), 'blocked' (blocage) ou 'waiting-validation' (validation explicite attendue).",
+      },
+      message: {
+        type: 'string',
+        maxLength: MAX_EPIC_RESULT_MESSAGE,
+        description: "Pour 'epic_result' : raison, de 1 à 2 000 caractères.",
+      },
+      title: { type: 'string', description: "Titre de l'epic, de 1 à 200 caractères." },
+      description: { type: 'string', description: "Description de l'epic ; '' l'efface avec 'epic_edit'." },
+    },
+    required: ['action'],
+    additionalProperties: false,
+  },
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: false,
+  },
+  handler: (args, call) => {
+    const { ctx, session } = call;
+    const { action } = args;
+    if (!isBacklogAction(action)) throw new McpInvalidParamsError(`Action inconnue : ${String(action)}`);
+    checkBacklogArgs(args, action);
+    const project = args.project === undefined ? undefined : requireTaskParamId(args.project, 'project', action);
+
+    switch (action) {
+      case 'list':
+      case 'epics': {
+        const tasks = listTasks(ctx, session, project);
+        if (!tasks.ok) return mcpTextResult(tasks.message, true);
+        const full = args.full === true;
+        return opOutput(listEpics(ctx, session, project), (epics) =>
+          action === 'list' ? formatTasks(tasks.value, epics, full) : formatEpics(epics, tasks.value, full),
+        );
+      }
+      case 'projects':
+        return formatProjects(listProjects(ctx, session));
+      case 'add': {
+        if (args.tasks === undefined) throw new McpInvalidParamsError("Paramètre 'tasks' requis pour l'action 'add'.");
+        return opOutput(addTasks(ctx, session, project, { tasks: args.tasks, epic: args.epic }), (added) =>
+          formatAdded(added, project ?? null),
+        );
+      }
+      case 'epic_create': {
+        const title = requireTaskParamId(args.title, 'title', action);
+        const { description, taskIds } = args;
+        return opOutput(
+          addEpic(ctx, session, project, { title, description, taskIds }, MCP_WORDING),
+          ({ id, title, tasks }) =>
+            `Epic créé : ${id}  ${firstLine(title)}${tasks.length > 0 ? ` (${tasks.length} tâche(s))` : ''}`,
+        );
+      }
+      case 'epic_add': {
+        const epicId = requireTaskParamId(args.epicId, 'epicId', action);
+        return opOutput(
+          moveTasksToEpic(ctx, session, requireBacklogIds(args.taskIds, 'taskIds', action), epicId),
+          (moved) => `${moved.length} tâche(s) rangée(s) dans l'epic ${epicId}.`,
+        );
+      }
+      case 'epic_remove':
+        return opOutput(
+          moveTasksToEpic(ctx, session, requireBacklogIds(args.taskIds, 'taskIds', action), null),
+          (moved) => `${moved.length} tâche(s) sortie(s) de leur epic.`,
+        );
+      case 'epic_edit': {
+        const epicId = requireTaskParamId(args.epicId, 'epicId', action);
+        const { title, description } = args;
+        if (title === undefined && description === undefined) {
+          throw new McpInvalidParamsError("L'action 'epic_edit' exige 'title' ou 'description'.");
+        }
+        return opOutput(
+          editEpic(ctx, session, epicId, { title, description }),
+          (epic) => `Epic ${epic.id} : ${firstLine(epic.title)}`,
+        );
+      }
+      case 'epic_delete': {
+        const epicId = requireTaskParamId(args.epicId, 'epicId', action);
+        return opOutput(
+          removeEpic(ctx, session, epicId),
+          () => `Epic ${epicId} supprimé (ses tâches restent dans le backlog).`,
+        );
+      }
+      case 'claim':
+        return opOutput(claimTasks(ctx, session, requireBacklogIds(args.ids, 'ids', action)), formatClaimed);
+      // [SPEC-PL-4] A task given back returns to the automation.
+      case 'release':
+        return opOutput(releaseTasks(ctx, session, requireBacklogIds(args.ids, 'ids', action)), ({ released }) =>
+          [
+            `${released.length} tâche(s) rendue(s) au backlog (à faire, en automatique).`,
+            ...released.map(taskLine),
+          ].join('\n'),
+        );
+      case 'depends': {
+        const id = requireTaskParamId(args.id, 'id', action);
+        const { dependsOn } = args;
+        if (dependsOn === undefined) {
+          throw new McpInvalidParamsError("Paramètre 'dependsOn' requis pour l'action 'depends' ([] : aucune).");
+        }
+        return opOutput(updateTaskLinks(ctx, session, id, { dependsOn }), (task) =>
+          task.dependsOn.length === 0
+            ? `${task.id} : plus aucune dépendance.`
+            : `${task.id} : après ${task.dependsOn.join(', ')}.`,
+        );
+      }
+      case 'note': {
+        const id = requireTaskParamId(args.id, 'id', action);
+        const text = requireTaskParamId(args.text, 'text', action);
+        return opOutput(addNote(ctx, session, id, text), (task) => `Note ajoutée à ${taskLine(task)}`);
+      }
+      case 'delete': {
+        const id = requireTaskParamId(args.id, 'id', action);
+        return opOutput(removeTask(ctx, session, id), () => `${id} supprimée.`);
+      }
+      case 'done': {
+        const id = requireTaskParamId(args.id, 'id', action);
+        return opOutput(closeTask(ctx, session, id, MCP_WORDING), (task) => `${task.id} terminée.`);
+      }
+      case 'step_done': {
+        const summary = requireTaskParamId(args.text, 'text', action);
+        return opOutput(
+          closeStep(ctx, session, summary, MCP_WORDING),
+          ({ remaining }) => `Sous-tâche terminée (${remaining} restante(s) dans la tâche) : termine ton tour.`,
+        );
+      }
+      case 'step_fail': {
+        const reason = requireTaskParamId(args.text, 'text', action);
+        return opOutput(
+          failStep(ctx, session, reason, MCP_WORDING),
+          () => 'Échec de la sous-tâche signalé : termine ton tour.',
+        );
+      }
+      case 'epic_result': {
+        const id = requireTaskParamId(args.id, 'id', action);
+        const { status } = args;
+        if (status === undefined) {
+          throw new McpInvalidParamsError("Paramètre 'status' requis pour l'action 'epic_result'.");
+        }
+        const message = requireTaskParamId(args.message, 'message', action);
+        return opOutput(reportEpicResult(ctx, session, id, { status, message }), () => `${id} : ${String(status)}.`);
+      }
+    }
+  },
+};
+
 const defaultRegistry = createMcpToolRegistry([
   cerebroUsageTool,
   cerebroTopicTool,
   cerebroTasksTool,
   cerebroNotifyTool,
   cerebroWatchTool,
+  cerebroFindingsTool,
+  cerebroBacklogTool,
 ]);
 
 /** Registers a tool in the default Cerebro MCP registry and returns an idempotent disposer. */
@@ -995,52 +1371,60 @@ export function registerCerebroMcp(ctx: RouteContext, options: RegisterCerebroMc
         : createMcpToolRegistry(options.tools);
 
   void ctx.app.register(async (mcpApp) => {
-    // Parse raw body ourselves after `ctx.tokenSession` so invalid JSON yields a JSON-RPC `-32600` response (and never
-    // bypasses 403/404 authentication or breaks empty-body DELETE requests with Content-Type: application/json).
+    // Checked before the body is read: an unauthenticated call never makes the server buffer up to BACKLOG_BODY_LIMIT.
+    mcpApp.addHook('onRequest', async (request, reply) => {
+      const checked = ctx.tokenSession(request as IdRequest, reply);
+      if (!checked.ok) return checked.reply;
+    });
+
+    // Parse raw body ourselves so invalid JSON yields a JSON-RPC `-32600` response (and never breaks empty-body DELETE
+    // requests with Content-Type: application/json).
     mcpApp.removeAllContentTypeParsers();
     mcpApp.addContentTypeParser('*', { parseAs: 'string' }, (_request, body, done) => {
       done(null, body);
     });
 
-    const methodNotAllowed = async (request: IdRequest, reply: Parameters<typeof ctx.tokenSession>[1]) => {
-      const checked = ctx.tokenSession(request, reply);
-      if (!checked.ok) return checked.reply;
-      return error(reply.header('Allow', 'POST'), 405, 'Méthode non autorisée');
-    };
+    const methodNotAllowed = async (_request: IdRequest, reply: Parameters<typeof ctx.tokenSession>[1]) =>
+      error(reply.header('Allow', 'POST'), 405, 'Méthode non autorisée');
 
     mcpApp.get<{ Params: { id: string } }>('/api/mcp/:id', methodNotAllowed);
     mcpApp.delete<{ Params: { id: string } }>('/api/mcp/:id', methodNotAllowed);
 
-    mcpApp.post<{ Params: { id: string } }>('/api/mcp/:id', async (request, reply) => {
-      const checked = ctx.tokenSession(request, reply);
-      if (!checked.ok) return checked.reply;
-      const parsed = parseRawJson(request.body);
-      if (!parsed.ok) {
-        return reply.send(rpcError(null, JSON_RPC_INVALID_REQUEST, 'JSON invalide'));
-      }
-      const call: McpToolCallContext = { ctx, session: checked.value };
-      const payload = parsed.value;
+    mcpApp.post<{ Params: { id: string } }>(
+      '/api/mcp/:id',
+      { bodyLimit: BACKLOG_BODY_LIMIT },
+      async (request, reply) => {
+        // Read again: the session may have changed or been deleted while a large body was arriving.
+        const checked = ctx.tokenSession(request, reply);
+        if (!checked.ok) return checked.reply;
+        const parsed = parseRawJson(request.body);
+        if (!parsed.ok) {
+          return reply.send(rpcError(null, JSON_RPC_INVALID_REQUEST, 'JSON invalide'));
+        }
+        const call: McpToolCallContext = { ctx, session: checked.value };
+        const payload = parsed.value;
 
-      if (Array.isArray(payload)) {
-        if (payload.length === 0) {
-          return reply.send(rpcError(null, JSON_RPC_INVALID_REQUEST, 'Requête JSON-RPC invalide : lot vide'));
+        if (Array.isArray(payload)) {
+          if (payload.length === 0) {
+            return reply.send(rpcError(null, JSON_RPC_INVALID_REQUEST, 'Requête JSON-RPC invalide : lot vide'));
+          }
+          if (payload.length > MAX_BATCH_SIZE) {
+            return reply.send(rpcError(null, JSON_RPC_INVALID_REQUEST, 'Requête JSON-RPC invalide : lot trop grand'));
+          }
+          const responses: JsonRpcResponse[] = [];
+          for (const item of payload) {
+            const response = await handleRpcMessage(item, registry, call);
+            if (response !== null) responses.push(response);
+          }
+          if (responses.length === 0) return reply.code(202).send();
+          return reply.send(responses);
         }
-        if (payload.length > MAX_BATCH_SIZE) {
-          return reply.send(rpcError(null, JSON_RPC_INVALID_REQUEST, 'Requête JSON-RPC invalide : lot trop grand'));
-        }
-        const responses: JsonRpcResponse[] = [];
-        for (const item of payload) {
-          const response = await handleRpcMessage(item, registry, call);
-          if (response !== null) responses.push(response);
-        }
-        if (responses.length === 0) return reply.code(202).send();
-        return reply.send(responses);
-      }
 
-      const response = await handleRpcMessage(payload, registry, call);
-      if (response === null) return reply.code(202).send();
-      return reply.send(response);
-    });
+        const response = await handleRpcMessage(payload, registry, call);
+        if (response === null) return reply.code(202).send();
+        return reply.send(response);
+      },
+    );
   });
 
   return registry;

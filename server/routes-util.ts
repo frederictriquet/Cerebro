@@ -5,6 +5,17 @@ import { errorMessage } from './util.ts';
 export type ErrorStatus = number | ((cause: unknown) => number);
 export type Outcome<T> = { ok: true; value: T } | { ok: false; reply: FastifyReply };
 
+/** What an operation shared by the routes and the MCP tools returns: its value, or a refusal and its HTTP status. */
+export type Refusal = { ok: false; status: number; message: string };
+export type OpResult<T> = { ok: true; value: T } | Refusal;
+
+export const refused = (status: number, message: string): Refusal => ({ ok: false, status, message });
+
+/** Sends an operation's value with `status` (no body when it is undefined), or its refusal. */
+export function sendResult(reply: FastifyReply, result: OpResult<unknown>, status = 200): FastifyReply {
+  return result.ok ? reply.code(status).send(result.value) : error(reply, result.status, result.message);
+}
+
 export function error(reply: FastifyReply, statusCode: number, message: string): FastifyReply {
   return reply.code(statusCode).send({ error: message });
 }
