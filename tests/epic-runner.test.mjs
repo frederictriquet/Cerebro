@@ -107,6 +107,12 @@ async function fixture(run) {
     db.close();
   }
 }
+// [SPEC-MCP-1] A step names the MCP tool first, then the commands for a session without it.
+function assertStepClosing(prompt, id) {
+  assert.ok(prompt.includes(`\`cerebro_backlog\` avec \`action: "done"\` et \`id: "${id}"\``), prompt);
+  assert.match(prompt, /`action: "epic_result"`.*`message`.*`failed`.*`blocked`.*`waiting-validation`/);
+  assert.ok(prompt.indexOf('cerebro_backlog') < prompt.indexOf(`cerebro-backlog --done ${id}`), prompt);
+}
 test('mixed epic advances only on applicable explicit criteria; future tasks remain todo', async () =>
   fixture(async (f) => {
     const a = f.task('command auto', f.command('console.log("a")', 'exit-zero'));
@@ -131,6 +137,7 @@ test('mixed epic advances only on applicable explicit criteria; future tasks rem
     await f.until(() => f.latest().status === 'waiting-validation' && f.latest().currentTaskId === c.id);
     assert.equal(f.db.getTask(d.id).status, 'todo');
     assert.equal(f.db.getTask(c.id).status, 'started');
+    assertStepClosing(f.launches[0].prompt, b.id);
     f.db.updateTask(c.id, { status: 'done' });
     await f.until(() => f.latest().status === 'succeeded');
     assert.equal(f.launches.length, 1);
@@ -1156,6 +1163,7 @@ test('singleSession reuses one LLM session across steps and commands, isolates f
     assert.equal(f.latest().epicSessionId, sharedId);
     assert.match(f.launches[0].prompt, /Vue d’ensemble des étapes de l’epic/);
     assert.match(f.launches[0].prompt, /1\. \[étape courante\] first step/);
+    assertStepClosing(f.launches[0].prompt, a.id);
 
     // Closing step 1 keeps the shared session alive across command step 2 and reuses it for LLM step 3.
     f.db.updateTask(a.id, { status: 'done' });
@@ -1170,6 +1178,7 @@ test('singleSession reuses one LLM session across steps and commands, isolates f
     assert.ok(!typed[0].data.includes('\n'));
     assert.match(typed[0].data, new RegExp(`^\\[CEREBRO_EPIC_STEP ${f.latest().id} ${c.id}\\]`));
     assert.match(typed[0].data, /second llm step · with details/);
+    assertStepClosing(typed[0].data, c.id);
 
     // End of turn on step 3 + autoValidate advances to the dedicated review session without killing shared yet, then closes both at completion.
     f.runner.setAutoValidate(f.latest().id, true);
@@ -1184,6 +1193,8 @@ test('singleSession reuses one LLM session across steps and commands, isolates f
   }));
 test('singleSession spills oversized follow-up prompts to an attachment file instead of overflowing PTY input', async () =>
   fixture(async (f) => {
+    // The longest title an epic can have, in accented letters: the line that points to the file stays within the limit.
+    f.db.updateEpic(f.epic.id, { title: 'é'.repeat(200) });
     const a = f.task('short first');
     const longBody = `big second\n${'x'.repeat(2500)}`;
     const b = f.task(longBody);
@@ -1196,7 +1207,8 @@ test('singleSession spills oversized follow-up prompts to an attachment file ins
 
     const typed = f.inputs.find((item) => item.data !== '\r');
     assert.ok(typed);
-    assert.ok(Buffer.byteLength(typed.data, 'utf8') < 1800);
+    assert.ok(Buffer.byteLength(typed.data, 'utf8') <= 1800, `${Buffer.byteLength(typed.data, 'utf8')} bytes`);
+    assertStepClosing(typed.data, b.id);
     assert.ok(!typed.data.includes('\n'));
     const match = typed.data.match(/consigne complète enregistrée dans ([^ )]+)/);
     assert.ok(match, typed.data);

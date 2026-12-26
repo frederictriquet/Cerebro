@@ -264,7 +264,10 @@ test('le message tapé à l’agent tient sur une ligne et donne l’identifiant
   const message = claimMessage({ id: 'abc', text: 'Titre\n\n- point 1\n- point 2\n' });
   assert.equal(message.includes('\n'), false);
   assert.match(message, /« Titre · - point 1 · - point 2 »/);
-  assert.match(message, /cerebro-backlog --done abc/);
+  assert.match(
+    message,
+    /`cerebro_backlog` avec `action: "done"` et `id: "abc"` \(sans cet outil : cerebro-backlog --done abc\)/,
+  );
 });
 
 // [SPEC-TP-5] A session that takes a task linked to topics follows them, with nothing received yet.

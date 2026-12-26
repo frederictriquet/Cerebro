@@ -83,9 +83,9 @@ export function launchMessage(input: LaunchMessageInput): string {
       'Consignes',
       [
         '- Ne traite que cette sous-tâche.',
-        '- Quand elle est finie, lance `cerebro-backlog --step-done "résumé de ce qui a été fait"`.',
-        '- Une question dont la réponse conditionne la suite passe par `cerebro-notify --ask "question"` ; attends la réponse.',
-        '- Si tu ne peux pas la terminer, lance `cerebro-backlog --step-fail "raison"`.',
+        '- Quand elle est finie, appelle l’outil MCP `cerebro_backlog` avec `action: "step_done"` et le résumé de ce qui a été fait dans `text`.',
+        '- Une question dont la réponse conditionne la suite passe par `cerebro_notify` avec `ask: true` ; termine ton tour et attends la réponse.',
+        '- Si tu ne peux pas la terminer, appelle `cerebro_backlog` avec `action: "step_fail"` et la raison dans `text`.',
         ...(inEpicFolder
           ? [
               '- Ne fais ni merge, ni push, ni changement de branche.',
@@ -93,8 +93,10 @@ export function launchMessage(input: LaunchMessageInput): string {
             ]
           : [
               '- Ne fais ni merge, ni push, ni changement de branche : Cerebro commite et réintègre la copie à la fin de la tâche.',
-              '- `cerebro-backlog --done` est refusé dans cette session : `--step-done` termine la sous-tâche.',
+              '- L’action `done` est refusée dans cette session : `step_done` termine la sous-tâche.',
             ]),
+        // [SPEC-MCP-1] A session started without the MCP server of Cerebro still gets this message.
+        '- Sans ces outils MCP, dans un terminal : `cerebro-backlog --step-done "résumé"`, `cerebro-backlog --step-fail "raison"`, `cerebro-notify --ask "question"`.',
       ].join('\n'),
     ),
   );

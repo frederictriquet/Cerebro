@@ -34,7 +34,7 @@ export function registerClaimRoutes(ctx: RouteContext): void {
     for (const task of claimed) {
       insertSessionTask(db, session.id, {
         title: taskTitle(task.text).slice(0, 500),
-        note: `Tâche du backlog ${task.id} : à clore avec cerebro-backlog --done ${task.id} une fois terminée et vérifiée.`,
+        note: `Tâche du backlog ${task.id} : ${closing(task.id)}`,
       });
       notified = (await typeIntoSession(sessions, session.id, claimMessage(task))) && notified;
     }
@@ -43,6 +43,11 @@ export function registerClaimRoutes(ctx: RouteContext): void {
     return reply.send({ claimed, already, notified });
   });
 }
+
+/** [SPEC-MCP-1] How the session closes the task: the MCP tool, then the command for a session started without it. */
+const closing = (id: string): string =>
+  `une fois terminée et vérifiée, à clore par \`cerebro_backlog\` avec \`action: "done"\` et \`id: "${id}"\` ` +
+  `(sans cet outil : cerebro-backlog --done ${id}).`;
 
 function taskTitle(text: string): string {
   return (
@@ -58,7 +63,6 @@ export function claimMessage(task: Pick<Task, 'id' | 'text'>): string {
   const text = task.text.trim().replace(/\s*\n+\s*/g, ' · ');
   return (
     `[Cerebro] Tâche du backlog confiée à cette session (id ${task.id}) : « ${text} ». ` +
-    `Traite-la après ton travail en cours, puis clos-la avec cerebro-backlog --done ${task.id} une fois ` +
-    'terminée et vérifiée. Elle figure aussi dans tes sous-tâches.'
+    `Traite-la après ton travail en cours ; ${closing(task.id)} Elle figure aussi dans tes sous-tâches.`
   );
 }

@@ -268,7 +268,7 @@ test('the hook of Claude is answered with the synthesis at the first turn, then 
       [
         '[Topic « Agenda » · nouveautés depuis ton dernier tour]',
         '- D2 : Deux',
-        'Synthèse complète : cerebro-topic show agenda',
+        'Synthèse complète : `cerebro_topic` avec `action: "show"` et `slug: "agenda"` (sans cet outil : cerebro-topic show agenda)',
       ].join('\n'),
     ),
   );

@@ -189,7 +189,8 @@ export function sessionTaskPrompt(task: Pick<SessionTask, 'id' | 'title' | 'note
   return (
     `[Cerebro] Traite maintenant la sous-tâche « ${task.title} » (id ${task.id}).` +
     (note ? ` Note : « ${note} ».` : '') +
-    ` Passe-la en in_progress avec cerebro-tasks update ${task.id} --status in_progress,` +
-    ' puis en done une fois terminée et vérifiée.'
+    ` Passe-la en in_progress par \`cerebro_tasks\` avec \`action: "update"\`, \`id: "${task.id}"\` et \`status: "in_progress"\`,` +
+    ' puis en `done` une fois terminée et vérifiée' +
+    ` (sans cet outil : cerebro-tasks update ${task.id} --status in_progress).`
   );
 }

@@ -12,6 +12,7 @@ process.env.CEREBRO_DATA_DIR = root;
 process.env.HOME = root;
 const { DEFAULT_TOPIC_MACHINE_SETTINGS } = await import('../shared/topic-settings.ts');
 const { NEWS_MAX, NEWS_TYPED_MAX, newsText, synthesisLines } = await import('../shared/topic-news.ts');
+const { topicSlug } = await import('../shared/topics.ts');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { TopicCollector } = await import('../server/topic-collector.ts');
 const { TopicStore } = await import('../server/topic-store.ts');
@@ -79,7 +80,7 @@ test('the news of a topic: the header of the spec, one line per addition, then w
       '[Topic « Migration » · nouveautés depuis ton dernier tour]',
       '- D6 : On garde SQLite',
       '- Fait · flux ICS : Le flux met 5 min à se rafraîchir',
-      'Synthèse complète : cerebro-topic show migration',
+      'Synthèse complète : `cerebro_topic` avec `action: "show"` et `slug: "migration"` (sans cet outil : cerebro-topic show migration)',
     ].join('\n'),
   );
 });
@@ -119,7 +120,7 @@ test('several topics make one paragraph each, in the order given; none makes no 
     [
       '[Topic « A » · nouveautés depuis ton dernier tour]',
       '- D1 : x',
-      'Synthèse complète : cerebro-topic show a',
+      'Synthèse complète : `cerebro_topic` avec `action: "show"` et `slug: "a"` (sans cet outil : cerebro-topic show a)',
       '',
       '[Topic « B » · synthèse]',
       'Le point B.',
@@ -144,11 +145,17 @@ test('a block over the limit stops at the end of a line, says where to read on, 
   const lines = text.split('\n');
   const reference = lines.pop();
   assert.deepEqual(lines, whole.slice(0, lines.length), 'what is kept is the beginning, whole lines only');
-  assert.match(reference, /^… Suite coupée \(8000 caractères\) : cerebro-topic show topic-\d+(, topic-\d+){0,4}/);
-  assert.match(reference, / et \d+ autre\(s\) : cerebro-topic list$/);
+  assert.match(
+    reference,
+    /^… Suite coupée \(8000 caractères\) : `cerebro_topic` avec `action: "show"` et le `slug` topic-\d+(, topic-\d+){0,4}/,
+  );
+  assert.match(
+    reference,
+    / et \d+ autre\(s\), donnés par `action: "list"` \(sans cet outil : cerebro-topic show <slug>, cerebro-topic list\)$/,
+  );
   // The topic that was being read when the text stopped is the first one named.
   const lastHeader = lines.filter((line) => line.startsWith('[Topic « ')).at(-1);
-  assert.ok(reference.includes(`show topic-${lastHeader.match(/Topic (\d+)/)[1]}`), reference);
+  assert.ok(reference.includes(`\`slug\` topic-${lastHeader.match(/Topic (\d+)/)[1]}`), reference);
   assert.ok(lines.length > 50, 'most of the room is used');
 });
 
@@ -195,14 +202,34 @@ test('the reference names at most five topics and counts the others', () => {
   const text = newsText(crowded(12, 4), 900);
   const reference = text.split('\n').at(-1);
   assert.equal(reference.match(/topic-\d+/g).length, 5, reference);
-  assert.match(reference, / et 7 autre\(s\) : cerebro-topic list$/);
+  assert.match(reference, / et 7 autre\(s\), donnés par `action: "list"`/);
   const few = newsText(crowded(2, 12), 1500).split('\n').at(-1);
   assert.doesNotMatch(few, /autre\(s\)/, 'no count when every topic left is named');
 });
 
+test('a cut text never exceeds the limit, even with five slugs of the longest kind and the count of the others', () => {
+  const longest = topicSlug('x'.repeat(200));
+  assert.equal(longest.length, 60);
+  // The store adds a suffix to a slug already taken. The text stops in the first topic, whose lines fill the room.
+  const topics = Array.from({ length: 1_000 }, (_, n) => ({
+    slug: `${longest}-${1_000 + n}`,
+    title: 'T',
+    kind: 'full',
+    synthesis: synthesis(Array(NEWS_MAX).fill('x').join('\n')),
+  }));
+  for (const max of [NEWS_MAX, NEWS_MAX - 1, NEWS_TYPED_MAX, NEWS_TYPED_MAX - 1]) {
+    const text = newsText(topics, max);
+    assert.ok(text.length <= max, `${text.length} characters for ${max}`);
+    const reference = text.split('\n').at(-1);
+    assert.equal(text.length - reference.length >= max - 601, true, 'the room is full');
+    for (const { slug } of topics.slice(0, 5)) assert.ok(reference.includes(slug), reference);
+    assert.match(reference, / et 995 autre\(s\)/);
+  }
+});
+
 test('the reference counts the topics after the one where the text stopped', () => {
   const topics = crowded(12, 1);
-  const text = newsText(topics, 1_700);
+  const text = newsText(topics, 1_800);
   const lines = text.split('\n');
   const reference = lines.pop();
   const stopped = Number(
@@ -212,8 +239,8 @@ test('the reference counts the topics after the one where the text stopped', () 
       .match(/Topic (\d+)/)[1],
   );
   assert.ok(stopped > 1 && stopped < 7, `stopped in topic ${stopped}`);
-  assert.match(reference, new RegExp(`show topic-${stopped}, topic-${stopped + 1}`));
-  assert.match(reference, new RegExp(` et ${12 - stopped - 5} autre\\(s\\) : cerebro-topic list$`));
+  assert.match(reference, new RegExp(`\`slug\` topic-${stopped}, topic-${stopped + 1}`));
+  assert.match(reference, new RegExp(` et ${12 - stopped - 5} autre\\(s\\), donnés par `));
 });
 
 test('a first line too long for the room leaves only the reference', () => {
@@ -223,7 +250,7 @@ test('a first line too long for the room leaves only the reference', () => {
   ];
   const text = newsText(huge);
   assert.ok(text.length <= NEWS_MAX);
-  assert.match(text, /cerebro-topic show long, short$/);
+  assert.match(text, /`slug` long, short \(sans cet outil : cerebro-topic show <slug>\)$/);
 });
 
 // The store
@@ -373,7 +400,10 @@ test('a text for the terminal of another agent holds what it is told to, and say
   assert.ok(!whole.includes('Suite coupée'));
   const typed = collector.readNews(session.id, NEWS_TYPED_MAX).text;
   assert.ok(typed.length <= NEWS_TYPED_MAX, `${typed.length} characters`);
-  assert.match(typed, /Suite coupée \(3000 caractères\) : cerebro-topic show migration$/);
+  assert.match(
+    typed,
+    /Suite coupée \(3000 caractères\) : `cerebro_topic` avec `action: "show"` et le `slug` migration \(/,
+  );
   assert.equal(NEWS_TYPED_MAX, 3000);
 });
 
