@@ -4,7 +4,15 @@ import type { PipelineColumn } from '../../../shared/pipeline.ts';
 import type { Project } from '../../../shared/types.ts';
 import { setTasksView } from '../backlog/tasks-view.ts';
 import { taskTitle } from '../backlog/tasks.ts';
-import { cardWhy, columnCount, headFacts, nextDepartures } from '../pipeline/pipeline-model.ts';
+import {
+  cardWhy,
+  columnCount,
+  decisionsByTask,
+  headFacts,
+  KIND_WORDS,
+  nextDepartures,
+  type TaskDecisions,
+} from '../pipeline/pipeline-model.ts';
 import type { PipelineState } from '../pipeline/usePipeline.ts';
 import { plural } from '../format.ts';
 import { useNow } from '../polling.tsx';
@@ -35,7 +43,7 @@ function ProjectTag({ project }: { project: ProjectRef | undefined }) {
 
 /**
  * [SPEC-PL-10] [SPEC-UI-4] « Pipeline » panel of the home: how many tasks each column holds, the decisions that wait for
- * the owner with a button to answer, and the next departures, the ones that start without the owner. The numbers come
+ * the owner under the task that asks them, with a button to answer, and the next departures, the ones that start without the owner. The numbers come
  * from the view the home reads once for the strip too; « Répondre » opens the task in the inspector of the list, every
  * other link opens the Pipeline view of the Tâches space.
  */
@@ -48,7 +56,7 @@ export function PipelinePanel({
 }: {
   projectId: string | null;
   state: PipelineState;
-  /** The decisions of the scope waiting for the owner: the same lines as the strip counts. */
+  /** The decisions of the scope waiting for the owner: one question line each, as the strip counts them. */
   decisions: readonly PendingQuestion[];
   decisionsError: string | null;
   projectOf: (id: string) => ProjectRef | undefined;
@@ -59,12 +67,10 @@ export function PipelinePanel({
   const open = (): void => setTasksView('pipeline');
   const launch = view === null ? undefined : headFacts(view).find((fact) => fact.key === 'launch');
   const departures = view === null ? null : nextDepartures(view);
-  const answer = (item: PendingQuestion): void => {
+  const answer = (task: TaskDecisions): void => {
     setTasksView('list');
-    go(href(taskHash(item.projectId, item.question.taskId)));
+    go(href(taskHash(task.projectId, task.taskId)));
   };
-  const sorted = [...decisions].sort((a, b) => b.blockedSubtasks - a.blockedSubtasks);
-  const blocked = view?.blockedSubtasks ?? 0;
   return (
     <HomePanel
       title="Pipeline"
@@ -123,30 +129,38 @@ export function PipelinePanel({
           {decisionsError}
         </p>
       )}
-      {sorted.length === 0 ? null : (
+      {decisions.length === 0 ? null : (
         <section aria-label="À trancher">
-          <h3 className="home-section warn">
-            À trancher ·{' '}
-            {plural(
-              blocked > 0 ? blocked : sorted.length,
-              blocked > 0 ? 'sous-tâche bloquée' : 'décision',
-              blocked > 0 ? 'sous-tâches bloquées' : 'décisions',
-            )}
-          </h3>
+          <h3 className="home-section warn">À trancher · {plural(decisions.length, 'décision')}</h3>
           <ul className="home-lines">
-            {sorted.map((item) => (
-              <li key={item.question.id} className="home-line">
-                <span className="home-line-id">{item.subtaskLabels[0] ?? item.question.taskId.slice(0, 4)}</span>
-                <span className="home-line-title" title={item.question.text}>
-                  {taskTitle(item.taskTitle)}
-                </span>
-                {item.blockedSubtasks > 0 ? (
-                  <span className="home-line-block">bloque {item.blockedSubtasks}</span>
-                ) : null}
-                <button type="button" className="btn sm" onClick={() => answer(item)}>
-                  Répondre
-                </button>
-                {projectId === null ? <ProjectTag project={projectOf(item.projectId)} /> : null}
+            {decisionsByTask(decisions).map((task) => (
+              <li key={task.taskId} className="home-decision">
+                <div className="home-line">
+                  <span className="home-line-id">{task.taskId.slice(0, 4)}</span>
+                  <span className="home-line-title" title={task.taskTitle}>
+                    {taskTitle(task.taskTitle)}
+                  </span>
+                  {task.blocked > 0 ? (
+                    <span
+                      className="home-line-block"
+                      title={plural(task.blocked, 'sous-tâche bloquée', 'sous-tâches bloquées')}
+                    >
+                      bloque {task.blocked}
+                    </span>
+                  ) : null}
+                  <button type="button" className="btn sm" onClick={() => answer(task)}>
+                    Répondre
+                  </button>
+                  {projectId === null ? <ProjectTag project={projectOf(task.projectId)} /> : null}
+                </div>
+                <ul className="home-questions" aria-label="Questions">
+                  {task.questions.map((question) => (
+                    <li key={question.id} className="home-question" title={question.text}>
+                      <span className={`home-question-kind ${question.kind}`}>{KIND_WORDS[question.kind]}</span>
+                      <span className="home-line-title">{question.text}</span>
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

@@ -162,6 +162,7 @@ function parsePending(v: unknown): PendingQuestion | null {
     projectId,
     taskTitle: typeof v.taskTitle === 'string' ? v.taskTitle : '',
     blockedSubtasks: asNumber(v.blockedSubtasks) ?? 0,
+    blockedIds: strings(v.blockedIds),
     subtaskLabels: strings(v.subtaskLabels),
   };
 }

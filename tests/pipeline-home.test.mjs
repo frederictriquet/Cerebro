@@ -81,6 +81,7 @@ const decision = (id, over = {}) => ({
   projectId: 'p1',
   taskTitle: `Tâche ${id}`,
   blockedSubtasks: 0,
+  blockedIds: [],
   subtaskLabels: [],
   ...over,
 });
@@ -122,32 +123,47 @@ test('the panel shows a count per column, the places in its header, and leads ea
   assert.doesNotMatch(html, /À trancher/, 'no decision, no section');
 });
 
-test('the decisions to take come as lines, the ones that block most first, with the project in « Tous »', async () => {
+/** The « À trancher » lines: task id, title, « bloque N », project, then the kind and text of each question. */
+const decisionLines = (html) =>
+  [...html.matchAll(/<li class="home-decision">(.*?)<\/ul><\/li>/g)].map(([, line]) => ({
+    id: line.match(/home-line-id">([^<]*)</)[1],
+    title: line.match(/home-line-title" title="[^"]*">([^<]*)</)[1],
+    blocks: line.match(/home-line-block"[^>]*>([^<]*)</)?.[1],
+    project: line.match(/home-pcx"[^>]*>([^<]*)</)?.[1],
+    answers: line.match(/>Répondre<\/button>/g).length,
+    questions: [
+      ...line.matchAll(
+        /<li class="home-question" title="([^"]*)"><span[^>]*>([^<]*)<\/span><span[^>]*>([^<]*)<\/span>/g,
+      ),
+    ].map((m) => m.slice(1)),
+  }));
+
+test('the decisions to take come under their task, the one that blocks most first, with the project in « Tous »', async () => {
   const decisions = [
-    decision('q1', { blockedSubtasks: 1, subtaskLabels: ['a800·1'] }),
-    decision('q2', { blockedSubtasks: 3, subtaskLabels: ['c4be·2'], projectId: 'inconnu' }),
+    decision('q1', { blockedSubtasks: 1, blockedIds: ['a'] }),
+    decision('q2', { blockedSubtasks: 3, blockedIds: ['b', 'c', 'd'], projectId: 'inconnu' }),
     decision('q3'),
   ];
+  // The sub-tasks blocked in the whole Pipeline are not what waits for the owner: the heading counts the decisions.
   const html = await home({ projectId: null, decisions, state: state({ view: view({ blockedSubtasks: 4 }) }) });
-  assert.match(html, /<h3 class="home-section warn">À trancher · 4 sous-tâches bloquées<\/h3>/);
-  const lines = [
-    ...html.matchAll(
-      /<li class="home-line"><span class="home-line-id">([^<]*)<\/span><span class="home-line-title" title="([^"]*)">([^<]*)<\/span>(?:<span class="home-line-block">([^<]*)<\/span>)?<button[^>]*>Répondre<\/button>(?:<span class="home-pcx"[^>]*>([^<]*)<\/span>)?<\/li>/g,
-    ),
-  ].map((m) => m.slice(1));
-  assert.deepEqual(lines, [
-    ['c4be·2', 'Question q2', 'Tâche q2', 'bloque 3', undefined],
-    ['a800·1', 'Question q1', 'Tâche q1', 'bloque 1', 'Alpha'],
-    ['t-q3'.slice(0, 4), 'Question q3', 'Tâche q3', undefined, 'Alpha'],
+  assert.match(html, /<h3 class="home-section warn">À trancher · 3 décisions<\/h3>/);
+  const line = (n, blocks, project) => ({
+    id: 't-q'.concat(n),
+    title: `Tâche q${n}`,
+    blocks,
+    project,
+    answers: 1,
+    questions: [[`Question q${n}`, 'Question', `Question q${n}`]],
+  });
+  assert.deepEqual(decisionLines(html), [
+    line(2, 'bloque 3', undefined),
+    line(1, 'bloque 1', 'Alpha'),
+    line(3, undefined, 'Alpha'),
   ]);
   assert.match(html, /<span class="home-pcx" style="--c:#e25c6a">Alpha<\/span>/);
-  // On the home of a project the lines do not repeat it; without blocked sub-tasks the heading counts the decisions.
-  const own = await home({
-    projectId: 'p1',
-    decisions: [decision('q1'), decision('q3')],
-    state: state({ view: view() }),
-  });
-  assert.match(own, /À trancher · 2 décisions/);
+  // On the home of a project the lines do not repeat it.
+  const own = await home({ projectId: 'p1', decisions: [decision('q1')], state: state({ view: view() }) });
+  assert.match(own, /À trancher · 1 décision</);
   assert.doesNotMatch(own, /home-pcx/);
   // The reading of the decisions can fail while the pipeline is read: both are said.
   const failed = await home({
@@ -156,6 +172,42 @@ test('the decisions to take come as lines, the ones that block most first, with 
     state: state({ view: view() }),
   });
   assert.match(failed, /<p class="form-error" role="alert">Lecture des questions impossible<\/p>/);
+});
+
+test('two questions of a task read apart under one title, and a sub-task both block counts once', async () => {
+  const asked = (id, kind, text, over) =>
+    decision(id, {
+      question: { id, taskId: 'c4ef26d5', kind, status: 'open', text, options: [] },
+      taskTitle: 'Raccourcis clavier',
+      blockedSubtasks: 1,
+      ...over,
+    });
+  const read = async (first, second) =>
+    decisionLines(
+      await home({
+        projectId: 'p1',
+        decisions: [
+          asked('q1', 'question', 'Que se passe-t-il ?', first),
+          asked('q2', 'confirm', 'Lancer cette tâche ?', second),
+        ],
+        state: state({ view: view() }),
+      }),
+    );
+  const [task, ...rest] = await read({ blockedIds: ['a'] }, { blockedIds: ['a'] });
+  assert.equal(rest.length, 0);
+  assert.deepEqual(task, {
+    id: 'c4ef',
+    title: 'Raccourcis clavier',
+    blocks: 'bloque 1',
+    project: undefined,
+    answers: 1,
+    questions: [
+      ['Que se passe-t-il ?', 'Question', 'Que se passe-t-il ?'],
+      ['Lancer cette tâche ?', 'Confirmer', 'Lancer cette tâche ?'],
+    ],
+  });
+  assert.equal((await read({ blockedIds: ['a'] }, { blockedIds: ['b'] }))[0].blocks, 'bloque 2');
+  assert.equal((await read({}, {}))[0].blocks, 'bloque 1', 'an older server gives counts without ids');
 });
 
 test('« Répondre » opens the task in the list of the Tâches space, where the question is answered', async () => {

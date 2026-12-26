@@ -10,6 +10,8 @@ export interface IntegrationsState {
   refresh: () => Promise<void>;
   /** Opens the commit window on the folder of the project of the copy, or on the copy itself. */
   commit: (view: WorktreeView, scope: 'project' | 'copy') => void;
+  /** Opens the removal of the content copied from the project when the copy was made. */
+  removeStarting: (view: WorktreeView) => void;
 }
 
 // The phone has no provider: it does not read the copies.
@@ -18,6 +20,7 @@ export const IntegrationsContext = createContext<IntegrationsState>({
   error: null,
   refresh: async () => {},
   commit: () => {},
+  removeStarting: () => {},
 });
 
 export function useIntegrations(): IntegrationsState {

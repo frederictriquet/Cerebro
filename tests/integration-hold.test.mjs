@@ -77,6 +77,33 @@ test('nothing left: « Valider », and the last refusal once it lasts', () => {
   assert.equal(review.validate, true, 'a review can be given while the folder is not clean');
 });
 
+test('a copy that still holds content of the project offers its removal, not a commit that is always refused', () => {
+  const copyDirty = { kind: 'copy-dirty', text: 'x', files: ['a.ts', 'b.ts', 'c.ts'], count: 3 };
+  const starting = (path, state) => ({ path, state, origin: null, separable: state === 'mixed' });
+  const held = (changes, startingContent, blocks = [copyDirty], more = {}) =>
+    holdOf(
+      blocked(blocks, { dirty: 3, changesSinceCreation: { needsReviewCount: 0, ...changes }, startingContent }),
+      run(more),
+    );
+  const inherited = [starting('b.ts', 'inherited'), starting('c.ts', 'inherited')];
+  const both = held({ count: 1, files: ['a.ts'], inheritedCount: 2 }, [starting('a.ts', 'mixed'), ...inherited]);
+  assert.equal(both.lines[0].text, '1 fichier modifié dans la copie, et 2 fichiers recopiés du projet à sa création.');
+  assert.deepEqual([both.lines[0].files, both.lines[0].more], [['a.ts'], 0], 'the copied files are not listed again');
+  assert.deepEqual([actions(both), both.validate], [['Retirer le contenu de départ…'], false]);
+  assert.equal(
+    held({ count: 0, files: [], inheritedCount: 2 }, inherited).lines[0].text,
+    '2 fichiers recopiés du projet à la création de la copie, sans changement depuis.',
+  );
+  const mixed = held({ count: 3, files: ['a.ts', 'b.ts', 'c.ts'], inheritedCount: 0 }, [starting('a.ts', 'mixed')]);
+  assert.match(mixed.lines[0].text, /^3 fichiers modifiés dans la copie, avec du contenu recopié/);
+  const review = held({ count: 0, files: [], inheritedCount: 2 }, inherited, [copyDirty], { review: true });
+  assert.equal(review.validate, false, 'its commit would be refused');
+  const project = held({ count: 0, files: [], inheritedCount: 2 }, inherited, [copyDirty, dirty]);
+  assert.deepEqual(actions(project), ['Retirer le contenu de départ…', 'Commiter…']);
+  const own = held({ count: 3, files: ['a.ts', 'b.ts', 'c.ts'], inheritedCount: 0 }, []);
+  assert.deepEqual([actions(own), own.validate], [['Commiter la copie…'], true]);
+});
+
 test('a task at work, a missing copy, a plain conversation', () => {
   assert.equal(holdOf(blocked([dirty]), run({ status: 'active' })), null);
   assert.deepEqual(actions(holdOf(null, run())), ['Annuler l’exécution']);

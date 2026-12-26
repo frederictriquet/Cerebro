@@ -12,6 +12,45 @@ import { plural } from '../format.ts';
 // [SPEC-PL-10] What the Pipeline screen says about the view the server computed: the words of the header, what each
 // card waits for, the gestures a card offers, and where a dragged card lands. No state, no network.
 
+/** The word before a question, as the mockup writes it (« Confirmer » asks for a go, not for a confirmation page). */
+export const KIND_WORDS = { question: 'Question', action: 'Action', confirm: 'Confirmer', session: 'Session' } as const;
+
+/** The open questions of one task, for the « À trancher » of the home. */
+export interface TaskDecisions {
+  taskId: string;
+  projectId: string;
+  taskTitle: string;
+  /** Sub-tasks its questions block together: one that waits for two answers counts once. */
+  blocked: number;
+  questions: PendingQuestion['question'][];
+}
+
+/** [SPEC-PL-3] [SPEC-PL-10] The decisions grouped by task, the tasks that block the most sub-tasks first. */
+export function decisionsByTask(decisions: readonly PendingQuestion[]): TaskDecisions[] {
+  const groups = new Map<string, PendingQuestion[]>();
+  for (const item of decisions) {
+    const group = groups.get(item.question.taskId);
+    if (group === undefined) groups.set(item.question.taskId, [item]);
+    else group.push(item);
+  }
+  return [...groups]
+    .map(([taskId, items]) => {
+      const first = items[0] as PendingQuestion;
+      return {
+        taskId,
+        projectId: first.projectId,
+        taskTitle: first.taskTitle,
+        // An older server gives counts without ids: the largest count is then what is known for sure.
+        blocked: Math.max(
+          new Set(items.flatMap((item) => item.blockedIds)).size,
+          ...items.map((item) => item.blockedSubtasks),
+        ),
+        questions: items.map((item) => item.question),
+      };
+    })
+    .sort((a, b) => b.blocked - a.blocked);
+}
+
 /** Who or what a card waits for, in words. */
 const WAITS_TEXT: Record<PipelineWaits, string> = {
   you: 'Attend ta réponse',
