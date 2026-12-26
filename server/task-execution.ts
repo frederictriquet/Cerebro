@@ -17,6 +17,17 @@ export class ExecutionError extends Error {
   }
 }
 
+/** `commands`: how the caller names what ends a sub-task (options of the CLI, actions of an MCP tool). */
+export const noSubtaskMessage = (commands: string): string =>
+  `Cette session ne traite aucune sous-tâche : ${commands} ne servent que dans une session lancée par la file des tâches.`;
+
+/** A step closed or failed from a session that works on no sub-task. */
+export class NoSubtaskError extends ExecutionError {
+  constructor() {
+    super(409, noSubtaskMessage('--step-done et --step-fail'));
+  }
+}
+
 export interface ExecutionDeps {
   db: CerebroDatabase;
   runs: TaskRunStore;
@@ -94,11 +105,7 @@ export class TaskExecution {
     const { db, runs } = this.deps;
     const session = db.getSession(sessionId);
     if (session === null) throw new ExecutionError(404, 'Session introuvable');
-    if (session.subtaskId === null)
-      throw new ExecutionError(
-        409,
-        'Cette session ne traite aucune sous-tâche : --step-done et --step-fail ne servent que dans une session lancée par la file des tâches.',
-      );
+    if (session.subtaskId === null) throw new NoSubtaskError();
     const subtask = runs.subtask(session.subtaskId);
     const task = subtask === null ? null : db.getTask(subtask.taskId);
     if (subtask === null || task === null) throw new ExecutionError(404, 'Sous-tâche introuvable');
