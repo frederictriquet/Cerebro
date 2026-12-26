@@ -6,7 +6,14 @@ import { modeArgs, tuningArgs, type Tuning } from './agent-args.ts';
 import { readCodexString } from './codex-config.ts';
 import { HOOK_SCRIPT, SLACK_ENABLED, SLACK_WATCH_ENABLED } from './config.ts';
 import { tomlKey } from './mcp.ts';
-import { AGENT_COMMAND, AGENTS, type Agent, type ClaudeOptions, type Mode } from '../shared/types.ts';
+import {
+  AGENT_COMMAND,
+  AGENTS,
+  RESERVED_EXTENSION_NAME,
+  type Agent,
+  type ClaudeOptions,
+  type Mode,
+} from '../shared/types.ts';
 
 export type { Tuning } from './agent-args.ts';
 
@@ -34,6 +41,16 @@ export const AGENT_INSTRUCTIONS = [
   SESSION_TASK_INSTRUCTIONS,
   USAGE_INSTRUCTIONS,
 ].join(' ');
+
+/**
+ * [SPEC-MCP-1] Claude runs the tools of Cerebro's own MCP server without asking, except in plan mode where it still asks
+ * for those that write. Adds to the rules of ~/.claude/settings.json; no other server is covered. The option takes
+ * several values: the `=` form keeps it from swallowing the prompt.
+ */
+const CLAUDE_ALLOWED_TOOLS = `--allowedTools=mcp__${RESERVED_EXTENSION_NAME}__*`;
+
+/** [SPEC-MCP-1] The same for Grok: its rules name a tool `server__tool`, without the `mcp__` prefix. */
+const GROK_ALLOW_RULE = `--allow=MCPTool(${RESERVED_EXTENSION_NAME}__*)`;
 
 export interface AgentCommand {
   cmd: string;
@@ -215,6 +232,7 @@ export function buildAgentCommand(
       '--settings',
       JSON.stringify({ ...hookSettings('claude'), ...env }),
       ...modeArgs(agent, mode),
+      CLAUDE_ALLOWED_TOOLS,
       ...tuningArgs(agent, tuning),
     );
     if (claudeOptions !== null) args.push(claudeOptions.chrome ? '--chrome' : '--no-chrome');
@@ -225,7 +243,7 @@ export function buildAgentCommand(
     agentSessionId = resumeSessionId ?? generatedSessionId;
     if (resumeSessionId === null) args.push('--session-id', agentSessionId);
     else args.push('--resume', resumeSessionId);
-    args.push(...modeArgs(agent, mode), ...tuningArgs(agent, tuning));
+    args.push(...modeArgs(agent, mode), GROK_ALLOW_RULE, ...tuningArgs(agent, tuning));
     args.push('--rules', AGENT_INSTRUCTIONS);
     if (resumeSessionId === null && prompt !== '') args.push(prompt);
   } else if (agent === 'gemini') {

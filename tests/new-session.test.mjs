@@ -282,6 +282,7 @@ const { ExtensionLaunchPicker } = await (
   './ExtensionsDialog.tsx': { extensionTargetSummary: (ext) => `résumé ${ext.name}` },
   './Help.tsx': helpModule,
   './store.tsx': { useStore: () => ({ extensions: catalog }) },
+  '../../shared/types.ts': sharedTypes,
 });
 
 test('la rangée Extensions du formulaire garde son étiquette dès que le catalogue a une extension', () => {
@@ -305,6 +306,13 @@ test('la rangée Extensions du formulaire garde son étiquette dès que le catal
     /aria-pressed="false"[^>]*class="choice"[^>]*title="résumé agenda · activé par défaut sur ce projet">agenda</,
   );
   assert.doesNotMatch(markup, /Ext\./, 'l’ancienne étiquette « Ext. » a disparu');
+
+  // [SPEC-MCP-1] An entry older than the reserved name says why it does nothing.
+  catalog = [{ id: 'e3', kind: 'mcp', name: 'Cerebro', description: 'Ancien' }];
+  assert.match(
+    render([]),
+    /class="choice ext-choice-missing"[^>]*title="Nom réservé au serveur MCP intégré de Cerebro/,
+  );
   catalog = [];
 });
 

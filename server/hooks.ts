@@ -11,7 +11,8 @@ import {
 import { codexHome } from './codex-config.ts';
 import { parseQuestions } from './questions.ts';
 import type { SessionManager } from './sessions.ts';
-import { findTranscript, geminiHome } from './transcripts.ts';
+import { delay, typeIntoSession } from './session-input.ts';
+import { findTranscript, GEMINI_RELAUNCH, geminiHome } from './transcripts.ts';
 import type { Agent, AttentionDetail } from '../shared/types.ts';
 import { ignoreEnoent, isRecord } from './util.ts';
 
@@ -196,7 +197,46 @@ async function finishGeminiTurn(
   sessions.reportTurnComplete(sessionId, message);
 }
 
-function handleGeminiHook(sessions: SessionManager, sessionId: string, event: string, payload: HookPayload): void {
+/** Time agy takes to give its composer back after the `Stop` hook. */
+const GEMINI_COMPOSER_MS = 700;
+/** Time agy takes to start a turn once a message is sent. */
+const GEMINI_START_MS = 2_000;
+/** Alt+M in agy: sends the queued message at once. */
+const GEMINI_SEND_QUEUED = '\x1bm';
+
+/**
+ * [SPEC-MCP-1] The first turn was cut before the model: its request is still in the conversation, and a next message has
+ * it handled with the MCP tools. A draft being typed is waited for; a turn started meanwhile makes this one needless.
+ * In a resumed conversation agy 1.6.4 still believes the cut turn is running and queues the message: Alt+M sends it.
+ */
+async function relaunchGeminiTurn(sessions: SessionManager, sessionId: string): Promise<void> {
+  const turn = geminiTurns.get(sessionId);
+  /** Another turn started, or the session is over: nothing left to relaunch. */
+  const settled = (): boolean =>
+    geminiTurns.get(sessionId) !== turn || (sessions.db.getSession(sessionId)?.status ?? 'exited') === 'exited';
+  do {
+    await delay(GEMINI_COMPOSER_MS);
+    if (settled()) return;
+  } while (sessions.hasDraft(sessionId));
+  if (await typeIntoSession(sessions, sessionId, GEMINI_RELAUNCH)) {
+    await delay(GEMINI_START_MS);
+    if (settled()) return;
+    sessions.writeInput(sessionId, GEMINI_SEND_QUEUED);
+    await delay(GEMINI_START_MS);
+  }
+  if (settled()) return;
+  sessions.setReliableState(sessionId, 'waiting', 'Demande non traitée : envoie un message pour la relancer', null);
+}
+
+/** What the server answers to the hook of an agent, for the relay to write on its output. */
+export type HookAnswer = { terminationBehavior: 'terminate' };
+
+function handleGeminiHook(
+  sessions: SessionManager,
+  sessionId: string,
+  event: string,
+  payload: HookPayload,
+): HookAnswer | undefined {
   const conversationId = stringField(payload, 'conversationId');
   if (conversationId === null) return;
   const known = sessions.db.getSession(sessionId)?.agentSessionId ?? null;
@@ -214,6 +254,12 @@ function handleGeminiHook(sessions: SessionManager, sessionId: string, event: st
     }
     sessions.setPendingQuestions(sessionId, null);
     sessions.setRunning(sessionId);
+    // [SPEC-MCP-1] agy lists the tools of a turn before the MCP servers of the session are loaded, and loads them only
+    // with a first turn: that one ends here, before the model, and `Stop` relaunches it.
+    if (sessions.mcpFirstTurn(sessionId) === 'pending' && payload.invocationNum === 0)
+      return { terminationBehavior: 'terminate' };
+    // The relaunched turn, or the answer was not applied (relay late or older than this server): this turn goes on.
+    sessions.setMcpFirstTurn(sessionId, undefined);
     return;
   }
   if (event === 'PostToolUse') {
@@ -234,8 +280,12 @@ function handleGeminiHook(sessions: SessionManager, sessionId: string, event: st
     );
     return;
   }
-  if (event === 'Stop')
-    void finishGeminiTurn(sessions, sessionId, conversationId, payload.terminationReason === 'NO_TOOL_CALL');
+  if (event === 'Stop') {
+    const cut = sessions.mcpFirstTurn(sessionId) === 'pending' && payload.terminationReason === 'TERMINAL_CUSTOM_HOOK';
+    sessions.setMcpFirstTurn(sessionId, cut ? 'cut' : undefined);
+    if (cut) void relaunchGeminiTurn(sessions, sessionId);
+    else void finishGeminiTurn(sessions, sessionId, conversationId, payload.terminationReason === 'NO_TOOL_CALL');
+  }
 }
 
 export function handleHook(
@@ -246,7 +296,7 @@ export function handleHook(
   payload: HookPayload,
   /** [SPEC-TP-2] Told of each prompt a Claude session receives, as the hook reports it. */
   onPrompt: (sessionId: string, prompt: string) => void = () => {},
-): void {
+): HookAnswer | undefined {
   if (agent === 'codex') {
     // Codex also notifies for short-lived helper threads (e.g. title generation): ignore any
     // thread without a rollout file, i.e. one that `codex resume` could not open.
@@ -262,8 +312,7 @@ export function handleHook(
   }
 
   if (agent === 'gemini') {
-    handleGeminiHook(sessions, sessionId, event, payload);
-    return;
+    return handleGeminiHook(sessions, sessionId, event, payload);
   }
   if (event === 'SessionStart' && agent === 'grok') {
     const agentSessionId = stringField(payload, 'session_id');

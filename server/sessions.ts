@@ -19,7 +19,7 @@ import { withoutCerebroVariables } from './agent-env.ts';
 import { claudeAccountEnv, requireClaudeAccount } from './claude-accounts.ts';
 import { chooseClaudeAccount, chooseResumeClaudeAccount } from './usage.ts';
 import { trustSessionFolders } from './folder-trust.ts';
-import { cleanupSessionExtensions, prepareSessionExtensions } from './mcp.ts';
+import { builtinCerebroMcpExtension, cleanupSessionExtensions, prepareSessionExtensions } from './mcp.ts';
 import { assertValidSkillExtensions } from './skills.ts';
 import { secretMatches } from './secret-compare.ts';
 import { buildAgentCommand, claudePeerName, workspaceArgs, type Tuning } from './agents.ts';
@@ -138,6 +138,12 @@ interface Runtime {
   rows: number;
   exitWaiters: Set<() => void>;
   lastOutputAt: number;
+  /**
+   * [SPEC-MCP-1] agy process whose first turn is still to come: its MCP servers load with that turn, too late for the
+   * tools it offers the model. `pending` until that turn is cut, `cut` until the relaunched one starts. Unknown after a
+   * restart of the server: that turn then runs without them.
+   */
+  mcpFirstTurn?: 'pending' | 'cut';
   /** Directory gating terminal input, resolved on first input and cleared on session or project events. */
   inputCwd?: string | null;
 }
@@ -600,9 +606,10 @@ export class SessionManager {
       this.cleanupHolderArtifacts(id);
       const trustFolders = this.db.getTrustFolders();
       const projectTrustedDirs = trustFolders ? trustSessionFolders(agent, cwd, root, claudeAccount) : [];
+      // [SPEC-MCP-1] Cerebro's own server comes first, at launch as at resume, and stays out of `session.extensionIds`.
       const prepared = prepareSessionExtensions(
         agent,
-        this.db.getStoredExtensionsByIds(extensionIds),
+        [builtinCerebroMcpExtension(id, token), ...this.db.getStoredExtensionsByIds(extensionIds)],
         SESSIONS_DIR,
         id,
       );
@@ -631,6 +638,7 @@ export class SessionManager {
     }
 
     const runtime = this.newRuntime(agent);
+    if (agent === 'gemini') runtime.mcpFirstTurn = 'pending';
     this.runtimes.set(id, runtime);
     // A new agent process starts with an empty composer.
     this.draftLength.delete(id);
@@ -915,6 +923,8 @@ export class SessionManager {
 
   private handleOscMessage(id: string, message: string): void {
     const waiting = /approv|permission|confirm/i.test(message);
+    // [SPEC-MCP-1] End of the turn Cerebro cut, about to be relaunched: not the end of the work.
+    if (!waiting && this.mcpFirstTurn(id) !== undefined) return;
     // Fin de tour, pas une question : « Claude is waiting for your input », « Antigravity CLI is ready for input » (agy).
     const genericIdle = /waiting for your input|ready for input/i.test(message);
     const reason = waiting ? message || 'Permission demandée' : genericIdle || !message ? 'Tour terminé' : message;
@@ -1224,6 +1234,16 @@ export class SessionManager {
    */
   hasDraft(id: string): boolean {
     return (this.draftLength.get(id) ?? 0) > 0;
+  }
+
+  /** [SPEC-MCP-1] Where the first turn of an agy process stands, undefined once it went through to the model. */
+  mcpFirstTurn(id: string): 'pending' | 'cut' | undefined {
+    return this.runtimes.get(id)?.mcpFirstTurn;
+  }
+
+  setMcpFirstTurn(id: string, state: 'cut' | undefined): void {
+    const runtime = this.runtimes.get(id);
+    if (runtime !== undefined) runtime.mcpFirstTurn = state;
   }
 
   /**

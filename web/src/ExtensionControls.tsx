@@ -1,10 +1,13 @@
 import { extensionTargetSummary } from './ExtensionsDialog.tsx';
 import { useStore } from './store.tsx';
-import type { Extension } from '../../shared/types.ts';
+import { isShadowedExtension, type Extension } from '../../shared/types.ts';
 
 function extensionHint(ext: Extension, isProjectDefault: boolean): string {
   const details = [
     ext.kind === 'skill' && ext.missing ? `Dossier introuvable (${ext.path})` : null,
+    isShadowedExtension(ext)
+      ? 'Nom réservé au serveur MCP intégré de Cerebro : ignorée tant qu’elle n’est pas renommée'
+      : null,
     ext.description || extensionTargetSummary(ext),
     ext.kind === 'skill' && !ext.missing && ext.skills.length > 0
       ? `skills : ${ext.skills.map((s) => s.name).join(', ')}`
@@ -49,14 +52,14 @@ export function ExtensionLaunchPicker({
         {extensions.map((ext) => {
           const checked = value.includes(ext.id);
           const isDefault = projectExtensionIds.includes(ext.id);
-          const isMissing = ext.kind === 'skill' && ext.missing;
+          const isUnusable = isShadowedExtension(ext) || (ext.kind === 'skill' && ext.missing);
           return (
             <button
               key={ext.id}
               type="button"
               aria-pressed={checked}
               disabled={disabled}
-              className={`choice${checked ? ' checked' : ''}${isMissing ? ' ext-choice-missing' : ''}`}
+              className={`choice${checked ? ' checked' : ''}${isUnusable ? ' ext-choice-missing' : ''}`}
               title={extensionHint(ext, isDefault)}
               onClick={() => toggle(ext.id)}
             >

@@ -4,7 +4,7 @@ import { errorMessage } from '../format.ts';
 import { useStore } from '../store.tsx';
 import { SaveError } from './controls.tsx';
 import { useProjectSave } from './use-autosave.ts';
-import type { Extension, Project } from '../../../shared/types.ts';
+import { isShadowedExtension, type Extension, type Project } from '../../../shared/types.ts';
 
 export const EXTENSIONS_EMPTY_HINT =
   'Aucune fonctionnalité supplémentaire (serveur MCP ou skills) n’est configurée sur cette machine.';
@@ -18,6 +18,7 @@ export function ExtensionItemBody({ ext }: { ext: Extension }) {
       <strong className="project-extension-name">{ext.name}</strong>
       <span className="pill">{extensionBadgeLabel(ext)}</span>
       {ext.kind === 'skill' && ext.missing ? <span className="pill ext-missing-pill">Dossier introuvable</span> : null}
+      {isShadowedExtension(ext) ? <span className="pill ext-missing-pill">Nom réservé</span> : null}
       {ext.description ? <span className="project-extension-desc">{ext.description}</span> : null}
       <code className="project-extension-target">{extensionTargetSummary(ext)}</code>
     </span>

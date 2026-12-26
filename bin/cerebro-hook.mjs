@@ -43,6 +43,11 @@ if (sessionId && baseUrl) {
         );
       }
     }
+    // [SPEC-MCP-1] The first turn of an agy process, ended before the model so that the next one has the MCP tools.
+    if (agent === 'gemini' && event === 'PreInvocation' && response.status === 200) {
+      if ((await response.json())?.terminationBehavior === 'terminate')
+        process.stdout.write(`${JSON.stringify({ terminationBehavior: 'terminate' })}\n`);
+    }
   } catch {
     // Hooks must never interfere with the agent: no answer, an unreadable one or a late one add nothing.
   }

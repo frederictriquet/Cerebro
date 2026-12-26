@@ -145,6 +145,28 @@ test('only Claude at the start of a turn reads an answer: not another event, not
   silent(await relay(['codex', 'notify', '{"type":"agent-turn-complete"}'], { stdin: '' }));
 });
 
+// [SPEC-MCP-1] The first turn of an agy process, cut before the model.
+test('agy ends its turn when the server asks for it at PreInvocation, and only then', async () => {
+  answer(200, { terminationBehavior: 'terminate', injectSteps: [{ userMessage: 'autre chose' }] });
+  const result = await relay(['gemini', 'PreInvocation']);
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, '');
+  assert.equal(result.stdout, '{"terminationBehavior":"terminate"}\n');
+  for (const args of [
+    ['gemini', 'Stop'],
+    ['gemini', 'PostToolUse'],
+    ['claude', 'UserPromptSubmit'],
+    ['grok', 'PreInvocation'],
+  ])
+    silent(await relay(args));
+  for (const body of ['', 'null', '[]', {}, { terminationBehavior: 'force_continue' }]) {
+    answer(200, body);
+    silent(await relay(['gemini', 'PreInvocation']));
+  }
+  answer(204);
+  silent(await relay(['gemini', 'PreInvocation']));
+});
+
 test('a server that is late adds nothing and the relay does not wait for it more than a moment', async () => {
   // Headers late, then body late: both stay inside the delay of the relay.
   behaviour = (response) => {

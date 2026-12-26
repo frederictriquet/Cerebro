@@ -6,6 +6,7 @@ import { AGENT_COMMAND, type Agent, type Effort } from '../shared/types.ts';
 import { tuningArgs } from './agent-args.ts';
 import { readCodexConfig } from './codex-config.ts';
 import { jsonlFromEnd } from './jsonl.ts';
+import { userGrokHome } from './mcp.ts';
 import { killWithEscalation } from './proc.ts';
 import { withoutCerebroVariables } from './agent-env.ts';
 import { claudeAccountEnv, requireClaudeAccount } from './claude-accounts.ts';
@@ -365,6 +366,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<unknown> {
     // Headless agents need CLI authentication, never Cerebro's server secrets or session helpers.
     const env = withoutCerebroVariables();
     delete env.CLAUDECODE;
+    if (agent === 'grok' && env.GROK_HOME !== undefined) env.GROK_HOME = userGrokHome(env.GROK_HOME);
     // [SPEC Comptes Claude › Session] Headless Claude calls draw on the least loaded account too.
     if (agent === 'claude') {
       const account = options.claudeAccount === undefined ? await chooseClaudeAccount() : options.claudeAccount;

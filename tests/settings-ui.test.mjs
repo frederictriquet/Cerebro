@@ -1047,6 +1047,7 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
     '../store.tsx': { useStore },
     './controls.tsx': controls,
     './use-autosave.ts': autosave,
+    '../../../shared/types.ts': sharedTypes,
   });
   store.extensions = [
     { id: 'e1', name: 'Fichiers', kind: 'mcp', target: 'npx fichiers', description: '' },
@@ -1064,6 +1065,7 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
   });
   assert.deepEqual(checked, [false, true, false]);
   assert.match(markup, /Dossier introuvable/);
+  assert.doesNotMatch(markup, /Nom réservé/);
   assert.match(markup, />Gérer le catalogue…</);
 
   // A click keeps the catalog order and drops nothing else the project had enabled.
@@ -1083,6 +1085,12 @@ test('« Extensions » enregistre la liste du catalogue avec la case cliquée, e
   extensionsState.listError = 'Catalogue des extensions indisponible';
   assert.deepEqual(alerts(render({})), ['Catalogue des extensions indisponible']);
   extensionsState.listError = null;
+
+  // [SPEC-MCP-1] An MCP entry older than the reserved name is flagged; a skill folder of that name still works.
+  store.extensions = [{ id: 'e4', name: 'Cerebro', kind: 'mcp', target: 'npx ancien', description: '' }];
+  assert.match(render({}), /Cerebro<\/strong>.*Nom réservé/);
+  store.extensions = [{ id: 'e5', name: 'cerebro', kind: 'skill', target: '~/skills', description: '' }];
+  assert.doesNotMatch(render({}), /Nom réservé/);
 
   store.extensions = [];
   assert.match(render({}), /Aucune fonctionnalité supplémentaire/);
