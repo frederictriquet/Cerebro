@@ -84,8 +84,8 @@ test('parseAnalysisResult returns the answer clean and refuses what [SPEC-PL-2] 
     ['subtasks', raw({ subtasks: [] })],
     ['plus de 12', raw({ subtasks: Array.from({ length: 13 }, (_, i) => subtask(`k${i}`)) })],
     ['plus de 6', raw({ questions: Array.from({ length: 7 }, (_, i) => question(`q${i}`)) })],
-    ['utilisée deux fois', raw({ subtasks: [subtask('a'), subtask('a')] })],
-    ['utilisée deux fois', raw({ subtasks: [subtask('a')], questions: [question('a')] })],
+    ['utilisée deux fois dans subtasks', raw({ subtasks: [subtask('a'), subtask('a')] })],
+    ['utilisée deux fois dans questions', raw({ questions: [question('q'), question('q')] })],
     ['qui n’existe pas', raw({ subtasks: [subtask('a', { after: ['zzz'] })] })],
     ['attend elle-même', raw({ subtasks: [subtask('a', { after: ['a'] })] })],
     ['en boucle', raw({ subtasks: [subtask('a', { after: ['b'] }), subtask('b', { after: ['a'] })] })],
@@ -114,6 +114,26 @@ test('parseAnalysisResult returns the answer clean and refuses what [SPEC-PL-2] 
       (error) => error instanceof AnalysisFormatError && error.message.includes(fragment),
       fragment,
     );
+});
+
+test('a sub-task and a question may share a key: each link reaches the right one', () => {
+  const { task, store, analyze } = setup();
+  analyze(
+    raw({
+      subtasks: [subtask('archify', { questions: ['archify'] }), subtask('b', { after: ['archify'] })],
+      questions: [question('archify', { blocks: ['b'] })],
+    }),
+  );
+  const [first, second] = store.subtasks(task.id);
+  const [asked] = store.questions(task.id);
+  assert.deepEqual(first.prerequisites, [{ kind: 'question', ref: asked.id }]);
+  assert.deepEqual(
+    [...second.prerequisites].sort((x, y) => x.kind.localeCompare(y.kind)),
+    [
+      { kind: 'question', ref: asked.id },
+      { kind: 'subtask', ref: first.id },
+    ],
+  );
 });
 
 test('applying a result replaces the sub-tasks to do and keeps those finished or under way, in order', () => {

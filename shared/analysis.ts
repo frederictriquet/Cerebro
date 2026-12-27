@@ -242,7 +242,8 @@ function keyList(value: unknown, field: string, known: ReadonlySet<string>, kind
 
 /**
  * [SPEC-PL-2] Checks the answer of the analysis agent and returns it clean, or throws an `AnalysisFormatError`.
- * Keys are unique; `after`, `questions` and `blocks` cite keys of the same answer; sub-tasks never wait for
+ * Keys are unique among the sub-tasks and among the questions; a sub-task and a question may share one, since `after`
+ * and `blocks` only cite sub-tasks and `questions` only questions, all of the same answer. Sub-tasks never wait for
  * themselves, nor in a cycle. `dependsOn` is only a list of ids here: the tasks it names are checked when applied.
  */
 export function parseAnalysisResult(raw: unknown): AnalysisResult {
@@ -261,7 +262,7 @@ export function parseAnalysisResult(raw: unknown): AnalysisResult {
       const key = isRecord(item)
         ? textOf(item.key, `${field}[${index}].key`, true)
         : fail(`${field}[${index}] n’est pas un objet`);
-      if (subtaskKeys.has(key) || questionKeys.has(key)) fail(`la clé « ${key} » est utilisée deux fois`);
+      if (into.has(key)) fail(`la clé « ${key} » est utilisée deux fois dans ${field}`);
       into.add(key);
     });
   };

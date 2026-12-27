@@ -115,6 +115,7 @@ test('a created task is analyzed once, on the project’s Découpage settings, a
   assert.equal(call.timeoutMs, ANALYSIS_TIMEOUT_MS);
   assert.equal(call.claudeAccount, null, 'the account the analyzer chose is the one the agent runs on');
   assert.match(call.prompt, /Ajouter une page d’accueil/);
+  assert.match(call.prompt, /deux sous-tâches n’ont jamais la même clé/);
   const [analysis] = store.list(task.id);
   assert.equal(analysis.trigger, 'created');
   assert.equal(analysis.verdict, 'autonomous');
