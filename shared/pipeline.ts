@@ -13,6 +13,7 @@ import {
   type Parser,
 } from './parse.ts';
 import { parsePendingQuestions } from './task-decision.ts';
+import { copyUpdateSchema, type CopyUpdateState } from './worktrees.ts';
 
 // [SPEC-PL-10] What the Pipeline screen shows, computed by the server: the columns and their cards, the places, the
 // next place, the questions to settle.
@@ -75,6 +76,8 @@ export interface PipelineCard {
   model?: string | null;
   /** Sub-tasks of the task that are done, over those that count (not the cancelled ones), for a card at work. */
   progress?: { done: number; total: number } | null;
+  /** [SPEC-PL-7] The update of the copy that holds its next sub-task (`detail` says it); absent from an older machine. */
+  copyUpdate?: CopyUpdateState;
 }
 
 /** One line of a history of the screen (« Dernières analyses », « Répondues aujourd'hui »). */
@@ -158,6 +161,7 @@ const cardSchema = object<PipelineCard>({
   agent: optional(nullable(string)),
   model: optional(nullable(string)),
   progress: optional(nullable(object<NonNullable<PipelineCard['progress']>>({ done: number, total: number }))),
+  copyUpdate: optional(copyUpdateSchema),
 });
 
 const historySchema = object<PipelineHistoryLine>({ at: number, label: string, text: string });

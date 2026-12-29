@@ -109,16 +109,75 @@ export interface IntegrationBlock {
 export const BLOCK_FILES_LIMIT = 100;
 /** The merge blocker of the conflicts forecast with the target. */
 export const INTEGRATION_CONFLICTS = 'Des conflits sont prévus avec la cible : mettez d’abord la copie à jour.';
+/**
+ * [SPEC-PL-7] What keeps a copy from receiving the commits of its target, named so that a screen can offer what lifts it.
+ * - `busy`: a session, a command, a commit, a push or a recent Git lock in the copy. Over by itself: wait, do not alert.
+ * - `missing`: the copy no longer exists. `target`: its target branch does not exist, or is open in no folder.
+ * - `starting-content`: files copied from the uncommitted work of the project, that no automatic commit takes.
+ * - `copy-dirty`: its automatic commit failed, or set files aside.
+ * - `operation`: another Git operation left in the copy, or the lock of a Git that died.
+ * - `unfinished`: the target is merged without a conflict left, and its commit is missing (refused, or interrupted).
+ * - `git`: any other failure, with its message.
+ */
+export type CopyUpdateBlock =
+  'busy' | 'missing' | 'target' | 'starting-content' | 'copy-dirty' | 'operation' | 'unfinished' | 'git';
+/**
+ * [SPEC-PL-7] The session « Conflits · … » Cerebro launches by itself for the merge that holds a sub-task: one per merge,
+ * so none follows a failure. Absent: not launched yet.
+ */
+export type ConflictLaunch = { status: 'launching' } | { status: 'launched'; sessionId: string } | { status: 'failed' };
+/**
+ * [SPEC-PL-7] What the update of a copy between two sub-tasks is doing while the next sub-task waits for it, kept in
+ * `task_runs.copy_update`; its text is the `reason` of the run. `head`: the commit of the copy when it was recorded, to
+ * tell a merge given up from a merge finished. `fingerprint`: the state of Git the refusal was made on.
+ */
+export type CopyUpdateHold =
+  | { status: 'running' }
+  /** The server stopped during the update: the next launch resumes it, a clean merge left uncommitted included. */
+  | { status: 'interrupted' }
+  | { status: 'conflict'; head: string | null; resolution?: ConflictLaunch }
+  | {
+      status: 'blocked';
+      /** `abandoned`: the owner gave the merge up. It would come back at once if nothing held it. */
+      kind: CopyUpdateBlock | 'abandoned';
+      head: string | null;
+      fingerprint: string | null;
+      /** An interrupted update that found the copy busy: it is resumed afterwards. */
+      interrupted?: true;
+    };
+/**
+ * [SPEC-PL-7] What the screens say of the update that holds the next sub-task, read from `CopyUpdateHold` and from the
+ * session that resolves the conflicts:
+ * - `updating`: the target is being merged into the copy.
+ * - `waiting`: goes on by itself, once what works in the copy is over or once the resolution session is launched.
+ * - `resolving`: that session is at work.
+ * - `owner`: the conflicts are its owner's turn: a question to answer, a resolution to read, or no session to do it.
+ * - `blocked`: the update could not be made; `kind` says what lifts it.
+ */
+export interface CopyUpdateState {
+  state: 'updating' | 'waiting' | 'resolving' | 'owner' | 'blocked';
+  /** In words, without what the state of the copy adds to it. */
+  reason: string;
+  /** Of `blocked`, and of `waiting` when something works in the copy (`busy`). */
+  kind?: CopyUpdateBlock | 'abandoned';
+  /** The session that resolves the conflicts, while it can be opened. */
+  sessionId?: string;
+}
 /** The open run of the task a copy was made for. */
 export interface CopyTaskRun {
   id: string;
   status: 'launching' | 'active' | 'failed' | 'to-validate';
   /** Its owner asked to read it before it is integrated. */
   review: boolean;
-  /** What the last attempt to integrate it answered. */
+  /** What the last attempt to integrate it answered, or what holds its next sub-task. */
   reason: string | null;
+  /** What holds the next sub-task of an `active` run; absent when nothing does, and from an older machine. */
+  update?: CopyUpdateState;
 }
-/** [SPEC-PL-7] A finished task whose copy waits to be integrated. `copy`: null when the copy no longer exists. */
+/**
+ * [SPEC-PL-7] A task whose copy waits for its target: finished and to be integrated (`to-validate`), or between two
+ * sub-tasks, held by the update of its copy (`active`, with `run.update`). `copy`: null when it no longer exists.
+ */
 export interface PendingIntegration {
   taskId: string;
   projectId: string;
@@ -153,6 +212,8 @@ export interface WorktreeView extends WorktreeRecord {
   /** Whether the copy's commits are in the target's upstream branch; null without upstream or before integration. */
   published: boolean | null;
   mergeInProgress: boolean;
+  /** The Git operation left in the copy, a lock included; absent from an older machine. */
+  gitOperation?: FolderOperation | null;
   activeSessions: { id: string; title: string; status: string }[];
   mergeBlockers: string[];
   removeBlockers: string[];
@@ -300,11 +361,31 @@ const origin: Schema<StartingOrigin> = variant<StartingOrigin, 'kind'>('kind', {
 
 const startingState = literal('inherited', 'mixed', 'settled');
 
+export const copyUpdateSchema = object<CopyUpdateState>({
+  state: literal('updating', 'waiting', 'resolving', 'owner', 'blocked'),
+  reason: string,
+  kind: optional(
+    literal(
+      'busy',
+      'missing',
+      'target',
+      'starting-content',
+      'copy-dirty',
+      'operation',
+      'unfinished',
+      'git',
+      'abandoned',
+    ),
+  ),
+  sessionId: optional(string),
+});
+
 const taskRun = object<CopyTaskRun>({
   id: string,
   status: literal('launching', 'active', 'failed', 'to-validate'),
   review: boolean,
   reason: nullable(string),
+  update: optional(copyUpdateSchema),
 });
 
 const folderOperation = object<FolderOperation>({
@@ -366,6 +447,7 @@ const worktreeView = object<WorktreeView>({
   integration: literal('integrated', 'pending', 'unknown'),
   published: nullable(boolean),
   mergeInProgress: boolean,
+  gitOperation: optional(nullable(folderOperation)),
   activeSessions: array(sessionSummary),
   mergeBlockers: strings,
   removeBlockers: strings,

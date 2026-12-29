@@ -41,7 +41,11 @@ function fixture({ maxSessions = 4, suspended = false, threshold = 0.9 } = {}) {
   const scheduler = new Scheduler(
     db,
     settings,
-    { describe: () => null, launchOptions: (taskId) => ({ isolateForTask: taskId }) },
+    {
+      describe: () => null,
+      launchOptions: (taskId) => ({ isolateForTask: taskId }),
+      readUpdate: async () => ({ answer: { status: 'unchanged' }, head: 'h1', fingerprint: 'f1' }),
+    },
     {
       createSession: async (project, overrides, options) => {
         calls.create.push({ project: project.name, overrides, options });

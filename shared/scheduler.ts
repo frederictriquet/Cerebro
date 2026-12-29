@@ -1,3 +1,5 @@
+import type { CopyUpdateHold } from './worktrees.ts';
+
 // [SPEC-PL-5] [SPEC-PL-11] The settings of the scheduler: what the machine allows (`<DATA_DIR>/scheduler.json`) and
 // what a project asks for (`projects.planning_settings`). Reading is forgiving, field by field, because a file can be
 // written by hand or by an older version (a key that was retired, `oneEntrustedRunAtATime`, is ignored and is not
@@ -176,8 +178,10 @@ export interface TaskRun {
   workspacePath: string | null;
   /** The owner reads the task before it is merged ([SPEC-PL-7]). */
   review: boolean;
-  /** Why the run failed or waits for its owner. */
+  /** Why the run failed or waits for its owner, or what holds its next sub-task (`copyUpdate`). */
   reason: string | null;
+  /** [SPEC-PL-7] The update of its copy that holds its next sub-task; null when none does. */
+  copyUpdate: CopyUpdateHold | null;
   /** The session left open for retouches until the task is validated. */
   keptSessionId: string | null;
   startedAt: number;

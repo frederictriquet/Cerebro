@@ -22,6 +22,7 @@ import {
   COLUMN_RULES,
   columnCount,
   elapsed,
+  heldEntry,
   historyTime,
   isBlank,
   isMovable,
@@ -80,22 +81,24 @@ function Card({
   /** A card dragged from `dragged` and dropped on this one: it goes in front of it. */
   onDropOn: (dragged: string, target: string) => void;
 }) {
-  // [SPEC-PL-7] What holds the integration now, instead of the reason of the last attempt.
-  const { pending } = useIntegrations();
-  const waiting =
-    card.column === 'validate' && !card.optional ? pending.find((entry) => entry.run.id === card.runId) : undefined;
+  // [SPEC-PL-7] What holds the integration or the update of the copy now, instead of the reason of the last attempt.
+  const waiting = heldEntry(card, useIntegrations().pending);
+  const updating = card.copyUpdate !== undefined;
   const movable = isMovable(card);
   const steps = movable && card.taskId !== null ? stepOrders(queue, card.taskId) : { up: null, down: null };
   const why = cardWhy(card, now, decisions);
   const title = card.subtask?.title ?? card.title;
-  const working = card.column === 'running' && !card.byHand;
+  const working = card.column === 'running' && !card.byHand && !updating;
   // The buttons of the column « À valider » are always there; a card elsewhere shows its gestures once it is picked.
-  const gestures = cardGestures(card).filter((gesture) => waiting === undefined || gesture.action !== 'validate');
+  // The block already has « Valider », and the session that resolves the conflicts.
+  const gestures = cardGestures(card).filter(
+    (gesture) => waiting === undefined || gesture.action !== (updating ? 'session' : 'validate'),
+  );
   const always = card.column === 'validate' ? gestures.filter((gesture) => REVIEW_GESTURES.has(gesture.action)) : [];
   const shown = picked ? gestures : always;
   return (
     <li
-      className={`pl-card${picked ? ' selected' : ''}${working || card.byHand ? ' run' : ''}${movable ? ' movable' : ''}${card.optional ? ' optional' : ''}`}
+      className={`pl-card${picked ? ' selected' : ''}${card.column === 'running' || card.byHand ? ' run' : ''}${movable ? ' movable' : ''}${card.optional ? ' optional' : ''}`}
       data-wait={card.waits}
       title={`${card.label === '' ? '' : `${card.label} · `}${card.title}`}
       draggable={movable}
@@ -166,7 +169,7 @@ function Card({
         <IntegrationHold copy={waiting.copy} run={waiting.run} since={waiting.since} />
       ) : card.optional ? null : (
         <div className="pl-r2">
-          <span className={`pl-why pl-trunc ${why.tone}`} title={why.text}>
+          <span className={`pl-why${updating ? '' : ' pl-trunc'} ${why.tone}`} title={why.text}>
             {why.text}
           </span>
         </div>

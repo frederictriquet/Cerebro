@@ -30,6 +30,24 @@ export interface CopyAtWork {
   session: { id: string; title: string } | null;
 }
 
+/** [SPEC-PL-7] The same, while the update of the copy holds the next sub-task; its block says what lifts the hold. */
+function updateAtWork(view: WorktreeView): CopyAtWork | null {
+  const update = view.taskRun?.status === 'active' ? view.taskRun.update : undefined;
+  // Something works in the copy: it is what the row names.
+  if (update === undefined || update.kind === 'busy') return null;
+  const session = view.resolver === null ? null : { id: view.resolver.sessionId, title: view.resolver.title };
+  const [text, tone] = (
+    {
+      updating: ['Mise à jour en cours', 'running'],
+      waiting: ['Suite en attente', 'running'],
+      resolving: ['Conflits en cours de résolution', 'running'],
+      owner: ['Attend ta réponse', 'pending'],
+      blocked: ['Mise à jour bloquée', 'pending'],
+    } as const
+  )[update.state];
+  return { text, tone, title: update.reason, session };
+}
+
 /**
  * [SPEC-UI-8] [SPEC-WS-2] Who works in the copy now; null when nobody does. Its uncommitted files are then work being
  * done, not work the owner has to save: Cerebro commits and integrates the copy of a task by itself at the end.
@@ -39,6 +57,8 @@ export function copyAtWork(view: WorktreeView): CopyAtWork | null {
   const ofTask = taskAtWork(view);
   // A finished or failed task, and an update in progress, have their own state and their own block.
   if (!ofTask && (view.taskRun || view.mergeInProgress)) return null;
+  const held = updateAtWork(view);
+  if (held !== null) return held;
   const waiting = view.activeSessions.find((session) => session.status === 'waiting');
   const session = waiting ?? view.activeSessions.find((candidate) => candidate.status !== 'idle');
   if (waiting)

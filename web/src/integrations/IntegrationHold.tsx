@@ -11,6 +11,7 @@ import {
   finishUpdate,
   resolveConflicts,
   resolveWithSession,
+  retryUpdate,
   settleOperation,
   validateIntegration,
 } from './integration-api.ts';
@@ -18,9 +19,15 @@ import { holdOf, type Hold, type HoldAction, type HoldLine } from './integration
 import { useIntegrations } from './context.ts';
 import './integrations.css';
 
+const RETRY_UPDATE: HoldAction = {
+  kind: 'retry-update',
+  label: 'Réessayer',
+  title: 'Refait aussitôt la mise à jour de la copie',
+};
+
 /**
  * [SPEC-PL-7] [SPEC-UI-8] What holds the integration of a copy now, one line per reason with the button that lifts it,
- * and « Valider ». The same block in the Git space, the Pipeline, the inspector of a task and « À traiter ».
+ * and « Valider »; or what holds the update of the copy between two sub-tasks, without « Valider ». The same block in the Git space, the Pipeline, the inspector of a task and « À traiter ».
  */
 export function IntegrationHold({
   copy,
@@ -72,6 +79,7 @@ export function IntegrationHold({
   const act = (action: HoldAction): void => {
     if (action.kind === 'cancel' && run !== null) void perform(action.label, () => cancelRun(run.id));
     else if (action.kind === 'retry' && run !== null) void perform(action.label, () => retryRun(run.id));
+    else if (action.kind === 'retry-update' && run !== null) void perform(action.label, () => retryUpdate(run.id));
     else if (action.kind === 'end-session' && action.sessionId !== undefined)
       void perform(action.label, () => endSession(action.sessionId!));
     // The reading that follows every action is all it takes.
@@ -85,12 +93,15 @@ export function IntegrationHold({
     else if (action.kind === 'resolve-ai') void perform(action.label, () => resolveWithSession(copy.id));
     else if (action.kind === 'finish-update') void perform(action.label, () => finishUpdate(copy.id));
     else if (action.kind === 'finish-operation' && action.operation !== undefined)
-      void perform(action.label, () => settleOperation(copy.id, 'finish', action.operation!));
+      void perform(action.label, () =>
+        settleOperation(copy.id, 'finish', action.operation!, action.place ?? 'project'),
+      );
   };
-  const abandon = ({ label, operation }: NonNullable<HoldLine['abandon']>): void => {
+  const abandon = ({ label, operation, place }: NonNullable<HoldLine['abandon']>): void => {
     if (operation === null) {
       if (run !== null) void perform(label, () => cancelRun(run.id));
-    } else if (copy !== null) void perform(label, () => settleOperation(copy.id, 'abort', operation));
+    } else if (copy !== null)
+      void perform(label, () => settleOperation(copy.id, 'abort', operation, place ?? 'project'));
   };
   const label = (text: string) => (
     <ActivityStatus active={busy && doing === text}>{busy && doing === text ? `${text}…` : text}</ActivityStatus>
@@ -100,7 +111,9 @@ export function IntegrationHold({
     <div
       className={`ih${hold.lines.some((line) => !line.passing) ? '' : ' calm'}`}
       role="group"
-      aria-label={given === undefined ? 'Intégration' : 'État de la copie'}
+      aria-label={
+        given !== undefined ? 'État de la copie' : run?.update === undefined ? 'Intégration' : 'Mise à jour de la copie'
+      }
     >
       {hold.lines.length === 0 ? null : (
         <ul className="ih-lines">
@@ -131,6 +144,16 @@ export function IntegrationHold({
                   {label(line.abandon.label)}
                 </DelayedActionButton>
               )}
+              {line.read === null ? null : (
+                <a
+                  className="btn sm"
+                  title={line.read.title}
+                  href={href(`#/s/${line.read.sessionId}`)}
+                  onClick={onNavigate}
+                >
+                  {line.read.label}
+                </a>
+              )}
               {line.action === null ? null : line.action.kind === 'open-session' ||
                 (line.action.kind === 'inspect' && onInspect === undefined) ? (
                 <a
@@ -160,9 +183,21 @@ export function IntegrationHold({
           ))}
         </ul>
       )}
-      {hold.note === null && !hold.validate ? null : (
+      {hold.note === null && !hold.validate && !hold.retry ? null : (
         <div className="ih-foot">
           {hold.note === null ? null : <span className="ih-note">{hold.note}</span>}
+          {hold.retry ? (
+            <button
+              type="button"
+              // The main button when nothing else lifts the hold.
+              className={`btn sm${hold.lines.some((line) => line.action !== null || line.abandon !== null) ? '' : ' primary'}`}
+              title={RETRY_UPDATE.title}
+              disabled={busy}
+              onClick={() => act(RETRY_UPDATE)}
+            >
+              {label(RETRY_UPDATE.label)}
+            </button>
+          ) : null}
           {hold.validate ? (
             <button
               type="button"

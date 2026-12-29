@@ -3,13 +3,16 @@ import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   conflictWork,
+  copyWork,
   holdOf,
   integrationsToSettle,
   STUCK_AFTER_MS,
 } from '../web/src/integrations/integration-model.ts';
 import { parsePendingIntegrations } from '../shared/worktrees.ts';
 import { copyHold } from '../web/src/git/copy-hold.ts';
-import { copyAction, copyAtWork } from '../web/src/git/copies.ts';
+import { copyAction, copyAtWork, copyState } from '../web/src/git/copies.ts';
+import { taskPill } from '../web/src/backlog/tasks.ts';
+import { taskState } from '../web/src/backlog/task-state.ts';
 import { createTree, h } from './fixtures/component-harness.mjs';
 import { view } from './fixtures/worktree-view.mjs';
 
@@ -266,4 +269,214 @@ test('[SPEC-UI-8] no state leaves the row of a copy without a usable button', ()
           JSON.stringify({ statuses, run: taskRun?.status, work, state: copyAtWork(copy)?.text }),
         );
       }
+});
+
+// [SPEC-PL-7] The update of a copy between two sub-tasks: the run is « active », held by `run.update`.
+const NEXT = 'La sous-tâche suivante part une fois la copie à jour.';
+const updating = (state, more = {}) =>
+  run({ status: 'active', reason: 'la raison', update: { state, reason: 'la raison', ...more } });
+const merging = (overrides = {}) =>
+  blocked([{ kind: 'updating', text: 'x', files: ['a.ts'], count: 1 }], {
+    mergeInProgress: true,
+    conflicts: ['a.ts'],
+    remainingMarkers: ['a.ts'],
+    ...overrides,
+  });
+const resolverOf = (status, more = {}) => ({ sessionId: 's2', title: 'Conflits · Étape', status, ...more });
+const said = (hold) => hold.lines.map((line) => [line.text, line.action?.label ?? null, line.passing]);
+
+test('[SPEC-PL-7] conflicts between two sub-tasks: being resolved, then the turn of the owner, never « Valider »', () => {
+  const launching = holdOf(merging(), updating('resolving', { reason: 'Conflits en cours de résolution' }));
+  assert.deepEqual(said(launching), [['Conflits en cours de résolution.', null, true]], 'not in the copy yet');
+  const working = holdOf(merging({ resolver: resolverOf('running') }), updating('resolving', { sessionId: 's2' }));
+  assert.deepEqual(said(working), [
+    ['Résolution des conflits avec main en cours, rien à faire pour l’instant.', 'Ouvrir la session', true],
+  ]);
+  assert.equal(working.note, NEXT);
+  const asks = holdOf(merging({ resolver: resolverOf('waiting') }), updating('owner', { sessionId: 's2' }));
+  assert.match(asks.lines[0].text, /^À toi : « Conflits · Étape » attend ta réponse/);
+  assert.deepEqual([actions(asks), asks.lines[0].passing], [['Ouvrir la session'], false]);
+
+  const resolved = holdOf(
+    merging({ remainingMarkers: [], resolver: resolverOf('idle') }),
+    updating('owner', { sessionId: 's2' }),
+  );
+  assert.deepEqual(said(resolved), [
+    ['Conflits avec main résolus. À toi : relis, puis termine la mise à jour.', 'Terminer la mise à jour', false],
+  ]);
+  assert.deepEqual([resolved.lines[0].read.label, resolved.lines[0].read.sessionId], ['Ouvrir la session', 's2']);
+  const cut = holdOf(
+    merging({ remainingMarkers: [], resolver: resolverOf('idle', { interrupted: 'Erreur 400' }) }),
+    updating('owner', { sessionId: 's2' }),
+  );
+  assert.match(cut.lines[0].text, /s’est arrêtée \(Erreur 400\)\. Vérifie son travail, puis termine la mise à jour\.$/);
+
+  // Conflicts left: the session while it is open, another one otherwise, with why there is none.
+  const left = (resolver, reason) => said(holdOf(merging({ resolver }), updating('owner', { reason })))[0].slice(0, 2);
+  assert.deepEqual(left(resolverOf('idle'), 'x'), [
+    'À toi : 1 fichier encore en conflit avec main.',
+    'Ouvrir la session',
+  ]);
+  assert.deepEqual(left(resolverOf('idle', { interrupted: 'Erreur 400' }), 'x'), [
+    'À toi : la session qui résout les conflits s’est arrêtée (Erreur 400). 1 fichier encore en conflit avec main.',
+    'Ouvrir la session',
+  ]);
+  assert.deepEqual(left(resolverOf('exited'), 'x'), [
+    'À toi : la session qui résolvait les conflits est fermée. 1 fichier encore en conflit avec main.',
+    'Résoudre avec l’IA',
+  ]);
+  assert.deepEqual(left(null, 'À toi : la session n’a pas pu être lancée : modèle inconnu'), [
+    'À toi : la session n’a pas pu être lancée : modèle inconnu. 1 fichier encore en conflit avec main.',
+    'Résoudre avec l’IA',
+  ]);
+  const notYet = holdOf(merging(), updating('waiting'));
+  assert.deepEqual(said(notYet), [
+    ['1 fichier en conflit avec main : la session qui les résout n’est pas encore lancée.', 'Résoudre avec l’IA', true],
+  ]);
+  const over = holdOf(blocked([]), updating('owner'));
+  assert.deepEqual([over.lines.length, over.lines[0].passing], [1, true], 'finished a moment ago');
+  for (const hold of [launching, working, asks, resolved, cut, notYet, over]) assert.equal(hold.validate, false);
+});
+
+test('[SPEC-PL-7] each reason an update cannot be made has its line and its button', () => {
+  const copyDirty = { kind: 'copy-dirty', text: 'x', files: ['.env'], count: 1 };
+  const held = (kind, copy) => holdOf(copy, updating('blocked', { kind }));
+  const starting = blocked([copyDirty], {
+    dirty: 1,
+    changesSinceCreation: { count: 0, files: [], inheritedCount: 1, needsReviewCount: 0 },
+    startingContent: [{ path: '.env', state: 'inherited', origin: null, separable: false }],
+  });
+  const own = blocked([copyDirty], { dirty: 1 });
+  const cases = [
+    ['starting-content', starting, 'Retirer le contenu de départ…'],
+    ['copy-dirty', starting, 'Retirer le contenu de départ…'],
+    ['copy-dirty', own, 'Commiter la copie…'],
+    ['target', blocked([]), 'Choisir la branche…'],
+    ['operation', blocked([]), 'Ouvrir la copie'],
+    ['unfinished', merging({ conflicts: [], remainingMarkers: [] }), 'Terminer la mise à jour'],
+    ['git', blocked([]), null],
+    ['abandoned', blocked([]), null],
+  ];
+  for (const [kind, copy, label] of cases) {
+    const hold = held(kind, copy);
+    assert.deepEqual([kind, actions(hold), hold.lines[0].passing], [kind, [label], false]);
+    assert.deepEqual([hold.retry, hold.validate], [true, false], `${kind}: « Réessayer », not « Valider »`);
+  }
+  const aside = held('copy-dirty', own).lines[0];
+  assert.deepEqual([aside.text, aside.files], ['la raison', ['.env']], 'why the file was set aside is written');
+  const missing = held('missing', null);
+  assert.deepEqual([said(missing), missing.retry ?? false], [[['la raison', 'Annuler l’exécution', false]], false]);
+});
+
+test('[SPEC-PL-7] a Git operation left in the copy is finished or given up from its line', () => {
+  const left = (kind, ready, blocks = [], conflicts = []) => {
+    const files = { kind: 'updating', text: 'x', files: conflicts, count: conflicts.length };
+    const copy = blocked([files, ...blocks], { mergeInProgress: true, gitOperation: { kind, ready }, conflicts });
+    const [line] = holdOf(copy, updating('blocked', { kind: 'operation' })).lines;
+    return [line.text, line.action?.label, line.action?.place, line.abandon?.label, line.abandon?.place];
+  };
+  assert.deepEqual(left('rebase', false, [], ['a.ts']), [
+    'Rebase en cours dans la copie, 1 fichier encore en conflit.',
+    'Ouvrir la copie',
+    undefined,
+    'Annuler le rebase',
+    'copy',
+  ]);
+  assert.deepEqual(left('cherry-pick', true), [
+    'Cherry-pick en cours dans la copie, sans conflit restant.',
+    'Terminer le cherry-pick',
+    'copy',
+    'Annuler le cherry-pick',
+    'copy',
+  ]);
+  assert.deepEqual(left('lock', true).slice(1), [undefined, undefined, 'Retirer le verrou', 'copy']);
+  const atWork = { ...session, place: 'copy' };
+  assert.deepEqual(left('rebase', true, [atWork]).slice(1), [undefined, undefined, undefined, undefined]);
+});
+
+test('[SPEC-PL-7] an update that goes on by itself asks nothing; what works in the copy is named', () => {
+  const now = holdOf(blocked([]), updating('updating'));
+  assert.deepEqual([said(now), now.note, now.retry ?? false], [[['la raison', null, true]], null, false]);
+  const inCopy = { ...session, place: 'copy' };
+  const busy = holdOf(blocked([inCopy, session, dirty]), updating('waiting', { kind: 'busy' }));
+  assert.deepEqual(said(busy), [['« Refonte » travaille dans la copie.', 'Ouvrir la session', true]]);
+  assert.deepEqual(said(holdOf(blocked([]), updating('waiting', { kind: 'busy' }))), [['la raison', null, true]]);
+});
+
+test('[SPEC-UI-3] « À traiter » and the status of the task only call the owner when they are expected', () => {
+  const entry = (state, copy, more) => ({
+    taskId: 't1',
+    projectId: 'p1',
+    title: 'T',
+    run: updating(state, more),
+    since: 0,
+    copy,
+  });
+  const cases = [
+    [entry('updating', blocked([])), 0, null, 'En cours'],
+    [entry('waiting', merging()), 0, null, 'En cours'],
+    [entry('waiting', blocked([]), { kind: 'busy' }), 0, null, 'En cours'],
+    [entry('resolving', merging()), 0, 'resolving', 'Conflits en cours de résolution'],
+    [
+      entry('resolving', merging({ resolver: resolverOf('running') })),
+      0,
+      'resolving',
+      'Conflits en cours de résolution',
+    ],
+    [entry('owner', merging({ resolver: resolverOf('waiting') })), 1, 'question', 'En attente'],
+    [entry('owner', merging({ remainingMarkers: [], resolver: resolverOf('idle') })), 1, 'held', 'En attente'],
+    [entry('blocked', blocked([]), { kind: 'git' }), 1, 'held', 'En attente'],
+    [entry('blocked', null, { kind: 'missing' }), 1, 'held', 'En attente'],
+  ];
+  const task = {
+    id: 't1',
+    status: 'started',
+    sessionId: null,
+    dependsOn: [],
+    automation: 'auto',
+    triage: { subtasksDone: 1, subtasksTotal: 3 },
+  };
+  const world = { sessions: [], tasks: [task], launching: new Set(), commandActive: false };
+  for (const [held, count, work, label] of cases) {
+    assert.equal(integrationsToSettle([held], null, 0).length, count, held.run.update.state);
+    assert.equal(copyWork(held), work);
+    assert.equal(taskPill(task, undefined, false, work).label, label);
+    assert.equal(taskState(task, { ...world, conflicts: work }).start === null, work !== null, 'no session by hand');
+  }
+  assert.equal(copyWork(undefined), null);
+});
+
+test('[SPEC-UI-8] the row of a copy held by its update says so, with the same block under it', () => {
+  const row = (state, copy, more) => {
+    const taskRun = updating(state, more);
+    const held = { ...copy, taskId: 't1', taskRun };
+    const hold = copyHold(held, []);
+    return [copyState(held).text, copyAtWork(held).tone, hold.keepsAction, hold.hold ?? null];
+  };
+  assert.deepEqual(row('resolving', merging({ resolver: resolverOf('running') })), [
+    'Conflits en cours de résolution',
+    'running',
+    false,
+    null,
+  ]);
+  assert.deepEqual(row('owner', merging()).slice(0, 2), ['Attend ta réponse', 'pending']);
+  assert.deepEqual(row('blocked', blocked([]), { kind: 'git' }).slice(0, 2), ['Mise à jour bloquée', 'pending']);
+});
+
+test('[SPEC-PL-7] the block of an update shows its reason and its buttons, without « Valider »', async () => {
+  const { IntegrationHold } = await createTree({
+    'integrations/integration-api.ts': {},
+    'pipeline/pipeline-api.ts': {},
+  }).load('integrations/IntegrationHold.tsx');
+  globalThis.window = { location: { hash: '' } };
+  const render = (copy, state, more) =>
+    renderToStaticMarkup(h(IntegrationHold, { copy, run: updating(state, more), since: 0 }));
+  const read = render(merging({ remainingMarkers: [], resolver: resolverOf('idle') }), 'owner', { sessionId: 's2' });
+  assert.match(read, /aria-label="Mise à jour de la copie"/);
+  assert.match(read, /href="#\/s\/s2"[^>]*>Ouvrir la session</);
+  assert.match(read, /btn sm primary"[^>]*>[^<]*(<[^/][^>]*>)*Terminer la mise à jour/);
+  const failed = render(blocked([]), 'blocked', { kind: 'git' });
+  assert.match(failed, /ih-text">la raison</);
+  assert.match(failed, /btn sm primary"[^>]*>[^<]*(<[^/][^>]*>)*Réessayer/);
+  for (const html of [read, failed]) assert.doesNotMatch(html, /Valider/);
 });

@@ -6,7 +6,10 @@ import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
 import { href, taskHash } from '../route.ts';
 import { StatusDot } from '../StatusDot.tsx';
 
-/** [SPEC-UI-3] [SPEC-PL-7] A finished task whose integration is held, with what holds it and what lifts it. */
+/**
+ * [SPEC-UI-3] [SPEC-PL-7] A finished task whose integration is held, or a task whose next sub-task is held by the update of
+ * its copy, with what holds it and what lifts it.
+ */
 export function IntegrationRow({
   entry,
   project,
@@ -27,7 +30,9 @@ export function IntegrationRow({
     >
       <div className="at-head">
         <StatusDot status="waiting" />
-        <span className="at-kind question">Intégration bloquée</span>
+        <span className="at-kind question">
+          {entry.run.update === undefined ? 'Intégration bloquée' : 'Mise à jour de copie bloquée'}
+        </span>
         <time dateTime={new Date(entry.since).toISOString()} title={new Date(entry.since).toLocaleString('fr-FR')}>
           {relativeTime(entry.since, now)}
         </time>

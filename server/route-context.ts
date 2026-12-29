@@ -1,6 +1,7 @@
 import { listClaudeAccounts } from './claude-accounts.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type WebSocket from 'ws';
+import type { ConflictSessions } from './conflict-sessions.ts';
 import type { CommandExecutor } from './commands.ts';
 import type { AgendaReminders } from './agenda-reminders.ts';
 import type { CalendarFeed } from './calendar.ts';
@@ -69,6 +70,8 @@ export interface RouteServices {
   epicRunner: EpicRunner;
   scheduler: Scheduler;
   worktrees: WorktreeManager;
+  /** The sessions « Conflits · … », launched by their route and by the scheduler. */
+  conflictSessions: ConflictSessions;
   catalog: Catalog;
   git: GitPlanner;
   pushes: GitPushes;

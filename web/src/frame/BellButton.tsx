@@ -7,21 +7,24 @@ import { useStore } from '../store.tsx';
 import { Popover } from './Popover.tsx';
 
 /**
- * [SPEC-UI-3] Bell of the top bar: sessions of every project that stop for the user, and held integrations. A question tints it orange; it
- * opens the « À traiter » panel (the one of the home) with the direct answers.
+ * [SPEC-UI-3] Bell of the top bar: sessions of every project that stop for the user, the held integrations and
+ * the held updates of copies. A question tints it orange; it opens the « À traiter » panel (the one of the home) with the direct answers.
  */
 export function BellButton({ activeSessionId }: { activeSessionId: string | null }) {
   const { sessions } = useStore();
   const attention = sessions.filter(needsAttention);
   const { waiting } = attentionCounts(sessions);
-  const held = integrationsToSettle(useIntegrations().pending, null, useNow()).length;
+  const entries = integrationsToSettle(useIntegrations().pending, null, useNow());
+  const held = entries.length;
+  const updates = entries.filter((entry) => entry.run.update !== undefined).length;
   const total = attention.length + held;
   const tone = waiting + held > 0 ? 'waiting' : 'idle';
   const parts = [
     ...(attention.length === 0
       ? []
       : [`${plural(attention.length, 'session')}${waiting > 0 ? `, dont ${plural(waiting, 'question')}` : ''}`]),
-    ...(held === 0 ? [] : [plural(held, 'intégration bloquée', 'intégrations bloquées')]),
+    ...(held === updates ? [] : [plural(held - updates, 'intégration bloquée', 'intégrations bloquées')]),
+    ...(updates === 0 ? [] : [plural(updates, 'mise à jour de copie bloquée', 'mises à jour de copie bloquées')]),
   ];
   const label = `À traiter : ${parts.length === 0 ? 'rien pour le moment' : parts.join(' ; ')}`;
 

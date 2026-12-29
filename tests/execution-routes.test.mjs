@@ -132,6 +132,40 @@ test('the owner marks a sub-task done, cancels a run or validates one that canno
   assert.equal((await send('POST', '/api/task-runs/inconnue/retry')).statusCode, 404);
 });
 
+test('[SPEC-PL-7] « Réessayer » tries the held update of a copy again, and the list of the integrations names what holds it', async (t) => {
+  const app = await buildServer();
+  t.after(() => app.close());
+  const db = new CerebroDatabase();
+  t.after(() => db.close());
+  const project = db.createProject('Alpha', root);
+  const retry = (id) => app.inject({ method: 'POST', url: `/api/task-runs/${id}/retry-update` });
+  const { task, runId } = working(db, project, { status: 'exited', subtaskStatus: 'done' });
+  const listed = async () =>
+    (await app.inject('/api/integrations')).json().integrations.find((entry) => entry.taskId === task.id);
+  assert.equal(await listed(), undefined, 'a run at work holds nothing');
+  assert.equal((await retry(runId)).statusCode, 409);
+  assert.equal((await retry('inconnue')).statusCode, 404);
+
+  const hold = { status: 'blocked', kind: 'git', head: null, fingerprint: null };
+  db.connection
+    .prepare('UPDATE task_runs SET copy_update = ?, reason = ? WHERE id = ?')
+    .run(JSON.stringify(hold), 'fatal: bad object', runId);
+  const before = await listed();
+  assert.deepEqual(
+    [before.run.status, before.run.update, before.copy],
+    ['active', { state: 'blocked', kind: 'git', reason: 'fatal: bad object' }, null],
+  );
+  const answer = await retry(runId);
+  assert.equal(answer.statusCode, 200, answer.body);
+  assert.equal(answer.json().reason, 'La copie de la tâche est introuvable.');
+  assert.equal(answer.json().run.copyUpdate.kind, 'missing', 'tried again: the reason is that of now');
+  assert.deepEqual((await listed()).run.update, {
+    state: 'blocked',
+    kind: 'missing',
+    reason: 'La copie de la tâche est introuvable.',
+  });
+});
+
 test('deleting a task deletes the closed sessions of its sub-tasks and leaves the one still at work', async (t) => {
   const app = await buildServer();
   t.after(() => app.close());

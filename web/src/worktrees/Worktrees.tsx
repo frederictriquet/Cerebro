@@ -106,9 +106,12 @@ function WorktreesPanel({
   const refresh = async (): Promise<void> => {
     await Promise.all([refreshInventory(), refreshCopies(), refreshIntegrations()]);
   };
-  // An integration that ended, or changed state, by itself: the table shows it at once.
+  // An integration or the update of a copy that ended, or changed state, by itself: the table shows it at once.
   const standing = pending
-    .map((entry) => `${entry.run.id} ${entry.copy?.head} ${entry.copy?.integrationBlocks?.map((b) => b.kind).join()}`)
+    .map(
+      ({ run, copy }) =>
+        `${run.id} ${run.update?.state} ${copy?.head} ${copy?.integrationBlocks?.map((b) => b.kind).join()}`,
+    )
     .join('|');
   const shown = useRef(standing);
   useEffect(() => {

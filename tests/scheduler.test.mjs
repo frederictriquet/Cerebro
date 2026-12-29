@@ -36,6 +36,7 @@ function fixture({ maxSessions = 4, quota = 90, topics = false } = {}) {
   const workspaces = {
     describe: () => null,
     launchOptions: (taskId) => ({ isolateForTask: taskId }),
+    readUpdate: async () => ({ answer: { status: 'unchanged' }, head: 'h1', fingerprint: 'f1' }),
   };
   const topicStore = new TopicStore(db);
   const collector = new TopicCollector(db, topicStore, { settings: () => ({ ...DEFAULT_TOPIC_MACHINE_SETTINGS }) });

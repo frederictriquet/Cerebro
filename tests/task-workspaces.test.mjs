@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -14,15 +23,18 @@ process.env.HOME = root;
 process.env.CODEX_HOME = join(root, 'codex');
 (await import('../server/config.ts')).ensureDataDirs();
 const { CerebroDatabase } = await import('../server/db.ts');
-const { createWorkspace, createWorkspaceInContext, sessionWorkspaces, PROJECT_CHANGED } =
+const { createWorkspace, createWorkspaceInContext, sessionProvenance, sessionWorkspaces, PROJECT_CHANGED } =
   await import('../server/provenance.ts');
-const { WorktreeManager } = await import('../server/worktrees.ts');
+const { readCopyChanges, readCopyDiff } = await import('../server/worktree-changes.ts');
+const { WorktreeManager, rememberWorktree } = await import('../server/worktrees.ts');
 const { AutomaticCommits } = await import('../server/automatic-commits.ts');
 const { automaticCommitContexts } = await import('../server/automatic-commit-routes.ts');
 const { createServices } = await import('../server/services.ts');
+const { ConflictSessions } = await import('../server/conflict-sessions.ts');
 const { SessionManager } = await import('../server/sessions.ts');
 const { TaskWorkspaces, retryWhileProjectChanges } = await import('../server/task-workspaces.ts');
 const { holdOf } = await import('../web/src/integrations/integration-model.ts');
+const { parsePendingIntegrations } = await import('../shared/worktrees.ts');
 
 const git = (path, ...args) =>
   execFileSync('git', ['-C', path, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -50,7 +62,7 @@ async function fixture({ mode = 'shared', history = true } = {}) {
   });
   const workspaces = new TaskWorkspaces(worktrees, commits, automaticCommitContexts(db, worktrees, services));
   const task = db.createTask(project.id, 'Une tâche', null);
-  const session = () => {
+  const session = (fields = {}) => {
     const id = randomUUID();
     db.createSession(
       {
@@ -64,6 +76,7 @@ async function fixture({ mode = 'shared', history = true } = {}) {
         title: 'Sous-tâche',
         status: 'exited',
         agentSessionId: 'fake',
+        ...fields,
       },
       'token',
     );
@@ -291,8 +304,6 @@ test('SessionManager.create puts the sessions of a task in its copy and records 
   }
 });
 
-const { rememberWorktree } = await import('../server/worktrees.ts');
-
 /** The copy of the task with one commit on `file`, and its run waiting to be validated. */
 async function finishedCopy(f, text = 'from the copy\n') {
   const copy = await createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id });
@@ -488,4 +499,644 @@ test('[SPEC-PL-7] a session at work in the project folder keeps its Git operatio
   f.db.connection.prepare("UPDATE sessions SET status = 'running' WHERE id = ?").run(id);
   await assert.rejects(f.worktrees.settleTargetOperation(f.id, 'abort', 'merge'), /Session/);
   assert.deepEqual(await operationOf(f), ['merge', false, ['file']]);
+});
+
+const lines = (changes = {}) => Array.from({ length: 12 }, (_, i) => `${changes[i + 1] ?? `line ${i + 1}`}\n`).join('');
+
+/** The copy of a task whose first sub-task is over, in a project that also has `doc` (12 lines). */
+async function startedCopy() {
+  const f = await fixture();
+  writeFileSync(join(f.repo, 'doc'), lines());
+  git(f.repo, 'add', '.');
+  git(f.repo, 'commit', '-m', 'doc');
+  const first = f.session();
+  const copy = await createWorkspace(f.db, first, f.project, { isolateForTask: f.task.id });
+  await rememberWorktree(f.db, copy);
+  const { id } = f.worktrees.taskCopy(f.task.id);
+  /** Another task reaches the target: `files` are written and committed in the project folder. */
+  const targetMoves = (files, message = 'work of another task') => {
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(f.repo, name), content);
+    git(f.repo, 'add', '.');
+    git(f.repo, 'commit', '-m', message);
+    return git(f.repo, 'rev-parse', 'HEAD');
+  };
+  /** Runs the update and checks that neither the target branch nor its folder moved. */
+  const update = async () => {
+    const state = () => [git(f.repo, 'rev-parse', 'refs/heads/main'), git(f.repo, 'status', '--porcelain')];
+    const before = state();
+    const outcome = await f.workspaces.update(f.task.id);
+    assert.deepEqual(state(), before, 'the target is only read');
+    return outcome;
+  };
+  const head = () => git(copy.path, 'rev-parse', 'HEAD');
+  const subjects = () => git(copy.path, 'log', '--first-parent', '--format=%s').split('\n');
+  const changes = async () => {
+    const { files } = await readCopyChanges(await f.worktrees.get(id));
+    return files.map((file) => [file.path, file.status, file.uncommitted]);
+  };
+  const attributed = async (session = first) => {
+    const { changes, commits, warning } = await sessionProvenance(f.db, f.services.git, session);
+    assert.doesNotMatch(warning, /incertaine/);
+    return {
+      changes: changes.map((change) => [change.path, change.certainty]),
+      commits: commits.map((commit) => [commit.title, commit.certainty]),
+    };
+  };
+  return { ...f, first, copy, id, targetMoves, update, head, subjects, changes, attributed };
+}
+const blocked = ({ status, kind, reason }) => {
+  assert.equal(status, 'blocked');
+  return [kind, reason];
+};
+
+test('[SPEC-PL-7] a copy whose target did not move is left as it is, uncommitted files included', async () => {
+  const f = await startedCopy();
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  const head = f.head();
+  assert.deepEqual(await f.update(), { status: 'unchanged' });
+  assert.equal(f.head(), head, 'no commit');
+  assert.equal(git(f.copy.path, 'status', '--porcelain'), '?? added');
+});
+
+test('[SPEC-PL-7] the target is merged between two sub-tasks, whose commits only hold the work of the task', async () => {
+  const f = await startedCopy();
+  writeFileSync(join(f.copy.path, 'doc'), lines({ 2: 'first sub-task' }));
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  const target = f.targetMoves({ doc: lines({ 11: 'another task' }), other: 'another task\n' });
+  assert.deepEqual(await f.update(), { status: 'updated' });
+  assert.deepEqual(f.subjects().slice(0, 2), ['Copie : intégrer main', 'feat: the work of the task']);
+  assert.equal(git(f.copy.path, 'rev-parse', 'HEAD^2'), target);
+  assert.deepEqual(git(f.copy.path, 'show', '--format=', '--name-only', 'HEAD^1').split('\n'), ['added', 'doc']);
+  assert.equal(git(f.copy.path, 'status', '--porcelain'), '');
+  assert.deepEqual(await f.update(), { status: 'unchanged' }, 'the target is integrated once');
+
+  // The second sub-task edits a file of each origin: its own, one of the first sub-task, one the target brought.
+  const second = f.session();
+  await createWorkspaceInContext(f.db, second, f.project, f.workspaces.launchOptions(f.task.id).workspace);
+  writeFileSync(join(f.copy.path, 'doc'), lines({ 2: 'first sub-task', 6: 'second sub-task', 11: 'another task' }));
+  writeFileSync(join(f.copy.path, 'other'), 'another task\nsecond sub-task\n');
+  writeFileSync(join(f.copy.path, 'new'), 'second sub-task\n');
+  const attributed = {
+    changes: [
+      ['doc', 'workspace'],
+      ['new', 'workspace'],
+      ['other', 'workspace'],
+    ],
+    commits: [
+      ['Copie : intégrer main', 'uncertain'],
+      ['feat: the work of the task', 'workspace'],
+    ],
+  };
+  const { changes, commits } = await f.attributed();
+  assert.deepEqual({ changes: changes.sort(), commits }, attributed, 'nothing of the target is attributed');
+
+  assert.deepEqual(await f.workspaces.commit(f.task.id), { ok: true, detail: '1 commit(s)' });
+  assert.deepEqual(git(f.copy.path, 'show', '--format=', '--name-only', 'HEAD').split('\n'), ['doc', 'new', 'other']);
+  // « Relire »: the work of both sub-tasks, without what the target brought.
+  assert.deepEqual(await f.changes(), [
+    ['added', 'added', false],
+    ['doc', 'modified', false],
+    ['new', 'added', false],
+    ['other', 'modified', false],
+  ]);
+  const { patch } = await readCopyDiff(await f.worktrees.get(f.id), 'doc');
+  assert.match(patch, /^\+first sub-task$/m);
+  assert.match(patch, /^\+second sub-task$/m);
+  assert.doesNotMatch(patch, /^[+-]another task$/m);
+
+  assert.equal((await f.workspaces.integrate(f.task.id)).ok, true);
+  assert.equal(readFileSync(join(f.repo, 'other'), 'utf8'), 'another task\nsecond sub-task\n');
+  const history = git(f.repo, 'log', '--format=%s').split('\n');
+  assert.equal(history.filter((subject) => subject === 'work of another task').length, 1);
+  assert.equal(history.filter((subject) => subject === 'feat: the work of the task').length, 2);
+  assert.equal(history.filter((subject) => subject === 'Copie : intégrer main').length, 1);
+});
+
+test('[SPEC-PL-7] a sub-task may bring a file back to its first content after a commit of the copy', async () => {
+  const f = await startedCopy();
+  writeFileSync(join(f.copy.path, 'doc'), lines({ 2: 'first sub-task' }));
+  writeFileSync(join(f.copy.path, 'temporary'), 'first sub-task\n');
+  f.targetMoves({ file: 'another task\n' });
+  assert.deepEqual(await f.update(), { status: 'updated' });
+  writeFileSync(join(f.copy.path, 'doc'), lines());
+  writeFileSync(join(f.copy.path, 'file'), 'base\n');
+  rmSync(join(f.copy.path, 'temporary'));
+  const view = await f.worktrees.get(f.id);
+  assert.deepEqual(view.startingContent, [], 'this is work of the task, not content copied from the project');
+  assert.equal(view.changesSinceCreation.count, 3);
+  assert.deepEqual(await f.workspaces.commit(f.task.id), { ok: true, detail: '1 commit(s)' });
+  assert.equal(git(f.copy.path, 'status', '--porcelain'), '');
+  assert.deepEqual(await f.changes(), [['file', 'modified', false]]);
+});
+
+test('[SPEC-PL-7] a copy without work of its own is moved to its target, whose commits stay out of its provenance', async () => {
+  const f = await startedCopy();
+  const target = f.targetMoves({ doc: lines({ 11: 'another task' }) });
+  assert.deepEqual(await f.update(), { status: 'updated' });
+  assert.equal(f.head(), target, 'no merge commit');
+  assert.equal(git(f.copy.path, 'symbolic-ref', '--short', 'HEAD'), f.copy.branch);
+  assert.deepEqual(await f.attributed(), { changes: [], commits: [] });
+  assert.deepEqual(await f.workspaces.integrate(f.task.id), { ok: true, merged: false, detail: 'Rien à réintégrer.' });
+
+  const second = f.session();
+  await createWorkspaceInContext(f.db, second, f.project, f.workspaces.launchOptions(f.task.id).workspace);
+  writeFileSync(join(f.copy.path, 'doc'), lines({ 2: 'second sub-task', 11: 'another task' }));
+  const attributed = { changes: [['doc', 'workspace']], commits: [] };
+  assert.deepEqual([await f.attributed(), await f.attributed(second)], [attributed, attributed]);
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  const committed = { changes: [], commits: [['feat: the work of the task', 'workspace']] };
+  assert.deepEqual([await f.attributed(), await f.attributed(second)], [committed, committed]);
+  assert.equal((await f.workspaces.integrate(f.task.id)).merged, true);
+});
+
+test('[SPEC-PL-7] a file moved in the copy and modified in the target leaves its conflict in the copy', async () => {
+  const f = await startedCopy();
+  mkdirSync(join(f.copy.path, 'sources'));
+  renameSync(join(f.copy.path, 'doc'), join(f.copy.path, 'sources', 'doc'));
+  writeFileSync(join(f.copy.path, 'sources', 'doc'), lines({ 2: 'first sub-task' }));
+  f.targetMoves({ doc: lines({ 2: 'another task' }), other: 'another task\n' });
+  const conflict = { status: 'conflict', files: ['sources/doc'] };
+  assert.deepEqual(await f.update(), conflict);
+  assert.equal(f.subjects()[0], 'feat: the work of the task', 'the work of the copy is committed, not the merge');
+  const head = f.head();
+  assert.deepEqual(await f.update(), conflict, 'asked again, the same merge waits');
+  // The target moves again meanwhile: the merge in progress still is one of its commits.
+  f.targetMoves({ later: 'a third task\n' });
+  assert.deepEqual(await f.update(), conflict);
+  assert.equal(f.head(), head);
+  const context = await f.worktrees.conflictResolution(f.id);
+  assert.deepEqual(
+    context.files.map((file) => [file.path, file.ours, file.theirs]),
+    [['sources/doc', 'renamed', 'modified']],
+  );
+
+  writeFileSync(join(f.copy.path, 'sources', 'doc'), lines({ 2: 'both' }));
+  assert.equal((await f.workspaces.finishUpdate(f.task.id)).ok, true);
+  assert.deepEqual(await f.update(), { status: 'updated' }, 'then the later commit of the target');
+  writeFileSync(join(f.copy.path, 'new'), 'second sub-task\n');
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  assert.deepEqual(await f.changes(), [
+    ['doc', 'deleted', false],
+    ['new', 'added', false],
+    ['sources/doc', 'added', false],
+  ]);
+  assert.equal((await f.workspaces.integrate(f.task.id)).ok, true);
+  assert.equal(existsSync(join(f.repo, 'doc')), false);
+  assert.equal(readFileSync(join(f.repo, 'sources', 'doc'), 'utf8'), lines({ 2: 'both' }));
+});
+
+test('[SPEC-PL-7] a copy that cannot be committed is not updated, and says why', async () => {
+  const f = await startedCopy();
+  writeFileSync(join(f.copy.path, '.env'), 'API_TOKEN=abcdef1234567890abcdef1234567890\n');
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  f.targetMoves({ other: 'another task\n' });
+  const outcome = await f.update();
+  const [kind, reason] = blocked(outcome);
+  assert.equal(kind, 'copy-dirty');
+  assert.match(reason, /écarté.*\.env/);
+  assert.equal(outcome.fingerprint, (await f.worktrees.get(f.id)).fingerprint, 'the state it was refused on');
+  assert.equal(existsSync(join(f.copy.path, 'other')), false, 'nothing merged');
+  rmSync(join(f.copy.path, '.env'));
+  writeFileSync(join(f.copy.path, 'more'), 'first sub-task\n');
+  const { proposeCommits } = f.commits;
+  f.commits.proposeCommits = async () => assert.fail('quota reached');
+  assert.deepEqual(blocked(await f.update()), ['copy-dirty', 'quota reached']);
+  f.commits.proposeCommits = proposeCommits;
+  assert.deepEqual(await f.update(), { status: 'updated' });
+});
+
+test('[SPEC-PL-7] the starting content of a copy holds its update until it is removed', async () => {
+  const f = await fixture();
+  writeFileSync(join(f.repo, 'file'), 'work in the project folder\n');
+  const copy = await createWorkspace(f.db, f.session(), f.project, { isolateForTask: f.task.id });
+  await rememberWorktree(f.db, copy);
+  assert.deepEqual(await f.workspaces.update(f.task.id), { status: 'unchanged' });
+  writeFileSync(join(f.repo, 'other'), 'another task\n');
+  git(f.repo, 'add', 'other');
+  git(f.repo, 'commit', '-m', 'other');
+  const [kind, reason] = blocked(await f.workspaces.update(f.task.id));
+  assert.equal(kind, 'starting-content');
+  assert.match(reason, /file/);
+  await f.worktrees.discardInherited(f.worktrees.taskCopy(f.task.id).id);
+  // The removal brings the target itself: the update has nothing left to do.
+  assert.deepEqual(await f.workspaces.update(f.task.id), { status: 'unchanged' });
+  assert.equal(existsSync(join(copy.path, 'other')), true);
+});
+
+test('[SPEC-PL-7] a session at work in the copy makes its update wait', async () => {
+  const f = await startedCopy();
+  f.targetMoves({ other: 'another task\n' });
+  const status = (value) => f.db.connection.prepare('UPDATE sessions SET status = ? WHERE id = ?').run(value, f.first);
+  status('running');
+  const [kind, reason] = blocked(await f.update());
+  assert.equal(kind, 'busy');
+  assert.match(reason, /Session Sous-tâche/);
+  status('idle');
+  assert.deepEqual(await f.update(), { status: 'updated' }, 'an idle session does not hold it');
+});
+
+test('[SPEC-PL-7] a Git operation or lock left in the copy holds its update', async () => {
+  const f = await startedCopy();
+  writeFileSync(join(f.copy.path, 'file'), 'first sub-task\n');
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  const target = f.targetMoves({ file: 'another task\n' });
+  for (const operation of ['cherry-pick', 'rebase']) {
+    assert.throws(() => git(f.copy.path, operation, target));
+    const [kind, reason] = blocked(await f.update());
+    assert.equal(kind, 'operation');
+    assert.match(reason, new RegExp(operation));
+    git(f.copy.path, operation, '--abort');
+  }
+  // A merge of something else than the target is not its update.
+  git(f.copy.path, 'branch', 'elsewhere', 'HEAD~1');
+  git(f.repo, 'worktree', 'add', join(f.directory, 'elsewhere'), 'elsewhere');
+  writeFileSync(join(f.directory, 'elsewhere', 'file'), 'elsewhere\n');
+  git(join(f.directory, 'elsewhere'), 'commit', '-am', 'elsewhere');
+  assert.throws(() => git(f.copy.path, 'merge', 'elsewhere'));
+  assert.equal(blocked(await f.update())[0], 'operation');
+  git(f.copy.path, 'merge', '--abort');
+
+  const lock = join(git(f.copy.path, 'rev-parse', '--absolute-git-dir'), 'index.lock');
+  writeFileSync(lock, '');
+  assert.equal(blocked(await f.update())[0], 'busy', 'a Git at work ends by itself');
+  const old = new Date(Date.now() - 11 * 60_000);
+  utimesSync(lock, old, old);
+  assert.equal(blocked(await f.update())[0], 'operation');
+  rmSync(lock);
+  assert.deepEqual(await f.update(), { status: 'conflict', files: ['file'] });
+});
+
+test('[SPEC-PL-7] a merge commit Git refuses stays in progress, to be finished once the cause is fixed', async () => {
+  const f = await startedCopy();
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  f.targetMoves({ other: 'another task\n' });
+  const hook = join(f.repo, '.git', 'hooks', 'commit-msg');
+  writeFileSync(hook, "#!/bin/sh\necho 'commit-msg refuses' >&2\nexit 1\n", { mode: 0o755 });
+  const [kind, reason] = blocked(await f.update());
+  assert.equal(kind, 'unfinished');
+  assert.match(reason, /commit-msg refuses/);
+  assert.equal(blocked(await f.update())[0], 'unfinished', 'it is not merged a second time');
+  rmSync(hook);
+  assert.equal((await f.workspaces.finishUpdate(f.task.id)).ok, true);
+  assert.deepEqual(await f.update(), { status: 'unchanged' });
+});
+
+test('[SPEC-PL-7] a copy or a target that is gone is named', async () => {
+  const f = await startedCopy();
+  assert.equal(blocked(await f.workspaces.update('another-task'))[0], 'missing');
+  f.targetMoves({ other: 'another task\n' });
+  git(f.repo, 'checkout', '-b', 'elsewhere');
+  const [closed, reason] = blocked(await f.update());
+  assert.equal(closed, 'target');
+  assert.match(reason, /ouverte dans aucun dossier/);
+  git(f.repo, 'branch', '-m', 'main', 'renamed');
+  assert.equal(blocked(await f.workspaces.update(f.task.id))[0], 'target');
+  git(f.repo, 'branch', '-m', 'renamed', 'main');
+  git(f.repo, 'checkout', 'main');
+  assert.deepEqual(await f.update(), { status: 'updated' });
+});
+
+/** A run between two sub-tasks, on a real copy: `restart` gives the server that takes over the same database. */
+async function betweenSubtasks() {
+  const { Scheduler } = await import('../server/scheduler.ts');
+  const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
+  const f = await startedCopy();
+  const sql = f.db.connection;
+  sql
+    .prepare(
+      `INSERT INTO task_analyses (id, task_id, "trigger", status, verdict, created_at) VALUES (?, ?, 'created', 'done', 'autonomous', 1)`,
+    )
+    .run(randomUUID(), f.task.id);
+  for (const [position, status, session] of [
+    [1, 'done', f.first],
+    [2, 'todo', null],
+  ])
+    sql
+      .prepare(
+        `INSERT INTO task_subtasks (id, task_id, position, title, detail, done_criterion, confidence, status, session_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '', '', 1, ?, ?, 1, 1)`,
+      )
+      .run(randomUUID(), f.task.id, position, `Étape ${position}`, status, session);
+  f.db.updateTask(f.task.id, { validatedAt: 1, status: 'started' });
+  f.openRun();
+  const launched = [];
+  const clock = { at: Date.now() };
+  /** The sessions « Conflits · … », idle once launched; `resolving` runs before one is, as an agent that fails would. */
+  const resolvers = [];
+  const agent = { resolving: async () => {} };
+  const notices = [];
+  const serve = (workspaces, worktrees) => {
+    const conflicts = new ConflictSessions(
+      f.db,
+      worktrees.services.catalog,
+      {
+        create: async (project, { prompt }, { title, workspace }) => {
+          await agent.resolving();
+          const id = f.session({ title, prompt, status: 'idle' });
+          await createWorkspaceInContext(f.db, id, project, workspace);
+          resolvers.push(id);
+          return f.db.getSession(id);
+        },
+      },
+      worktrees,
+    );
+    const scheduler = new Scheduler(f.db, new SchedulerSettingsStore(join(f.directory, 'settings')), workspaces, {
+      createSession: async (project, _overrides, { workspace }) => {
+        const id = f.session();
+        await createWorkspaceInContext(f.db, id, project, workspace);
+        launched.push({ id, head: f.head(), merging: git(f.copy.path, 'status').includes('merging') });
+        return f.db.getSession(id);
+      },
+      kill: (id) => f.db.updateSession(id, { status: 'exited' }) !== null,
+      deleteSession: async () => {},
+      alert: () => {},
+      type: async () => true,
+      resolveConflicts: async () => (await conflicts.launch(f.id)).id,
+      notify: (text) => notices.push(text),
+      pickAccount: async () => ({ account: null, load: 0 }),
+      now: () => clock.at,
+    });
+    /** One pass five seconds later, with the update it starts and the look at what holds the sub-task. */
+    const pass = async () => {
+      clock.at += 5000;
+      await scheduler.tick();
+      await Promise.all([...scheduler.execution.watched.values()].map((entry) => entry.looking));
+      while (scheduler.execution.finishing.size > 0) {
+        await Promise.all(scheduler.execution.finishing.values());
+        await new Promise(setImmediate);
+      }
+    };
+    return { scheduler, pass, conflicts };
+  };
+  const restart = () => {
+    const services = createServices(f.db);
+    const worktrees = new WorktreeManager(f.db, services);
+    const commits = new AutomaticCommits(f.db, services);
+    commits.proposeCommits = f.commits.proposeCommits;
+    const workspaces = new TaskWorkspaces(worktrees, commits, automaticCommitContexts(f.db, worktrees, services));
+    const server = serve(workspaces, worktrees);
+    server.scheduler.recover();
+    return { ...server, workspaces };
+  };
+  const run = () => {
+    const [{ status, reason, copyUpdate }] = server.scheduler.runs.list(f.task.id);
+    return { status, reason, hold: copyUpdate && (copyUpdate.kind ?? copyUpdate.status) };
+  };
+  const server = serve(f.workspaces, f.worktrees);
+  /** What the list of the integrations says of the update that holds the next sub-task; undefined when it is not in it. */
+  const listed = async () => {
+    const [entry] = parsePendingIntegrations({ integrations: await f.worktrees.pendingIntegrations() }).integrations;
+    if (entry === undefined) return undefined;
+    assert.deepEqual([entry.taskId, entry.run.status, entry.copy.id], [f.task.id, 'active', f.id]);
+    assert.deepEqual(entry.copy.taskRun, entry.run, 'the copy says the same');
+    return entry.run.update;
+  };
+  return { ...f, ...server, listed, launched, resolvers, agent, notices, restart, run };
+}
+
+test('[SPEC-PL-7] the next sub-task starts at once on a copy whose target did not move (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  const head = f.head();
+  await f.pass();
+  assert.deepEqual(f.launched, [{ id: f.launched[0]?.id, head, merging: false }]);
+  assert.equal(git(f.copy.path, 'status', '--porcelain'), '?? added', 'no commit');
+});
+
+test('[SPEC-PL-7] the next sub-task starts after a clean merge of the target (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  const target = f.targetMoves({ other: 'another task\n' });
+  await f.pass();
+  assert.deepEqual([f.launched.length, f.run().hold], [0, null], 'updated, the launch is for the next pass');
+  await f.pass();
+  assert.equal(f.launched.length, 1);
+  assert.equal(git(f.copy.path, 'rev-parse', 'HEAD^2'), target);
+  assert.equal(f.launched[0].head, f.head(), 'the session finds the merge done');
+  assert.equal(git(f.repo, 'rev-parse', 'HEAD'), target, 'the target is only read');
+});
+
+test('[SPEC-PL-7] conflicts hold the next sub-task, across a restart, until the merge is finished (real Git)', async () => {
+  const f = await betweenSubtasks();
+  mkdirSync(join(f.copy.path, 'sources'));
+  renameSync(join(f.copy.path, 'doc'), join(f.copy.path, 'sources', 'doc'));
+  writeFileSync(join(f.copy.path, 'sources', 'doc'), lines({ 2: 'first sub-task' }));
+  f.targetMoves({ doc: lines({ 2: 'another task' }) });
+  await f.pass();
+  assert.equal(f.run().hold, 'conflict');
+  const head = f.head();
+  const next = f.restart();
+  for (let pass = 0; pass < 3; pass++) await next.pass();
+  assert.deepEqual([f.launched.length, f.run().hold, f.head()], [0, 'conflict', head]);
+  writeFileSync(join(f.copy.path, 'sources', 'doc'), lines({ 2: 'both' }));
+  await next.pass();
+  assert.equal(f.run().hold, 'conflict', 'resolved, not finished yet');
+  assert.equal((await next.workspaces.finishUpdate(f.task.id)).ok, true);
+  await next.pass();
+  await next.pass();
+  assert.deepEqual([f.launched.length, f.run()], [1, { status: 'active', reason: null, hold: null }]);
+});
+
+test('[SPEC-PL-7] one session resolves the conflicts of a copy, closed before the next sub-task starts (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'file'), 'first sub-task\n');
+  f.targetMoves({ file: 'another task\n' });
+  await f.pass();
+  const [id] = f.resolvers;
+  f.db.updateSession(id, { status: 'running' });
+  assert.deepEqual(await f.listed(), { state: 'resolving', reason: 'Conflits en cours de résolution', sessionId: id });
+  f.db.updateSession(id, { status: 'idle' });
+  assert.deepEqual(await f.listed(), {
+    state: 'owner',
+    reason: 'À toi : relis la résolution des conflits, puis termine la mise à jour.',
+    sessionId: id,
+  });
+  const session = f.db.getSession(id);
+  assert.equal(session.title, 'Conflits · Sous-tâche');
+  assert.equal(sessionWorkspaces(f.db).get(id).path, f.copy.path, 'in the copy');
+  assert.equal(f.db.getTask(f.task.id).sessionId, null);
+  assert.match(session.prompt, /Tâche en cours dans cette copie[^\n]*« Une tâche »/, 'without a session on the task');
+  assert.match(session.prompt, /Avant de lancer la sous-tâche suivante, Cerebro met la copie à jour avec main/);
+  assert.doesNotMatch(session.prompt, /L’utilisateur a lancé/);
+  assert.equal((await f.worktrees.get(f.id)).resolver.sessionId, id);
+  await assert.rejects(f.conflicts.launch(f.id), (cause) => cause.taken && cause.sessionId === id);
+
+  const next = f.restart();
+  for (let pass = 0; pass < 2; pass++) await next.pass();
+  f.db.updateSession(id, { status: 'exited' });
+  f.db.deleteSession(id);
+  for (let pass = 0; pass < 2; pass++) await next.pass();
+  assert.deepEqual([f.resolvers.length, f.launched.length, f.run().hold], [1, 0, 'conflict'], 'one per merge');
+
+  // « Résoudre avec l'IA » replaces it, then the owner finishes the update.
+  const { id: second } = await next.conflicts.launch(f.id);
+  await next.pass();
+  writeFileSync(join(f.copy.path, 'file'), 'both\n');
+  assert.equal((await next.workspaces.finishUpdate(f.task.id)).ok, true);
+  assert.equal(f.db.getSession(second).status, 'idle');
+  await next.pass();
+  assert.equal(f.db.getSession(second).status, 'exited');
+  await next.pass();
+  assert.deepEqual([f.launched.length, f.resolvers.length, f.notices], [1, 2, []]);
+  assert.equal(f.launched[0].merging, false);
+
+  // Another merge has its own session.
+  f.db.updateSession(f.launched[0].id, { status: 'exited' });
+  f.db.connection.prepare("UPDATE task_subtasks SET status = 'todo', session_id = NULL WHERE position = 2").run();
+  f.db.updateTask(f.task.id, { sessionId: null });
+  f.targetMoves({ file: 'a third task\n' });
+  await next.pass();
+  assert.deepEqual([f.resolvers.length, f.run().hold], [3, 'conflict']);
+});
+
+test('[SPEC-PL-7] a resolution session that cannot be launched leaves its reason, whatever the restarts (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'file'), 'first sub-task\n');
+  f.targetMoves({ file: 'another task\n' });
+  const { resolutionSettings } = f.project;
+  f.db.updateProject(f.project.id, { resolutionSettings: { ...resolutionSettings, model: 'gone', effort: 'unknown' } });
+  await f.pass();
+  assert.match(f.run().reason, /n’a pas pu être lancée : Le modèle ou l’effort de résolution n’est plus proposé/);
+  assert.deepEqual(await f.listed(), { state: 'owner', reason: `À toi : ${f.run().reason}` });
+  f.db.updateProject(f.project.id, { resolutionSettings });
+  const next = f.restart();
+  await next.pass();
+  assert.deepEqual([f.resolvers.length, f.notices.length, f.launched.length], [0, 1, 0]);
+  await next.conflicts.launch(f.id);
+  await next.pass();
+  assert.match(f.run().reason, /1 fichier\(s\) en conflit/);
+
+  const other = await betweenSubtasks();
+  writeFileSync(join(other.copy.path, 'file'), 'first sub-task\n');
+  other.targetMoves({ file: 'another task\n' });
+  other.agent.resolving = async () => {
+    throw new Error('codex introuvable');
+  };
+  await other.pass();
+  assert.match(other.run().reason, /n’a pas pu être lancée : codex introuvable/);
+  assert.equal((await other.worktrees.get(other.id)).mergeInProgress, true, 'the conflicts wait in the copy');
+});
+
+test('[SPEC-PL-7] a merge given up in the Git screen holds the next sub-task until it is tried again (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'file'), 'first sub-task\n');
+  f.targetMoves({ file: 'another task\n' });
+  await f.pass();
+  assert.equal(f.run().hold, 'conflict');
+  await f.worktrees.abortTargetUpdate(f.id);
+  for (let pass = 0; pass < 3; pass++) await f.pass();
+  assert.equal(f.run().hold, 'abandoned');
+  assert.equal((await f.worktrees.get(f.id)).mergeInProgress, false, 'the same merge does not start again');
+  assert.deepEqual(await f.listed(), { state: 'blocked', kind: 'abandoned', reason: f.run().reason });
+  await f.scheduler.retryUpdate(f.scheduler.runs.open(f.task.id).id);
+  await f.pass();
+  assert.equal(f.run().hold, 'conflict');
+  assert.deepEqual(
+    [f.launched.length, f.resolvers.length],
+    [0, 2],
+    'the merge the owner asked for again has its session',
+  );
+});
+
+test('[SPEC-PL-7] a copy that cannot be committed holds the next sub-task until it can (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  writeFileSync(join(f.copy.path, '.env'), 'API_TOKEN=abcdef1234567890abcdef1234567890\n');
+  f.targetMoves({ other: 'another task\n' });
+  await f.pass();
+  assert.equal(f.run().hold, 'copy-dirty');
+  assert.match(f.run().reason, /\.env/);
+  assert.deepEqual(await f.listed(), { state: 'blocked', kind: 'copy-dirty', reason: f.run().reason });
+  const operations = f.commits.list().length;
+  for (let pass = 0; pass < 3; pass++) await f.pass();
+  assert.equal(f.commits.list().length, operations, 'the same state is not tried again');
+  rmSync(join(f.copy.path, '.env'));
+  for (let pass = 0; pass < 3; pass++) await f.pass();
+  assert.deepEqual([f.launched.length, f.run().hold], [1, null]);
+  assert.equal(await f.listed(), undefined, 'nothing holds it any more');
+  assert.equal(existsSync(join(f.copy.path, 'other')), true);
+});
+
+test('[SPEC-PL-7] a server that stopped during the commit of the copy takes the update up again (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  f.targetMoves({ other: 'another task\n' });
+  const { proposeCommits } = f.commits;
+  let asked;
+  const reached = new Promise((resolve) => (asked = resolve));
+  f.commits.proposeCommits = () => {
+    asked();
+    return new Promise(() => {});
+  };
+  await f.scheduler.tick();
+  await reached;
+  assert.deepEqual([f.run().status, f.run().hold], ['active', 'running']);
+  f.commits.proposeCommits = proposeCommits;
+  const next = f.restart();
+  assert.deepEqual([f.run().status, f.run().hold], ['active', 'interrupted']);
+  await next.pass();
+  await next.pass();
+  assert.equal(f.launched.length, 1);
+  assert.deepEqual(f.subjects().slice(0, 2), ['Copie : intégrer main', 'feat: the work of the task']);
+});
+
+test('[SPEC-PL-7] a clean merge the server left uncommitted is finished at the next start (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'added'), 'first sub-task\n');
+  assert.equal((await f.workspaces.commit(f.task.id)).ok, true);
+  const target = f.targetMoves({ other: 'another task\n' });
+  git(f.copy.path, 'merge', '--no-ff', '--no-commit', '-m', 'Copie : intégrer main', target);
+  f.scheduler.runs.update(f.scheduler.runs.open(f.task.id).id, { copyUpdate: { status: 'running' } });
+  const next = f.restart();
+  await next.pass();
+  await next.pass();
+  assert.deepEqual([f.launched.length, f.launched[0]?.merging, f.run().hold], [1, false, null]);
+  assert.equal(git(f.copy.path, 'rev-parse', 'HEAD^2'), target);
+  assert.equal(f.subjects()[0], 'Copie : intégrer main');
+});
+
+test('[SPEC-PL-7] a rebase left in the copy, then the lock of a dead Git, are lifted from the copy (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'file'), 'first sub-task\n');
+  git(f.copy.path, 'commit', '-am', 'first sub-task');
+  const branch = git(f.copy.path, 'symbolic-ref', 'HEAD');
+  const head = f.head();
+  f.targetMoves({ file: 'another task\n' });
+  assert.throws(() => git(f.copy.path, 'rebase', 'main'));
+  await f.pass();
+  const line = async () => {
+    const [entry] = parsePendingIntegrations({ integrations: await f.worktrees.pendingIntegrations() }).integrations;
+    const hold = holdOf(entry.copy, entry.run);
+    assert.deepEqual([hold.lines.length, hold.validate, hold.retry], [1, false, true]);
+    return [hold.lines[0].text, hold.lines[0].files, hold.lines[0].abandon?.label];
+  };
+  assert.equal(f.run().hold, 'operation');
+  assert.deepEqual(await line(), [
+    'Rebase en cours dans la copie, 1 fichier encore en conflit.',
+    ['file'],
+    'Annuler le rebase',
+  ]);
+  await assert.rejects(f.worktrees.settleCopyOperation(f.id, 'finish', 'rebase'), /encore en conflit : file/);
+  await assert.rejects(f.worktrees.settleCopyOperation(f.id, 'abort', 'merge'), /dans la copie n’est plus la même/);
+  await f.worktrees.settleCopyOperation(f.id, 'abort', 'rebase');
+  assert.deepEqual([git(f.copy.path, 'symbolic-ref', 'HEAD'), f.head()], [branch, head]);
+
+  const lock = join(git(f.copy.path, 'rev-parse', '--absolute-git-dir'), 'index.lock');
+  writeFileSync(lock, '');
+  await assert.rejects(f.worktrees.settleCopyOperation(f.id, 'abort', 'lock'), /récent/);
+  const old = new Date(Date.now() - 11 * 60_000);
+  utimesSync(lock, old, old);
+  await f.pass();
+  await f.pass();
+  assert.equal(f.run().hold, 'operation');
+  assert.deepEqual(await line(), [
+    'Un verrou Git est resté dans la copie depuis plus de 10 minutes.',
+    [],
+    'Retirer le verrou',
+  ]);
+  await f.worktrees.settleCopyOperation(f.id, 'abort', 'lock');
+  await f.pass();
+  await f.pass();
+  assert.equal(f.run().hold, 'conflict', 'the update is made again by itself once the lock is gone');
 });

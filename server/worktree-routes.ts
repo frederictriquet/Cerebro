@@ -14,7 +14,7 @@ export function registerWorktreeRoutes(app: FastifyInstance, db: CerebroDatabase
   const manager = new WorktreeManager(db, services, { listFreshMs: LIST_FRESH_MS });
   const { attempt } = routeErrors(statusCodeOf(WorktreeError, 409));
   app.get('/api/worktrees', async (_request, reply) => attempt(reply, () => manager.list()));
-  // [SPEC-PL-7] The finished tasks that wait to be integrated, with what holds each of them now.
+  // [SPEC-PL-7] The finished tasks that wait to be integrated and those held by the update of their copy, each with why.
   app.get('/api/integrations', async (_request, reply) =>
     attempt(reply, async () => ({ integrations: await manager.pendingIntegrations() })),
   );
@@ -71,6 +71,13 @@ export function registerWorktreeRoutes(app: FastifyInstance, db: CerebroDatabase
           action,
           (request.body as { kind?: unknown } | undefined)?.kind,
         ),
+      ),
+    );
+  // [SPEC-PL-7] The one left in the copy itself, that holds its update between two sub-tasks.
+  for (const action of ['finish', 'abort'] as const)
+    app.post<{ Params: { id: string } }>(`/api/worktrees/:id/copy-operation/${action}`, async (request, reply) =>
+      attempt(reply, () =>
+        manager.settleCopyOperation(request.params.id, action, (request.body as { kind?: unknown } | undefined)?.kind),
       ),
     );
   app.post<{ Params: { id: string } }>('/api/worktrees/:id/discard-inherited', async (request, reply) =>

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { CerebroDatabase } from './db.ts';
 import { directoriesOf, type GitDirectories } from './git-directories.ts';
 import { runGit } from './git-process.ts';
@@ -15,11 +16,12 @@ import {
   remainingConflictMarkers,
   type OperationReading,
 } from './git-operation.ts';
-import { mergeCommitReflog } from './git-reflog.ts';
+import { COPY_UPDATE_REFLOG, mergeCommitReflog } from './git-reflog.ts';
 import type { Services } from './services.ts';
 import { canonicalWorktreePath, pathWithin } from './worktree-gate.ts';
+import { copyUpdateState } from './copy-update.ts';
 import { repositoryActivity, sessionBusy, type RepositoryActivity } from './repository-activity.ts';
-import { copyIgnoredContext, sessionWorkspaces, workspaceFor } from './provenance.ts';
+import { copyIgnoredContext, isInherited, restartProvenance, sessionWorkspaces, workspaceFor } from './provenance.ts';
 import { regularFileSignature, workspaceFileSignature } from './workspace-files.ts';
 import { branchLabel, git, GitError, gitEnv, parseStatusZ, repositoryRoot, splitZ } from './git.ts';
 import {
@@ -27,6 +29,7 @@ import {
   INTEGRATION_CONFLICTS,
   type AutomaticCleanup,
   type CopyTaskRun,
+  type CopyUpdateHold,
   type IntegrationBlock,
   type PendingIntegration,
   type PreparedWorktreeOperation,
@@ -85,6 +88,14 @@ export class WorktreeError extends Error {
     super(message);
     this.statusCode = statusCode;
   }
+}
+/** What `copyRun` reads of `task_runs`. */
+interface CopyRunRow {
+  id: string;
+  status: CopyTaskRun['status'];
+  review: number;
+  reason: string | null;
+  copy_update: string | null;
 }
 interface RegisteredWorktree {
   path: string;
@@ -602,6 +613,8 @@ async function inspectStatus(
 }
 /** Whether a merge, rebase, cherry-pick or revert is in progress in the copy, and its files still in conflict. */
 async function inspectMergeInProgress(path: string, gitDir: string, view: WorktreeView): Promise<void> {
+  const operation = await readOperation(path);
+  view.gitOperation = operation && { kind: operation.kind, ready: operation.ready };
   view.mergeInProgress = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some(
     (name) => existsSync(join(gitDir, name)),
   );
@@ -713,6 +726,8 @@ async function inspectFingerprint(
       targetState,
       hash(index),
       entry.locked,
+      // Its removal is what an update refused on it waits for; a recent lock comes and goes with every Git command.
+      view.gitOperation?.kind === 'lock' && view.gitOperation.ready,
     ]),
   );
 }
@@ -1272,7 +1287,8 @@ export class WorktreeManager {
   }
   /**
    * The inventory of a scope. With `listFreshMs`, the last listing answers at once as long as no copy record was
-   * written since; once it is older than `listFreshMs` it still answers, and is read again in the background.
+   * written since; once it is older than `listFreshMs` it still answers, and is read again in the background. It is
+   * also read again when the run of a task has moved, which writes no copy record; the answer says that run as it is.
    */
   async list(projectId?: string): Promise<WorktreeInventory> {
     const key = projectId ?? '';
@@ -1282,10 +1298,22 @@ export class WorktreeManager {
       view.integrationBlocks?.some((block) => block.kind === 'computing'),
     );
     if (last !== undefined && last.writes === recordWrites && forecasting !== true) {
-      if (Date.now() - last.at >= this.listFreshMs) this.readAgain(key, projectId);
-      return last.value;
+      const value = this.withRunsOfNow(last.value);
+      if (value !== last.value || Date.now() - last.at >= this.listFreshMs) this.readAgain(key, projectId);
+      return value;
     }
     return this.read(key, projectId);
+  }
+  /** [SPEC-PL-7] The same inventory when no run has moved since it was read. */
+  private withRunsOfNow(inventory: WorktreeInventory): WorktreeInventory {
+    let moved = false;
+    const worktrees = inventory.worktrees.map((view) => {
+      const taskRun = this.taskRunOf(view);
+      if (isDeepStrictEqual(taskRun, view.taskRun ?? null)) return view;
+      moved = true;
+      return { ...view, taskRun };
+    });
+    return moved ? { ...inventory, worktrees } : inventory;
   }
   private read(key: string, projectId?: string): Promise<WorktreeInventory> {
     const current = this.listings.get(key);
@@ -1438,6 +1466,7 @@ export class WorktreeManager {
       integration: 'unknown',
       published: null,
       mergeInProgress: false,
+      gitOperation: null,
       activeSessions: [],
       mergeBlockers: [],
       integrationBlocks: [],
@@ -1460,40 +1489,50 @@ export class WorktreeManager {
     if (record.taskId === undefined) return null;
     const statuses = OPEN_RUN_STATUSES.map(() => '?').join(',');
     const row = this.db.connection
-      .prepare(`SELECT id, status, review, reason FROM task_runs WHERE task_id = ? AND status IN (${statuses}) LIMIT 1`)
-      .get(record.taskId, ...OPEN_RUN_STATUSES) as
-      { id: string; status: CopyTaskRun['status']; review: number; reason: string | null } | undefined;
-    return row === undefined ? null : { id: row.id, status: row.status, review: row.review === 1, reason: row.reason };
+      .prepare(
+        `SELECT id, status, review, reason, copy_update FROM task_runs WHERE task_id = ? AND status IN (${statuses}) LIMIT 1`,
+      )
+      .get(record.taskId, ...OPEN_RUN_STATUSES) as CopyRunRow | undefined;
+    return row === undefined ? null : this.copyRun(row);
+  }
+  private copyRun(row: CopyRunRow): CopyTaskRun {
+    const hold = row.copy_update === null ? null : (JSON.parse(row.copy_update) as CopyUpdateHold);
+    const update = row.status === 'active' ? copyUpdateState(hold, row.reason, (id) => this.db.getSession(id)) : null;
+    return {
+      id: row.id,
+      status: row.status,
+      review: row.review === 1,
+      reason: row.reason,
+      ...(update === null ? {} : { update }),
+    };
   }
   /**
-   * [SPEC-PL-7] The finished tasks that wait to be integrated, the oldest first, each with its copy read from Git now:
-   * the reasons shown are those of this moment, not those of the last attempt.
+   * [SPEC-PL-7] The finished tasks that wait to be integrated and those whose next sub-task is held by the update of
+   * their copy, the oldest first, each with its copy read from Git now: the reasons shown are those of this moment, not
+   * those of the last attempt.
    */
   async pendingIntegrations(): Promise<PendingIntegration[]> {
     const rows = this.db.connection
       .prepare(
-        `SELECT r.id, r.task_id, r.review, r.reason, r.updated_at, t.project_id, t.text
-         FROM task_runs r JOIN tasks t ON t.id = r.task_id WHERE r.status = 'to-validate' ORDER BY r.updated_at, r.rowid`,
+        `SELECT r.id, r.status, r.review, r.reason, r.copy_update, r.task_id, r.updated_at, t.project_id, t.text
+         FROM task_runs r JOIN tasks t ON t.id = r.task_id
+         WHERE r.status = 'to-validate' OR (r.status = 'active' AND r.copy_update IS NOT NULL)
+         ORDER BY r.updated_at, r.rowid`,
       )
-      .all() as {
-      id: string;
-      task_id: string;
-      review: number;
-      reason: string | null;
-      updated_at: number;
-      project_id: string;
-      text: string;
-    }[];
-    if (rows.length === 0) return [];
+      .all() as unknown as (CopyRunRow & { task_id: string; updated_at: number; project_id: string; text: string })[];
+    const waiting = rows
+      .map((row) => ({ row, run: this.copyRun(row) }))
+      .filter(({ run }) => run.status === 'to-validate' || run.update !== undefined);
+    if (waiting.length === 0) return [];
     await this.sync();
     return Promise.all(
-      rows.map(async (row) => {
+      waiting.map(async ({ row, run }) => {
         const copy = this.taskCopy(row.task_id);
         return {
           taskId: row.task_id,
           projectId: row.project_id,
           title: taskExcerpt(row.text),
-          run: { id: row.id, status: 'to-validate' as const, review: row.review === 1, reason: row.reason },
+          run,
           since: row.updated_at,
           copy: copy === null ? null : await this.inspect(copy),
         };
@@ -1532,7 +1571,7 @@ export class WorktreeManager {
     const changed: string[] = [];
     const starting: StartingContent[] = [];
     for (const file of files) {
-      const inherited = workspace.baseline[file] === (await workspaceFileSignature(join(record.path, file)));
+      const inherited = isInherited(workspace, file, await workspaceFileSignature(join(record.path, file)));
       if (!inherited) changed.push(file);
       if ((inherited || workspace.initialDirty.includes(file)) && starting.length < 100) {
         const found = await this.findStarting(record.path, workspace, view.targetPath, view.targetHead, file).catch(
@@ -1887,7 +1926,8 @@ export class WorktreeManager {
   }
   /**
    * Merges the target into the copy, so conflicts are resolved in the copy rather than in the target's folder.
-   * A clean merge is committed at once; otherwise the merge stays in progress in the copy.
+   * A clean merge is committed at once; otherwise the merge stays in progress in the copy. A copy without any commit of
+   * its own is moved to the target, without a merge commit [SPEC-PL-7].
    */
   async updateFromTarget(id: string): Promise<WorktreeView> {
     const view = await this.get(id);
@@ -1901,15 +1941,24 @@ export class WorktreeManager {
       throw new WorktreeError('La copie contient déjà tous les commits de la cible.');
     const release = this.services.gate.lock([view.path]);
     try {
+      if (view.ahead === 0) {
+        await git(view.path, ['merge', '--ff-only', view.targetHead], {
+          env: { GIT_REFLOG_ACTION: COPY_UPDATE_REFLOG },
+        });
+        await restartProvenance(this.db, view.path);
+        return await this.inspect(this.record(id));
+      }
+      // The session of an earlier merge given up outside Cerebro is not the one of this merge.
+      this.forgetResolver(id);
       const message = `Copie : intégrer ${branchLabel(view.targetBranch, 'la cible')}`;
-      const clean = await git(view.path, ['merge', '--no-ff', '--no-commit', '-m', message, view.targetHead]).then(
-        () => true,
-        () => false,
+      const failure = await git(view.path, ['merge', '--no-ff', '--no-commit', '-m', message, view.targetHead]).then(
+        () => null,
+        (cause: unknown) => (cause instanceof GitError && cause.stderr.trim()) || errorMessage(cause),
       );
       // Committed apart from the merge, so the branch history records a commit, as for the conversation's own commits.
-      if (clean) await commitTargetUpdate(view.path);
+      if (failure === null) await commitTargetUpdate(view.path);
       else if (!existsSync(join((await git(view.path, ['rev-parse', '--absolute-git-dir'])).trim(), 'MERGE_HEAD')))
-        throw new WorktreeError('Git n’a pas pu commencer la mise à jour de la copie.');
+        throw new WorktreeError(`Git n’a pas pu commencer la mise à jour de la copie : ${failure}`);
       return await this.inspect(this.record(id));
     } finally {
       release();
@@ -1944,17 +1993,31 @@ export class WorktreeManager {
     for (const running of [this.services.pushes, this.services.pulls])
       if ((await running?.current(folder))?.status === 'running')
         throw new WorktreeError('Un push ou un pull est en cours dans le dossier cible.');
+    await this.endOperation(folder, action, kind, 'le dossier cible');
+    return this.get(id);
+  }
+  /**
+   * [SPEC-PL-7] The same for the Git operation left in the copy itself, that holds the update between two sub-tasks. The
+   * merge of the target has its own way out (`finishTargetUpdate`, `abortTargetUpdate`).
+   */
+  async settleCopyOperation(id: string, action: 'finish' | 'abort', kind: unknown): Promise<WorktreeView> {
+    const view = await this.get(id);
+    await this.assertEditable(view);
+    await this.endOperation(view.path, action, kind, 'la copie');
+    if (kind === 'merge') this.forgetResolver(id);
+    return this.get(id);
+  }
+  private async endOperation(folder: string, action: 'finish' | 'abort', kind: unknown, where: string): Promise<void> {
     const release = this.services.gate.lock([folder]);
     try {
       const operation = await readOperation(folder);
       if (operation === null || operation.kind !== kind)
-        throw new WorktreeError('L’opération Git en cours dans le dossier cible n’est plus la même.');
+        throw new WorktreeError(`L’opération Git en cours dans ${where} n’est plus la même.`);
       await (action === 'finish' ? finishOperation : abortOperation)(folder, operation);
     } finally {
       release();
       this.listed.clear();
     }
-    return this.get(id);
   }
   /** Commits a merge whose conflicts were resolved in the copy. */
   async finishTargetUpdate(id: string): Promise<WorktreeView> {
@@ -2166,7 +2229,7 @@ export class WorktreeManager {
   ): Promise<PlannedFile | null> {
     const versions = await fileVersions(view.path, path, merge, temporary);
     const { file, current, signature } = versions;
-    const inherited = workspace.baseline[path] === signature;
+    const inherited = isInherited(workspace, path, signature);
     if (!inherited && !workspace.initialDirty.includes(path)) {
       if (!versions.changedByMerge) return file;
       const carried = await versions.carry();

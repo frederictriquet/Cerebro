@@ -1,5 +1,6 @@
 import type { Epic, Session, Task } from '../../../shared/types.ts';
 import { TASK_STATUS_LABEL } from '../format.ts';
+import type { CopyWork } from '../integrations/integration-model.ts';
 import { sessionStopped } from './session-wait.ts';
 
 export function taskTitle(text: string): string {
@@ -156,12 +157,13 @@ export function onlyIntegrationLeft(task: Task): boolean {
 // puis « À valider » une fois son travail fini (la clôture reste manuelle). [SPEC-PL-7] Une session arrêtée avant la
 // fin (erreur, sous-tâche non close) n'a rien à faire valider : « Session arrêtée ». Entre deux sous-tâches, aucune
 // session n'est ouverte et la tâche reste « En cours ». `conflicts` : ce que fait la session qui résout les conflits
-// de sa copie, une fois le travail fini.
+// de sa copie, une fois le travail fini ou entre deux sous-tâches ; `held` : la mise à jour de la copie attend
+// l'utilisateur.
 export function taskPill(
   task: Task,
   session: Session | undefined,
   blocked: boolean,
-  conflicts: 'resolving' | 'question' | null = null,
+  conflicts: CopyWork = null,
 ): TaskPill {
   if (task.status === 'todo' && blocked) return { label: 'Bloquée', className: 'blocked' };
   if (task.status !== 'started') return { label: TASK_STATUS_LABEL[task.status], className: task.status };
@@ -171,6 +173,12 @@ export function taskPill(
       label: 'En attente',
       className: 'waiting',
       title: 'La session qui résout les conflits de sa copie attend ta réponse',
+    };
+  if (conflicts === 'held')
+    return {
+      label: 'En attente',
+      className: 'waiting',
+      title: 'La mise à jour de sa copie t’attend : choisis la tâche pour voir pourquoi et débloquer la suite',
     };
   if (conflicts === 'resolving')
     return {

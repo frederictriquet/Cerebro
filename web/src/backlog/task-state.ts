@@ -1,6 +1,7 @@
 import { ACTIVE_RUN_STATUSES, type EpicRun } from '../../../shared/backlog.ts';
 import type { Epic, Session, Task, WorkspaceMode } from '../../../shared/types.ts';
 import { WORKSPACE_TARGET } from '../format.ts';
+import type { CopyWork } from '../integrations/integration-model.ts';
 import { dependencyOrder, onlyIntegrationLeft, openBlockers, taskLabelIn, taskPill, type TaskPill } from './tasks.ts';
 
 // [SPEC-UI-6] What a row of the list and the inspector both say about a task or an epic: its status, what blocks it
@@ -23,8 +24,8 @@ export interface TaskWorld {
   launching: ReadonlySet<string>;
   /** A command of the task is running. */
   commandActive: boolean;
-  /** What the session resolving the conflicts of its copy is doing (`conflictWork`); missing: none. */
-  conflicts?: 'resolving' | 'question' | null;
+  /** What its copy is waiting for (`copyWork`); missing: nothing. */
+  conflicts?: CopyWork;
 }
 
 export interface TaskState {
@@ -66,8 +67,14 @@ export function taskState(task: Task, world: TaskWorld): TaskState {
     pill: taskPill(task, session, blockers.length > 0, world.conflicts ?? null),
     delegated,
     sessionActive,
+    // While its copy is held, a session by hand would work outside of it: what lifts the hold comes first.
     start:
-      task.status !== 'done' && !sessionActive && !commandActive && !delegated && !onlyIntegrationLeft(task)
+      task.status !== 'done' &&
+      (world.conflicts ?? null) === null &&
+      !sessionActive &&
+      !commandActive &&
+      !delegated &&
+      !onlyIntegrationLeft(task)
         ? {
             label: launchingNow ? 'Lancement…' : task.status === 'started' ? 'Relancer' : 'Traiter dans une session…',
             disabled: launchingNow || blockers.length > 0,

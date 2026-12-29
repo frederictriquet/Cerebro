@@ -93,6 +93,7 @@ db.updateTask(step.id, { sessionId: conversation.id });
 const workspace = await createWorkspace(db, conversation.id, project);
 commit(workspace.path, 'file', 'conversation\n', 'travail de la conversation');
 commit(repo, 'file', 'projet\n', 'travail du projet');
+mock.method(SessionManager.prototype, 'kill', (id) => db.updateSession(id, { status: 'exited' }) !== null);
 after(() => {
   mock.restoreAll();
   db.close();
@@ -197,6 +198,91 @@ test('« Résoudre avec l’IA » launches a session on the merge left in confli
     assert.equal(response.json().conflictResolution, undefined);
     assert.equal(git(workspace.path, 'rev-parse', 'HEAD^2'), mergeHead);
     assert.equal(db.getSession(session.id).status, 'idle');
+  } finally {
+    await app.close();
+  }
+});
+
+test('[SPEC-PL-7] the server resolves by itself the conflicts met between two sub-tasks, then starts the next one', async () => {
+  const task = db.createTask(project.id, 'Remplacer le moteur\nEn deux étapes.', null);
+  const first = db.createSession(
+    {
+      id: randomUUID(),
+      projectId: project.id,
+      agent: 'codex',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: 'Message de lancement',
+      title: 'Remplacer le moteur ·1',
+      status: 'exited',
+      agentSessionId: 'fake',
+    },
+    'token',
+  );
+  const copy = await createWorkspace(db, first.id, project, { isolateForTask: task.id });
+  commit(copy.path, 'file', 'première sous-tâche\n', 'travail de la première sous-tâche');
+  commit(repo, 'file', 'autre tâche\n', 'travail d’une autre tâche');
+  db.updateTask(task.id, { validatedAt: 1, status: 'started' });
+  const sql = db.connection;
+  sql
+    .prepare(
+      `INSERT INTO task_analyses (id, task_id, "trigger", status, verdict, created_at) VALUES (?, ?, 'created', 'done', 'autonomous', 1)`,
+    )
+    .run(randomUUID(), task.id);
+  for (const [position, status, session] of [
+    [1, 'done', first.id],
+    [2, 'todo', null],
+  ])
+    sql
+      .prepare(
+        `INSERT INTO task_subtasks (id, task_id, position, title, detail, done_criterion, confidence, status, session_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '', '', 1, ?, ?, 1, 1)`,
+      )
+      .run(randomUUID(), task.id, position, `Étape ${position}`, status, session);
+  sql
+    .prepare("INSERT INTO task_runs (id, task_id, status, started_at, updated_at) VALUES (?, ?, 'active', 1, 1)")
+    .run(randomUUID(), task.id);
+  launches.length = 0;
+  const titles = () => launches.map(([, { title }]) => title);
+  const hold = () => JSON.parse(sql.prepare('SELECT copy_update FROM task_runs').get().copy_update);
+  const until = async (check, what) => {
+    for (let i = 0; i < 400; i++) {
+      if (check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.fail(`timeout: ${what}`);
+  };
+  // The copy is looked at every five seconds: here, ten times a second.
+  const begun = Date.now();
+  const now = () => begun + (Date.now() - begun) * 50;
+  const pickAccount = async () => ({ account: null, load: 0 });
+  const serve = () => buildServer({ scheduler: { intervalMs: 25, now, pickAccount } });
+
+  let app = await serve();
+  try {
+    await until(() => hold()?.resolution?.status === 'launched', 'the resolution session');
+    assert.deepEqual(titles(), ['Conflits · Remplacer le moteur ·1']);
+    assert.match(launches[0][1].prompt, /Tâche en cours dans cette copie[^\n]*« Remplacer le moteur »/);
+    const { sessionId } = hold().resolution;
+    assert.equal(workspaceFor(db, sessionId).path, copy.path);
+    await app.close();
+
+    app = await serve();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual(titles().length, 1, 'neither a second session nor the next sub-task');
+    const { worktrees } = (await app.inject(`/api/projects/${project.id}/worktrees`)).json();
+    const { id } = worktrees.find((worktree) => worktree.taskId === task.id);
+    db.updateSession(sessionId, { status: 'idle' });
+    const again = await app.inject({ method: 'POST', url: `/api/worktrees/${id}/resolve-conflicts` });
+    assert.deepEqual([again.statusCode, again.json().sessionId], [409, sessionId]);
+
+    writeFileSync(join(copy.path, 'file'), 'les deux\n');
+    const finished = await app.inject({ method: 'POST', url: `/api/worktrees/${id}/update-from-target/finish` });
+    assert.equal(finished.statusCode, 200, finished.body);
+    await until(() => launches.length === 2, 'the next sub-task');
+    assert.equal(titles()[1], 'Remplacer le moteur ·2');
+    assert.equal(db.getSession(sessionId).status, 'exited');
   } finally {
     await app.close();
   }

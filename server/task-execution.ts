@@ -1,11 +1,13 @@
 import { taskExcerpt, type TaskQuestion, type TaskSubtask } from '../shared/analysis.ts';
 import type { TaskRun } from '../shared/scheduler.ts';
-import { INTEGRATION_CONFLICTS } from '../shared/worktrees.ts';
+import { INTEGRATION_CONFLICTS, type ConflictLaunch, type CopyUpdateHold } from '../shared/worktrees.ts';
 import type { Task } from '../shared/types.ts';
+import { ConflictSessionError } from './conflict-sessions.ts';
+import { COPY_UPDATING } from './copy-update.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { TaskAnalysisStore } from './task-analysis-store.ts';
 import type { TaskRunStore } from './task-runs.ts';
-import type { TaskWorkspaces } from './task-workspaces.ts';
+import type { CopyUpdate, CopyUpdateReading, TaskWorkspaces } from './task-workspaces.ts';
 import { errorMessage } from './util.ts';
 
 /** A step the state of the run does not allow: `status` is the HTTP code the route answers with. */
@@ -37,8 +39,14 @@ export interface ExecutionDeps {
   kill: (sessionId: string) => boolean;
   /** Deletes a session with its files (`SessionManager.delete`). */
   deleteSession: (sessionId: string) => Promise<unknown>;
+  /** Launches the session that resolves the conflicts left in the copy of `taskId` (`ConflictSessions`): its id. */
+  resolveConflicts: (taskId: string) => Promise<string>;
+  /** Whether the owner suspended the scheduler: it then launches nothing by itself. */
+  suspended: () => boolean;
   /** Starts the sub-task of `taskId` that is ready, outside the caps. */
   relaunch: (taskId: string) => Promise<{ started: boolean; reason: string | null }>;
+  /** The update of the copy no longer holds the next sub-task. `asked`: its owner launched it, whatever the caps. */
+  copyReady: (taskId: string, asked: boolean) => void;
   /** Types a line into a session and presses Enter (`typeIntoSession`); false when the session cannot take it. */
   type: (sessionId: string, text: string) => Promise<boolean>;
   /** Raises the alert of a session « to deal with » (`SessionManager.alertAttention`). */
@@ -58,6 +66,20 @@ const SWEEP_EVERY_MS = 3_600_000;
 /** How often a held integration is looked at again: each look reads the copy and its target with Git. */
 export const RECHECK_EVERY_MS = 5000;
 
+/** An answer of the update that holds the next sub-task. */
+type CopyRefusal = Extract<CopyUpdate, { status: 'conflict' | 'blocked' }>;
+type ConflictHold = Extract<CopyUpdateHold, { status: 'conflict' }>;
+const conflictReason = (files: number): string =>
+  `La mise à jour de la copie attend la résolution de ${files} fichier(s) en conflit.`;
+const wasInterrupted = (hold: CopyUpdateHold | null): boolean =>
+  hold?.status === 'interrupted' || (hold?.status === 'blocked' && hold.interrupted === true);
+
+interface Watched {
+  at: number;
+  looking: Promise<void> | null;
+  refused: string | null;
+}
+
 const remaining = (subtasks: readonly TaskSubtask[]): TaskSubtask[] =>
   subtasks.filter((subtask) => subtask.status !== 'done' && subtask.status !== 'cancelled');
 
@@ -76,24 +98,41 @@ export function stepText(value: unknown, label: string): string {
  */
 export class TaskExecution {
   private readonly deps: ExecutionDeps;
-  /** Tasks being committed and merged: a pass leaves them alone until it is over. */
+  /** Tasks being committed and merged, or whose copy is being updated: a pass leaves them alone until it is over. */
   private readonly finishing = new Map<string, Promise<void>>();
   private lastSweep = 0;
-  /** The held integrations being watched, by run: the last look, and the state on which an attempt failed for good. */
-  private readonly watched = new Map<string, { at: number; looking: Promise<void> | null; refused: string | null }>();
+  /** The held integrations and updates being watched, by run: the last look, and the state an integration failed on. */
+  private readonly watched = new Map<string, Watched>();
+  /** Runs whose owner asked for a launch the update of the copy delays: it then starts outside the caps. */
+  private readonly asked = new Set<string>();
   private stopped = false;
 
   constructor(deps: ExecutionDeps) {
     this.deps = deps;
   }
 
-  /** A server that stopped while launching leaves a run that never started: it fails, and is never repeated. */
+  /**
+   * A server that stopped while launching leaves a run that never started: it fails, and is never repeated. One that
+   * stopped while updating a copy resumes the update; a refusal is tried once more, a merge left to the owner waits. A
+   * resolution session that was being launched may exist: another one is only launched by its owner.
+   */
   recover(): void {
-    for (const run of this.deps.runs.listOpen())
-      if (run.status === 'launching') {
-        this.deps.runs.update(run.id, { status: 'failed', reason: 'Lancement interrompu par un redémarrage' });
-        this.deps.onChange(run.taskId);
-      }
+    const { runs } = this.deps;
+    for (const run of runs.listOpen()) {
+      const hold = run.copyUpdate;
+      if (run.status === 'launching')
+        runs.update(run.id, { status: 'failed', reason: 'Lancement interrompu par un redémarrage' });
+      else if (hold?.status === 'running' || wasInterrupted(hold))
+        runs.update(run.id, { copyUpdate: { status: 'interrupted' } });
+      else if (hold?.status === 'conflict' && hold.resolution?.status === 'launching') {
+        const task = this.deps.db.getTask(run.taskId);
+        if (task !== null) this.resolutionFailed(run, task, hold, 'lancement interrompu par un redémarrage');
+        continue;
+      } else if (hold?.status === 'blocked' && hold.kind !== 'abandoned' && hold.kind !== 'unfinished')
+        runs.update(run.id, { copyUpdate: null });
+      else continue;
+      this.deps.onChange(run.taskId);
+    }
   }
 
   private stepContext(sessionId: string): {
@@ -267,7 +306,15 @@ export class TaskExecution {
     if (task === null) throw new ExecutionError(404, 'Tâche introuvable');
     if (run.status === 'done' || run.status === 'cancelled')
       throw new ExecutionError(409, 'Cette exécution est terminée.');
-    if (this.finishing.has(run.taskId)) throw new ExecutionError(409, 'La tâche est en cours de réintégration.');
+    if (this.finishing.has(run.taskId))
+      throw new ExecutionError(
+        409,
+        run.copyUpdate?.status === 'running'
+          ? 'La copie de la tâche est en cours de mise à jour.'
+          : run.copyUpdate?.status === 'conflict'
+            ? 'La session qui résout les conflits de la copie est en cours de lancement.'
+            : 'La tâche est en cours de réintégration.',
+      );
     for (const subtask of analyses.subtasks(task.id)) {
       if (subtask.sessionId !== null) {
         const session = db.getSession(subtask.sessionId);
@@ -277,8 +324,9 @@ export class TaskExecution {
         runs.setSubtask(subtask.id, { status: 'cancelled' });
     }
     if (run.keptSessionId !== null) this.deps.kill(run.keptSessionId);
+    this.closeResolver(run.copyUpdate);
     db.transaction(() => {
-      runs.update(run.id, { status: 'cancelled', reason: null });
+      runs.update(run.id, { status: 'cancelled', reason: null, copyUpdate: null });
       db.updateTask(task.id, { sessionId: null, automation: 'manual', queueRank: null });
       db.recordTaskEvent(
         task.id,
@@ -287,6 +335,273 @@ export class TaskExecution {
       );
     });
     this.deps.onChange(task.id);
+  }
+
+  /**
+   * [SPEC-PL-7] Before any launch on a run already started: null when the copy has every commit of its target, else what
+   * holds the sub-task. An update to make goes on by itself, since its commit asks a model; `copyReady` follows it.
+   */
+  async prepareCopy(run: TaskRun, task: Task, asked: boolean): Promise<string | null> {
+    const { runs, analyses, workspaces } = this.deps;
+    const reading = await workspaces.readUpdate(task.id);
+    // Cancelled or deleted while Git was read.
+    if (runs.get(run.id)?.status !== 'active') return 'L’exécution a changé entre-temps : rien n’est lancé.';
+    const { answer } = reading;
+    if (answer?.status === 'unchanged') return null;
+    const kind = answer?.status === 'blocked' ? answer.kind : null;
+    // Nothing is lost with a copy no sub-task finished its work in: the session makes a new one.
+    if (kind === 'missing' && !analyses.subtasks(task.id).some((subtask) => subtask.status === 'done')) return null;
+    if (asked) this.asked.add(run.id);
+    const byOwner = this.asked.has(run.id);
+    const mergeLeft = kind === 'unfinished' && wasInterrupted(run.copyUpdate);
+    if (!mergeLeft && (answer?.status === 'conflict' || answer?.status === 'blocked')) {
+      const reason = this.hold(run, task, answer, reading);
+      void this.resolveConflicts(run, task, byOwner);
+      return reason;
+    }
+    runs.update(run.id, { copyUpdate: { status: 'running' }, reason: COPY_UPDATING });
+    this.deps.onChange(task.id);
+    void this.track(
+      task.id,
+      this.updateCopy(run, task, mergeLeft).catch((cause) => {
+        this.deps.log(cause, 'Mise à jour de la copie d’une tâche');
+        if (runs.get(run.id) === null) return;
+        this.hold(
+          run,
+          task,
+          { status: 'blocked', kind: 'git', reason: errorMessage(cause), fingerprint: null },
+          reading,
+        );
+      }),
+    ).then(() => {
+      const after = runs.get(run.id);
+      if (this.stopped || after === null) return;
+      if (after.copyUpdate === null) this.ready(run, task);
+      else void this.resolveConflicts(run, task, byOwner);
+    });
+    return COPY_UPDATING;
+  }
+
+  /** `mergeLeft`: a clean merge the server left uncommitted when it stopped is committed first. */
+  private async updateCopy(run: TaskRun, task: Task, mergeLeft: boolean): Promise<void> {
+    const { db, runs, workspaces } = this.deps;
+    const finished = mergeLeft ? await workspaces.finishUpdate(task.id) : ({ ok: true } as const);
+    const outcome: CopyUpdate = finished.ok
+      ? await workspaces.update(task.id)
+      : { status: 'blocked', kind: 'unfinished', reason: finished.reason, fingerprint: null };
+    const refused = outcome.status === 'conflict' || outcome.status === 'blocked';
+    const reading = refused ? await workspaces.readUpdate(task.id) : null;
+    // The task was deleted meanwhile, and its run with it.
+    if (runs.get(run.id) === null) return;
+    if (refused) {
+      // Refused because the server stops: the state stays « running », and the next start resumes it.
+      if (this.stopped && outcome.status === 'blocked') return;
+      this.hold(run, task, outcome, reading!);
+      return;
+    }
+    runs.update(run.id, { copyUpdate: null, reason: null });
+    if (outcome.status === 'updated' || mergeLeft)
+      db.recordTaskEvent(task.id, 'note', 'Copie mise à jour avec les commits reçus par sa cible.');
+    this.deps.onChange(task.id);
+  }
+
+  /** The next sub-task waits: what for is kept with the run, and in the history unless it goes away by itself. */
+  private hold(
+    run: TaskRun,
+    task: Task,
+    answer: CopyRefusal | (Omit<Extract<CopyUpdate, { status: 'blocked' }>, 'kind'> & { kind: 'abandoned' }),
+    { head, fingerprint, resolver }: CopyUpdateReading,
+  ): string {
+    const busy = answer.status === 'blocked' && answer.kind === 'busy';
+    const reason = answer.status === 'conflict' ? conflictReason(answer.files.length) : answer.reason;
+    this.deps.runs.update(run.id, {
+      copyUpdate:
+        answer.status === 'conflict'
+          ? {
+              status: 'conflict',
+              head,
+              ...(resolver === null ? {} : { resolution: { status: 'launched', sessionId: resolver } }),
+            }
+          : {
+              status: 'blocked',
+              kind: answer.kind,
+              head,
+              fingerprint: answer.fingerprint ?? fingerprint,
+              ...(busy && wasInterrupted(run.copyUpdate) ? { interrupted: true } : {}),
+            },
+      reason,
+    });
+    if (!busy) {
+      // The owner has something to do first: the sub-task then starts at the first free place.
+      this.asked.delete(run.id);
+      if (run.reason !== reason)
+        this.deps.db.recordTaskEvent(task.id, 'note', `Sous-tâche suivante retenue : ${reason}`);
+    }
+    this.deps.onChange(task.id);
+    return reason;
+  }
+
+  /**
+   * [SPEC-PL-7] Launches the session that resolves the conflicts holding the next sub-task, once per merge whatever
+   * became of it. A suspended scheduler launches none by itself: the next look does, once it resumes.
+   */
+  private resolveConflicts(run: TaskRun, task: Task, byOwner: boolean): Promise<void> {
+    const hold = this.conflictOf(run.id);
+    if (hold === null || hold.resolution !== undefined || this.stopped) return Promise.resolve();
+    if (!byOwner && this.deps.suspended()) return Promise.resolve();
+    this.setResolution(run, task, hold, { status: 'launching' });
+    return this.track(
+      task.id,
+      this.launchResolution(run, task, hold).catch((cause) =>
+        this.deps.log(cause, 'Lancement de la session de résolution des conflits d’une copie'),
+      ),
+    );
+  }
+
+  private async launchResolution(run: TaskRun, task: Task, hold: ConflictHold): Promise<void> {
+    const { db, workspaces } = this.deps;
+    try {
+      const sessionId = await this.deps.resolveConflicts(task.id);
+      // The task was deleted meanwhile, and its run with it.
+      if (this.conflictOf(run.id) === null) return;
+      db.recordTaskEvent(task.id, 'note', 'Conflits avec la cible : session de résolution lancée dans la copie.');
+      this.setResolution(run, task, hold, { status: 'launched', sessionId });
+    } catch (cause) {
+      const { answer } = await workspaces.readUpdate(task.id);
+      if (this.conflictOf(run.id) === null) return;
+      // The owner launched it at the same time, the merge is over, or the server stops: the next look tells.
+      const taken = cause instanceof ConflictSessionError && cause.taken;
+      if (taken || this.stopped || answer?.status !== 'conflict') this.setResolution(run, task, hold);
+      else this.resolutionFailed(run, task, hold, errorMessage(cause));
+    }
+  }
+
+  private conflictOf(runId: string): ConflictHold | null {
+    const hold = this.deps.runs.get(runId)?.copyUpdate;
+    return hold?.status === 'conflict' ? hold : null;
+  }
+
+  private setResolution(
+    run: TaskRun,
+    task: Task,
+    hold: ConflictHold,
+    resolution?: ConflictLaunch,
+    reason?: string,
+  ): void {
+    this.deps.runs.update(run.id, {
+      copyUpdate: { status: 'conflict', head: hold.head, ...(resolution === undefined ? {} : { resolution }) },
+      ...(reason === undefined ? {} : { reason }),
+    });
+    this.deps.onChange(task.id);
+  }
+
+  /** The owner is told once, and launches it with « Résoudre avec l'IA »: Cerebro does not try again for this merge. */
+  private resolutionFailed(run: TaskRun, task: Task, hold: ConflictHold, cause: string): void {
+    const reason = `La session de résolution des conflits n’a pas pu être lancée : ${cause}`;
+    this.deps.db.recordTaskEvent(task.id, 'note', reason);
+    this.setResolution(run, task, hold, { status: 'failed' }, reason);
+    this.tellOwner(
+      task,
+      (name) =>
+        `Sous-tâche suivante retenue par des conflits : ${name}. ${reason} « Résoudre avec l’IA » est proposé dans Git, sur la copie de la tâche.`,
+    );
+  }
+
+  /** The session that resolved a merge has nothing left to do once it is finished. */
+  private closeResolver(hold: CopyUpdateHold | null): void {
+    if (hold?.status !== 'conflict' || hold.resolution?.status !== 'launched') return;
+    const session = this.deps.db.getSession(hold.resolution.sessionId);
+    if (session !== null && session.status !== 'exited') this.deps.kill(session.id);
+  }
+
+  private ready(run: TaskRun, task: Task): void {
+    this.deps.copyReady(task.id, this.asked.delete(run.id));
+  }
+
+  /**
+   * Nothing holds the next sub-task any more: its launch updates the copy if there is still something to bring in. The
+   * reason stays until then: refused again for the same one, the history does not repeat it.
+   */
+  private lift(run: TaskRun, task: Task): void {
+    this.closeResolver(run.copyUpdate);
+    this.deps.runs.update(run.id, {
+      copyUpdate: wasInterrupted(run.copyUpdate) ? { status: 'interrupted' } : null,
+    });
+    this.deps.onChange(task.id);
+    this.ready(run, task);
+  }
+
+  /**
+   * « Réessayer » ([SPEC-PL-7]): the held update is tried again at once on the same state of Git, since it takes no place;
+   * the sub-task then waits for its own. Answers what holds it now, or null. Called through `Scheduler.retryUpdate`.
+   */
+  async retryUpdate(runId: string): Promise<string | null> {
+    const { db, runs } = this.deps;
+    const run = runs.get(runId);
+    if (run === null) throw new ExecutionError(404, 'Exécution introuvable');
+    const task = db.getTask(run.taskId);
+    if (task === null) throw new ExecutionError(404, 'Tâche introuvable');
+    if (run.status !== 'active' || run.copyUpdate?.status !== 'blocked')
+      throw new ExecutionError(409, 'Aucune mise à jour de la copie à réessayer.');
+    const again = runs.update(run.id, {
+      copyUpdate: wasInterrupted(run.copyUpdate) ? { status: 'interrupted' } : null,
+    });
+    const held = await this.prepareCopy(again, task, false);
+    if (held === null) this.ready(run, task);
+    this.deps.onChange(task.id);
+    return held;
+  }
+
+  /**
+   * [SPEC-PL-7] Looks at a held update with Git only: the sub-task goes on once the merge is finished, or once the state
+   * the refusal was made on has changed. A merge given up stays held, or the same one would start again at once.
+   */
+  private lookAtHold(
+    run: TaskRun,
+    task: Task,
+    hold: Extract<CopyUpdateHold, { status: 'conflict' | 'blocked' }>,
+  ): void {
+    const { runs, workspaces } = this.deps;
+    this.watch(run.id, 'Reprise de la mise à jour d’une copie', async () => {
+      const reading = await workspaces.readUpdate(task.id);
+      const current = runs.get(run.id);
+      if (this.stopped || this.finishing.has(task.id) || current?.status !== 'active') return;
+      // Tried again, or launched, while Git was read.
+      if (JSON.stringify(current.copyUpdate) !== JSON.stringify(hold)) return;
+      const { answer, head, fingerprint, resolver } = reading;
+      if (answer?.status === 'unchanged' || answer?.status === 'updated') return this.lift(run, task);
+      if (answer?.status === 'conflict') {
+        const byOwner = this.asked.has(run.id);
+        if (hold.status !== 'conflict') this.hold(run, task, answer, reading);
+        else if (
+          resolver !== null &&
+          (hold.resolution?.status !== 'launched' || hold.resolution.sessionId !== resolver)
+        )
+          // « Résoudre avec l'IA »: this session is the one to close.
+          this.setResolution(
+            run,
+            task,
+            hold,
+            { status: 'launched', sessionId: resolver },
+            conflictReason(answer.files.length),
+          );
+        return this.resolveConflicts(run, task, byOwner);
+      }
+      const kind = answer?.kind ?? null;
+      // A session, or a Git that could not be read this time, says nothing of the hold.
+      if (kind === 'busy' || (kind === 'git' && fingerprint === null)) return;
+      if (hold.status === 'conflict' && kind === 'unfinished') return;
+      if (hold.status === 'blocked' && hold.kind !== 'busy' && hold.fingerprint === fingerprint) return;
+      // The clean merge of an interrupted update is not the owner's to finish: the update takes it up again.
+      if (answer !== null && !(kind === 'unfinished' && wasInterrupted(hold))) {
+        this.hold(run, task, answer, reading);
+        return;
+      }
+      const merging = hold.status === 'conflict' || hold.kind === 'unfinished';
+      if (!merging || head !== hold.head) return this.lift(run, task);
+      const reason = 'La mise à jour de la copie a été annulée : la sous-tâche suivante attend que tu la réessaies.';
+      this.hold(run, task, { status: 'blocked', kind: 'abandoned', reason, fingerprint }, reading);
+    });
   }
 
   /** « Valider » ([SPEC-PL-7]): commits what the owner asked for since, merges the copy and ends the task. */
@@ -365,11 +680,18 @@ export class TaskExecution {
   }
 
   private tellConflicts(task: Task): void {
+    this.tellOwner(
+      task,
+      (name) =>
+        `Intégration arrêtée par des conflits : ${name}. « Résoudre les conflits » est proposé dans Git, dans le Pipeline et dans « À traiter ».`,
+    );
+  }
+
+  /** Planification › Échec: `text` receives the title of the task and its project. */
+  private tellOwner(task: Task, text: (name: string) => string): void {
     const project = this.deps.db.getProject(task.projectId);
     if (project?.planningSettings.notifyOnFailure === false) return;
-    this.deps.notify?.(
-      `Intégration arrêtée par des conflits : « ${taskExcerpt(task.text)} »${project === null ? '' : ` (${project.name})`}. « Résoudre les conflits » est proposé dans Git, dans le Pipeline et dans « À traiter ».`,
-    );
+    this.deps.notify?.(text(`« ${taskExcerpt(task.text)} »${project === null ? '' : ` (${project.name})`}`));
   }
 
   /**
@@ -379,10 +701,7 @@ export class TaskExecution {
    */
   private resume(run: TaskRun, task: Task): void {
     const { runs, workspaces } = this.deps;
-    const entry = this.watched.get(run.id) ?? { at: Number.NEGATIVE_INFINITY, looking: null, refused: null };
-    if (this.stopped || entry.looking !== null || this.deps.now() - entry.at < RECHECK_EVERY_MS) return;
-    this.watched.set(run.id, entry);
-    const look = async (): Promise<void> => {
+    this.watch(run.id, 'Reprise d’une intégration en attente', async (entry) => {
       const standing = await workspaces.standing(task.id);
       const current = runs.get(run.id);
       if (standing === null || this.stopped || this.finishing.has(task.id)) return;
@@ -401,9 +720,16 @@ export class TaskExecution {
       if (runs.get(run.id)?.status !== 'to-validate') return;
       const after = await workspaces.standing(task.id);
       entry.refused = after !== null && after.blocks.length === 0 ? after.fingerprint : null;
-    };
-    entry.looking = look()
-      .catch((cause) => this.deps.log(cause, 'Reprise d’une intégration en attente'))
+    });
+  }
+
+  /** One look at a time per run, every RECHECK_EVERY_MS: each reads Git, outside the pass that asks for it. */
+  private watch(runId: string, failure: string, look: (entry: Watched) => Promise<void>): void {
+    const entry = this.watched.get(runId) ?? { at: Number.NEGATIVE_INFINITY, looking: null, refused: null };
+    if (this.stopped || entry.looking !== null || this.deps.now() - entry.at < RECHECK_EVERY_MS) return;
+    this.watched.set(runId, entry);
+    entry.looking = look(entry)
+      .catch((cause) => this.deps.log(cause, failure))
       .finally(() => {
         entry.at = this.deps.now();
         entry.looking = null;
@@ -468,15 +794,21 @@ export class TaskExecution {
         }
       }
       if (open) continue;
-      if (left === 0)
-        void this.track(
-          task.id,
-          this.finish(run, task, false).catch((cause) => {
-            this.deps.log(cause, 'Réintégration d’une tâche');
-            runs.update(run.id, { status: 'to-validate', reason: errorMessage(cause) });
-            this.deps.onChange(task.id);
-          }),
-        );
+      const hold = run.copyUpdate;
+      if (left > 0) {
+        if (hold?.status === 'conflict' || hold?.status === 'blocked') this.lookAtHold(run, task, hold);
+        continue;
+      }
+      // The owner cancelled what remained: no sub-task waits for the update any more.
+      const last = hold === null ? run : runs.update(run.id, { copyUpdate: null, reason: null });
+      void this.track(
+        task.id,
+        this.finish(last, task, false).catch((cause) => {
+          this.deps.log(cause, 'Réintégration d’une tâche');
+          runs.update(run.id, { status: 'to-validate', reason: errorMessage(cause) });
+          this.deps.onChange(task.id);
+        }),
+      );
     }
     await this.sweep();
   }

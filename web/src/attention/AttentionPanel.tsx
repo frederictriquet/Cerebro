@@ -69,7 +69,7 @@ export function AttentionPanel({
   const [ready, setReady] = useState(false);
   if (loaded && !ready) setReady(true);
   const items = useMemo(() => attentionItems(sessions, runs), [sessions, runs]);
-  // [SPEC-PL-7] The held integrations stop a finished task: they are listed first, and among « Bloquées ».
+  // [SPEC-PL-7] The held integrations stop a finished task, the held updates the next sub-task: they are listed first, and among « Bloquées ».
   const integrations = useIntegrations();
   const held = useMemo(
     () => integrationsToSettle(integrations.pending, projectId, now),

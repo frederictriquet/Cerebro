@@ -28,7 +28,11 @@ function fixture({ maxSessions = 4, quotaPercent = 90 } = {}) {
   const scheduler = new Scheduler(
     db,
     settings,
-    { describe: () => null, launchOptions: (taskId) => ({ isolateForTask: taskId }) },
+    {
+      describe: () => null,
+      launchOptions: (taskId) => ({ isolateForTask: taskId }),
+      readUpdate: async () => ({ answer: { status: 'unchanged' }, head: 'h1', fingerprint: 'f1' }),
+    },
     {
       createSession: async () => {
         throw new Error('no launch in this test');
@@ -951,4 +955,81 @@ test('an older machine that sends no history is still read: the new fields are o
   assert.ok(parsePipelineView(withCard({ agent: 'claude', model: null, progress: { done: 1, total: 3 } })) !== null);
   assert.equal(parsePipelineView(withCard({ progress: { done: 1 } })), null, 'a progress without total is refused');
   assert.equal(parsePipelineView(withCard({ agent: 4 })), null);
+});
+
+test('[SPEC-PL-7] [SPEC-PL-10] the card of a task held by the update of its copy says why, and whose turn it is', async () => {
+  const { parsePipelineView } = await import('../shared/pipeline.ts');
+  const f = fixture();
+  const owner = f.project();
+  const made = f.task(owner, { subtasks: ['done', 'todo', 'todo'] });
+  const run = f.scheduler.runs.start(made.id, false);
+  f.db.updateTask(made.id, { status: 'started' });
+  const resolver = f.session(owner, 'running');
+  const card = async (copyUpdate, reason = 'la raison') => {
+    f.scheduler.runs.update(run.id, { status: 'active', copyUpdate, reason });
+    const view = await f.view();
+    assert.notEqual(parsePipelineView(JSON.parse(JSON.stringify(view))), null);
+    const cards = f.find(view, made.id).filter((entry) => !entry.optional);
+    assert.equal(cards.length, 1);
+    const [{ column, waits, detail, sessionId, subtask }] = cards;
+    assert.equal(subtask.position, 2, 'the sub-task that waits');
+    return { place: [column, waits, detail], sessionId, view, update: cards[0].copyUpdate };
+  };
+  const conflict = (resolution) => ({ status: 'conflict', head: 'h1', ...(resolution ? { resolution } : {}) });
+  const launched = conflict({ status: 'launched', sessionId: resolver.id });
+  const blocked = (kind) => ({ status: 'blocked', kind, head: 'h1', fingerprint: 'f1' });
+
+  const working = await card(launched);
+  assert.deepEqual(working.place, ['running', 'session', 'Conflits en cours de résolution']);
+  assert.equal(working.sessionId, resolver.id);
+  assert.equal(working.view.columns.running.length, 1, 'its session has no card of its own');
+  assert.equal(working.view.waitingForYou, 0);
+  assert.deepEqual((await card(conflict({ status: 'launching' }))).place, working.place);
+
+  const turn = async (fields) => {
+    f.db.updateSession(resolver.id, fields);
+    const { place, view } = await card(launched);
+    assert.deepEqual(place.slice(0, 2), ['answer', 'you']);
+    assert.equal(view.waitingForYou, 1);
+    return place[2];
+  };
+  assert.match(await turn({ status: 'waiting' }), /^À toi : « Session » attend ta réponse/);
+  assert.match(
+    await turn({ status: 'idle' }),
+    /^À toi : relis la résolution des conflits, puis termine la mise à jour/,
+  );
+  assert.match(
+    await turn({ status: 'idle', attentionReason: 'Arrêt sur erreur : 400' }),
+    /^À toi : .* s’est arrêtée \(Arrêt sur erreur : 400\)/,
+  );
+  assert.match(await turn({ status: 'exited' }), /^À toi : .* est fermée/);
+  assert.deepEqual((await card(conflict({ status: 'failed' }), 'Lancement impossible')).place, [
+    'answer',
+    'you',
+    'À toi : Lancement impossible',
+  ]);
+
+  for (const kind of [
+    'missing',
+    'target',
+    'starting-content',
+    'copy-dirty',
+    'operation',
+    'unfinished',
+    'git',
+    'abandoned',
+  ]) {
+    const held = await card(blocked(kind));
+    assert.deepEqual(held.place, ['answer', 'you', 'la raison']);
+    assert.deepEqual(held.update, { state: 'blocked', kind, reason: 'la raison' });
+  }
+
+  // Nothing is expected from the owner: the update goes on by itself.
+  assert.deepEqual((await card({ status: 'running' })).place, ['queue', 'none', 'la raison']);
+  assert.deepEqual((await card(blocked('busy'))).place, ['queue', 'session', 'la raison']);
+  assert.deepEqual((await card(conflict())).place, ['queue', 'none', 'la raison']);
+  f.settings.update({ suspended: true });
+  assert.deepEqual((await card(conflict())).place, ['queue', 'suspended', 'Planificateur suspendu · la raison']);
+  const free = await card(null, null);
+  assert.deepEqual([free.place[2], free.update], ['Planificateur suspendu', undefined], 'the queue says the rest');
 });
