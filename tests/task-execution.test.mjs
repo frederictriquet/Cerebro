@@ -15,6 +15,7 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { Scheduler } = await import('../server/scheduler.ts');
 const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
 const { ExecutionError, MAX_STEP_TEXT, CLOSED_SESSION_DAYS } = await import('../server/task-execution.ts');
+const { ConflictSessionError } = await import('../server/conflict-sessions.ts');
 const { parseAutomationSettings } = await import('../shared/types.ts');
 const { DEFAULT_PLANNING_SETTINGS } = await import('../shared/scheduler.ts');
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -35,8 +36,13 @@ function fixture() {
   const changes = [];
   const behave = { typeOk: true, onType: null };
   const calls = [];
+  const copyCalls = [];
+  const resolvers = [];
   const outcome = {
     standing: { blocks: [], fingerprint: 'f1' },
+    reading: { answer: { status: 'unchanged' }, head: 'h1', fingerprint: 'f1' },
+    updating: async () => ({ status: 'updated' }),
+    resolving: async () => {},
     update: { ok: true, resolver: null },
     commit: { ok: true, detail: 'abc' },
     integrate: { ok: true, detail: 'master', merged: true },
@@ -50,6 +56,14 @@ function fixture() {
     finishUpdate: async () => outcome.update,
     describe: () => null,
     launchOptions: (taskId) => ({ isolateForTask: taskId }),
+    readUpdate: async () => {
+      copyCalls.push('read');
+      return { resolver: null, ...outcome.reading };
+    },
+    update: async () => {
+      copyCalls.push('update');
+      return outcome.updating();
+    },
     commit: async (taskId) => {
       calls.push(`commit ${taskId}`);
       return outcome.commit;
@@ -61,6 +75,26 @@ function fixture() {
     release: async (projectId) => {
       calls.push(`release ${projectId}`);
     },
+  };
+  /** A session « Conflits · … », idle once it has resolved them. */
+  const resolver = (projectId) => {
+    const session = db.createSession(
+      {
+        id: randomUUID(),
+        projectId,
+        agent: 'claude',
+        mode: 'auto',
+        model: null,
+        effort: null,
+        prompt: '',
+        title: 'Conflits · Faire le travail',
+        status: 'idle',
+        agentSessionId: null,
+      },
+      'token',
+    );
+    resolvers.push(session.id);
+    return session;
   };
   const scheduler = new Scheduler(db, settings, workspaces, {
     createSession: async (project, overrides, options) => {
@@ -97,6 +131,12 @@ function fixture() {
       if (!behave.typeOk) return false;
       db.updateSession(id, { status: 'running' });
       return true;
+    },
+    resolveConflicts: async (taskId) => {
+      copyCalls.push('resolve');
+      await outcome.resolving();
+      const { id } = resolver(db.getTask(taskId).projectId);
+      return id;
     },
     notify: (text) => notices.push(text),
     now: () => clock.at,
@@ -152,6 +192,9 @@ function fixture() {
     settings,
     analyses: scheduler.analyses,
     calls,
+    copyCalls,
+    resolvers,
+    resolver,
     outcome,
     clock,
     project,
@@ -175,6 +218,12 @@ async function start(f, owner, count = 1, fields = {}) {
 const reject = (run, status, pattern) =>
   assert.throws(
     run,
+    (cause) => cause instanceof ExecutionError && cause.status === status && pattern.test(cause.message),
+  );
+
+const rejects = (promise, status, pattern) =>
+  assert.rejects(
+    promise,
     (cause) => cause instanceof ExecutionError && cause.status === status && pattern.test(cause.message),
   );
 
@@ -775,4 +824,441 @@ test('[SPEC-WS-2] « Valider » finishes the update first, says why it cannot, a
   f.outcome.integrate = { ok: true, detail: 'master', merged: true };
   assert.deepEqual(await f.execution.validate(run.id), { done: true, reason: null });
   assert.deepEqual(f.killed, [session.id]);
+});
+
+/** A task between two sub-tasks: the first one is done and its session closed, the second one ready. */
+async function between(f, count = 2, planning = {}) {
+  const started = await start(f, f.project('Alpha', planning), count);
+  f.execution.stepDone(started.session.id, 'fini');
+  f.finish(started.session, 'idle');
+  await f.execution.supervise();
+  await f.execution.supervise();
+  assert.equal(f.db.getTask(started.task.id).sessionId, null);
+  assert.deepEqual(f.copyCalls, [], 'the first sub-task of a run has no copy to update');
+  return started;
+}
+const behind = (fingerprint = 'f1', head = 'h1') => ({ answer: null, head, fingerprint });
+const upToDate = { answer: { status: 'unchanged' }, head: 'h2', fingerprint: 'f9' };
+const refused = (kind, fingerprint = 'f1', head = 'h1') => ({
+  answer: { status: 'blocked', kind, reason: `refus ${kind}`, fingerprint },
+  head,
+  fingerprint,
+});
+const conflict = { answer: { status: 'conflict', files: ['a', 'b'] }, head: 'h1', fingerprint: 'f2' };
+/** The updates in progress are over, and the resolution sessions they led to are launched. */
+async function updated(f) {
+  while (f.execution.finishing.size > 0) {
+    await Promise.all(f.execution.finishing.values());
+    await new Promise(setImmediate);
+  }
+}
+const notesOf = (f, task) =>
+  f.sql
+    .prepare('SELECT text FROM task_events WHERE task_id = ? ORDER BY rowid')
+    .all(task.id)
+    .map(({ text }) => text);
+
+test('[SPEC-PL-7] the update of a copy stops neither the queue nor its own cancellation rules, and takes no place', async () => {
+  const f = fixture();
+  f.settings.update({ maxSessions: 1 });
+  const { task, run } = await between(f);
+  const other = f.task(f.project('Beta'), 1);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  f.outcome.reading = behind();
+  f.outcome.updating = async () => {
+    await gate;
+    f.outcome.reading = upToDate;
+    return { status: 'updated' };
+  };
+  await f.scheduler.tick();
+  assert.deepEqual(f.copyCalls, ['read', 'update']);
+  const updating = f.runs.get(run.id);
+  assert.equal(updating.status, 'active', 'not launching: a restart would fail it');
+  assert.deepEqual(updating.copyUpdate, { status: 'running' });
+  assert.match(updating.reason, /Mise à jour de la copie en cours/);
+  assert.match((await f.scheduler.launch(task.id)).reason, /Mise à jour de la copie en cours/);
+  reject(() => f.execution.cancel(run.id), 409, /copie de la tâche est en cours de mise à jour/);
+  await f.scheduler.tick();
+  assert.equal(f.runs.open(other.id)?.status, 'active', 'the only place goes to another task meanwhile');
+  assert.equal(f.launched.length, 2);
+  release();
+  await updated(f);
+  assert.deepEqual([f.runs.get(run.id).copyUpdate, f.runs.get(run.id).reason], [null, null]);
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 2, 'the place is taken');
+  f.settings.update({ maxSessions: 2 });
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 3);
+  assert.match(f.launched[2].overrides.prompt, /Étape 2/);
+  assert.equal(f.copyCalls.filter((call) => call === 'update').length, 1);
+  assert.ok(notesOf(f, task).includes('Copie mise à jour avec les commits reçus par sa cible.'));
+});
+
+test('[SPEC-PL-7] a stop waits for the update of a copy and launches nothing after it', async () => {
+  const f = fixture();
+  await between(f);
+  let over = false;
+  f.outcome.reading = behind();
+  f.outcome.updating = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    over = true;
+    return { status: 'updated' };
+  };
+  await f.scheduler.tick();
+  await f.scheduler.stop();
+  assert.equal(over, true);
+  assert.equal(f.launched.length, 1);
+});
+
+test('[SPEC-PL-7] « Relancer » does not wait for the update, then starts outside the caps', async () => {
+  const f = fixture();
+  const { run, session } = await start(f, f.project(), 1);
+  f.execution.stepFail(session.id, 'raté');
+  f.settings.update({ maxSessions: 0 });
+  // The session being closed is still at work in the copy: the update waits for it, then goes on by itself.
+  f.outcome.reading = refused('busy');
+  const answer = await f.execution.retry(run.id);
+  assert.deepEqual([answer.started, answer.reason], [false, 'refus busy']);
+  assert.equal(f.runs.get(run.id).copyUpdate.kind, 'busy');
+  await look(f);
+  assert.equal(f.launched.length, 1);
+  f.outcome.reading = behind();
+  f.outcome.updating = async () => {
+    f.outcome.reading = upToDate;
+    return { status: 'updated' };
+  };
+  await look(f);
+  for (let turn = 0; turn < 50 && f.launched.length < 2; turn++) await new Promise(setImmediate);
+  assert.equal(f.launched.length, 2, 'no place is needed for a launch of the owner');
+  assert.equal(f.runs.get(run.id).status, 'active');
+  assert.equal(f.runs.get(run.id).copyUpdate, null);
+});
+
+test('[SPEC-PL-7] an update that is refused is tried again only when the state of Git changes, or on « Réessayer »', async () => {
+  const f = fixture();
+  const { task, run } = await between(f);
+  f.outcome.reading = behind('f1');
+  f.outcome.updating = async () => refused('copy-dirty').answer;
+  await f.scheduler.tick();
+  await updated(f);
+  assert.deepEqual(f.runs.get(run.id).copyUpdate, {
+    status: 'blocked',
+    kind: 'copy-dirty',
+    head: 'h1',
+    fingerprint: 'f1',
+  });
+  assert.equal((await f.scheduler.launch(task.id)).reason, 'refus copy-dirty');
+  f.copyCalls.length = 0;
+  for (let second = 0; second < 10; second++) {
+    f.clock.at += 1000;
+    await f.scheduler.tick();
+    await Promise.all([...f.execution.watched.values()].map((entry) => entry.looking));
+  }
+  assert.deepEqual(f.copyCalls, ['read', 'read'], 'every five seconds, and nothing but a reading');
+  assert.equal(notesOf(f, task).filter((text) => text.includes('refus copy-dirty')).length, 1);
+
+  f.outcome.reading = behind('f2');
+  await look(f);
+  assert.equal(f.runs.get(run.id).copyUpdate, null, 'what it was refused on has changed');
+  await f.scheduler.tick();
+  await updated(f);
+  assert.equal(f.copyCalls.filter((call) => call === 'update').length, 1);
+  assert.equal(f.runs.get(run.id).copyUpdate.status, 'blocked');
+  assert.equal(notesOf(f, task).filter((text) => text.includes('refus copy-dirty')).length, 1, 'told once');
+
+  // The update takes no place: tried again at once on a full, then suspended machine, unlike the sub-task.
+  f.settings.update({ maxSessions: 0 });
+  assert.match(await f.scheduler.retryUpdate(run.id), /Mise à jour de la copie en cours/);
+  await updated(f);
+  assert.equal(f.copyCalls.filter((call) => call === 'update').length, 2);
+  assert.equal(f.runs.get(run.id).copyUpdate.kind, 'copy-dirty', 'refused again');
+  assert.equal(notesOf(f, task).filter((text) => text.includes('refus copy-dirty')).length, 1);
+  f.settings.update({ suspended: true });
+  f.outcome.updating = async () => {
+    f.outcome.reading = upToDate;
+    return { status: 'updated' };
+  };
+  await f.scheduler.retryUpdate(run.id);
+  await updated(f);
+  assert.equal(f.runs.get(run.id).copyUpdate, null);
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 1, 'the sub-task waits for its place');
+  f.settings.update({ maxSessions: 4, suspended: false });
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 2);
+  await rejects(f.scheduler.retryUpdate(run.id), 409, /Aucune mise à jour/);
+  await rejects(f.scheduler.retryUpdate('inconnue'), 404, /introuvable/);
+});
+
+test('[SPEC-PL-7] conflicts hold the sub-task until the merge is finished; a merge given up is not started again', async () => {
+  const f = fixture();
+  const { run } = await between(f);
+  f.outcome.reading = behind();
+  f.outcome.updating = async () => {
+    f.outcome.reading = conflict;
+    return conflict.answer;
+  };
+  await f.scheduler.tick();
+  await updated(f);
+  assert.deepEqual(f.runs.get(run.id).copyUpdate, {
+    status: 'conflict',
+    head: 'h1',
+    resolution: { status: 'launched', sessionId: f.resolvers[0] },
+  });
+  assert.match(f.runs.get(run.id).reason, /2 fichier\(s\) en conflit/);
+  for (const reading of [conflict, refused('busy'), refused('unfinished', 'f3')]) {
+    f.outcome.reading = reading;
+    await look(f);
+    assert.equal(f.runs.get(run.id).copyUpdate.status, 'conflict');
+  }
+  await rejects(f.scheduler.retryUpdate(run.id), 409, /Aucune mise à jour/);
+
+  f.outcome.reading = behind('f4', 'h1');
+  await look(f);
+  assert.equal(f.runs.get(run.id).copyUpdate.kind, 'abandoned');
+  f.scheduler.recover();
+  await look(f);
+  await f.scheduler.tick();
+  assert.equal(f.copyCalls.filter((call) => call === 'update').length, 1, 'held, a restart included');
+  await f.scheduler.retryUpdate(run.id);
+  await f.scheduler.tick();
+  await updated(f);
+  assert.equal(f.copyCalls.filter((call) => call === 'update').length, 2);
+  assert.equal(f.resolvers.length, 2, 'tried again by the owner, the merge is a new one');
+  // Finished this time: the commit of the merge is in the copy.
+  f.outcome.reading = upToDate;
+  await look(f);
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 2);
+});
+
+/** A task whose next sub-task is held by conflicts that have just appeared in its copy. */
+async function inConflict(f, count = 2, planning = {}) {
+  const started = await between(f, count, planning);
+  f.outcome.reading = behind();
+  f.outcome.updating = async () => {
+    f.outcome.reading = conflict;
+    return conflict.answer;
+  };
+  await f.scheduler.tick();
+  await updated(f);
+  return { ...started, resolution: () => f.runs.get(started.run.id).copyUpdate?.resolution };
+}
+
+test('[SPEC-PL-7] conflicts launch one session, closed once the merge is finished, before the next sub-task', async () => {
+  const f = fixture();
+  const { task, resolution } = await inConflict(f);
+  const [first] = f.resolvers;
+  assert.deepEqual(resolution(), { status: 'launched', sessionId: first });
+  assert.ok(notesOf(f, task).includes('Conflits avec la cible : session de résolution lancée dans la copie.'));
+  assert.deepEqual(f.notices, [], 'nothing is asked of the owner yet');
+  f.outcome.reading = { ...conflict, resolver: first };
+  await look(f);
+  f.scheduler.recover();
+  await look(f);
+  // Stopped, or even deleted, it is not replaced for the same merge.
+  f.db.updateSession(first, { status: 'exited' });
+  await look(f);
+  f.db.updateSession(first, { status: 'idle' });
+  await f.scheduler.tick();
+  assert.deepEqual([f.resolvers.length, f.launched.length], [1, 1]);
+  assert.equal(f.killed.includes(first), false);
+
+  f.outcome.reading = upToDate;
+  await look(f);
+  assert.equal(f.killed.filter((id) => id === first).length, 1);
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 2);
+});
+
+test('[SPEC-PL-7] a resolution session that cannot be launched is told once and left to « Résoudre avec l’IA »', async () => {
+  const f = fixture();
+  f.outcome.resolving = async () => {
+    throw new ConflictSessionError(400, 'modèle retiré');
+  };
+  const { task, run, resolution } = await inConflict(f);
+  assert.deepEqual(resolution(), { status: 'failed' });
+  assert.match(f.runs.get(run.id).reason, /n’a pas pu être lancée : modèle retiré/);
+  assert.match((await f.scheduler.launch(task.id)).reason, /modèle retiré/);
+  await look(f);
+  f.scheduler.recover();
+  await look(f);
+  assert.equal(f.copyCalls.filter((call) => call === 'resolve').length, 1, 'never tried again by itself');
+  assert.equal(f.notices.length, 1);
+  assert.match(f.notices[0], /« Faire le travail » \(Alpha\).*modèle retiré.*« Résoudre avec l’IA »/);
+  assert.equal(notesOf(f, task).filter((text) => text.includes('modèle retiré')).length, 1);
+
+  // The owner launches it from the copy: it is the one that is closed in the end.
+  const { id } = f.resolver(f.db.getTask(task.id).projectId);
+  f.outcome.reading = { ...conflict, resolver: id };
+  await look(f);
+  assert.deepEqual(resolution(), { status: 'launched', sessionId: id });
+  assert.match(f.runs.get(run.id).reason, /2 fichier\(s\) en conflit/);
+  f.outcome.reading = upToDate;
+  await look(f);
+  assert.ok(f.killed.includes(id));
+
+  const quiet = fixture();
+  quiet.outcome.resolving = f.outcome.resolving;
+  const silent = await inConflict(quiet, 2, { notifyOnFailure: false });
+  assert.deepEqual([silent.resolution(), quiet.notices], [{ status: 'failed' }, []]);
+});
+
+test('[SPEC-PL-7] a session the owner is launching for the same conflicts is not a failure', async () => {
+  const f = fixture();
+  f.outcome.resolving = async () => {
+    throw new ConflictSessionError(409, 'déjà en cours de lancement', true);
+  };
+  const { task, resolution } = await inConflict(f);
+  assert.equal(resolution(), undefined);
+  const { id } = f.resolver(f.db.getTask(task.id).projectId);
+  f.outcome.reading = { ...conflict, resolver: id };
+  await look(f);
+  assert.deepEqual(resolution(), { status: 'launched', sessionId: id });
+  assert.equal(f.copyCalls.filter((call) => call === 'resolve').length, 1);
+  assert.deepEqual(f.notices, []);
+});
+
+test('[SPEC-PL-7] a restart launches the missing resolution session, but never a second one', async () => {
+  const f = fixture();
+  const { run, resolution } = await inConflict(f);
+  const hold = (more) => f.runs.update(run.id, { copyUpdate: { status: 'conflict', head: 'h1', ...more } });
+  hold({ resolution: { status: 'launching' } });
+  f.scheduler.recover();
+  assert.deepEqual(resolution(), { status: 'failed' }, 'it may exist: another one is for the owner to ask');
+  assert.match(f.runs.get(run.id).reason, /interrompu par un redémarrage/);
+  await look(f);
+  assert.equal(f.resolvers.length, 1);
+
+  // The server stopped between the conflict and the launch.
+  hold({});
+  f.settings.update({ suspended: true });
+  await look(f);
+  assert.equal(f.resolvers.length, 1, 'a suspended scheduler launches nothing by itself');
+  f.settings.update({ suspended: false });
+  await look(f);
+  await updated(f);
+  assert.equal(f.resolvers.length, 2);
+  assert.deepEqual(resolution(), { status: 'launched', sessionId: f.resolvers[1] });
+});
+
+test('[SPEC-PL-7] a stop waits for the launch of a resolution session; cancelling the run closes that session', async () => {
+  const f = fixture();
+  let release;
+  f.outcome.resolving = () => new Promise((resolve) => (release = resolve));
+  const { run, resolution } = await inConflictLaunching(f);
+  assert.deepEqual(resolution(), { status: 'launching' });
+  reject(() => f.execution.cancel(run.id), 409, /en cours de lancement/);
+  release();
+  await updated(f);
+  f.execution.cancel(run.id);
+  assert.deepEqual([f.killed.includes(f.resolvers[0]), f.runs.get(run.id).status], [true, 'cancelled']);
+
+  const stopped = fixture();
+  stopped.outcome.resolving = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    throw new Error('Serveur en cours d’arrêt.');
+  };
+  const cut = await inConflictLaunching(stopped);
+  await stopped.scheduler.stop();
+  assert.equal(cut.resolution(), undefined, 'launched at the next start');
+  assert.deepEqual(stopped.notices, []);
+});
+
+/** `inConflict`, seen while the resolution session is being launched. */
+async function inConflictLaunching(f) {
+  const started = await between(f);
+  f.outcome.reading = behind();
+  f.outcome.updating = async () => {
+    f.outcome.reading = conflict;
+    return conflict.answer;
+  };
+  await f.scheduler.tick();
+  const resolution = () => f.runs.get(started.run.id).copyUpdate?.resolution;
+  for (let turn = 0; turn < 50 && resolution() === undefined; turn++) await new Promise(setImmediate);
+  return { ...started, resolution };
+}
+
+test('[SPEC-PL-7] a restart resumes an update, tries a refusal once more and leaves conflicts to their owner', async () => {
+  const f = fixture();
+  const { run } = await between(f);
+  const after = (copyUpdate) => {
+    f.runs.update(run.id, { copyUpdate });
+    f.scheduler.recover();
+    const { status, copyUpdate: kept } = f.runs.get(run.id);
+    assert.equal(status, 'active');
+    return kept;
+  };
+  const block = (kind, more = {}) => ({ status: 'blocked', kind, head: 'h1', fingerprint: 'f1', ...more });
+  assert.deepEqual(after({ status: 'running' }), { status: 'interrupted' });
+  assert.deepEqual(after({ status: 'interrupted' }), { status: 'interrupted' });
+  assert.deepEqual(after(block('busy', { interrupted: true })), { status: 'interrupted' });
+  assert.equal(after(block('busy')), null);
+  assert.equal(after(block('copy-dirty')), null);
+  assert.deepEqual(after({ status: 'conflict', head: 'h1' }), { status: 'conflict', head: 'h1' });
+  const launched = { status: 'conflict', head: 'h1', resolution: { status: 'launched', sessionId: 's' } };
+  assert.deepEqual(after(launched), launched);
+  assert.deepEqual(after(block('unfinished')), block('unfinished'), 'its commit was refused: the owner finishes it');
+
+  // A clean merge the server left uncommitted, in a copy that is busy at first.
+  f.runs.update(run.id, { copyUpdate: { status: 'interrupted' } });
+  f.outcome.reading = refused('busy');
+  await f.scheduler.tick();
+  assert.equal(f.runs.get(run.id).copyUpdate.interrupted, true);
+  f.outcome.reading = refused('unfinished');
+  await look(f);
+  assert.deepEqual(f.runs.get(run.id).copyUpdate, { status: 'interrupted' });
+  let finished = 0;
+  f.scheduler.workspaces.finishUpdate = async () => {
+    finished++;
+    f.outcome.reading = upToDate;
+    return { ok: true, resolver: null };
+  };
+  f.outcome.updating = async () => ({ status: 'unchanged' });
+  await f.scheduler.tick();
+  await updated(f);
+  await f.scheduler.tick();
+  assert.equal(finished, 1);
+  assert.equal(f.launched.length, 2);
+});
+
+test('[SPEC-PL-7] a copy that is gone holds the task only when the work of a sub-task went with it', async () => {
+  const lost = fixture();
+  const { run } = await between(lost);
+  lost.outcome.reading = { ...refused('missing', null), head: null };
+  await lost.scheduler.tick();
+  await look(lost);
+  assert.equal(lost.launched.length, 1);
+  assert.equal(lost.runs.get(run.id).copyUpdate.kind, 'missing');
+
+  const f = fixture();
+  const first = await start(f, f.project(), 1);
+  f.execution.stepFail(first.session.id, 'raté');
+  f.outcome.reading = { ...refused('missing', null), head: null };
+  assert.equal((await f.execution.retry(first.run.id)).started, true, 'its session makes a new copy');
+});
+
+test('[SPEC-PL-7] a held task whose remaining sub-tasks are cancelled ends, and one that is deleted leaves nothing', async () => {
+  const f = fixture();
+  const { task, run } = await between(f);
+  f.outcome.reading = refused('target');
+  await f.scheduler.tick();
+  assert.equal(f.runs.get(run.id).copyUpdate.kind, 'target');
+  f.runs.setSubtask(task.subtasks[1], { status: 'cancelled' });
+  await f.scheduler.tick();
+  await updated(f);
+  assert.equal(f.runs.get(run.id).status, 'done');
+  assert.equal(f.runs.get(run.id).copyUpdate, null);
+
+  const gone = fixture();
+  const deleted = await between(gone);
+  gone.outcome.reading = behind();
+  gone.outcome.updating = async () => {
+    gone.db.deleteTask(deleted.task.id);
+    return conflict.answer;
+  };
+  await gone.scheduler.tick();
+  await updated(gone);
+  assert.equal(gone.runs.get(deleted.run.id), null);
 });

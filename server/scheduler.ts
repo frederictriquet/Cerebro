@@ -21,6 +21,7 @@ import type { ScheduledRun } from '../shared/scheduled.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { SchedulerSettingsStore } from './scheduler-settings.ts';
 import type { CreateSessionOptions } from './sessions.ts';
+import { COPY_UPDATING } from './copy-update.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
 import { TaskExecution } from './task-execution.ts';
 import { TaskRunStore } from './task-runs.ts';
@@ -45,6 +46,8 @@ export interface SchedulerOptions {
   alert: (sessionId: string, reason: string) => void;
   /** Deletes a session and its files (`SessionManager.delete`). */
   deleteSession: (sessionId: string) => Promise<unknown>;
+  /** [SPEC-PL-7] Launches the session that resolves the conflicts left in the copy of a task; answers its id. */
+  resolveConflicts: (taskId: string) => Promise<string>;
   now?: () => number;
   /** The account a session of `agent` would run on and its load in percent (unknown: 0). `wanted`: the task's own. */
   pickAccount?: (agent: Agent, wanted: string | null | undefined) => Promise<{ account: string | null; load: number }>;
@@ -197,7 +200,16 @@ export class Scheduler {
       workspaces,
       kill: options.kill,
       deleteSession: options.deleteSession,
+      resolveConflicts: options.resolveConflicts,
+      suspended: () => settings.read().settings.suspended,
       relaunch: (taskId) => this.launch(taskId, true),
+      copyReady: (taskId, asked) => {
+        if (this.closed) return;
+        if (!asked) return this.poke();
+        void this.launch(taskId, true).catch((cause) =>
+          (options.log ?? (() => {}))(cause, 'Planificateur : lancement après la mise à jour d’une copie.'),
+        );
+      },
       type: options.type,
       alert: options.alert,
       onChange: (taskId) => options.onChange?.(taskId),
@@ -312,10 +324,15 @@ export class Scheduler {
       const pass = this.pass([task]);
       const found = this.examine(task, pass, { validated: true, dependencies: anyway, project: true });
       if ('reason' in found) return { started: false, reason: found.reason, runId: null, sessionId: null };
-      if (account === undefined) return this.begin(found.candidate);
+      if (account === undefined) return this.begin(found.candidate, true);
       const moved = this.db.updateTask(taskId, { runSettings: { ...task.runSettings, account } });
-      return this.begin({ ...found.candidate, task: moved ?? task });
+      return this.begin({ ...found.candidate, task: moved ?? task }, true);
     });
+  }
+
+  /** « Réessayer » ([SPEC-PL-7]): never beside a pass, which could start the same update. */
+  retryUpdate(runId: string): Promise<string | null> {
+    return this.exclusive(() => this.execution.retryUpdate(runId));
   }
 
   /**
@@ -403,6 +420,9 @@ export class Scheduler {
     if (run?.status === 'failed') return { reason: 'Une exécution a échoué : relancez-la ou annulez-la' };
     if (run?.status === 'to-validate') return { reason: 'La tâche attend sa validation' };
     if (run?.status === 'launching') return { reason: 'Lancement en cours' };
+    // [SPEC-PL-7] Its copy receives the commits of its target first: no candidate, so no place is taken meanwhile.
+    if (run !== null && run.copyUpdate !== null && run.copyUpdate.status !== 'interrupted')
+      return { reason: run.reason ?? COPY_UPDATING };
     if (run === null && (task.status !== 'todo' || task.sessionId !== null))
       return { reason: 'La tâche est déjà prise en charge' };
     if (run !== null && task.sessionId !== null) return { reason: 'Une sous-tâche est en cours' };
@@ -562,16 +582,23 @@ export class Scheduler {
     return { settings: state.settings, settingsError: state.error, sessionsAtWork, items, startable, postedHolds };
   }
 
-  /** Starts the session of a sub-task in the copy of its task, and records the run. */
-  private async begin(candidate: Candidate): Promise<LaunchResult> {
+  /**
+   * Starts the session of a sub-task in the copy of its task, and records the run. On a run already started, the copy
+   * first has to hold every commit of its target ([SPEC-PL-7]). `asked`: a launch of the owner, not of the queue.
+   */
+  private async begin(candidate: Candidate, asked = false): Promise<LaunchResult> {
     const { task, project, subtask, subtasks } = candidate;
     const changed = (): void => this.options.onChange?.(task.id);
+    if (candidate.run !== null) {
+      const held = await this.execution.prepareCopy(candidate.run, task, asked);
+      if (held !== null) return { started: false, reason: held, runId: candidate.run.id, sessionId: null };
+    }
     let run: TaskRun;
     try {
       run =
         candidate.run === null
           ? this.runs.start(task.id, task.runSettings?.review === true)
-          : this.runs.update(candidate.run.id, { status: 'launching' });
+          : this.runs.update(candidate.run.id, { status: 'launching', copyUpdate: null, reason: null });
     } catch (cause) {
       return { started: false, reason: errorMessage(cause), runId: null, sessionId: null };
     }

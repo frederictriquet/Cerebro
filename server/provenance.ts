@@ -346,6 +346,35 @@ export async function joinWorkspace(db: CerebroDatabase, sessionId: string, owne
   });
 }
 
+/**
+ * Whether a file with uncommitted changes, whose content is now `signature`, still is what the copy took from the
+ * uncommitted work of the project. A file that was clean at creation is not: it is back to that content because the copy
+ * changed it, or received a change of it, in a commit made since.
+ */
+export const isInherited = (workspace: Workspace, path: string, signature: string | undefined): boolean =>
+  workspace.initialDirty.includes(path) && workspace.baseline[path] === signature;
+
+/**
+ * A copy without work of its own was moved to a later commit of its target: for every session that shares it, it is as
+ * if it had just been made from there. Otherwise the commits of the target would be attributed to those sessions.
+ */
+export async function restartProvenance(db: CerebroDatabase, root: string): Promise<void> {
+  const path = canonicalWorktreePath(root);
+  const base = (await git(root, ['rev-parse', '--verify', 'HEAD'])).trim();
+  const sharing = [...sessionWorkspaces(db).values()].filter(
+    (workspace) =>
+      workspace.mode === 'isolated' && !workspace.removedAt && canonicalWorktreePath(workspace.root) === path,
+  );
+  if (sharing.length === 0) return;
+  const baseline = await workspaceManifest(root, sharing[0]!.sharedIgnored ?? []);
+  db.transaction(() => {
+    for (const workspace of sharing)
+      db.connection
+        .prepare('UPDATE session_workspaces SET data=? WHERE session_id=?')
+        .run(JSON.stringify({ ...workspace, base, baseline, initialDirty: [] }), workspace.sessionId);
+  });
+}
+
 /** A started epic keeps its original location even when the project preference changes. */
 export async function createWorkspaceInContext(
   db: CerebroDatabase,
@@ -441,7 +470,7 @@ export async function sessionProvenance(
   const current = collected
     ? Object.fromEntries(Object.entries(collected).filter(([name]) => inScope(name, excluded)))
     : await workspaceManifest(workspace.root, excluded);
-  const changed = snapshot.files.filter((f) => workspace.baseline[f.path] !== current[f.path]);
+  const changed = snapshot.files.filter((f) => !isInherited(workspace, f.path, current[f.path]));
   const branchMatches = await git(workspace.root, ['symbolic-ref', '--short', 'HEAD']).then(
     (branch) => branch === workspace.branch,
     () => false,

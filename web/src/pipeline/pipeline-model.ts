@@ -7,6 +7,7 @@ import {
   type PipelineView,
   type PipelineWaits,
 } from '../../../shared/pipeline.ts';
+import type { PendingIntegration } from '../../../shared/worktrees.ts';
 import { isLater, type PendingQuestion } from '../../../shared/analysis.ts';
 import { awaitsAnswer } from '../backlog/decision-signal.ts';
 import { plural } from '../format.ts';
@@ -262,10 +263,14 @@ export interface CardGesture {
 /** What a card offers, by where it stands: the actions of [SPEC-PL-7] on a run, « Classer » on an optional review. */
 export function cardGestures(card: PipelineCard): CardGesture[] {
   const gestures: CardGesture[] = [];
-  const run = card.column === 'answer' && card.runId !== null && card.questionId === null;
+  const stopped = card.column === 'answer' && card.runId !== null && card.questionId === null;
+  // [SPEC-PL-7] Held by the update of its copy: no sub-task runs, so there is none to start again or to end. The block
+  // « Intégration » has what lifts the hold.
+  const held = card.copyUpdate !== undefined;
   if (card.column === 'analysis' && card.taskId !== null)
     gestures.push({ action: 'analyze', label: card.waits === 'you' ? 'Ré-analyser' : 'Analyser' });
-  if (run) {
+  if (stopped && held) gestures.push({ action: 'cancel', label: 'Annuler l’exécution' });
+  else if (stopped) {
     gestures.push({ action: 'retry', label: 'Relancer', primary: true });
     if (card.subtask !== null) gestures.push({ action: 'done', label: 'Marquer terminée' });
     gestures.push({ action: 'cancel', label: 'Annuler' });
@@ -276,6 +281,16 @@ export function cardGestures(card: PipelineCard): CardGesture[] {
   if (card.sessionId !== null) gestures.push({ action: 'session', label: 'Ouvrir la session' });
   if (card.taskId !== null) gestures.push({ action: 'open', label: 'Ouvrir' });
   return gestures;
+}
+
+/**
+ * [SPEC-PL-7] What holds the copy of the task of a card, read now: its integration in « À valider », its update between two
+ * sub-tasks wherever the card stands. Undefined: nothing does, or the list is not read yet.
+ */
+export function heldEntry(card: PipelineCard, pending: readonly PendingIntegration[]): PendingIntegration | undefined {
+  if (card.runId === null || (card.copyUpdate === undefined && (card.column !== 'validate' || card.optional)))
+    return undefined;
+  return pending.find((entry) => entry.run.id === card.runId);
 }
 
 export interface ColumnCount {

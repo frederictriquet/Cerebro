@@ -9,6 +9,7 @@ const {
   dropOrder,
   elapsed,
   headFacts,
+  heldEntry,
   historyTime,
   isMovable,
   ordinal,
@@ -169,6 +170,48 @@ test('a card offers what the owner can do with it where it stands', () => {
   assert.deepEqual(names(optional), ['dismiss', 'open'], 'an optional review is filed, not validated');
   assert.deepEqual(names(card()), ['open']);
   assert.deepEqual(names(card({ taskId: null, byHand: true, column: 'running', sessionId: 's9' })), ['session']);
+});
+
+test('[SPEC-PL-7] a card held by the update of its copy has the block of the copy, not the gestures of a stopped run', () => {
+  const update = { state: 'blocked', kind: 'git', reason: 'la raison' };
+  const held = card({
+    column: 'answer',
+    waits: 'you',
+    detail: 'la raison',
+    rank: null,
+    runId: 'r1',
+    subtask: { id: 'st2', position: 2, total: 3, title: 'Étape' },
+    copyUpdate: update,
+  });
+  assert.deepEqual(
+    cardGestures(held).map((gesture) => gesture.label),
+    ['Annuler l’exécution', 'Ouvrir'],
+    '« Relancer » and « Marquer terminée » are refused by the server',
+  );
+  const resolving = card({
+    column: 'running',
+    waits: 'session',
+    detail: 'Conflits en cours de résolution',
+    rank: null,
+    runId: 'r1',
+    sessionId: 's2',
+    copyUpdate: { state: 'resolving', reason: 'Conflits en cours de résolution', sessionId: 's2' },
+  });
+  assert.deepEqual(
+    cardGestures(resolving).map((gesture) => gesture.action),
+    ['session', 'open'],
+  );
+  assert.equal(cardWhy(resolving, 0).text, 'Conflits en cours de résolution');
+  const entry = { run: { id: 'r1' } };
+  const { copyUpdate, ...stopped } = held;
+  assert.ok(copyUpdate);
+  assert.equal(heldEntry(held, [entry]), entry);
+  assert.equal(heldEntry(resolving, [entry]), entry);
+  assert.equal(heldEntry(held, []), undefined, 'the list is not read yet: the card says its reason');
+  assert.equal(heldEntry(stopped, [entry]), undefined);
+  const review = card({ column: 'validate', runId: 'r1' });
+  assert.equal(heldEntry(review, [entry]), entry);
+  assert.equal(heldEntry({ ...review, optional: true }, [entry]), undefined);
 });
 
 const { columnCounts, nextDepartures, remoteRows, DEPARTURES_SHOWN } =

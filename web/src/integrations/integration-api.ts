@@ -36,13 +36,15 @@ export async function resolveConflicts(copyId: string): Promise<void> {
   if (view.mergeInProgress) await resolveWithSession(copyId);
 }
 
-/** Ends the Git operation left in the project folder: finished as it is there, or given up. */
+/** Ends the Git operation left in the project folder, or in the copy: finished as it is there, or given up. */
 export async function settleOperation(
   copyId: string,
   action: 'finish' | 'abort',
   kind: FolderOperation['kind'],
+  place: 'copy' | 'project',
 ): Promise<void> {
-  await api(apiPath`/api/worktrees/${copyId}/target-operation/${action}`, {
+  const where = place === 'copy' ? 'copy-operation' : 'target-operation';
+  await api(apiPath`/api/worktrees/${copyId}/${where}/${action}`, {
     method: 'POST',
     body: JSON.stringify({ kind }),
   });
@@ -54,4 +56,12 @@ export async function endSession(sessionId: string): Promise<void> {
 
 export async function finishUpdate(copyId: string): Promise<void> {
   await api(apiPath`/api/worktrees/${copyId}/update-from-target/finish`, { method: 'POST' });
+}
+
+/**
+ * [SPEC-PL-7] « Réessayer »: makes the update that holds the next sub-task again at once. What still holds it is on the
+ * line, read again after every action.
+ */
+export async function retryUpdate(runId: string): Promise<void> {
+  await api(apiPath`/api/task-runs/${runId}/retry-update`, { method: 'POST', body: '{}' });
 }

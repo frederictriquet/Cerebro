@@ -21,6 +21,8 @@ import {
 import { isActiveRun, type EpicRun } from '../shared/backlog.ts';
 import { idleStepReason } from '../shared/sessions.ts';
 import type { Session } from '../shared/types.ts';
+import type { CopyUpdateState } from '../shared/worktrees.ts';
+import { copyUpdateState } from './copy-update.ts';
 import type { CerebroDatabase } from './db.ts';
 import { taskOrder } from './epic-runner.ts';
 import type { HoldKind, Scheduler } from './scheduler.ts';
@@ -35,6 +37,21 @@ const HOLD_WAITS: Record<HoldKind, PipelineWaits> = {
   machine: 'place',
   quota: 'quota',
 };
+
+/**
+ * [SPEC-PL-7] Where the card of a task held by the update of its copy stands: at work while a session resolves the
+ * conflicts, in the queue while the update goes on by itself, in « Attend ta réponse » when its owner has to act.
+ */
+function heldPlace(update: CopyUpdateState, suspended: boolean): Pick<PipelineCard, 'column' | 'waits' | 'detail'> {
+  const detail = update.reason;
+  if (update.state === 'resolving') return { column: 'running', waits: 'session', detail };
+  if (update.state === 'owner' || update.state === 'blocked') return { column: 'answer', waits: 'you', detail };
+  if (update.kind === 'busy') return { column: 'queue', waits: 'session', detail };
+  // Conflicts without a session yet: a suspended scheduler launches it once it resumes.
+  if (update.state === 'waiting' && suspended)
+    return { column: 'queue', waits: 'suspended', detail: `Planificateur suspendu · ${detail}` };
+  return { column: 'queue', waits: 'none', detail };
+}
 
 const remaining = (subtask: TaskSubtask): boolean => subtask.status !== 'done' && subtask.status !== 'cancelled';
 
@@ -164,6 +181,8 @@ export async function buildPipeline(
     });
   };
 
+  /** The sessions that resolve the conflicts of a held task: its card stands for them. */
+  const resolvers = new Set<string>();
   for (const task of tasks) {
     const run = openRuns.get(task.id) ?? null;
     const subtasks = store.subtasks(task.id);
@@ -309,6 +328,7 @@ export async function buildPipeline(
           });
       } else {
         const left = subtasks.filter(remaining).length;
+        const update = copyUpdateState(run.copyUpdate, run.reason, (id) => sessions.get(id) ?? null);
         if (left === 0)
           add({
             ...where,
@@ -318,7 +338,19 @@ export async function buildPipeline(
             waits: 'session',
             detail: 'Réintégration en cours',
           });
-        else {
+        else if (update !== null) {
+          const next = subtasks.find((subtask) => subtask.status === 'todo') ?? null;
+          if (update.sessionId !== undefined) resolvers.add(update.sessionId);
+          add({
+            ...where,
+            ...heldPlace(update, plan.settings.suspended),
+            key: `${task.id}:run`,
+            label: label(next?.id),
+            subtask: subtaskOf(next),
+            sessionId: update.sessionId ?? null,
+            copyUpdate: update,
+          });
+        } else {
           const item = itemOf.get(task.id);
           add({
             ...where,
@@ -525,6 +557,7 @@ export async function buildPipeline(
   const byHand = (session: Session): boolean =>
     session.subtaskId === null &&
     !imposedSessions.has(session.id) &&
+    !resolvers.has(session.id) &&
     inScope(session.projectId) &&
     (session.status === 'starting' || session.status === 'running');
   for (const session of sessions.values())

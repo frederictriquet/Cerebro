@@ -893,6 +893,8 @@ export class CerebroDatabase {
       CREATE UNIQUE INDEX IF NOT EXISTS task_runs_open ON task_runs(task_id)
         WHERE status IN ('launching', 'active', 'failed', 'to-validate');
     `);
+    // [SPEC-PL-7] What the update of the copy does while it holds the next sub-task (JSON of `CopyUpdateHold`).
+    this.addColumnIfMissing('task_runs', 'copy_update', 'TEXT');
     this.addColumnIfMissing('tasks', 'queue_rank', 'INTEGER');
     this.addColumnIfMissing('tasks', 'subtasks_edited_at', 'INTEGER');
     this.addColumnIfMissing('sessions', 'subtask_id', 'TEXT REFERENCES task_subtasks(id) ON DELETE SET NULL');

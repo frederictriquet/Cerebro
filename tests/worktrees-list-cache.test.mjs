@@ -14,6 +14,7 @@ process.env.CEREBRO_DATA_DIR = join(root, 'data');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { createServices } = await import('../server/services.ts');
 const { WorktreeManager } = await import('../server/worktrees.ts');
+const { TaskRunStore } = await import('../server/task-runs.ts');
 
 after(() => rmSync(root, { recursive: true, force: true }));
 
@@ -47,6 +48,38 @@ function cleanedCopy(db, id) {
 }
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+// [SPEC-PL-7] A run moves without any write of its copy: a listing kept for a minute said « Conflits en cours de
+// résolution » when the block under the row, read every 5 s, already waited for the owner.
+test('the last listing answers with the run of the task as it is now, and is read again in the background', async () => {
+  const { db, manager, reads } = fixture(60_000);
+  const project = db.createProject('essai', root);
+  const task = db.createTask(project.id, 'Fenêtre principale', null);
+  const runs = new TaskRunStore(db);
+  const run = runs.start(task.id, false);
+  const hold = { status: 'conflicts', resolution: { status: 'launching' } };
+  runs.update(run.id, { status: 'active', copyUpdate: hold });
+  manager.collectList.mock.mockImplementation(async () => {
+    reads.push(null);
+    const view = { id: 'copy-1', taskId: task.id, head: 'abc' };
+    return { worktrees: [{ ...view, taskRun: manager.taskRunOf(view) }], cleaned: [], errors: [] };
+  });
+  const state = async () => (await manager.list()).worktrees[0].taskRun.update?.state;
+  assert.equal(await state(), 'resolving');
+  assert.equal(await state(), 'resolving');
+  assert.equal(reads.length, 1, 'a run that has not moved starts no reading');
+
+  runs.update(run.id, { copyUpdate: { ...hold, resolution: { status: 'failed' } } });
+  assert.equal(await state(), 'owner', 'the answer waits for no reading');
+  await settled();
+  assert.equal(reads.length, 2, 'the rest of the row is read again');
+
+  runs.update(run.id, { copyUpdate: null });
+  assert.equal(await state(), undefined);
+  await settled();
+  await state();
+  assert.equal(reads.length, 3, 'the new listing is fresh again');
+});
 
 test('without a freshness delay every call reads the inventory', async () => {
   const { manager, reads } = fixture();

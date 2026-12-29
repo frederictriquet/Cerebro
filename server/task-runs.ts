@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { CerebroDatabase } from './db.ts';
 import { OPEN_RUN_STATUSES, isOpenRun, type TaskRun, type TaskRunStatus } from '../shared/scheduler.ts';
 import type { SessionTaskStatus } from '../shared/backlog.ts';
+import type { CopyUpdateHold } from '../shared/worktrees.ts';
 
 interface RunRow {
   id: string;
@@ -11,6 +12,7 @@ interface RunRow {
   workspace_path: string | null;
   review: number;
   reason: string | null;
+  copy_update: string | null;
   kept_session_id: string | null;
   started_at: number;
   updated_at: number;
@@ -25,6 +27,7 @@ const fromRow = (row: RunRow): TaskRun => ({
   workspacePath: row.workspace_path,
   review: row.review === 1,
   reason: row.reason,
+  copyUpdate: row.copy_update === null ? null : (JSON.parse(row.copy_update) as CopyUpdateHold),
   keptSessionId: row.kept_session_id,
   startedAt: row.started_at,
   updatedAt: row.updated_at,
@@ -32,7 +35,7 @@ const fromRow = (row: RunRow): TaskRun => ({
 });
 
 export type RunChanges = Partial<
-  Pick<TaskRun, 'status' | 'worktreeId' | 'workspacePath' | 'review' | 'reason' | 'keptSessionId'>
+  Pick<TaskRun, 'status' | 'worktreeId' | 'workspacePath' | 'review' | 'reason' | 'copyUpdate' | 'keptSessionId'>
 >;
 
 /** [SPEC-PL-13] The runs of the tasks the scheduler starts (`task_runs`), and the state of their sub-tasks. */
@@ -91,7 +94,7 @@ export class TaskRunStore {
     this.db.connection
       .prepare(
         `UPDATE task_runs SET status = ?, worktree_id = ?, workspace_path = ?, review = ?, reason = ?,
-         kept_session_id = ?, updated_at = ?, finished_at = ? WHERE id = ?`,
+         copy_update = ?, kept_session_id = ?, updated_at = ?, finished_at = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -99,6 +102,7 @@ export class TaskRunStore {
         next.workspacePath,
         next.review ? 1 : 0,
         next.reason,
+        next.copyUpdate === null ? null : JSON.stringify(next.copyUpdate),
         next.keptSessionId,
         next.updatedAt,
         over ? (current.finishedAt ?? next.updatedAt) : null,

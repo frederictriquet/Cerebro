@@ -56,6 +56,7 @@ import { SchedulerSettingsStore } from './scheduler-settings.ts';
 import { registerExecutionRoutes } from './execution-routes.ts';
 import { registerPipelineRoutes } from './pipeline-routes.ts';
 import { typeIntoSession } from './session-input.ts';
+import { ConflictSessions } from './conflict-sessions.ts';
 import { Scheduler, type SchedulerOptions } from './scheduler.ts';
 import { TaskWorkspaces } from './task-workspaces.ts';
 import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
@@ -483,6 +484,7 @@ export async function buildServer(
   });
   if (options.reminders !== undefined) reminders.start();
   app.addHook('onClose', async () => reminders.stop());
+  const conflictSessions = new ConflictSessions(db, catalog, sessions, worktrees);
   const scheduler = new Scheduler(
     db,
     schedulerSettings,
@@ -494,6 +496,11 @@ export async function buildServer(
       alert: (sessionId, reason) => sessions.alertAttention(sessionId, reason),
       type: (sessionId, text) => typeIntoSession(sessions, sessionId, text),
       deleteSession: (sessionId) => sessions.delete(sessionId),
+      resolveConflicts: async (taskId) => {
+        const copy = worktrees.taskCopy(taskId);
+        if (copy === null) throw new Error('La copie de la tâche est introuvable.');
+        return (await conflictSessions.launch(copy.id)).id;
+      },
       onChange: (taskId) => {
         const task = db.getTask(taskId);
         if (task !== null) broadcast({ type: 'task', task: db.withTriage([task])[0]! });
@@ -583,6 +590,7 @@ export async function buildServer(
     epicRunner,
     scheduler,
     worktrees,
+    conflictSessions,
     catalog,
     git,
     pushes,

@@ -1,5 +1,6 @@
 import type {
   CopyTaskRun,
+  CopyUpdateState,
   FolderOperation,
   IntegrationBlock,
   PendingIntegration,
@@ -9,7 +10,8 @@ import { formatDuration, plural, sessionTitle } from '../format.ts';
 import { branchName } from '../worktrees/model.ts';
 
 // [SPEC-PL-7] [SPEC-UI-8] What holds the integration of a copy now, and what lifts it: one line per reason, each with its
-// button. The Git space, the Pipeline, the inspector of a task and « À traiter » all read it here. No state, no network.
+// button; the same for the update of a copy between two sub-tasks. The Git space, the Pipeline, the inspector of a task
+// and « À traiter » all read it here. No state, no network.
 
 export type HoldActionKind =
   | 'commit-project'
@@ -22,6 +24,7 @@ export type HoldActionKind =
   | 'finish-operation'
   | 'cancel'
   | 'retry'
+  | 'retry-update'
   | 'end-session'
   | 'refresh'
   | 'inspect';
@@ -32,6 +35,8 @@ export interface HoldAction {
   title: string;
   sessionId?: string;
   operation?: FolderOperation['kind'];
+  /** Where `operation` is: the project folder unless said otherwise. */
+  place?: 'copy';
 }
 
 export interface HoldLine {
@@ -42,8 +47,10 @@ export interface HoldLine {
   /** Files beyond those listed. */
   more: number;
   action: HoldAction | null;
+  /** The session to read before the action, beside it. */
+  read: HoldAction | null;
   /** Gives up the Git operation the line is about, or the run of the task (`null`); it cannot be undone. */
-  abandon: { label: string; title: string; operation: FolderOperation['kind'] | null } | null;
+  abandon: { label: string; title: string; operation: FolderOperation['kind'] | null; place?: 'copy' } | null;
   /** Ends by itself, or can wait: nothing is expected from the owner. */
   passing: boolean;
 }
@@ -54,6 +61,8 @@ export interface Hold {
   note: string | null;
   /** « Valider » is offered: it integrates the copy and ends the task. */
   validate: boolean;
+  /** « Réessayer » is offered: it makes the update of the copy again at once. */
+  retry?: boolean;
 }
 
 /** An answer of the last attempt is worth showing once the server had the time to try again by itself. */
@@ -62,7 +71,7 @@ export const STUCK_AFTER_MS = 30_000;
 const atWork = (status: string): boolean => status !== 'idle' && status !== 'exited';
 
 export function holdLine(key: string, text: string, more: Partial<HoldLine> = {}): HoldLine {
-  return { key, text, files: [], more: 0, action: null, abandon: null, passing: false, ...more };
+  return { key, text, files: [], more: 0, action: null, read: null, abandon: null, passing: false, ...more };
 }
 
 function openSession(id: string, title: string): HoldAction {
@@ -90,15 +99,28 @@ function resolvingFor(copy: WorktreeView, now: number | null): string {
   return spent < 60_000 ? 'en cours' : `en cours depuis ${formatDuration(spent)}`;
 }
 
+const FINISH_UPDATE: HoldAction = {
+  kind: 'finish-update',
+  label: 'Terminer la mise à jour',
+  title: 'Crée le commit de la mise à jour dans la copie',
+};
+const RESOLVE_WITH_AI: HoldAction = {
+  kind: 'resolve-ai',
+  label: 'Résoudre avec l’IA',
+  title: 'Une session résout les conflits dans la copie, sans rien commiter',
+};
+
 /**
  * The update of the copy with its target: conflicts to resolve, being resolved, or resolved and to be read. A line that
- * expects something of the owner begins with « À toi »; the one that expects nothing says so.
+ * expects something of the owner begins with « À toi »; the one that expects nothing says so. `why`: what became of the
+ * session that is no longer there.
  */
 function updateLine(
   copy: WorktreeView,
   files: Pick<HoldLine, 'files' | 'more'>,
   ofTask: boolean,
   now: number | null,
+  why: string | null = null,
 ): HoldLine {
   const target = branchName(copy.targetBranch);
   const { resolver } = copy;
@@ -116,40 +138,33 @@ function updateLine(
       },
     );
   const last = ofTask ? 'valide' : 'termine la mise à jour';
+  const opened = resolver === null ? null : openSession(resolver.sessionId, resolver.title);
   if (marked === 0 && (copy.conflicts.length === 0 || resolver !== null))
     return holdLine(
       'updating',
       // Without markers left, a session that did not report its end of turn may still have work to do.
       resolver?.interrupted
         ? `À toi : la session qui résout les conflits s’est arrêtée (${resolver.interrupted}). Vérifie son travail, puis ${last}.`
-        : `Conflits avec ${target} résolus. À toi : relis, puis ${last}.`,
+        : resolver?.status === 'exited' && copy.conflicts.length > 0
+          ? `À toi : la session qui résolvait les conflits est fermée. Vérifie son travail, puis ${last}.`
+          : `Conflits avec ${target} résolus. À toi : relis, puis ${last}.`,
       {
         ...files,
-        action: ofTask
-          ? resolver === null
-            ? null
-            : openSession(resolver.sessionId, resolver.title)
-          : {
-              kind: 'finish-update',
-              label: 'Terminer la mise à jour',
-              title: 'Crée le commit de la mise à jour dans la copie',
-            },
+        action: ofTask ? opened : FINISH_UPDATE,
+        read: ofTask ? null : opened,
       },
     );
+  const left = `${plural(marked || copy.conflicts.length, 'fichier encore en conflit', 'fichiers encore en conflit')} avec ${target}.`;
   return holdLine(
     'updating',
-    `${plural(marked || copy.conflicts.length, 'fichier encore en conflit', 'fichiers encore en conflit')} avec ${target}.`,
-    {
-      ...files,
-      action:
-        resolver !== null && resolver.status !== 'exited'
-          ? openSession(resolver.sessionId, resolver.title)
-          : {
-              kind: 'resolve-ai',
-              label: 'Résoudre avec l’IA',
-              title: 'Une session résout les conflits dans la copie, sans rien commiter',
-            },
-    },
+    resolver?.interrupted
+      ? `À toi : la session qui résout les conflits s’est arrêtée (${resolver.interrupted}). ${left}`
+      : resolver?.status === 'exited'
+        ? `À toi : la session qui résolvait les conflits est fermée. ${left}`
+        : resolver === null && why !== null
+          ? `${/[.!?…]$/.test(why) ? why : `${why}.`} ${left}`
+          : `À toi : ${left}`,
+    { ...files, action: opened !== null && resolver?.status !== 'exited' ? opened : RESOLVE_WITH_AI },
   );
 }
 
@@ -198,23 +213,49 @@ const OPERATIONS: Record<Exclude<FolderOperation['kind'], 'lock'>, [name: string
   am: ['Application de patchs', 'l’application des patchs'],
 };
 
+const OPEN_COPY: HoldAction = {
+  kind: 'inspect',
+  label: 'Ouvrir la copie',
+  title: 'Ouvrir le détail de la copie dans Git',
+};
+const CHOOSE_TARGET: HoldAction = {
+  kind: 'inspect',
+  label: 'Choisir la branche…',
+  title: 'Choisir la branche cible dans le détail de la copie',
+};
+const COMMIT_COPY: HoldAction = {
+  kind: 'commit-copy',
+  label: 'Commiter la copie…',
+  title: 'Commiter les changements de la copie',
+};
+const CANCEL_RUN: HoldAction = {
+  kind: 'cancel',
+  label: 'Annuler l’exécution',
+  title: 'La tâche revient dans la liste, à lancer ou à marquer terminée',
+};
+
 const atProject = (block: IntegrationBlock): boolean =>
   (block.kind === 'session' || block.kind === 'busy') && block.place === 'project';
 
-/** The Git operation left in the project folder. Something at work there may be running it: it has no button then. */
+/**
+ * The Git operation left in the project folder, or in the copy (`inCopy`). Something at work there may be running it: it
+ * has no button then.
+ */
 function operationLine(
   key: string,
   operation: FolderOperation,
   place: string,
   files: Pick<HoldLine, 'files' | 'more'>,
   free: boolean,
+  inCopy = false,
 ): HoldLine {
   const { kind, ready } = operation;
+  const where = inCopy ? ({ place: 'copy' } as const) : {};
   if (kind === 'lock') {
     if (!ready) return holdLine(key, `Git travaille dans ${place}.`, { passing: true });
     const title = 'Supprime index.lock, laissé par un Git interrompu ; aucun fichier de travail n’est touché';
     return holdLine(key, `Un verrou Git est resté dans ${place} depuis plus de 10 minutes.`, {
-      abandon: free ? { label: 'Retirer le verrou', title, operation: kind } : null,
+      abandon: free ? { label: 'Retirer le verrou', title, operation: kind, ...where } : null,
     });
   }
   const [name, article] = OPERATIONS[kind];
@@ -231,13 +272,17 @@ function operationLine(
               label: `Terminer ${article}`,
               title: 'Commite le résultat tel qu’il est dans le dossier',
               operation: kind,
+              ...where,
             }
-          : null,
+          : inCopy && !ready
+            ? OPEN_COPY
+            : null,
       abandon: free
         ? {
             label: `Annuler ${article}`,
             title: 'Le dossier revient à son état d’avant ; les conflits déjà résolus sont perdus',
             operation: kind,
+            ...where,
           }
         : null,
     },
@@ -287,7 +332,7 @@ export function blockLine(
       if (holdsStarting(copy)) return startingLine(key, copy);
       return holdLine(key, `${plural(count, 'fichier non commité', 'fichiers non commités')} dans la copie.`, {
         ...files,
-        action: { kind: 'commit-copy', label: 'Commiter la copie…', title: 'Commiter les changements de la copie' },
+        action: COMMIT_COPY,
       });
     case 'session': {
       const session = block.session;
@@ -320,21 +365,98 @@ export function blockLine(
       return null;
     case 'other':
       return holdLine(key, block.text, {
-        action: needsTarget(copy)
-          ? {
-              kind: 'inspect',
-              label: 'Choisir la branche…',
-              title: 'Choisir la branche cible dans le détail de la copie',
-            }
-          : { kind: 'inspect', label: 'Ouvrir la copie', title: 'Ouvrir le détail de la copie dans Git' },
+        action: needsTarget(copy) ? CHOOSE_TARGET : OPEN_COPY,
       });
     default:
       return holdLine(key, block.text);
   }
 }
 
+/** The files of a block of the copy, unfolded from the line that stands for it. */
+function filesOf(copy: WorktreeView, kind: IntegrationBlock['kind']): Pick<HoldLine, 'files' | 'more'> {
+  const block = copy.integrationBlocks?.find((candidate) => candidate.kind === kind);
+  const files = block?.files ?? [];
+  return { files, more: Math.max(0, (block?.count ?? files.length) - files.length) };
+}
+
+/** [SPEC-PL-7] The line of an update that could not be made, with the button that lifts its `kind`. */
+function blockedLine(copy: WorktreeView, update: CopyUpdateState, free: boolean): HoldLine {
+  const line = (more: Partial<HoldLine> = {}): HoldLine => holdLine(`update-${update.kind}`, update.reason, more);
+  switch (update.kind) {
+    case 'starting-content':
+    case 'copy-dirty':
+      // The commit is refused as long as starting content is left: its removal comes first, whatever was refused.
+      if (holdsStarting(copy)) return startingLine(`update-${update.kind}`, copy);
+      return copy.dirty ? line({ ...filesOf(copy, 'copy-dirty'), action: COMMIT_COPY }) : line();
+    case 'target':
+      return line({ action: CHOOSE_TARGET });
+    case 'operation':
+      // An older machine does not say which one it is.
+      if (copy.gitOperation == null) return line({ action: OPEN_COPY });
+      return operationLine('update-operation', copy.gitOperation, 'la copie', filesOf(copy, 'updating'), free, true);
+    case 'unfinished':
+      return line(copy.mergeInProgress ? { action: FINISH_UPDATE } : {});
+    case 'missing':
+      return line({ action: CANCEL_RUN });
+    default:
+      return line();
+  }
+}
+
 /**
- * The lines of a copy, or null when nothing has to be said: its task is still at work, or, for the copy of a plain
+ * [SPEC-PL-7] What holds the next sub-task while its copy receives the commits of its target. The task is not finished:
+ * « Valider » is never offered here.
+ */
+function updateHold(copy: WorktreeView | null, update: CopyUpdateState, now: number | null): Hold {
+  const held = (lines: HoldLine[], more: Partial<Hold> = {}): Hold => ({
+    lines,
+    note: 'La sous-tâche suivante part une fois la copie à jour.',
+    validate: false,
+    ...more,
+  });
+  const passing = (text: string): HoldLine => holdLine('update', text, { passing: true });
+  if (copy === null)
+    return held(
+      [
+        holdLine(
+          'missing',
+          update.kind === 'missing' ? update.reason : 'La copie de travail de la tâche est introuvable.',
+          { action: CANCEL_RUN },
+        ),
+      ],
+      { note: null },
+    );
+  if (update.state === 'updating') return held([passing(update.reason)], { note: null });
+  const working = (copy.integrationBlocks ?? []).filter(
+    (block) => (block.kind === 'session' || block.kind === 'busy') && block.place !== 'project',
+  );
+  if (update.state === 'blocked')
+    return held([blockedLine(copy, update, working.length === 0)], {
+      retry: update.kind !== 'missing',
+      ...(update.kind === 'abandoned' ? { note: null } : {}),
+    });
+  if (update.kind === 'busy') {
+    const lines = working.flatMap((block, index) => blockLine(block, index, copy, false, now) ?? []);
+    return held(lines.length > 0 ? lines : [passing(update.reason)]);
+  }
+  // Finished or given up a moment ago: the server looks at the copy again within a few seconds.
+  if (!copy.mergeInProgress)
+    return held([passing('La mise à jour n’est plus en cours dans la copie : vérification dans quelques secondes.')]);
+  const files = filesOf(copy, 'updating');
+  if (update.state === 'waiting')
+    return held([
+      {
+        ...updateLine(copy, files, false, now),
+        text: `${plural(files.files.length + files.more, 'fichier en conflit', 'fichiers en conflit')} avec ${branchName(copy.targetBranch)} : la session qui les résout n’est pas encore lancée.`,
+        passing: true,
+      },
+    ]);
+  if (update.state === 'resolving' && copy.resolver === null) return held([passing(`${update.reason}.`)]);
+  return held([updateLine(copy, files, false, now, update.reason)]);
+}
+
+/**
+ * The lines of a copy, or null when nothing has to be said: its task is at work and no update of its copy holds it, or, for the copy of a plain
  * conversation, only its own work or its own session keeps it from being integrated.
  * `since`: when the run last changed; `now`: the shared clock.
  */
@@ -343,16 +465,12 @@ export function holdOf(
   run: CopyTaskRun | null,
   clock: { since: number; now: number } | null = null,
 ): Hold | null {
+  if (run?.status === 'active' && run.update !== undefined) return updateHold(copy, run.update, clock?.now ?? null);
   if (run !== null && run.status !== 'to-validate') return null;
   if (copy === null) {
     if (run === null) return null;
-    const cancel: HoldAction = {
-      kind: 'cancel',
-      label: 'Annuler l’exécution',
-      title: 'La tâche revient dans la liste, à lancer ou à marquer terminée',
-    };
     return {
-      lines: [holdLine('missing', 'La copie de travail de la tâche est introuvable.', { action: cancel })],
+      lines: [holdLine('missing', 'La copie de travail de la tâche est introuvable.', { action: CANCEL_RUN })],
       note: null,
       validate: false,
     };
@@ -391,6 +509,20 @@ export function holdOf(
         ? `Dernier essai : ${run.reason}`
         : 'Plus rien ne bloque : l’intégration part dans quelques secondes.';
   return { lines, note, validate };
+}
+
+/**
+ * [SPEC-PL-7] What the status of a task says of its copy: the session that resolves its conflicts (`conflictWork`), or
+ * `held` when the update between two sub-tasks waits for the owner. Null: nothing, or something that ends by itself.
+ */
+export type CopyWork = 'resolving' | 'question' | 'held' | null;
+export function copyWork(entry: PendingIntegration | undefined): CopyWork {
+  const update = entry?.run.update;
+  if (entry === undefined || update === undefined) return conflictWork(entry?.copy);
+  // The session is being launched: the copy does not name it yet.
+  if (update.state === 'resolving') return 'resolving';
+  if (update.state === 'owner' && conflictWork(entry.copy) === 'question') return 'question';
+  return holdOf(entry.copy, entry.run)?.lines.some((line) => !line.passing) ? 'held' : null;
 }
 
 /** [SPEC-UI-3] The integrations « À traiter » lists and the bell counts: held by something only the owner can lift. */

@@ -7,7 +7,13 @@ export const BRANCH_CREATED_REFLOG = 'branch: Created from';
 /** Message de reflog d'un commit de fusion écrit par `update-ref`, identique à celui de `git merge`. */
 export const mergeCommitReflog = (message: string): string => `commit (merge): ${message}`;
 
-const KNOWN_HISTORY = /^(?:commit(?: \([^)]*\))?:|branch: Created from)/;
+/**
+ * `GIT_REFLOG_ACTION` of the fast-forward that updates a copy without work of its own: Git writes `<action>: Fast-forward`.
+ * The provenance restarts from the new head (`restartProvenance`), so the commits of the target are not the session's.
+ */
+export const COPY_UPDATE_REFLOG = 'cerebro update';
+
+const KNOWN_HISTORY = /^(?:commit(?: \([^)]*\))?:|branch: Created from|cerebro update: Fast-forward$)/;
 
 /** Le reflog (`%gs`, une entrée par ligne) ne contient que la création de la branche et des commits. */
 export const reflogHistoryKnown = (reflog: string): boolean =>

@@ -2,10 +2,12 @@ import { useEffect, useRef, type CSSProperties } from 'react';
 import { ownerAnswers, type PipelineCard, type PipelineView } from '../../../shared/pipeline.ts';
 import { relativeTime } from '../format.ts';
 import { Help } from '../Help.tsx';
-import { cardGestures, type CardAction } from './pipeline-model.ts';
+import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
+import { useIntegrations } from '../integrations/context.ts';
+import { cardGestures, heldEntry, type CardAction } from './pipeline-model.ts';
 import { QuestionRow } from './QuestionRow.tsx';
 
-/** Work that stopped without a question: why, and the gestures that start it again. */
+/** Work that stopped without a question: why, and the gestures that start it again, or what lifts the hold of its copy. */
 function StoppedRow({
   card,
   color,
@@ -21,6 +23,8 @@ function StoppedRow({
   onPick: (taskId: string) => void;
   onAct: (card: PipelineCard, action: CardAction) => void;
 }) {
+  const held = heldEntry(card, useIntegrations().pending);
+  const gestures = cardGestures(card).filter((gesture) => held === undefined || gesture.action !== 'session');
   return (
     <li
       className={selected ? 'pl-q selected' : 'pl-q'}
@@ -39,9 +43,15 @@ function StoppedRow({
         </span>
         <span className="pl-when">{relativeTime(card.at, now)}</span>
       </div>
-      <p className="pl-qt">{card.detail}</p>
+      {held === undefined ? (
+        <p className="pl-qt">{card.detail}</p>
+      ) : (
+        <div onClick={(event) => event.stopPropagation()}>
+          <IntegrationHold copy={held.copy} run={held.run} since={held.since} />
+        </div>
+      )}
       <div className="pl-qa" role="group" aria-label="Gestes" onClick={(event) => event.stopPropagation()}>
-        {cardGestures(card).map((gesture) => (
+        {gestures.map((gesture) => (
           <button
             key={gesture.action}
             type="button"

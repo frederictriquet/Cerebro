@@ -27,13 +27,15 @@ function subjects(list: string[]): string {
 }
 
 /**
- * Instructions for a session that resolves, in the copy, the merge of the target the user started with « Mettre à
- * jour avec … » and left in conflict, keeping the intention of both sides, without staging nor committing anything.
+ * Instructions for a session that resolves, in the copy, the merge of the target left in conflict, keeping the
+ * intention of both sides, without staging nor committing anything. The user started that merge with « Mettre à jour
+ * avec … », or, with `betweenSubtasks`, Cerebro did before the next sub-task of the task of the copy ([SPEC-PL-7]).
  */
 export function conflictResolutionPrompt(
   context: ConflictContext,
   conversation: { title: string; prompt: string } | null,
   task: { title: string; text: string } | null,
+  betweenSubtasks = false,
 ): string {
   const { view } = context;
   const copy = branchLabel(view.branch ?? view.expectedBranch, 'branche inconnue');
@@ -48,21 +50,30 @@ export function conflictResolutionPrompt(
       ].join('\n'),
     )
     .join('\n');
+  // The request of a sub-task is its launch message: its instructions are not for this session, the task says it all.
+  const request = betweenSubtasks && task ? '' : (conversation?.prompt.trim() ?? '');
   const origin = conversation
-    ? `Conversation d’origine de la copie : « ${conversation.title} »${conversation.prompt.trim() ? `\nSa demande initiale :\n<demande_initiale>\n${excerpt(conversation.prompt, MAX_CONVERSATION_PROMPT)}\n</demande_initiale>` : ''}`
+    ? `Conversation d’origine de la copie : « ${conversation.title} »${request ? `\nSa demande initiale :\n<demande_initiale>\n${excerpt(request, MAX_CONVERSATION_PROMPT)}\n</demande_initiale>` : ''}`
     : 'Conversation d’origine de la copie : inconnue.';
+  const work = betweenSubtasks
+    ? 'Tâche en cours dans cette copie, sous-tâche par sous-tâche'
+    : 'Tâche d’epic confiée à cette conversation';
   const epic = task
-    ? `\n\nTâche d’epic confiée à cette conversation : « ${task.title} »${task.text.trim() ? `\n<tache_epic>\n${excerpt(task.text, MAX_TASK_TEXT)}\n</tache_epic>` : ''}`
+    ? `\n\n${work} : « ${task.title} »${task.text.trim() ? `\n<tache_epic>\n${excerpt(task.text, MAX_TASK_TEXT)}\n</tache_epic>` : ''}`
     : '';
-  return `Tu travailles dans la copie de travail d’une conversation Cerebro (worktree Git ${view.path}, branche ${copy}, destinée à être intégrée dans ${target}).
+  const started = betweenSubtasks
+    ? `Avant de lancer la sous-tâche suivante, Cerebro met la copie à jour avec ${target}, sans que l’utilisateur l’ait demandé`
+    : `L’utilisateur a lancé « Mettre à jour avec ${target} »`;
+  const owner = betweenSubtasks ? 'tâche' : 'conversation';
+  return `Tu travailles dans la copie de travail d’une ${owner} Cerebro (worktree Git ${view.path}, branche ${copy}, destinée à être intégrée dans ${target}).
 
-L’utilisateur a lancé « Mettre à jour avec ${target} » : Git a commencé le merge de ${target} (commit ${mergeHead}) dans la copie, et ce merge attend la résolution des conflits ci-dessous. Résous-les dans les fichiers de la copie, sans rien indexer ni commiter : une fois tes changements relus, l’utilisateur terminera la mise à jour dans Cerebro, qui créera lui-même le commit de merge.
+${started} : Git a commencé le merge de ${target} (commit ${mergeHead}) dans la copie, et ce merge attend la résolution des conflits ci-dessous. Résous-les dans les fichiers de la copie, sans rien indexer ni commiter : une fois tes changements relus, l’utilisateur terminera la mise à jour dans Cerebro, qui créera lui-même le commit de merge.
 
 ## Intention des deux côtés
 
 ${origin}${epic}
 
-Commits de la copie depuis la base commune ${context.base.slice(0, 7)} (le travail de la conversation) :
+Commits de la copie depuis la base commune ${context.base.slice(0, 7)} (le travail de la ${owner}) :
 ${commitList(context.oursCommits)}
 
 Commits de ${target} depuis la base commune (ce que la mise à jour apporte) :
@@ -88,7 +99,7 @@ Pour lire les trois versions d’un fichier :
 
 - Ne fais ni \`git add\`, ni commit, ni \`git merge --abort\`, ni checkout, ni reset, ni stash : le merge doit rester en cours, avec tes changements non indexés, pour être relu.
 - Ne modifie pas le dossier du projet (${view.targetPath ?? 'dossier cible'}).
-- Ne modifie que les fichiers listés ci-dessus, sauf nécessité que tu expliques (par exemple un import à corriger ailleurs après un déplacement de code).
+- Ne modifie que les fichiers listés ci-dessus, sauf nécessité que tu expliques (par exemple un import à corriger ailleurs après un déplacement de code).${betweenSubtasks ? '\n- Ne commence pas la suite de la tâche : Cerebro lance la sous-tâche suivante dans une autre session, une fois la mise à jour terminée.' : ''}
 
 Si un conflit demande une décision humaine (les deux intentions sont incompatibles, ou l’une n’est pas claire), ne devine pas : pose la question par \`cerebro_notify\` avec \`ask: true\` (sans cet outil : \`cerebro-notify --ask "question"\`), puis termine ton tour et attends la réponse.
 
