@@ -4,6 +4,7 @@ import {
   MAX_QUESTIONS,
   MAX_SUBTASKS,
   parseAnalysisResult,
+  settledActions,
   taskExcerpt,
   type AnalysisTrigger,
   type AnalysisWaiting,
@@ -134,6 +135,7 @@ export function analysisPrompt(
   const data = {
     task: { id: task.id, text: task.text },
     epic: epic === null ? null : { title: epic.title, description: epic.description },
+    actionsAlreadyAnswered: settledActions(store.questions(task.id)),
     subtasksAlreadyStarted: frozen,
     openTasksOfTheProject: open.slice(0, MAX_LISTED_TASKS).map((other) => ({
       id: other.id,
@@ -153,6 +155,7 @@ export function analysisPrompt(
     '- `key` : nom court propre à chaque élément ; deux sous-tâches n’ont jamais la même clé, deux questions non plus.',
     '- `after` : clés des sous-tâches à terminer avant celle-ci. `questions` : clés des questions dont elle attend la réponse.',
     `- Pose maintenant, au plus ${MAX_QUESTIONS}, toutes les questions dont dépend le travail, y compris pour les dernières sous-tâches. \`kind: "question"\` propose des options (une seule marquée \`proposed\`) ; \`kind: "action"\` demande à l’utilisateur de faire lui-même quelque chose. \`blocks\` : clés des sous-tâches qui attendent la réponse. Ne repose pas une question déjà tranchée : les décisions prises figurent dans le texte de la tâche (« Décision du… »).`,
+    '- `actionsAlreadyAnswered` : les actions déjà demandées à l’utilisateur (`request`) et ce qu’il en a dit (`answer`, `note`). Ne redemande jamais une action qu’il dit avoir faite, même formulée autrement, « s’il n’existe pas encore » ou pour la confirmer : tiens-la pour faite. S’il signale un problème, prévois une sous-tâche pour le traiter, ou ne demande que ce qui reste à faire de sa part.',
     '- `verdict` : `autonomous` si un agent peut tout faire seul, `human` si une réponse ou une action de l’utilisateur est nécessaire, `prerequisite` si la tâche attend une autre tâche. `confidence` : ta confiance globale.',
     '- `dependsOn` : identifiants, tels qu’écrits dans la liste, de tâches ouvertes du projet à terminer avant celle-ci. Liste vide s’il n’y en a pas. `files` : fichiers que le travail touchera. `reasons` : les raisons de ton verdict, une phrase chacune.',
     'Réponds uniquement avec l’objet JSON demandé.',
@@ -316,6 +319,7 @@ export class TaskAnalyzer {
     this.holdBack(null);
 
     const version = taskVersion(task.text);
+    const answered = settledActions(this.store.questions(task.id)).length;
     this.store.start(analysis.id, { version, agent, model, effort });
     this.options.onChange?.(task.id);
     const fail = (message: string): true => {
@@ -361,11 +365,17 @@ export class TaskAnalyzer {
 
     const current = this.db.getTask(task.id);
     if (current === null) return true;
-    const stale = taskVersion(current.text) !== version;
+    // An action answered while the agent worked is unknown to it: it may ask it again in other words.
+    const stale =
+      taskVersion(current.text) !== version
+        ? 'Le texte de la tâche a changé pendant l’analyse.'
+        : settledActions(this.store.questions(task.id)).length !== answered
+          ? 'Une action a reçu sa réponse pendant l’analyse.'
+          : null;
     const stillWanted = this.ineligibility(current, analysis.trigger);
-    if (stale || stillWanted !== null) {
-      // The text changed while the agent read it: its answer is about another task. Replayed with the same trigger.
-      this.store.close(analysis.id, 'obsolete', stillWanted ?? 'Le texte de la tâche a changé pendant l’analyse.');
+    if (stale !== null || stillWanted !== null) {
+      // What the agent read changed meanwhile: its answer is about another task. Replayed with the same trigger.
+      this.store.close(analysis.id, 'obsolete', stillWanted ?? stale);
       if (stillWanted === null) this.store.enqueue(task.id, analysis.trigger);
       this.options.onChange?.(task.id);
       return true;

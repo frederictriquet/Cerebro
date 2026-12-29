@@ -60,7 +60,8 @@ export class TaskDecisions {
 
   /**
    * Answers a question. A question adds a « Décision du… » paragraph to the text of the task, which analyzes it again
-   * when its project asks for it; an action only lifts its prerequisite; a confirmation validates the task, validates
+   * when its project asks for it; an action only lifts its prerequisite, and the analyses
+   * and sessions that follow read its answer (`settledActions`); a confirmation validates the task, validates
    * it with a review at the end, or takes it over.
    */
   answer(questionId: string, body: unknown): { task: Task; question: TaskQuestion } {
@@ -82,7 +83,10 @@ export class TaskDecisions {
     }
     if (question.kind === 'action') {
       const done = limited(record.answer, 'answer', false) ?? question.options[0]?.label ?? 'Fait';
-      this.db.transaction(() => this.store.markAnswered(question.id, done, note));
+      this.db.transaction(() => {
+        this.store.markAnswered(question.id, done, note);
+        this.db.recordTaskEvent(task.id, 'note', `Réponse à « ${taskExcerpt(question.text)} » : ${taskExcerpt(done)}`);
+      });
       return { task: this.task(task.id), question: this.store.getQuestion(question.id) as TaskQuestion };
     }
     const answer = limited(record.answer, 'answer', true) as string;

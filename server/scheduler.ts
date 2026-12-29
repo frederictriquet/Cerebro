@@ -1,5 +1,11 @@
 import { isActiveRun, type EpicRun } from '../shared/backlog.ts';
-import { taskExcerpt, waitingSubtaskIds, type TaskSubtask, type TriageInput } from '../shared/analysis.ts';
+import {
+  settledActions,
+  taskExcerpt,
+  waitingSubtaskIds,
+  type TaskSubtask,
+  type TriageInput,
+} from '../shared/analysis.ts';
 import { launchMessage } from '../shared/launch-message.ts';
 import {
   compareQueueEntries,
@@ -333,6 +339,7 @@ export class Scheduler {
       subtask: { position: subtask.position, title: subtask.title },
       message: launchMessage({
         taskText: task.text,
+        actions: settledActions(this.analyses.questions(task.id)),
         subtask,
         subtaskTotal: subtasks.filter((candidate) => candidate.status !== 'cancelled').length,
         epic: epic === null ? null : { title: epic.title, description: epic.description },
@@ -586,6 +593,7 @@ export class Scheduler {
       const linked = this.options.topics?.launchTopics(task.id) ?? null;
       const message = launchMessage({
         taskText: task.text,
+        actions: settledActions(this.analyses.questions(task.id)),
         subtask,
         subtaskTotal: subtasks.filter((s) => s.status !== 'cancelled').length,
         epic: epic === null ? null : { title: epic.title, description: epic.description },

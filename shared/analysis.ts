@@ -554,6 +554,36 @@ export function decisionParagraph(
   return `\n\nDécision du ${day} (${label}, ${title}) : ${said}.${extra}`;
 }
 
+/** [SPEC-PL-3] An action its owner already did, or said something about: what was asked and what they answered. */
+export interface SettledAction {
+  day: string;
+  request: string;
+  answer: string;
+  note: string | null;
+}
+
+/**
+ * [SPEC-PL-3] The answers to the actions of a task, the oldest first. They are not in its text: the analysis and the
+ * launch message carry them, so that nothing already done is asked again and a problem it reports is read.
+ */
+export function settledActions(questions: readonly TaskQuestion[]): SettledAction[] {
+  return questions
+    .filter((question) => question.kind === 'action' && question.status === 'answered')
+    .sort((a, b) => (a.answeredAt ?? 0) - (b.answeredAt ?? 0))
+    .map((question) => ({
+      day: localDay(question.answeredAt ?? question.createdAt),
+      request: question.text,
+      answer: question.answer ?? 'Fait',
+      note: question.note,
+    }));
+}
+
+function localDay(at: number): string {
+  const date = new Date(at);
+  const two = (value: number): string => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
 /** [SPEC-PL-3] An open question with what it blocks, for the « Attend ta réponse » lists. */
 export interface PendingQuestion {
   question: TaskQuestion;
