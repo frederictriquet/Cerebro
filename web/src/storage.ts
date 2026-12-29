@@ -54,8 +54,9 @@ export function readFlag(key: string, fallback: boolean | (() => boolean), [on, 
   return typeof fallback === 'function' ? fallback() : fallback;
 }
 
-export function writeFlag(key: string, value: boolean, [on, off]: FlagValues = BINARY): void {
-  writeStored(key, value ? on : off);
+/** Enregistre le booléen ; renvoie un message d'erreur si le stockage échoue. */
+export function writeFlag(key: string, value: boolean, [on, off]: FlagValues = BINARY): string | null {
+  return writeStored(key, value ? on : off);
 }
 
 /** Booléen mémorisé par ce navigateur ; la valeur par défaut n'est évaluée qu'au premier rendu. */

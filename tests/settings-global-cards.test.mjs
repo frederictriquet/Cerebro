@@ -215,6 +215,7 @@ function createHarness({
     },
     'settings/MachineCards.tsx': {
       AccountsCard: stubBox('accounts'),
+      BugReportCard: stubBox('bug-report'),
       MachinesCard: stubBox('machines'),
       NotificationsCard: stubBox('notifications'),
       SlackMachineCard: stubBox('slack-machine'),

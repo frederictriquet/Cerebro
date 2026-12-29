@@ -25,7 +25,14 @@ import {
   GlobalResolutionCard,
   GlobalSessionsCard,
 } from './GlobalCards.tsx';
-import { AccountsCard, MachinesCard, NotificationsCard, SlackMachineCard, TrustCard } from './MachineCards.tsx';
+import {
+  AccountsCard,
+  BugReportCard,
+  MachinesCard,
+  NotificationsCard,
+  SlackMachineCard,
+  TrustCard,
+} from './MachineCards.tsx';
 import {
   AutomationCard,
   CommitCard,
@@ -112,6 +119,8 @@ function MachineCardBody({ card }: { card: SettingsCard }) {
       return <SlackMachineCard />;
     case 'notifications':
       return <NotificationsCard />;
+    case 'bugs':
+      return <BugReportCard />;
     case 'agenda':
       return <AgendaCard />;
     case 'trust':

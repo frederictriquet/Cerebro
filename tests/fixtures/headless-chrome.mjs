@@ -18,8 +18,11 @@ export const chromePath = () => CANDIDATES.find((path) => path !== undefined && 
 
 const ANSWER_TIMEOUT_MS = 20_000;
 
-/** Opens a page of the given size. `evaluate` runs an expression in it, `show` replaces the document. */
-export async function openPage({ width, height }) {
+/**
+ * Opens a page of the given size. `evaluate` runs an expression in it, `show` replaces the document, `open` loads an
+ * address (again when it is the current one) and `resize` changes the size of the page. `args`: more switches for Chrome.
+ */
+export async function openPage({ width, height, args = [] }) {
   const binary = chromePath();
   if (binary === null) throw new Error('Chrome est introuvable : définir CHROME_BIN');
   const profile = mkdtempSync(join(tmpdir(), 'cerebro-chrome-'));
@@ -35,6 +38,7 @@ export async function openPage({ width, height }) {
       '--no-default-browser-check',
       '--disable-extensions',
       '--disable-background-networking',
+      ...args,
       'about:blank',
     ],
     // Its own process group: the helpers of Chrome write to the profile and must stop with the browser.
@@ -106,21 +110,30 @@ export async function openPage({ width, height }) {
         throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text);
       return answer.result.value;
     };
+    const load = async (url) => {
+      const { errorText } = await send('Page.navigate', { url }, sessionId);
+      if (errorText !== undefined) throw new Error(`${url} : ${errorText}`);
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (
+          (await evaluate('document.readyState === "complete" && document.fonts.status === "loaded"').catch(
+            () => false,
+          )) === true
+        )
+          return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('la page ne s’est pas chargée');
+    };
     return {
       evaluate,
-      async show(html) {
-        await send('Page.navigate', { url: `data:text/html;charset=utf-8,${encodeURIComponent(html)}` }, sessionId);
-        for (let attempt = 0; attempt < 100; attempt += 1) {
-          if (
-            (await evaluate('document.readyState === "complete" && document.fonts.status === "loaded"').catch(
-              () => false,
-            )) === true
-          )
-            return;
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
-        throw new Error('la page ne s’est pas chargée');
+      show: (html) => load(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`),
+      async open(url) {
+        // Another hash alone would keep the document: the blank page makes it a new load.
+        await load('about:blank');
+        await load(url);
       },
+      resize: (size) =>
+        send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false }, sessionId),
       async close() {
         socket.close();
         await stop();

@@ -81,12 +81,18 @@ test('commande agy : prompt initial, reprise par identifiant de conversation, mo
     '--prompt-interactive',
     'Corrige le test',
   ]);
-  const resumed = buildAgentCommand('gemini', 'bypass', 'ignoré', 'cerebro-id', 'conv-1', {
+  const resumed = buildAgentCommand('gemini', 'bypass', 'Et la suite', 'cerebro-id', 'conv-1', {
     model: null,
     effort: null,
   });
   assert.equal(resumed.agentSessionId, 'conv-1');
-  assert.deepEqual(resumed.args, ['--conversation', 'conv-1', '--dangerously-skip-permissions']);
+  assert.deepEqual(resumed.args, [
+    '--conversation',
+    'conv-1',
+    '--dangerously-skip-permissions',
+    '--prompt-interactive',
+    'Et la suite',
+  ]);
   // No Gemini session asks for a permission, whatever its mode, started or resumed.
   for (const mode of ['auto', 'default', 'acceptEdits', 'bypass']) {
     assert.deepEqual(buildAgentCommand('gemini', mode, '', 'x', null).args, ['--dangerously-skip-permissions'], mode);

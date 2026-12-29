@@ -108,10 +108,8 @@ test('buildAgentCommand : outils du seul serveur cerebro approuvés pour Claude,
         assert.deepEqual(allowed(args), ['--allowedTools=mcp__cerebro__*'], label);
         assert.ok(!args.some((arg) => arg !== '--allowedTools=mcp__cerebro__*' && arg.includes('mcp__')), label);
         assert.ok(args[args.indexOf('--allowedTools=mcp__cerebro__*') + 1].startsWith('--'), label);
-        if (resume === null) {
-          assert.equal(args.at(-1), 'Corrige le test', label);
-          assert.equal(args.at(-3), '--append-system-prompt', label);
-        } else assert.ok(!args.includes('Corrige le test'), label);
+        assert.equal(args.at(-1), 'Corrige le test', label);
+        assert.equal(args.at(-3), '--append-system-prompt', label);
       }
     }
   }
@@ -132,7 +130,7 @@ test('buildAgentCommand : outils du seul serveur cerebro approuvés pour Grok, d
         mode,
       );
       assert.equal(args.includes('--always-approve'), false);
-      assert.equal(args.at(-1) === 'Corrige le test', resume === null);
+      assert.equal(args.at(-1), 'Corrige le test');
     }
   }
 });

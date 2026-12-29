@@ -1107,12 +1107,14 @@ const meetingState = {
     return null;
   },
 };
+const bugReport = { shown: true, useBugReportShown: () => bugReport.shown, setBugReportShown: () => null };
 const machineCards = await (
   await compile('settings/MachineCards')
 )({
   react,
   'react/jsx-runtime': jsx,
   '../frame/MachineSettings.tsx': { useMachineSettings: () => machineSettings },
+  '../bug-report/shown.ts': bugReport,
   '../meeting-state.ts': meetingState,
   './controls.tsx': controls,
   '../frame/SlackPanel.tsx': {
@@ -1170,6 +1172,16 @@ test('les cartes de la machine lisent les réglages que la barre d’état lit',
   const loud = html(h(machineCards.NotificationsCard));
   assert.deepEqual(checkbox(loud, 'son').checked, true);
   assert.deepEqual(checkbox(loud, 'notifications').checked, true);
+});
+
+test('[SPEC-BR-2] « Signalement de bug » : un interrupteur propre à ce navigateur, dont l’aide est en infobulle', () => {
+  for (const shown of [true, false]) {
+    bugReport.shown = shown;
+    const markup = html(h(machineCards.BugReportCard));
+    assert.deepEqual(checkbox(markup, 'afficher le bouton'), { checked: shown, disabled: false });
+    assert.match(helpsOf(markup)[0].text, /Ce réglage vaut pour ce navigateur/);
+    assert.deepEqual(alerts(markup), []);
+  }
 });
 
 test('« Trust » : la carte montre le panneau de la barre d’état, ou dit qu’elle charge', () => {
@@ -1244,6 +1256,7 @@ const space = await (
   },
   './MachineCards.tsx': {
     AccountsCard: cardMarker('accounts'),
+    BugReportCard: cardMarker('bug-report'),
     MachinesCard: cardMarker('machines'),
     NotificationsCard: cardMarker('notifications'),
     SlackMachineCard: cardMarker('slack-machine'),
@@ -1295,6 +1308,7 @@ test('l’espace Réglages pose le projet et la machine côte à côte, sans les
     'machine:Comptes LLM',
     'machine:Slack',
     'machine:Notifications et son',
+    'machine:Signalement de bug',
     'machine:Agenda Outlook',
     'machine:Trust',
     'machine:Planificateur',
@@ -1345,6 +1359,7 @@ test('avec la portée « Tous », la colonne affiche « Tous les projets » et l
     'machine:Comptes LLM',
     'machine:Slack',
     'machine:Notifications et son',
+    'machine:Signalement de bug',
     'machine:Agenda Outlook',
     'machine:Trust',
     'machine:Planificateur',
@@ -1377,6 +1392,7 @@ test('avec la portée « Tous », la colonne affiche « Tous les projets » et l
     'machine:Comptes LLM',
     'machine:Slack',
     'machine:Notifications et son',
+    'machine:Signalement de bug',
     'machine:Agenda Outlook',
     'machine:Trust',
     'machine:Planificateur',

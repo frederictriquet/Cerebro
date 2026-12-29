@@ -167,6 +167,12 @@ export const MACHINE_CARDS: readonly SettingsCard[] = [
     keywords: 'son notifications système navigateur muet silence réunions',
   },
   {
+    id: 'bugs',
+    column: 'machine',
+    title: 'Signalement de bug',
+    keywords: 'bug signaler rapport widget capture',
+  },
+  {
     id: 'agenda',
     column: 'machine',
     title: 'Agenda Outlook',

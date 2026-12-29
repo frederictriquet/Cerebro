@@ -71,10 +71,10 @@ export class CouncilError extends Error {
   }
 }
 
-// Un chemin d'image accepté est un fichier image existant sous le dossier des pièces jointes du serveur.
-function attachedImage(path: string): string | null {
+// Un chemin d'image accepté est un fichier image existant sous le dossier des pièces jointes du serveur, ou sous `folder`.
+export function attachedImage(path: string, folder = ATTACHMENTS_DIR): string | null {
   const absolute = resolve(path);
-  if (!absolute.startsWith(resolve(ATTACHMENTS_DIR) + sep)) return 'hors du dossier des pièces jointes';
+  if (!absolute.startsWith(resolve(folder) + sep)) return 'hors du dossier des pièces jointes';
   if (imageMediaType(absolute) === null) return 'format non pris en charge';
   try {
     if (!statSync(absolute).isFile()) return 'fichier introuvable';

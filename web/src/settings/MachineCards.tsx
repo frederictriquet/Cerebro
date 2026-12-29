@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { setBugReportShown, useBugReportShown } from '../bug-report/shown.ts';
 import { useMachineSettings } from '../frame/MachineSettings.tsx';
 import { readMeetingSilence, writeMeetingSilence } from '../meeting-state.ts';
 import { SlackPanel } from '../frame/SlackPanel.tsx';
@@ -73,6 +74,28 @@ export function NotificationsCard() {
         </label>
       </Setting>
     </>
+  );
+}
+
+/** [SPEC-BR-2] The floating button of the bug reports, shown or not in this browser. */
+export function BugReportCard() {
+  const shown = useBugReportShown();
+  const [failure, setFailure] = useState<string | null>(null);
+  return (
+    <Setting
+      label="Navigateur"
+      hint="Ce réglage vaut pour ce navigateur."
+      error={failure === null ? null : `Choix non mémorisé : ${failure}`}
+    >
+      <label className="slack-toggle">
+        <input
+          type="checkbox"
+          checked={shown}
+          onChange={(event) => setFailure(setBugReportShown(event.target.checked))}
+        />
+        afficher le bouton
+      </label>
+    </Setting>
   );
 }
 
