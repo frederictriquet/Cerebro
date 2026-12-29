@@ -27,6 +27,13 @@ import {
   type TrustFoldersSettings,
   type WatchDelivery,
 } from '../../shared/machine.ts';
+import {
+  parseBugReportResult,
+  parseBugReportTarget,
+  type BugReport,
+  type BugReportResult,
+  type BugReportTarget,
+} from '../../shared/bug-report.ts';
 import { array, boolean, object, parser, string, type Parser } from '../../shared/parse.ts';
 import { parseGlobalBacklog, parseGlobalEpic, parseGlobalTask, type GlobalBacklog } from '../../shared/backlog.ts';
 import {
@@ -151,8 +158,31 @@ export async function apiParsed<T>(path: string, parse: Parser<T>, init?: Reques
   return validated(await api(path, init), parse, path);
 }
 
-export async function getMachines(): Promise<MachinesInfo> {
-  return validated(await request('/api/machines', true), parseMachinesInfo, '/api/machines');
+/** Validated answer of the machine that serves the interface, whichever machine is displayed. */
+async function localParsed<T>(path: string, parse: Parser<T>, init?: RequestInit): Promise<T> {
+  return validated(await request(path, true, init), parse, path);
+}
+
+export function getMachines(): Promise<MachinesInfo> {
+  return localParsed('/api/machines', parseMachinesInfo);
+}
+
+// [SPEC-BR-5] A report concerns the interface on screen, which the local machine serves: so do its images.
+export function getBugReportTarget(): Promise<BugReportTarget> {
+  return localParsed('/api/bug-reports', parseBugReportTarget);
+}
+
+export function sendBugReport(report: BugReport): Promise<BugReportResult> {
+  return localParsed('/api/bug-reports', parseBugReportResult, { method: 'POST', body: JSON.stringify(report) });
+}
+
+export async function uploadLocalProjectImage(projectId: string, image: Blob): Promise<string> {
+  const { path } = await localParsed(
+    apiPath`/api/projects/${projectId}/attachments`,
+    parseAttachment,
+    imageRequest(image),
+  );
+  return path;
 }
 
 export function wsUrl(path: string, machineBase = apiBase()): string {
@@ -356,12 +386,12 @@ export async function getPeerName(sessionId: string): Promise<string> {
   return name;
 }
 
+function imageRequest(image: Blob): RequestInit {
+  return { method: 'POST', headers: { 'Content-Type': image.type }, body: image };
+}
+
 async function postImage(url: string, image: Blob): Promise<string> {
-  const { path } = await apiParsed(url, parseAttachment, {
-    method: 'POST',
-    headers: { 'Content-Type': image.type },
-    body: image,
-  });
+  const { path } = await apiParsed(url, parseAttachment, imageRequest(image));
   return path;
 }
 

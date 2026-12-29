@@ -251,24 +251,23 @@ export function buildAgentCommand(
     if (claudeOptions !== null) args.push(claudeOptions.chrome ? '--chrome' : '--no-chrome');
     if (peerName !== null) args.push('--name', peerName);
     args.push('--append-system-prompt', AGENT_INSTRUCTIONS);
-    if (resumeSessionId === null && prompt !== '') args.push(prompt);
+    if (prompt !== '') args.push(prompt);
   } else if (agent === 'grok') {
     agentSessionId = resumeSessionId ?? generatedSessionId;
     if (resumeSessionId === null) args.push('--session-id', agentSessionId);
     else args.push('--resume', resumeSessionId);
     args.push(...modeArgs(agent, mode), GROK_ALLOW_RULE, ...tuningArgs(agent, tuning));
     args.push('--rules', AGENT_INSTRUCTIONS);
-    if (resumeSessionId === null && prompt !== '') args.push(prompt);
+    if (prompt !== '') args.push(prompt);
   } else if (agent === 'gemini') {
     // agy chooses the conversation id itself: the SessionStart hook reports it.
     agentSessionId = resumeSessionId;
     if (resumeSessionId !== null) args.push('--conversation', resumeSessionId);
     args.push(...modeArgs(agent, mode), ...tuningArgs(agent, tuning));
-    if (resumeSessionId === null && prompt !== '') args.push('--prompt-interactive', prompt);
+    if (prompt !== '') args.push('--prompt-interactive', prompt);
   } else {
     if (resumeSessionId === null) {
       args.push(...codexConfigArgs(), ...modeArgs(agent, mode), ...tuningArgs(agent, tuning));
-      if (prompt !== '') args.push(prompt);
     } else {
       agentSessionId = resumeSessionId;
       args.push(
@@ -279,6 +278,7 @@ export function buildAgentCommand(
         ...tuningArgs(agent, tuning),
       );
     }
+    if (prompt !== '') args.push(prompt);
   }
   return { cmd: AGENT_COMMAND[agent], args, agentSessionId };
 }

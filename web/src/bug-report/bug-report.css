@@ -1,0 +1,163 @@
+/*
+ * [SPEC-BR-1] The floating button, above the status bar (24 px). Over the drawers of a session (30), under the panels of
+ * the status bar (50), which open at the same corner.
+ */
+.bug-report {
+  position: fixed;
+  right: 10px;
+  bottom: 40px;
+  z-index: 40;
+}
+
+.bug-report-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--bg-2);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.bug-report-button:hover,
+.bug-report-button[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.bug-report-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bug-report-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--bg);
+  border-radius: 50%;
+  background: var(--waiting);
+}
+
+.bug-report-dot.failed {
+  background: var(--danger);
+}
+
+/* In a session whose right panel is closed, the message bar reaches this corner: it leaves the button its place. */
+.frame:has(~ .bug-report) .session-screen[data-inspector='closed'] .quick-bar {
+  padding-right: 52px;
+}
+
+/* Under 800 px that panel is a drawer over the terminal: open or not, the bar takes the whole width. */
+@media (max-width: 800px) {
+  .frame:has(~ .bug-report) .session-screen .quick-bar {
+    padding-right: 52px;
+  }
+}
+
+.bug-report-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, calc(100vw - 20px));
+  max-height: calc(100vh - 136px);
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-1);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+.bug-report-panel h2,
+.bug-report-panel p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bug-report-panel h2 {
+  font-size: 13px;
+}
+
+.bug-report-panel .bug-report-url {
+  overflow: hidden;
+  color: var(--muted);
+  font: 11px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bug-report-shot {
+  position: relative;
+  flex: none;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.bug-report-shot img {
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+}
+
+.bug-report-shot.pending img {
+  opacity: 0.45;
+}
+
+.bug-report-shot figcaption {
+  position: absolute;
+  bottom: 2px;
+  left: 6px;
+  color: var(--starting);
+  font: 11px var(--font-mono);
+}
+
+.bug-report-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bug-report-field textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.bug-report-panel .attachments {
+  margin-top: 0;
+}
+
+.bug-report-line,
+.bug-report-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bug-report-spacer {
+  flex: 1;
+}
+
+.error-boundary-bug-report {
+  position: fixed;
+  right: 12px;
+  bottom: 32px;
+  z-index: 40;
+  max-width: 420px;
+  background: var(--bg-1);
+}

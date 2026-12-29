@@ -62,6 +62,8 @@ import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
 import { registerTaskRoutes } from './task-routes.ts';
 import { registerEpicRoutes } from './epic-routes.ts';
 import { registerBacklogRoutes } from './backlog-routes.ts';
+import { registerBugReportRoutes } from './bug-report-routes.ts';
+import type { BugReportOptions } from './bug-reports.ts';
 import { registerClaimRoutes } from './claim-routes.ts';
 import { registerDelegationRoutes } from './delegation-routes.ts';
 import { registerGlobalBacklogRoutes } from './global-backlog-routes.ts';
@@ -145,6 +147,7 @@ function requestQueryToken(query: unknown): string | undefined {
  * `reminders`: send the meeting reminders in Slack, every ten seconds ([SPEC-AG-4]), with these dependencies (`{}`: the
  * real ones). Absent, nothing is sent by itself: the tests build the server that way.
  * `now`: the clock of the agenda routes ([SPEC-AG-7]); absent, the system clock.
+ * `bugReports`: the folder compared with those of the projects ([SPEC-BR-6]); absent, the one of the server.
  */
 export async function buildServer(
   options: {
@@ -158,6 +161,7 @@ export async function buildServer(
     calendar?: CalendarFeed;
     reminders?: Partial<AgendaRemindersOptions>;
     now?: () => number;
+    bugReports?: BugReportOptions;
   } = {},
 ): Promise<FastifyInstance> {
   ensureDataDirs();
@@ -606,6 +610,7 @@ export async function buildServer(
   registerExtensionRoutes(context);
   registerProjectRoutes(context);
   registerSessionRoutes(context);
+  registerBugReportRoutes(context, options.bugReports);
   registerTaskRoutes(context);
   registerEpicRoutes(context);
   registerBacklogRoutes(context);
