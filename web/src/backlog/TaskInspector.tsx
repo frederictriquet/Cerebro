@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Task } from '../../../shared/types.ts';
 import { errorMessage, formatDateTime, sessionTitle } from '../format.ts';
+import { useConflictWork } from '../integrations/useConflictWork.ts';
 import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { CommandRunView } from './CommandRunView.tsx';
@@ -37,7 +38,8 @@ export function TaskInspector({
 }) {
   const { sessions, tasks, projects, updateTask } = useStore();
   const { epics, launching, commandActive, reportError } = useBacklog();
-  const state = taskState(task, { sessions, tasks, launching, commandActive: commandActive.has(task.id) });
+  const conflicts = useConflictWork(task.id);
+  const state = taskState(task, { sessions, tasks, launching, commandActive: commandActive.has(task.id), conflicts });
   const analyzable = isAnalyzable(task);
   const { decision, events, error, retry } = useTaskDecision(task.id, analyzable);
   const [editing, setEditing] = useState(false);

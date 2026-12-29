@@ -5,7 +5,7 @@ import type {
   PendingIntegration,
   WorktreeView,
 } from '../../../shared/worktrees.ts';
-import { plural, sessionTitle } from '../format.ts';
+import { formatDuration, plural, sessionTitle } from '../format.ts';
 import { branchName } from '../worktrees/model.ts';
 
 // [SPEC-PL-7] [SPEC-UI-8] What holds the integration of a copy now, and what lifts it: one line per reason, each with its
@@ -74,8 +74,32 @@ function openSession(id: string, title: string): HoldAction {
   };
 }
 
-/** The update of the copy with its target: conflicts to resolve, being resolved, or resolved and to be read. */
-function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>, ofTask: boolean): HoldLine {
+/**
+ * What the session resolving the conflicts of a copy is doing: `resolving` asks nothing of the owner, `question` waits
+ * for an answer. Null: no such session, or its turn is over.
+ */
+export function conflictWork(copy: WorktreeView | null | undefined): 'resolving' | 'question' | null {
+  if (!copy?.mergeInProgress || copy.resolver === null || !atWork(copy.resolver.status)) return null;
+  return copy.resolver.status === 'waiting' ? 'question' : 'resolving';
+}
+
+/** « en cours depuis 2 min »; without the time under a minute, or when it is not known. */
+function resolvingFor(copy: WorktreeView, now: number | null): string {
+  const startedAt = copy.conflictResolution?.startedAt;
+  const spent = startedAt === undefined || now === null ? 0 : now - startedAt;
+  return spent < 60_000 ? 'en cours' : `en cours depuis ${formatDuration(spent)}`;
+}
+
+/**
+ * The update of the copy with its target: conflicts to resolve, being resolved, or resolved and to be read. A line that
+ * expects something of the owner begins with « À toi »; the one that expects nothing says so.
+ */
+function updateLine(
+  copy: WorktreeView,
+  files: Pick<HoldLine, 'files' | 'more'>,
+  ofTask: boolean,
+  now: number | null,
+): HoldLine {
   const target = branchName(copy.targetBranch);
   const { resolver } = copy;
   const marked = copy.remainingMarkers.length;
@@ -83,20 +107,22 @@ function updateLine(copy: WorktreeView, files: Pick<HoldLine, 'files' | 'more'>,
     return holdLine(
       'updating',
       resolver.status === 'waiting'
-        ? `« ${sessionTitle(resolver.title)} » attend ta réponse pour résoudre les conflits.`
-        : `« ${sessionTitle(resolver.title)} » résout les conflits avec ${target}.`,
+        ? `À toi : « ${sessionTitle(resolver.title)} » attend ta réponse pour résoudre les conflits.`
+        : `Résolution des conflits avec ${target} ${resolvingFor(copy, now)}, rien à faire pour l’instant.`,
       {
         ...files,
         action: openSession(resolver.sessionId, resolver.title),
         passing: resolver.status !== 'waiting',
       },
     );
+  const last = ofTask ? 'valide' : 'termine la mise à jour';
   if (marked === 0 && (copy.conflicts.length === 0 || resolver !== null))
     return holdLine(
       'updating',
-      ofTask
-        ? `Conflits avec ${target} résolus : relis-les, puis valide.`
-        : `Conflits avec ${target} résolus : relis-les, puis termine la mise à jour.`,
+      // Without markers left, a session that did not report its end of turn may still have work to do.
+      resolver?.interrupted
+        ? `À toi : la session qui résout les conflits s’est arrêtée (${resolver.interrupted}). Vérifie son travail, puis ${last}.`
+        : `Conflits avec ${target} résolus. À toi : relis, puis ${last}.`,
       {
         ...files,
         action: ofTask
@@ -223,6 +249,7 @@ export function blockLine(
   index: number,
   copy: WorktreeView,
   ofTask: boolean,
+  now: number | null = null,
 ): HoldLine | null {
   const target = branchName(copy.targetBranch);
   const listed = block.files ?? [];
@@ -284,7 +311,7 @@ export function blockLine(
         },
       });
     case 'updating':
-      return updateLine(copy, files, ofTask);
+      return updateLine(copy, files, ofTask, now);
     case 'computing':
       return holdLine(key, `Calcul des conflits avec ${target}…`, { passing: true });
     case 'busy':
@@ -338,7 +365,7 @@ export function holdOf(
     if (copy.error !== null || blocks.every(own)) return null;
     if (!copy.mergeInProgress && (!copy.ahead || copy.dirty)) return null;
   }
-  const lines = blocks.flatMap((block, index) => blockLine(block, index, copy, run !== null) ?? []);
+  const lines = blocks.flatMap((block, index) => blockLine(block, index, copy, run !== null, clock?.now ?? null) ?? []);
   if (run === null) return { lines, note: null, validate: false };
   const conflicts = blocks.some((block) => block.kind === 'conflicts');
   const resolved = blocks.some((block) => block.kind === 'updating') && copy.remainingMarkers.length === 0;

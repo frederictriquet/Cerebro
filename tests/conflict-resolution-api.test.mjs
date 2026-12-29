@@ -159,6 +159,11 @@ test('« Résoudre avec l’IA » launches a session on the merge left in confli
     assert.equal(current.conflictResolution.sessionId, session.id);
     assert.equal(current.conflictResolution.mergeHead, mergeHead);
     assert.deepEqual(current.resolver, { sessionId: session.id, title: session.title, status: 'idle' });
+    // Idle without a reported end of turn: its work may not be finished.
+    db.updateSession(session.id, { attentionReason: 'Inactif (heuristique)' });
+    assert.equal((await view(own.id)).resolver.interrupted, 'Session silencieuse, sans fin de tour signalée');
+    db.updateSession(session.id, { attentionReason: 'Tour terminé' });
+    assert.equal((await view(own.id)).resolver.interrupted, undefined);
 
     // While that session lives, a second one is refused and the existing one is named.
     refused = await send('POST', url);

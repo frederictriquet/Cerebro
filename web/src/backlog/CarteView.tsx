@@ -12,6 +12,7 @@ import {
   unlockNote,
 } from './carte-labels.ts';
 import type { MapOptions } from './carte-state.ts';
+import { useConflictWork } from '../integrations/useConflictWork.ts';
 import { CartePanels, revealCard } from './CartePanels.tsx';
 import { todayIso } from './due.ts';
 import type { GraphLane, GraphLink, GraphNode, MapPick, TaskGraph } from './graph.ts';
@@ -477,7 +478,7 @@ function Card({
   onPick: (pick: MapPick) => void;
 }) {
   const { task } = node;
-  const pill = taskPill(task, session, node.blocked);
+  const pill = taskPill(task, session, node.blocked, useConflictWork(task.id));
   // [SPEC-PL-1] The line under the title says what the « Triage » column of the list says: the verdict and its
   // confidence, what the task waits for, or where its session stands.
   const line = cardLine(task, pill, triageCell(task, threshold, blockers), today);

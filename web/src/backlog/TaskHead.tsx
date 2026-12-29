@@ -215,7 +215,9 @@ export function TaskHead({
             <span className="insp-chip-text">{epic.title}</span> · {progress.done}/{progress.total}
           </span>
         )}
-        <span className={`pill task-status ${state.pill.className}`}>{state.pill.label}</span>
+        <span className={`pill task-status ${state.pill.className}`} title={state.pill.title}>
+          {state.pill.label}
+        </span>
         {state.session ? <TaskSessionLink session={state.session} /> : null}
         <TaskDelegation task={task} />
         {onClose ? (

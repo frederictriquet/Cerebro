@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { dependencyOrder, openBlockers, taskLabel, taskPill, taskTitle } from '../backlog/tasks.ts';
+import {
+  dependencyOrder,
+  onlyIntegrationLeft,
+  openBlockers,
+  taskLabel,
+  taskPill,
+  taskTitle,
+} from '../backlog/tasks.ts';
 import { errorMessage } from '../format.ts';
 import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { go, href } from '../route.ts';
@@ -108,7 +115,7 @@ function TaskItem({
   // pendant que sa session tourne (le serveur refuserait). Une commande ne crée pas de session : elle se lance depuis
   // la version complète.
   const sessionActive = task.status === 'started' && session !== undefined && session.status !== 'exited';
-  const startable = blockers.length === 0 && !sessionActive && !command;
+  const startable = blockers.length === 0 && !sessionActive && !command && !onlyIntegrationLeft(task);
   return (
     <li className="m-task">
       <button type="button" className="m-task-title" aria-expanded={expanded} onClick={onToggle}>

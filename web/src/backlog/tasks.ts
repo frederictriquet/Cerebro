@@ -136,19 +136,54 @@ export function epicPrompt(epic: Epic, singleSession = false): string {
 ${epic.description}`;
 }
 
+export interface TaskPill {
+  label: string;
+  className: string;
+  /** The whole sentence, for the tooltip, when the label does not say it all. */
+  title?: string;
+}
+
+/** Every sub-task is done: only the integration of the copy is left, and no session has to be started for it. */
+export function onlyIntegrationLeft(task: Task): boolean {
+  const { subtasksDone = 0, subtasksTotal = 0 } = task.triage ?? {};
+  // « Annuler l’exécution » takes the task out of the automation: it can be started again by hand.
+  return (
+    task.status === 'started' && task.automation !== 'manual' && subtasksTotal > 0 && subtasksDone === subtasksTotal
+  );
+}
+
 // Une tâche lancée suit l'état de sa session : « En cours » tant que l'agent travaille,
 // puis « À valider » une fois son travail fini (la clôture reste manuelle). [SPEC-PL-7] Une session arrêtée avant la
 // fin (erreur, sous-tâche non close) n'a rien à faire valider : « Session arrêtée ». Entre deux sous-tâches, aucune
-// session n'est ouverte et la tâche reste « En cours ».
+// session n'est ouverte et la tâche reste « En cours ». `conflicts` : ce que fait la session qui résout les conflits
+// de sa copie, une fois le travail fini.
 export function taskPill(
   task: Task,
   session: Session | undefined,
   blocked: boolean,
-): { label: string; className: string } {
+  conflicts: 'resolving' | 'question' | null = null,
+): TaskPill {
   if (task.status === 'todo' && blocked) return { label: 'Bloquée', className: 'blocked' };
   if (task.status !== 'started') return { label: TASK_STATUS_LABEL[task.status], className: task.status };
   if (task.execution?.type === 'command') return { label: 'Commande — voir résultat', className: 'started' };
-  if (sessionStopped(task, session)) return { label: 'Session arrêtée', className: 'waiting' };
+  if (conflicts === 'question')
+    return {
+      label: 'En attente',
+      className: 'waiting',
+      title: 'La session qui résout les conflits de sa copie attend ta réponse',
+    };
+  if (conflicts === 'resolving')
+    return {
+      label: 'Conflits en cours de résolution',
+      className: 'started',
+      title: 'Une session résout les conflits de sa copie : rien à faire pour l’instant',
+    };
+  if (sessionStopped(task, session))
+    return {
+      label: 'Session arrêtée',
+      className: 'waiting',
+      title: 'Sa session s’est arrêtée avant la fin : choisis la tâche pour voir pourquoi et la reprendre',
+    };
   const { subtasksDone = 0, subtasksTotal = 0 } = task.triage ?? {};
   if (session === undefined && subtasksDone > 0 && subtasksDone < subtasksTotal)
     return { label: 'En cours', className: 'started' };

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { holdOf, integrationsToSettle, STUCK_AFTER_MS } from '../web/src/integrations/integration-model.ts';
+import {
+  conflictWork,
+  holdOf,
+  integrationsToSettle,
+  STUCK_AFTER_MS,
+} from '../web/src/integrations/integration-model.ts';
 import { parsePendingIntegrations } from '../shared/worktrees.ts';
 import { copyHold } from '../web/src/git/copy-hold.ts';
 import { copyAction, copyAtWork } from '../web/src/git/copies.ts';
@@ -59,11 +64,29 @@ test('conflicts offer their resolution, then the session at work, then « Valide
   );
   assert.equal(busy.lines.length, 1, 'the session that resolves is said once');
   assert.deepEqual([busy.lines[0].passing, busy.validate], [true, false]);
+  assert.equal(busy.lines[0].text, 'Résolution des conflits avec main en cours, rien à faire pour l’instant.');
+  const working = (status, more = {}) =>
+    blocked([updating], {
+      ...merge,
+      conflictResolution: { sessionId: 's2', mergeHead: 'm', startedAt: 1000 },
+      resolver: { ...resolver, status, ...more },
+      ...(status === 'idle' ? { remainingMarkers: [] } : {}),
+    });
+  const at = (copy, now) => holdOf(copy, run(), { since: 0, now }).lines[0].text;
+  assert.match(at(working('running'), 50_000), /en cours, rien à faire/);
+  assert.match(at(working('running'), 141_000), /en cours depuis 2 min, rien à faire pour l’instant\.$/);
+  assert.match(at(working('waiting'), 0), /^À toi : « Conflits » attend ta réponse/);
+  const cut = holdOf(working('idle', { interrupted: 'Arrêt sur erreur : 400' }), run());
+  assert.match(cut.lines[0].text, /s’est arrêtée \(Arrêt sur erreur : 400\)\. Vérifie son travail, puis valide/);
+  assert.deepEqual(
+    [working('running'), working('waiting'), working('idle'), blocked([conflicts]), null].map(conflictWork),
+    ['resolving', 'question', null, null, null],
+  );
   const resolved = holdOf(
     blocked([updating], { ...merge, remainingMarkers: [], resolver: { ...resolver, status: 'idle' } }),
     run(),
   );
-  assert.match(resolved.lines[0].text, /résolus : relis-les, puis valide/);
+  assert.match(resolved.lines[0].text, /résolus\. À toi : relis, puis valide/);
   assert.equal(resolved.validate, true);
 });
 

@@ -1,5 +1,6 @@
 import type { EpicRun } from '../../../shared/backlog.ts';
 import type { Task } from '../../../shared/types.ts';
+import { useConflictWork } from '../integrations/useConflictWork.ts';
 import { useStore } from '../store.tsx';
 import { CommandRunTracker } from './CommandRunView.tsx';
 import { useBacklog } from './context.ts';
@@ -49,6 +50,7 @@ export function TaskLine({
     tasks,
     launching,
     commandActive: commandActive.has(task.id),
+    conflicts: useConflictWork(task.id),
   });
   const blocked = state.blockers.length > 0 && task.status !== 'done';
   const status = rowStatus(

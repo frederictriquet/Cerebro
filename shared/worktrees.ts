@@ -173,7 +173,8 @@ export interface WorktreeView extends WorktreeRecord {
   /** Files the merge in progress would commit with conflict markers still in them: in conflict, or already staged. */
   remainingMarkers: string[];
   /** Session launched to resolve the conflicts of the merge in progress, while it is still that merge. */
-  resolver: { sessionId: string; title: string; status: string } | null;
+  /** `interrupted`: why it is idle although it never reported the end of its turn. */
+  resolver: { sessionId: string; title: string; status: string; interrupted?: string } | null;
 }
 /** [SPEC-UI-8] A file a copy changes against its target branch: its commits and what it has not committed yet. */
 export interface CopyFileChange {
@@ -406,7 +407,12 @@ const worktreeView = object<WorktreeView>({
   conflicts: strings,
   remainingMarkers: strings,
   resolver: nullable(
-    object<NonNullable<WorktreeView['resolver']>>({ sessionId: string, title: string, status: string }),
+    object<NonNullable<WorktreeView['resolver']>>({
+      sessionId: string,
+      title: string,
+      status: string,
+      interrupted: optional(string),
+    }),
   ),
 });
 

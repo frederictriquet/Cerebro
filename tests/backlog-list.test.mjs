@@ -137,6 +137,23 @@ test('a task starts with « Traiter dans une session… », restarts with « Rel
   });
 });
 
+test('[SPEC-PL-7] a task whose only step left is its integration is not started again, and says that its conflicts are being resolved', () => {
+  const triage = (subtasksDone) => ({ subtasksDone, subtasksTotal: 6 });
+  const over = { status: 'started', automation: 'auto', triage: triage(6) };
+  const finished = task('b', over);
+  assert.equal(taskState(finished, world()).start, null);
+  assert.equal(taskState(task('b', { ...over, automation: 'manual' }), world()).start.label, 'Relancer', 'cancelled');
+  assert.equal(taskState(task('b', { ...over, triage: triage(5) }), world()).start.label, 'Relancer');
+  const pill = (conflicts) => taskState(finished, world({ conflicts })).pill;
+  assert.deepEqual([pill(null).label, pill(null).className], ['À valider', 'review']);
+  assert.deepEqual(
+    [pill('resolving').label, pill('resolving').className],
+    ['Conflits en cours de résolution', 'started'],
+  );
+  assert.match(pill('resolving').title, /rien à faire pour l’instant/);
+  assert.deepEqual([pill('question').label, pill('question').className], ['En attente', 'waiting']);
+});
+
 test('no start button for a finished task, a live session, a running command or a task handled in another project', () => {
   const todo = task('a');
   const live = task('b', { status: 'started', sessionId: 's' });

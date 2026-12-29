@@ -41,6 +41,7 @@ import {
   type WorktreeView,
 } from '../shared/worktrees.ts';
 import { taskExcerpt } from '../shared/analysis.ts';
+import { idleStepReason, reportsEndOfTurn } from '../shared/sessions.ts';
 import type { Workspace } from '../shared/git.ts';
 import { errorMessage } from './util.ts';
 import { isActiveRun } from '../shared/backlog.ts';
@@ -1510,7 +1511,13 @@ export class WorktreeManager {
     const mergeHead = await readFile(join(gitDir, 'MERGE_HEAD'), 'utf8').catch(() => '');
     if (mergeHead.split('\n', 1)[0]?.trim() !== resolution.mergeHead) return null;
     const session = this.db.getSession(resolution.sessionId);
-    return session ? { sessionId: session.id, title: session.title, status: session.status } : null;
+    if (session === null) return null;
+    return {
+      sessionId: session.id,
+      title: session.title,
+      status: session.status,
+      ...(session.status === 'idle' && !reportsEndOfTurn(session) ? { interrupted: idleStepReason(session) } : {}),
+    };
   }
   private workspaceOf(sessionId: string): Workspace | null {
     return workspaceFor(this.db, sessionId);

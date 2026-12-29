@@ -2,7 +2,7 @@ import { analysisWaitingShort } from '../../../shared/analysis.ts';
 import { plural } from '../format.ts';
 import type { Task } from '../../../shared/types.ts';
 import type { GraphColumn, GraphLane, TaskGraph } from './graph.ts';
-import { taskCode } from './tasks.ts';
+import { taskCode, type TaskPill } from './tasks.ts';
 import { rowStatus, type RowStatus, type TriageCell } from './triage-cell.ts';
 
 // [SPEC-DP-4] The words of the Carte: what the headers of its columns, its cards and its legend say.
@@ -52,7 +52,7 @@ export function shortDue(iso: string, today: string): string {
  */
 export function cardLine(
   task: Task,
-  pill: { label: string; className: string },
+  pill: TaskPill,
   cell: TriageCell | null,
   today: string,
 ): { text: string; tone: RowStatus['tone'] } {

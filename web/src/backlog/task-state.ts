@@ -1,7 +1,7 @@
 import { ACTIVE_RUN_STATUSES, type EpicRun } from '../../../shared/backlog.ts';
 import type { Epic, Session, Task, WorkspaceMode } from '../../../shared/types.ts';
 import { WORKSPACE_TARGET } from '../format.ts';
-import { dependencyOrder, openBlockers, taskLabelIn, taskPill } from './tasks.ts';
+import { dependencyOrder, onlyIntegrationLeft, openBlockers, taskLabelIn, taskPill, type TaskPill } from './tasks.ts';
 
 // [SPEC-UI-6] What a row of the list and the inspector both say about a task or an epic: its status, what blocks it
 // and which actions it offers. One place, so that the two never disagree.
@@ -23,6 +23,8 @@ export interface TaskWorld {
   launching: ReadonlySet<string>;
   /** A command of the task is running. */
   commandActive: boolean;
+  /** What the session resolving the conflicts of its copy is doing (`conflictWork`); missing: none. */
+  conflicts?: 'resolving' | 'question' | null;
 }
 
 export interface TaskState {
@@ -34,7 +36,7 @@ export interface TaskState {
   dependencies: Task[];
   /** Dependencies still open: while any is, the task cannot start. */
   blockers: Task[];
-  pill: { label: string; className: string };
+  pill: TaskPill;
   /** Handed to another project: started there, not here. */
   delegated: boolean;
   /** Its session is still alive: restarting would start a second one and detach the first. */
@@ -61,11 +63,11 @@ export function taskState(task: Task, world: TaskWorld): TaskState {
     source,
     dependencies,
     blockers,
-    pill: taskPill(task, session, blockers.length > 0),
+    pill: taskPill(task, session, blockers.length > 0, world.conflicts ?? null),
     delegated,
     sessionActive,
     start:
-      task.status !== 'done' && !sessionActive && !commandActive && !delegated
+      task.status !== 'done' && !sessionActive && !commandActive && !delegated && !onlyIntegrationLeft(task)
         ? {
             label: launchingNow ? 'Lancement…' : task.status === 'started' ? 'Relancer' : 'Traiter dans une session…',
             disabled: launchingNow || blockers.length > 0,

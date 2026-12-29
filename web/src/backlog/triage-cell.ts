@@ -1,7 +1,7 @@
 import { analysisWaitingShort, analysisWaitingText } from '../../../shared/analysis.ts';
 import type { Task } from '../../../shared/types.ts';
 import { plural } from '../format.ts';
-import { taskCode } from './tasks.ts';
+import { taskCode, type TaskPill } from './tasks.ts';
 
 // [SPEC-DP-3] [SPEC-PL-1] The « Triage » column of the list: the verdict of the analysis and its confidence
 // (« Autonome · 0,95 », « Humain · 1 question », « Attend d41f, 9a77 »), what the analysis is doing, or why it failed;
@@ -30,15 +30,11 @@ export interface RowStatus {
  * verdict no longer decides anything); a task to do says its verdict, or « À faire » before it has one, and « Bloquée »
  * when it waits for a task its verdict does not already name.
  */
-export function rowStatus(task: Task, pill: { label: string; className: string }, cell: TriageCell | null): RowStatus {
+export function rowStatus(task: Task, pill: TaskPill, cell: TriageCell | null): RowStatus {
   if (task.status === 'done') return { text: pill.label, tone: 'done', title: 'Cette tâche est terminée' };
   if (task.status === 'started') {
     const tone = pill.className === 'waiting' || pill.className === 'review' ? pill.className : 'started';
-    const title =
-      pill.label === 'Session arrêtée'
-        ? 'Sa session s’est arrêtée avant la fin : choisis la tâche pour voir pourquoi et la reprendre'
-        : `Cette tâche est ${pill.label.toLowerCase()}`;
-    return { text: pill.label, tone, title };
+    return { text: pill.label, tone, title: pill.title ?? `Cette tâche est ${pill.label.toLowerCase()}` };
   }
   if (cell === null || cell.tone === 'none') {
     const blocked = pill.className === 'blocked';
