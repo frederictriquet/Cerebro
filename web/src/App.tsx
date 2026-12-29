@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { dismissPeerNotice, getPeerNotices, subscribeUnauthorized } from './api.ts';
 import { setTasksView } from './backlog/tasks-view.ts';
+import { BugReportWidget } from './bug-report/BugReportWidget.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { HomeView } from './HomeView.tsx';
 import { Brand, TopBar } from './frame/TopBar.tsx';
@@ -228,6 +229,7 @@ export function App() {
   useEffect(() => subscribeUnauthorized(() => setLocked(true)), []);
 
   if (locked) return <TokenScreen />;
+  const mobile = isMobilePath(window.location.pathname);
 
   return (
     <NowProvider>
@@ -236,7 +238,7 @@ export function App() {
             ne peuvent plus mettre à jour l'interface (React ignore les setState après démontage). Inutile de
             comparer apiBase() à celle du montage ; seuls les caches de module doivent inclure la machine dans leur clé. */}
         <StoreProvider key={machine ?? 'local'}>
-          {isMobilePath(window.location.pathname) ? (
+          {mobile ? (
             <Suspense fallback={null}>
               <MobileShell />
             </Suspense>
@@ -248,6 +250,12 @@ export function App() {
             </TodosProvider>
           )}
         </StoreProvider>
+        {/* [SPEC-BR-1] Desktop only. Outside the tree of the machine: its draft survives a change of machine. */}
+        {mobile ? null : (
+          <ErrorBoundary zone="Signalement de bug" className="error-boundary-bug-report">
+            <BugReportWidget />
+          </ErrorBoundary>
+        )}
       </MachineWatchProvider>
     </NowProvider>
   );

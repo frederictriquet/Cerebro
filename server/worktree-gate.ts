@@ -46,8 +46,11 @@ export class WorktreeGate {
     const absolute = canonicalWorktreePath(path);
     return [...this.leases].find((lease) => lease.paths.some((root) => overlaps(root, absolute)));
   }
+  locked(path: string): boolean {
+    return this.leaseFor(path) !== undefined;
+  }
   assertAvailable(path: string): void {
-    if (this.leaseFor(path)) throw new Error('Une opération Git utilise cet espace de travail ; attendez sa fin.');
+    if (this.locked(path)) throw new Error('Une opération Git utilise cet espace de travail ; attendez sa fin.');
   }
   /** Terminal input is deferred, rather than dropped, while an idle session is being merged. */
   deferInput(path: string, send: () => void): boolean {

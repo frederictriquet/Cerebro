@@ -210,6 +210,11 @@ test('an action is answered without touching the text, a confirmation validates,
   const done = await decision(action.id);
   assert.equal(done.task.text, 'Signer le paquet');
   assert.deepEqual([done.questions[0].status, done.questions[0].answer], ['answered', 'Fait']);
+  const told = (await send('GET', `/api/tasks/${action.id}/history`)).json().at(-1);
+  assert.match(told.text, /Réponse à « La clé de signature manque » : Fait/);
+  // The session that follows reads what was answered: it is not in the text of the task.
+  const preview = (await send('GET', `/api/tasks/${action.id}/launch-message`)).json();
+  assert.match(preview.message, /Demandé : La clé de signature manque\n {2}Réponse : Fait/);
 
   const confirmOf = async (task) => (await decision(task.id)).questions.find((q) => q.kind === 'confirm');
   const answer = (confirm, label) => send('POST', `/api/task-questions/${confirm.id}/answer`, { answer: label });

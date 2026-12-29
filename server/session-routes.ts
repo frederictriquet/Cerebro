@@ -23,6 +23,7 @@ import {
   transcriptContext,
 } from './transcripts.ts';
 import { WorktreeError } from './worktrees.ts';
+import { MAX_IMAGE_BYTES } from '../shared/attachments.ts';
 import { normalizeMode, type Session } from '../shared/types.ts';
 import { asRecord, errorMessage } from './util.ts';
 import { error, routeErrors, statusCodeOf } from './routes-util.ts';
@@ -34,7 +35,6 @@ const IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   'image/gif': 'gif',
   'image/webp': 'webp',
 };
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_SCREEN_LINES = 200;
 // Borne d'une dimension du PTY : le terminal du serveur alloue cols × rows cellules.
 const MAX_TERMINAL_DIMENSION = 1000;

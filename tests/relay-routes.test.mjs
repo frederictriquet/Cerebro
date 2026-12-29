@@ -19,6 +19,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 // Called by the interface but answered by this machine, whichever machine is displayed.
 const LOCAL = new Map([
   ['machines', 'the list of the machines is read on the local machine (getMachines, web/src/api.ts)'],
+  ['bug-reports', 'a report goes to the machine that serves the interface ([SPEC-BR-5])'],
   ['auth', 'the token of the local machine (web/src/App.tsx); a relayed 401 must not open the token screen'],
 ]);
 // `/api/${kind}/…`: the first segment is a variable, so each file that builds one lists the values it can take.

@@ -289,7 +289,7 @@ export function AttachmentStrip({ items, onRemove }: { items: Attachment[]; onRe
   );
 }
 
-const PICKABLE_IMAGES = 'image/png,image/jpeg,image/gif,image/webp';
+export const PICKABLE_IMAGES = 'image/png,image/jpeg,image/gif,image/webp';
 
 function PhotoIcon({ camera }: { camera: boolean }) {
   return (

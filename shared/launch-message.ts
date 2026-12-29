@@ -1,6 +1,7 @@
 // [SPEC-PL-7] The message a session of a sub-task starts with: what to do, what came before, where to work and how to
 // report. The scheduler sends it; the Carte shows the same text as « Message de lancement ».
 
+import type { SettledAction } from './analysis.ts';
 import { nullable, number, object, parser, string, type Parser } from './parse.ts';
 
 /** `GET /api/tasks/:id/launch-message`: the sub-task that would start next and its message; both null when none is left. */
@@ -19,6 +20,8 @@ export const parseLaunchPreview: Parser<LaunchPreview> = parser(
 export interface LaunchMessageInput {
   /** Text of the task, with the decisions its owner took ([SPEC-PL-3]). */
   taskText: string;
+  /** What the owner did or reported when an action was asked of them ([SPEC-PL-3]): it is not in the text. */
+  actions: readonly SettledAction[];
   subtask: { position: number; title: string; detail: string; doneCriterion: string };
   subtaskTotal: number;
   epic: { title: string; description: string } | null;
@@ -54,6 +57,19 @@ export function launchMessage(input: LaunchMessageInput): string {
       : [block(`Epic : ${input.epic.title}`, input.epic.description || 'Sans description.')]),
     block('Tâche', input.taskText),
   ];
+  if (input.actions.length > 0)
+    parts.push(
+      block(
+        'Réponses de l’utilisateur aux actions demandées',
+        [
+          'Ne redemande pas ce qui est fait. Tiens compte d’un problème signalé ici.',
+          ...input.actions.map(
+            ({ day, request, answer, note }) =>
+              `- ${day}. Demandé : ${request}\n  Réponse : ${answer}${note === null || note.trim() === '' ? '' : `\n  Précision : ${note.trim()}`}`,
+          ),
+        ].join('\n'),
+      ),
+    );
   if (input.done.length > 0) {
     const last = input.done.at(-1)!;
     parts.push(

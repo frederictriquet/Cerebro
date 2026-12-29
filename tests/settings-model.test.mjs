@@ -63,6 +63,7 @@ test('les cartes suivent l’ordre du spec, sans celles dont la donnée arrive a
     'Comptes LLM',
     'Slack',
     'Notifications et son',
+    'Signalement de bug',
     'Agenda Outlook',
     'Trust',
     'Planificateur',
@@ -139,6 +140,7 @@ test('la recherche garde les cartes dont le titre ou un réglage contient chaque
   assert.deepEqual(titles(matchingCards(GLOBAL_CARDS, 'fenêtre')), ['Planification']);
   assert.deepEqual(matchingCards(GLOBAL_CARDS, 'couleur'), []);
   assert.deepEqual(matchingCards(MACHINE_CARDS, 'introuvable'), []);
+  assert.deepEqual(titles(matchingCards(MACHINE_CARDS, 'bug')), ['Signalement de bug']);
   // The Planificateur card found the words of a setting that was retired (24/12/2026): « session imposée » is not one of its
   // settings any more, the Agenda editor keeps that choice.
   assert.deepEqual(titles(matchingCards(MACHINE_CARDS, 'rattrapage')), ['Planificateur']);

@@ -1170,6 +1170,7 @@ Cartes de la machine :
 - Comptes LLM : jauges, réinitialisations, mises à jour des CLI.
 - Slack : alertes et fils surveillés.
 - Notifications et son : propres à ce navigateur, avec « Silence pendant les réunions Outlook » (ni bip ni notification pour les sessions pendant une réunion en cours ; les alertes restent comptées).
+- Signalement de bug : affiche ou masque, dans ce navigateur, le bouton flottant qui envoie à une session du projet Cerebro un texte, une capture d'écran, des images et l'adresse de la page. La capture demande une page servie en HTTPS ou depuis localhost.
 - Agenda Outlook : minutes de rappel avant une réunion, bip et notification de ce navigateur, message direct Slack envoyé par le serveur une fois par réunion (décoché par défaut quand d'autres machines sont déclarées : à activer sur une seule machine).
 - Trust.
 - Machines : version et compatibilité des pairs.

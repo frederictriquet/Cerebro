@@ -420,6 +420,45 @@ test('a text changed while the agent reads makes the result obsolete, and the ta
   );
 });
 
+test('[SPEC-PL-3] an analysis reads the actions already answered, and starts again when one is answered meanwhile', async (t) => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const ask = (text) =>
+    answer('Signer', { questions: [{ key: 'q', kind: 'action', text, options: [], blocks: ['s1'] }] });
+  const { db, project, agent, analyzer, store } = await withAnalyzer(t, null, {
+    handler: async (options, call) => {
+      if (call === 1) return ask('Crée le certificat.');
+      if (call === 2) {
+        await held;
+        return ask('Créez le certificat s’il n’existe pas encore.');
+      }
+      return answer('Signer');
+    },
+  });
+  const read = (call) => JSON.parse(call.prompt.slice(call.prompt.indexOf('{\n'))).actionsAlreadyAnswered;
+  const task = db.createTask(project.id, 'Signer l’application', null);
+  await until(done(store, task.id), 'the first analysis');
+  assert.deepEqual(read(agent.calls[0]), []);
+  const [question] = store.questions(task.id);
+  analyzer.store.enqueue(task.id, 'dependency-done');
+  analyzer.poke();
+  await until(() => agent.calls.length === 2, 'the second call');
+  store.markAnswered(question.id, 'créé mais build KO', 'module introuvable');
+  release();
+  await until(() => agent.calls.length === 3 && statuses(store, task.id).at(-1) === 'done', 'the third analysis');
+  assert.equal(store.list(task.id).filter((analysis) => analysis.status === 'obsolete').length, 1);
+  assert.deepEqual(
+    read(agent.calls[2]).map(({ request, answer: said, note }) => [request, said, note]),
+    [['Crée le certificat.', 'créé mais build KO', 'module introuvable']],
+  );
+  assert.match(agent.calls[2].prompt, /Ne redemande jamais une action qu’il dit avoir faite/);
+  assert.deepEqual(
+    store.questions(task.id).filter((q) => q.status === 'open'),
+    [],
+    'the reworded request was not opened',
+  );
+});
+
 test('an invalid answer fails the analysis with its message, keeps the previous split and is not retried', async (t) => {
   const { db, project, agent, store } = await withAnalyzer(t, null, {
     handler: (options, call) => (call === 1 ? answer('Découpage valable') : answer('x', { verdict: 'peut-être' })),

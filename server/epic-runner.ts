@@ -14,7 +14,7 @@ import { workspaceFor } from './provenance.ts';
 import { EpicWorkspaceConflict, type EpicWorkspaces } from './epic-workspace.ts';
 import { epicReviewInstructions, epicReviewScope } from './epic-review.ts';
 import { isReviewTask } from '../shared/epic-review.ts';
-import { taskExcerpt, waitingSubtaskIds, type TaskSubtask } from '../shared/analysis.ts';
+import { settledActions, taskExcerpt, waitingSubtaskIds, type TaskSubtask } from '../shared/analysis.ts';
 import { launchMessage, topicsBlock } from '../shared/launch-message.ts';
 import { NEWS_TYPED_MAX } from '../shared/topic-news.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
@@ -1294,6 +1294,7 @@ export class EpicRunner {
     const all = this.analyses.subtasks(task.id).filter((entry) => entry.status !== 'cancelled');
     const body = launchMessage({
       taskText: task.text,
+      actions: settledActions(this.analyses.questions(task.id)),
       subtask,
       subtaskTotal: all.length,
       epic: { title: epic.title, description: epic.description },

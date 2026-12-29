@@ -478,7 +478,8 @@ export class SessionManager {
     return defaults;
   }
 
-  async resume(id: string): Promise<Session> {
+  /** `prompt`: given to the agent with its command line, rather than typed before it is ready ([SPEC-BR-7]). */
+  async resume(id: string, prompt = ''): Promise<Session> {
     const oldSession = this.db.getSession(id);
     if (oldSession === null) throw new Error('Session introuvable');
     if (oldSession.status !== 'exited') throw new Error("La session n'est pas terminée");
@@ -490,11 +491,11 @@ export class SessionManager {
     if (!workspace?.removedAt) this.services.gate.assertAvailable(workspace?.path ?? project.path);
     const activeProject = this.resumePausedProject(project);
     const tuning = { model: oldSession.model, effort: oldSession.effort };
-    return this.launch(activeProject, {
+    const launched = await this.launch(activeProject, {
       agent: oldSession.agent,
       mode: oldSession.mode,
       tuning,
-      prompt: '',
+      prompt,
       resumeSessionId: oldSession.agentSessionId,
       existingId: oldSession.id,
       extensionIds: oldSession.extensionIds,
@@ -506,6 +507,8 @@ export class SessionManager {
           ? await this.chooseClaudeAccount(oldSession.claudeAccount)
           : oldSession.claudeAccount,
     });
+    if (prompt !== '') this.launchPromptListener?.(launched, prompt, false);
+    return launched;
   }
 
   private async launch(project: Project, options: LaunchOptions): Promise<Session> {
@@ -1230,6 +1233,15 @@ export class SessionManager {
    */
   hasDraft(id: string): boolean {
     return (this.draftLength.get(id) ?? 0) > 0;
+  }
+
+  /**
+   * [SPEC-BR-8] The session can be neither typed into nor resumed for now: it is being deleted, alone or with its
+   * project, or a Git operation holds its folder.
+   */
+  isHeld(id: string): boolean {
+    const path = this.inputCwd(id);
+    return this.deleting.has(id) || (path !== null && this.services.gate.locked(path));
   }
 
   /** [SPEC-MCP-1] Where the first turn of an agy process stands, undefined once it went through to the model. */

@@ -159,9 +159,11 @@ for (const agent of AGENTS) {
     // The rebuilt configuration follows the stored token: another value shows that it is read, not remembered.
     db.setHookToken(session.id, `stored-${agent}`);
     db.updateSession(session.id, { agentSessionId: `conversation-${agent}` });
-    await manager.resume(session.id);
+    await manager.resume(session.id, 'La suite');
     assert.equal(launches.length, 2);
     check(`stored-${agent}`);
+    // [SPEC-BR-7] The prompt of a resumed conversation leaves with the command line, last.
+    assert.equal(launches[1].config.args.at(-1), 'La suite');
     assert.equal(db.getHookToken(session.id), `stored-${agent}`, 'aucune rotation à la reprise');
 
     manager.finishSession(session.id, 0);
