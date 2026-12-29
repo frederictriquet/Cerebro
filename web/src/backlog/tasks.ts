@@ -1,5 +1,6 @@
 import type { Epic, Session, Task } from '../../../shared/types.ts';
 import { TASK_STATUS_LABEL } from '../format.ts';
+import { sessionStopped } from './session-wait.ts';
 
 export function taskTitle(text: string): string {
   return (
@@ -136,7 +137,9 @@ ${epic.description}`;
 }
 
 // Une tâche lancée suit l'état de sa session : « En cours » tant que l'agent travaille,
-// puis « À valider » une fois son tour fini (la clôture reste manuelle).
+// puis « À valider » une fois son travail fini (la clôture reste manuelle). [SPEC-PL-7] Une session arrêtée avant la
+// fin (erreur, sous-tâche non close) n'a rien à faire valider : « Session arrêtée ». Entre deux sous-tâches, aucune
+// session n'est ouverte et la tâche reste « En cours ».
 export function taskPill(
   task: Task,
   session: Session | undefined,
@@ -145,6 +148,10 @@ export function taskPill(
   if (task.status === 'todo' && blocked) return { label: 'Bloquée', className: 'blocked' };
   if (task.status !== 'started') return { label: TASK_STATUS_LABEL[task.status], className: task.status };
   if (task.execution?.type === 'command') return { label: 'Commande — voir résultat', className: 'started' };
+  if (sessionStopped(task, session)) return { label: 'Session arrêtée', className: 'waiting' };
+  const { subtasksDone = 0, subtasksTotal = 0 } = task.triage ?? {};
+  if (session === undefined && subtasksDone > 0 && subtasksDone < subtasksTotal)
+    return { label: 'En cours', className: 'started' };
   switch (session?.status) {
     case 'starting':
     case 'running':

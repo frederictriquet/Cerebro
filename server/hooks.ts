@@ -13,6 +13,7 @@ import { parseQuestions } from './questions.ts';
 import type { SessionManager } from './sessions.ts';
 import { delay, typeIntoSession } from './session-input.ts';
 import { findTranscript, GEMINI_RELAUNCH, geminiHome } from './transcripts.ts';
+import { STOPPED_BY_ERROR_PREFIX } from '../shared/sessions.ts';
 import type { Agent, AttentionDetail } from '../shared/types.ts';
 import { ignoreEnoent, isRecord } from './util.ts';
 
@@ -48,6 +49,19 @@ export function summarizeToolUse(tool: string | null, input: unknown): string | 
       ? field('command')
       : (field('file_path') ?? field('notebook_path') ?? field('url') ?? field('pattern') ?? field('path'));
   return summary === null ? null : clip(summary, SUMMARY_MAX);
+}
+
+const REASON_MAX = 160;
+
+/** The reason of a turn an error ended (`StopFailure`): the message Claude shows, without its « API Error » label. */
+export function failureReason(message: string | null): string {
+  const text = (message ?? '').replace(/^\s*API Error:\s*/i, '').trim();
+  const said = /computer went to sleep/i.test(text)
+    ? 'l’ordinateur s’est mis en veille pendant la réponse'
+    : text === ''
+      ? 'Claude n’a pas dit laquelle'
+      : text;
+  return clip(`${STOPPED_BY_ERROR_PREFIX}${said}`, REASON_MAX);
 }
 
 /** Dernier message du tour ; undefined quand l'agent n'en transmet pas (le détail connu est gardé). */
@@ -335,6 +349,13 @@ export function handleHook(
     const message = stringField(payload, 'last_assistant_message');
     sessions.setReliableState(sessionId, 'idle', 'Tour terminé', turnDetail(message));
     sessions.reportTurnComplete(sessionId, message);
+    return;
+  }
+  if (event === 'StopFailure') {
+    // Runs instead of Stop: the turn did not end, so `reportTurnComplete` is not called.
+    sessions.setPendingQuestions(sessionId, null);
+    const message = stringField(payload, 'last_assistant_message', 'error');
+    sessions.setReliableState(sessionId, 'idle', failureReason(message), turnDetail(message));
     return;
   }
   if (event === 'PreToolUse') {

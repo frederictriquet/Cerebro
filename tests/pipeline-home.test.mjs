@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ownerAnswers } from '../shared/pipeline.ts';
 import { createTree, fakeReact, h, settle } from './fixtures/component-harness.mjs';
 
 // [SPEC-PL-10] [SPEC-PL-15] The home panel « Pipeline », « Sur une autre machine », and what the screen does with a
@@ -86,7 +87,13 @@ const decision = (id, over = {}) => ({
   ...over,
 });
 /** The panel with what the home gives it: the decisions of the scope, the error of their reading, the projects. */
-const home = (props) => panel({ decisions: [], decisionsError: null, projectOf: (id) => projects[id], ...props });
+const home = ({ decisions = [], stopped = [], ...props }) =>
+  panel({
+    answers: ownerAnswers(stopped, decisions),
+    decisionsError: null,
+    projectOf: (id) => projects[id],
+    ...props,
+  });
 
 test('the panel shows a count per column, the places in its header, and leads each count to the Pipeline view of the scope', async () => {
   const columns = {
@@ -120,10 +127,10 @@ test('the panel shows a count per column, the places in its header, and leads ea
   // Nothing waits for an answer: the cell is dimmed, not marked.
   assert.match(project, /<li class="home-pipeline-count zero"><a href="#\/p\/p1\/tasks" title="ta réponse/);
   assert.doesNotMatch(html, /rien ne part tout seul|Lancement/, 'no note while the launch is on');
-  assert.doesNotMatch(html, /À trancher/, 'no decision, no section');
+  assert.doesNotMatch(html, /home-section warn/, 'nothing to answer, no section');
 });
 
-/** The « À trancher » lines: task id, title, « bloque N », project, then the kind and text of each question. */
+/** The « Attend ta réponse » lines: task id, title, « bloque N », project, then the kind and text of each question. */
 const decisionLines = (html) =>
   [...html.matchAll(/<li class="home-decision">(.*?)<\/ul><\/li>/g)].map(([, line]) => ({
     id: line.match(/home-line-id">([^<]*)</)[1],
@@ -146,7 +153,7 @@ test('the decisions to take come under their task, the one that blocks most firs
   ];
   // The sub-tasks blocked in the whole Pipeline are not what waits for the owner: the heading counts the decisions.
   const html = await home({ projectId: null, decisions, state: state({ view: view({ blockedSubtasks: 4 }) }) });
-  assert.match(html, /<h3 class="home-section warn">À trancher · 3 décisions<\/h3>/);
+  assert.match(html, /<h3 class="home-section warn">Attend ta réponse · 3<\/h3>/);
   const line = (n, blocks, project) => ({
     id: 't-q'.concat(n),
     title: `Tâche q${n}`,
@@ -163,7 +170,7 @@ test('the decisions to take come under their task, the one that blocks most firs
   assert.match(html, /<span class="home-pcx" style="--c:#e25c6a">Alpha<\/span>/);
   // On the home of a project the lines do not repeat it.
   const own = await home({ projectId: 'p1', decisions: [decision('q1')], state: state({ view: view() }) });
-  assert.match(own, /À trancher · 1 décision</);
+  assert.match(own, /Attend ta réponse · 1</);
   assert.doesNotMatch(own, /home-pcx/);
   // The reading of the decisions can fail while the pipeline is read: both are said.
   const failed = await home({
@@ -172,6 +179,18 @@ test('the decisions to take come under their task, the one that blocks most firs
     state: state({ view: view() }),
   });
   assert.match(failed, /<p class="form-error" role="alert">Lecture des questions impossible<\/p>/);
+});
+
+test('a task that stopped has its line too, with its reason, and what comes later has none', async () => {
+  const html = await home({
+    projectId: 'p1',
+    stopped: [card({ key: 'x', column: 'answer', title: 'Livrer', detail: 'Session sortie avec le code 3' })],
+    decisions: [decision('q9', { after: [{ label: 'ca76', title: '' }] })],
+    state: state({ view: view() }),
+  });
+  assert.match(html, /Attend ta réponse · 1</);
+  assert.match(html, /Livrer.*Ouvrir<\/button>.*Bloquée.*Session sortie avec le code 3/s);
+  assert.doesNotMatch(html, /Question q9/);
 });
 
 test('two questions of a task read apart under one title, and a sub-task both block counts once', async () => {
@@ -218,7 +237,7 @@ test('« Répondre » opens the task in the list of the Tâches space, where the
   const tree = PipelinePanel({
     projectId: null,
     state: state({ view: view() }),
-    decisions: [decision('q1', { projectId: 'p1' })],
+    answers: ownerAnswers([], [decision('q1', { projectId: 'p1' })]),
     decisionsError: null,
     projectOf: (id) => projects[id],
   });
@@ -310,7 +329,7 @@ test('a click on a count opens the Pipeline view before the link goes to the Tâ
   const tree = PipelinePanel({
     projectId: null,
     state: state({ view: view({ columns: { ...view().columns, queue: [card()] } }) }),
-    decisions: [],
+    answers: ownerAnswers([], []),
     decisionsError: null,
     projectOf: (id) => projects[id],
   });
@@ -340,7 +359,7 @@ test('a machine that answers 404 has no Pipeline yet; any other failure stays an
     const { usePipeline } = await createTree(stubs, fake.react).load('pipeline/usePipeline.ts');
     const result = usePipeline(null);
     await settle();
-    return { result, last: fake.updates.at(-1)?.value };
+    return { result, last: fake.updates.at(-1)?.value.reading };
   };
   const old = await run(new ApiError(404, 'Not Found'));
   assert.deepEqual(old.last, { view: null, error: null, missing: true });

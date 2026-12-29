@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { AttentionFilter } from '../attention-items.ts';
+import { awaitsAnswer } from '../backlog/decision-signal.ts';
 import { setTasksView } from '../backlog/tasks-view.ts';
 import { plural, pluralize } from '../format.ts';
 import { href, scopeHash } from '../route.ts';
@@ -133,7 +134,7 @@ function Tile({
  * [SPEC-UI-4] The nine tiles of the strip, always drawn (a zero is dimmed, so the strip never moves). Each number counts
  * the lines of the list it leads to: « en cours » and « inactives » open the Sessions space of the scope, « à traiter »
  * moves to the panel of the same screen, and its « · N questions » filters that panel on what waits for a permission or
- * an answer. « copies à intégrer » and « pipelines en échec » lead to the Git space, « à trancher » to the Pipeline,
+ * an answer. « copies à intégrer » and « pipelines en échec » lead to the Git space, « attend ta réponse » to the Pipeline,
  * « en file » to the Pipeline, « exécutions restantes » (the runs of today that still have to start, [SPEC-AG-6]) to
  * the Agenda, « topics enrichis » (the followed topics with news since they were last read, [SPEC-TP-7]) to the Topics
  * space.
@@ -143,7 +144,7 @@ export function HomeIndicators({
   indicators,
   copies = 0,
   failing = 0,
-  toDecide = 0,
+  answers = 0,
   queued = 0,
   remaining = 0,
   enriched = 0,
@@ -156,7 +157,7 @@ export function HomeIndicators({
   /** Pipelines of the scope whose latest watch ended in failure less than 48 hours ago. */
   failing?: number;
   /** Decisions of the scope waiting for the owner: questions of the analyses, actions, confirmations. */
-  toDecide?: number;
+  answers?: number;
   /** Tasks of the scope in the queue of the Pipeline, which start by themselves ([SPEC-PL-10]). */
   queued?: number;
   /** Runs of the Agenda for this scope that still have to start today ([SPEC-AG-6]). */
@@ -219,13 +220,13 @@ export function HomeIndicators({
         label="en file · départ auto"
       />
       <Tile
-        tone={`decide${toDecide > 0 ? ' active' : ''}`}
-        count={toDecide}
+        tone={`decide${answers > 0 ? ' active' : ''}`}
+        count={answers}
         icon={GLYPHS.person}
-        title="Questions, actions et confirmations des analyses : ouvrir le Pipeline"
+        title="Questions, actions et tâches bloquées que toi seul peux débloquer : ouvrir le Pipeline"
         to={tasks}
         onOpen={openPipeline}
-        label="à trancher"
+        label={awaitsAnswer(answers)}
       />
       <Tile
         tone="remaining"

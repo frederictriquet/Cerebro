@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { type PipelineCard, type PipelineView } from '../../../shared/pipeline.ts';
+import { ownerAnswers, type PipelineCard, type PipelineView } from '../../../shared/pipeline.ts';
 import { TasksViewToggle } from '../backlog/TasksViewToggle.tsx';
 import { useTasksView } from '../backlog/tasks-view.ts';
 import { errorMessage } from '../format.ts';
-import { Help } from '../Help.tsx';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import { go, href, taskHash } from '../route.ts';
@@ -17,15 +16,16 @@ import {
   validateRun,
 } from './pipeline-api.ts';
 import { analyzeTask } from '../backlog/decision-api.ts';
+import { awaitsAnswer } from '../backlog/decision-signal.ts';
+import { AnswerPanel } from './AnswerPanel.tsx';
 import { BOARD_COLUMNS, Column } from './PipelineBoard.tsx';
-import { dropOrder, stepOrders, type CardAction } from './pipeline-model.ts';
-import { QuestionRow } from './QuestionRow.tsx';
+import { columnCount, dropOrder, stepOrders, type CardAction } from './pipeline-model.ts';
 import { SplitPanel } from './SplitPanel.tsx';
 import { usePipeline } from './usePipeline.ts';
 import './pipeline.css';
 
 // [SPEC-PL-10] The Pipeline screen, as the mockup lays it out: a strip (view, state of the launch, places, who waits),
-// the columns where the tasks wait, and under them the questions to settle and the splitting of the task picked. The
+// the columns where the tasks wait, and under them what waits for the owner's answer and the splitting of the task picked. The
 // screen fills the height of the space; every column and panel scrolls by itself.
 
 function Strip({
@@ -49,6 +49,7 @@ function Strip({
   };
   const shown = view.places.projects.filter((project) => project.used > 0 || project.projectId === projectId);
   const stopped = view.launch.state !== 'on';
+  const answers = columnCount(view, 'answer');
   return (
     <div className="pl-strip">
       <TasksViewToggle view={tasksView} onChange={setTasksView} />
@@ -77,21 +78,17 @@ function Strip({
           </span>
         ))}
       </span>
-      {view.waitingForYou === 0 && view.blockedSubtasks === 0 ? (
+      {answers === 0 ? (
         <span className="pl-st">Rien n’attend ta réponse</span>
       ) : (
         <span className="pl-st w">
-          {view.waitingForYou === 0 ? null : (
-            <span>
-              <b>{view.waitingForYou}</b> {view.waitingForYou > 1 ? 'attendent' : 'attend'} ta réponse ou ton action
-            </span>
-          )}
-          {view.waitingForYou > 0 && view.blockedSubtasks > 0 ? ' · ' : null}
-          {view.blockedSubtasks === 0 ? null : (
-            <span>
-              <b>{view.blockedSubtasks}</b> {view.blockedSubtasks > 1 ? 'sous-tâches bloquées' : 'sous-tâche bloquée'}
-            </span>
-          )}
+          <b>{answers}</b> {awaitsAnswer(answers)}
+        </span>
+      )}
+      {/* Most of them wait for another task: the number informs, it asks nothing of the owner. */}
+      {view.blockedSubtasks === 0 ? null : (
+        <span className="pl-st">
+          <b>{view.blockedSubtasks}</b> {view.blockedSubtasks > 1 ? 'sous-tâches bloquées' : 'sous-tâche bloquée'}
         </span>
       )}
       {view.nextPlace === null ? null : <span className="pl-st pl-opt">prochaine place : {view.nextPlace}</span>}
@@ -124,7 +121,7 @@ function Strip({
 
 export function Pipeline({ projectId }: { projectId: string | null }) {
   const { view, error, missing, retry } = usePipeline(projectId);
-  // `undefined`: nothing picked yet, the splitting shows the task of the first question to settle (as the mockup does).
+  // `undefined`: nothing picked yet, the splitting shows the task of the first row of « Attend ta réponse » (as the mockup does).
   const [picked, setPickedTask] = useState<string | null | undefined>(undefined);
   const [actionError, setActionError] = useState<string | null>(null);
   // [SPEC-PL-10] A new analysis replaces a splitting edited by hand only once the owner confirmed it.
@@ -138,8 +135,9 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
     void work().catch((cause: unknown) => setActionError(errorMessage(cause, fallback)));
   };
 
-  const decisions = [...(view?.decisions ?? [])].sort((a, b) => b.blockedSubtasks - a.blockedSubtasks);
-  const pickedTask = picked === undefined ? (decisions[0]?.question.taskId ?? null) : picked;
+  const answers = view === null ? null : ownerAnswers(view.columns.answer, view.decisions);
+  const first = answers?.stopped[0]?.taskId ?? (answers?.now[0] ?? answers?.later[0])?.question.taskId ?? null;
+  const pickedTask = picked === undefined ? first : picked;
   const queue = view?.columns.queue ?? [];
   const drop = (dragged: string, target: string | null): void => {
     const order = dropOrder(queue, dragged, target);
@@ -250,34 +248,14 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
               />
             ))}
           </div>
-          <section className="pl-panel pl-trancher" aria-label="À trancher">
-            <header className="pl-ph">
-              <h3>
-                <Help text="Triées par nombre de sous-tâches bloquées, posées dès l’analyse. Notifiées dans Cerebro, sur mobile et par message direct Slack ; réponse dans Cerebro, sur ordinateur ou mobile.">
-                  À trancher
-                </Help>
-              </h3>
-              <span className={view.decisions.length > 0 ? 'pl-cnt w' : 'pl-cnt'}>{view.decisions.length}</span>
-            </header>
-            <div className="pl-pb">
-              {view.decisions.length === 0 ? (
-                <p className="pl-empty">Rien à trancher.</p>
-              ) : (
-                <ul className="pl-questions">
-                  {decisions.map((item) => (
-                    <QuestionRow
-                      key={item.question.id}
-                      item={item}
-                      color={colors.get(item.projectId)}
-                      now={now}
-                      selected={pickedTask === item.question.taskId}
-                      onPick={setPickedTask}
-                    />
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
+          <AnswerPanel
+            view={view}
+            colors={colors}
+            now={now}
+            pickedTask={pickedTask}
+            onPick={setPickedTask}
+            onAct={onAct}
+          />
           <SplitPanel taskId={pickedTask} onClose={() => setPickedTask(null)} />
         </>
       )}

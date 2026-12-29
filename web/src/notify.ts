@@ -2,6 +2,7 @@ import { attentionCounts, plural } from './format.ts';
 import { parseHash, parseMachine } from './route.ts';
 import { alertsSilenced } from './meeting-state.ts';
 import { readFlag, writeFlag } from './storage.ts';
+import { stoppedByError } from '../../shared/sessions.ts';
 import type { Session } from '../../shared/types.ts';
 
 const MUTE_KEY = 'cerebro.mute';
@@ -67,7 +68,7 @@ export function showAlertNotification(session: Session, machineId?: string | nul
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const waiting = session.status === 'waiting';
   // Titre selon le type : « attend une réponse » n'apparaît que pour une vraie question/permission.
-  const head = waiting ? `${session.agent} attend une réponse` : `${session.agent} a terminé`;
+  const head = `${session.agent} ${waiting ? 'attend une réponse' : stoppedByError(session) ? 's’est arrêté' : 'a terminé'}`;
   // Certains agents renvoient « waiting for your input » en fin de tour : trompeur pour un simple idle.
   const rawReason = session.attentionReason ?? '';
   const reason = !waiting && /waiting for your input/i.test(rawReason) ? '' : rawReason;

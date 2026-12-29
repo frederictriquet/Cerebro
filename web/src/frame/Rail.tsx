@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react';
-import { decisionsLabel, decisionsToTake } from '../backlog/decision-signal.ts';
+import { awaitsAnswer, scopeAnswers } from '../backlog/decision-signal.ts';
 import { plural } from '../format.ts';
+import { usePipeline } from '../pipeline/usePipeline.ts';
 import { href, type Route } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { useTopicNews } from '../topics/useTopicNews.ts';
 import { useCopiesToIntegrate } from '../worktrees/CopiesToIntegrate.tsx';
 import { railHash, routeRailItem, scopeAttention, type RailItem } from './scope.ts';
 
-// [SPEC-UI-1] Vertical rail of spaces. Badges: the sessions to deal with on Sessions, the decisions to take on Tâches,
+// [SPEC-UI-1] Vertical rail of spaces. Badges: the sessions to deal with on Sessions, what waits for the owner's answer on Tâches,
 // the copies to integrate on Git, the followed topics with news on Topics.
 // `hint` is the shortcut of [SPEC-UI-11], shown in the tooltip.
 const ITEMS: readonly { id: RailItem; label: string; hint?: string }[] = [
@@ -159,9 +160,9 @@ export function Rail({
     tone: 'idle' as const,
     label: plural(copies.length, 'copie à intégrer', 'copies à intégrer'),
   };
-  // [SPEC-PL-3] Tâches: the decisions to take in the scope; nothing is drawn while there is none to take.
-  const toDecide = decisionsToTake(questions, projectId).length;
-  const tasksBadge = { count: toDecide, tone: 'waiting' as const, label: decisionsLabel(toDecide) };
+  // [SPEC-PL-3] Tâches: the number of « Attend ta réponse » in the scope; nothing is drawn while it is zero.
+  const { count: answers } = scopeAnswers(usePipeline(projectId).view, questions, projectId);
+  const tasksBadge = { count: answers, tone: 'waiting' as const, label: `${answers} ${awaitsAnswer(answers)}` };
   // [SPEC-TP-7] Topics: the followed topics of the scope that received contributions since they were last read.
   const news = useTopicNews(projectId);
   const topicsBadge =

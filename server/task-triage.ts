@@ -5,6 +5,7 @@ import {
   type AnalysisStatus,
   type AnalysisWaiting,
   type AnalysisTrigger,
+  type TaskQuestion,
   type TaskTriage,
   type TaskVerdict,
   type TriageInput,
@@ -81,10 +82,10 @@ export function loadTriageInputs(connection: DatabaseSync, ids: string[] | null)
   }
   for (const row of connection
     .prepare(
-      `SELECT id, task_id FROM task_questions ${ids === null ? 'WHERE' : `${filter('task_id')} AND`} status = 'open'`,
+      `SELECT id, task_id, kind FROM task_questions ${ids === null ? 'WHERE' : `${filter('task_id')} AND`} status = 'open'`,
     )
-    .all(...params) as unknown as { id: string; task_id: string }[])
-    if (inputs.has(row.task_id)) input(row.task_id).openQuestions.push({ id: row.id });
+    .all(...params) as unknown as { id: string; task_id: string; kind: TaskQuestion['kind'] }[])
+    if (inputs.has(row.task_id)) input(row.task_id).openQuestions.push({ id: row.id, kind: row.kind });
   for (const row of connection
     .prepare(
       `SELECT d.task_id, COUNT(*) AS open FROM task_dependencies d JOIN tasks t ON t.id = d.depends_on_id

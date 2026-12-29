@@ -1,5 +1,6 @@
 import { taskExcerpt, type TaskQuestion } from '../shared/analysis.ts';
 import type { ProposalNotice } from '../shared/topics.ts';
+import { stoppedByError } from '../shared/sessions.ts';
 import type { Session, Task } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { OperationResult, OperationResults } from './operation-results.ts';
@@ -375,8 +376,9 @@ export class SlackAlerts {
       this.markTurn(sessionId, 'automatic_at', status);
       return;
     }
-    const icon = session.status === 'waiting' ? ':raised_hand:' : ':white_check_mark:';
-    const label = session.status === 'waiting' ? 'En attente' : 'Tour terminé';
+    const failed = stoppedByError(session);
+    const icon = session.status === 'waiting' ? ':raised_hand:' : failed ? ':warning:' : ':white_check_mark:';
+    const label = session.status === 'waiting' ? 'En attente' : failed ? 'Session arrêtée' : 'Tour terminé';
     const reason = escapeMrkdwn(
       session.attentionReason ?? (session.status === 'waiting' ? 'Confirmation requise' : 'Tour terminé'),
     );

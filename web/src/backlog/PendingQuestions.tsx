@@ -10,7 +10,7 @@ import './backlog.css';
  */
 export function PendingQuestions({ pending }: { pending: readonly PendingQuestion[] }) {
   return (
-    <ul className="decision-questions" aria-label="À trancher">
+    <ul className="decision-questions" aria-label="Attend ta réponse">
       {pending.map((item) => (
         <QuestionItem
           key={item.question.id}

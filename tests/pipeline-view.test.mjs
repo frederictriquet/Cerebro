@@ -255,6 +255,8 @@ test('a run shows where its session stands: at work, asking, waiting, ended its 
   const dialog = f.running(owner, 'waiting');
   f.db.updateSession(dialog.session.id, { attentionReason: 'Autorisation demandée' });
   const ended = f.running(owner, 'idle');
+  const cut = f.running(owner, 'idle');
+  f.db.updateSession(cut.session.id, { attentionReason: 'Arrêt sur erreur : 400 faux refus' });
   const failed = f.running(owner, 'exited', {
     runStatus: 'failed',
     reason: 'Sous-tâche 1 : session sortie avec le code 3',
@@ -275,11 +277,48 @@ test('a run shows where its session stands: at work, asking, waiting, ended its 
   assert.match(question.detail, /Quel nom/);
   assert.equal(only(dialog).detail, 'Autorisation demandée');
   assert.equal(only(ended).detail, 'Tour terminé sans clôture de la sous-tâche');
+  assert.equal(only(cut).detail, 'Arrêt sur erreur : 400 faux refus');
   assert.deepEqual([only(failed).column, only(failed).waits], ['answer', 'you']);
   assert.match(only(failed).detail, /code 3/);
   assert.deepEqual([only(toRead).column, only(toRead).detail], ['validate', 'Relecture demandée']);
-  assert.equal(view.waitingForYou, 5, 'asking, dialog, ended, failed, to validate');
+  assert.equal(view.waitingForYou, 5, 'asking, dialog, ended, cut, failed: what is to validate has its own count');
   assert.equal(view.nextPlace, `fin de ${only(working).label}`);
+});
+
+test('what the owner can settle now has a card; an action too early waits with its task; a finished task asks nothing', async () => {
+  const f = fixture();
+  const owner = f.project('Alpha', { parallel: 9 });
+  const ask = (id, task, kind, subtask = null) => {
+    f.sql
+      .prepare(
+        `INSERT INTO task_questions (id, task_id, kind, text, options, status, created_at) VALUES (?, ?, ?, ?, '[]', 'open', ?)`,
+      )
+      .run(id, task.id, kind, `Texte ${id}`, Date.now());
+    if (subtask !== null) need(subtask, 'question', id);
+  };
+  const need = (subtask, kind, ref) =>
+    f.sql.prepare('INSERT INTO subtask_prerequisites (subtask_id, kind, ref) VALUES (?, ?, ?)').run(subtask, kind, ref);
+  const upstream = f.task(owner, { text: 'Amont' });
+  const early = f.task(owner, { subtasks: ['todo', 'todo'] });
+  need(early.subtasks[1], 'subtask', early.subtasks[0]);
+  ask('q-early', early, 'action', early.subtasks[1]);
+  f.db.updateTask(early.id, { dependsOn: [upstream.id] });
+  const finished = f.task(owner);
+  ask('q-done', finished, 'action', finished.subtasks[0]);
+  f.db.updateTask(finished.id, { status: 'done' });
+  const working = f.running(owner, 'running');
+  ask('q-now', working, 'question');
+
+  const view = await f.view();
+  const columns = (task) => f.find(view, task.id).map((card) => card.column);
+  assert.deepEqual(columns(early), ['task']);
+  assert.deepEqual(columns(working).sort(), ['answer', 'running'], 'its session works, its question still shows');
+  assert.deepEqual(view.decisions.map((entry) => entry.question.id).sort(), ['q-early', 'q-now']);
+  assert.deepEqual(
+    view.decisions.find((entry) => entry.question.id === 'q-early').after.map((step) => step.label),
+    [upstream.id.slice(0, 4), `${early.id.slice(0, 4)}·1`],
+  );
+  assert.equal(view.waitingForYou, 1);
 });
 
 test('a task whose answer waits to be typed gets a card at the head of the queue', async () => {

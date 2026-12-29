@@ -1,13 +1,16 @@
 import {
   analysisWaitingShort,
+  isLater,
   subtaskLabel,
   taskExcerpt,
   type AnalysisResult,
   type AnalysisWaiting,
+  type TaskQuestion,
   type TaskSubtask,
 } from '../shared/analysis.ts';
 import {
   DONE_VISIBLE_HOURS,
+  ownerAnswers,
   PIPELINE_COLUMNS,
   type PipelineCard,
   type PipelineColumn,
@@ -16,6 +19,7 @@ import {
   type PipelineWaits,
 } from '../shared/pipeline.ts';
 import { isActiveRun, type EpicRun } from '../shared/backlog.ts';
+import { idleStepReason } from '../shared/sessions.ts';
 import type { Session } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import { taskOrder } from './epic-runner.ts';
@@ -100,16 +104,11 @@ export async function buildPipeline(
   const openRuns = new Map(runs.listOpen().map((run) => [run.taskId, run]));
   const sessions = new Map(db.listSessions().map((session) => [session.id, session]));
   const projects = new Map(db.listProjects().map((project) => [project.id, project]));
-  const openQuestions = new Map<string, { id: string; kind: string; text: string; sessionId: string | null }[]>();
-  for (const row of db.connection
-    .prepare(
-      `SELECT id, task_id, kind, text, session_id FROM task_questions WHERE status = 'open' ORDER BY created_at, rowid`,
-    )
-    .all() as unknown as { id: string; task_id: string; kind: string; text: string; session_id: string | null }[])
-    openQuestions.set(row.task_id, [
-      ...(openQuestions.get(row.task_id) ?? []),
-      { id: row.id, kind: row.kind, text: row.text, sessionId: row.session_id },
-    ]);
+  // What the owner can settle now, by task: an action whose turn has not come holds no card in « Attend ta réponse ».
+  const decisions = pendingQuestions(db, store).filter((entry) => inScope(entry.projectId));
+  const openQuestions = new Map<string, TaskQuestion[]>();
+  for (const { question } of decisions.filter((entry) => !isLater(entry)))
+    openQuestions.set(question.taskId, [...(openQuestions.get(question.taskId) ?? []), question]);
   const undelivered = new Set(store.answersToType().map((question) => question.taskId));
   // [SPEC-PL-8] The epics entrusted to a session: their tasks are the run's, the session is its owner's.
   const entrusted = new Map<string, EpicRun>();
@@ -182,6 +181,22 @@ export async function buildPipeline(
         ? null
         : { id: subtask.id, position: subtask.position, total: subtasks.length, title: subtask.title };
     const questions = openQuestions.get(task.id) ?? [];
+    // Whatever else the task is doing, the questions the owner can settle have one card, so that the column shows every
+    // task its number counts.
+    const blocking = questions.find((question) => question.kind !== 'session');
+    const askOwner = (): void => {
+      if (blocking === undefined || columns.answer.some((card) => card.questionId === blocking.id)) return;
+      add({
+        ...base,
+        key: `${task.id}:question`,
+        column: 'answer',
+        label: label(),
+        waits: 'you',
+        detail: taskExcerpt(blocking.text),
+        questionId: blocking.id,
+        at: task.updatedAt,
+      });
+    };
 
     if (task.status === 'done') {
       const ended =
@@ -225,6 +240,7 @@ export async function buildPipeline(
           sessionId: held ? (shared ?? null) : null,
         });
       }
+      askOwner();
       continue;
     }
     if (task.automation !== 'auto') continue;
@@ -280,8 +296,7 @@ export async function buildPipeline(
         if (asked !== undefined) stalled('answer', 'you', `Question : ${taskExcerpt(asked.text)}`, asked.id);
         else if (session?.status === 'waiting')
           stalled('answer', 'you', session.attentionReason ?? 'La session attend une réponse', null);
-        else if (session?.status === 'idle')
-          stalled('answer', 'you', 'Tour terminé sans clôture de la sous-tâche', null);
+        else if (session?.status === 'idle') stalled('answer', 'you', idleStepReason(session), null);
         else
           add({
             ...where,
@@ -330,6 +345,7 @@ export async function buildPipeline(
           sessionId: current?.sessionId ?? null,
           at: run.updatedAt,
         });
+      askOwner();
       continue;
     }
 
@@ -373,23 +389,13 @@ export async function buildPipeline(
         detail: `Analyse en échec : ${analysis.error ?? 'raison inconnue'}`,
         at: task.updatedAt,
       });
-    const blocking = questions.find((question) => question.kind !== 'session');
+    askOwner();
     if (
+      blocking === undefined &&
       analysis !== null &&
       (analysis.status === 'done' || analysis.status === 'obsolete' || analysis.status === 'interrupted')
     ) {
-      if (blocking !== undefined)
-        add({
-          ...base,
-          key: `${task.id}:question`,
-          column: 'answer',
-          label: label(),
-          waits: 'you',
-          detail: taskExcerpt(blocking.text),
-          questionId: blocking.id,
-          at: task.updatedAt,
-        });
-      else if (task.triage?.verdict === 'prerequisite')
+      if (task.triage?.verdict === 'prerequisite')
         add({
           ...base,
           key: `${task.id}:after`,
@@ -604,11 +610,6 @@ export async function buildPipeline(
     const owner = db.getTask(run.taskId)?.projectId;
     if (owner !== undefined) used.set(owner, (used.get(owner) ?? 0) + 1);
   }
-  const waiting = new Set(
-    [...columns.answer, ...columns.validate]
-      .filter((card) => !card.optional && card.taskId !== null)
-      .map((card) => card.taskId),
-  );
   return {
     generatedAt: now,
     launch: {
@@ -627,14 +628,14 @@ export async function buildPipeline(
         })),
       quotaPercent: plan.settings.quotaPercent,
     },
-    waitingForYou: waiting.size,
+    waitingForYou: ownerAnswers(columns.answer, decisions).count,
     blockedSubtasks: tasks.reduce(
       (sum, task) => sum + (task.status === 'done' ? 0 : (task.triage?.blockedSubtasks ?? 0)),
       0,
     ),
     nextPlace: runningLabels.length === 0 ? null : `fin de ${runningLabels.slice(0, 3).join(' ou de ')}`,
     columns,
-    decisions: pendingQuestions(db, store).filter((entry) => inScope(entry.projectId)),
+    decisions,
     recentAnalyses,
     answeredToday,
     analysisWaiting,

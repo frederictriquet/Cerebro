@@ -358,8 +358,13 @@ export interface TaskTriage {
     /** Absent from an older server. */
     waiting?: AnalysisWaiting | null;
   } | null;
+  /** Questions, actions and confirmations the owner can settle now. */
   openQuestions: number;
+  /** Actions that other sub-tasks have to make possible first (`stepsBefore`); absent from an older server. */
+  laterActions?: number;
   blockedSubtasks: number;
+  /** Sub-tasks a session took and did not close; absent from an older server. */
+  subtasksRunning?: number;
   subtasksDone: number;
   subtasksTotal: number;
 }
@@ -384,7 +389,9 @@ export function parseTaskTriage(v: unknown): TaskTriage | null {
             waiting: parseAnalysisWaiting(analysis?.waiting),
           },
     openQuestions: asNumber(v.openQuestions) ?? 0,
+    laterActions: asNumber(v.laterActions) ?? 0,
     blockedSubtasks: asNumber(v.blockedSubtasks) ?? 0,
+    subtasksRunning: asNumber(v.subtasksRunning) ?? 0,
     subtasksDone: asNumber(v.subtasksDone) ?? 0,
     subtasksTotal: asNumber(v.subtasksTotal) ?? 0,
   };
@@ -405,10 +412,34 @@ export interface TriageInput {
   subtasks: { id: string; status: SessionTaskStatus; confidence: number | null }[];
   prerequisites: { subtaskId: string; kind: 'question' | 'subtask'; ref: string }[];
   /** Questions with status `open`. */
-  openQuestions: { id: string }[];
+  openQuestions: { id: string; kind?: TaskQuestion['kind'] }[];
 }
 
 const isRemaining = (status: SessionTaskStatus): boolean => status !== 'done' && status !== 'cancelled';
+
+/**
+ * [SPEC-PL-3] The sub-tasks to finish before the owner can do what `question` asks. Only an action can be too early: when
+ * every sub-task it blocks first waits for another one that remains (« try the application » once it is built). A
+ * question or a confirmation can always be answered ahead. Empty: it can be done now.
+ */
+export function stepsBefore(
+  input: Pick<TriageInput, 'subtasks' | 'prerequisites'>,
+  question: { id: string; kind?: TaskQuestion['kind'] },
+): string[] {
+  if (question.kind !== 'action') return [];
+  const remaining = new Set(input.subtasks.filter((s) => isRemaining(s.status)).map((s) => s.id));
+  const steps = input.prerequisites
+    .filter((row) => row.kind === 'question' && row.ref === question.id && remaining.has(row.subtaskId))
+    .map(({ subtaskId }) =>
+      input.prerequisites
+        .filter((row) => row.kind === 'subtask' && row.subtaskId === subtaskId && remaining.has(row.ref))
+        .map((row) => row.ref),
+    );
+  if (steps.some((before) => before.length === 0)) return [];
+  // A step that itself waits for the action comes after it, not before.
+  const held = new Set(subtasksBlockedBy(input, question.id));
+  return [...new Set(steps.flat())].filter((id) => !held.has(id));
+}
 
 /** What the open questions and the unfinished sub-tasks hold back: the whole task, some sub-tasks, or nothing. */
 function blocking(input: TriageInput): {
@@ -433,8 +464,10 @@ function blocking(input: TriageInput): {
   }
   // A question that names no sub-task is the whole task's.
   const wholeTask = input.openQuestions.some((question) => !mentioned.has(question.id));
-  const blocksRemaining = input.openQuestions.some((question) =>
-    (subtasksByQuestion.get(question.id) ?? []).some((id) => remainingIds.has(id)),
+  const blocksRemaining = input.openQuestions.some(
+    (question) =>
+      (subtasksByQuestion.get(question.id) ?? []).some((id) => remainingIds.has(id)) &&
+      stepsBefore(input, question).length === 0,
   );
 
   const waiting = (subtask: { id: string; status: SessionTaskStatus }): boolean => {
@@ -461,7 +494,7 @@ export function waitingSubtaskIds(input: TriageInput): Set<string> {
 /**
  * [SPEC-PL-1] The verdict, confidence and counts of a task.
  * Verdict: « humain » when an open question, action or confirmation blocks a sub-task that remains, or blocks the
- * whole task (it names no sub-task); else « prérequis » when a task it depends on is open; else « autonome ». A
+ * whole task (it names no sub-task), and can be settled now (`stepsBefore`); else « prérequis » when a task it depends on is open; else « autonome ». A
  * correction by the owner replaces it until the next analysis that succeeds. Null when no analysis ever ran.
  */
 export function computeTriage(input: TriageInput): TaskTriage | null {
@@ -475,6 +508,7 @@ export function computeTriage(input: TriageInput): TaskTriage | null {
 
   const remaining = input.subtasks.filter((subtask) => isRemaining(subtask.status));
   const { wholeTask, blocksRemaining, waiting } = blocking(input);
+  const later = input.openQuestions.filter((question) => stepsBefore(input, question).length > 0).length;
   const confidences = remaining.flatMap((subtask) => (subtask.confidence === null ? [] : [subtask.confidence]));
   const effective =
     lastDone === undefined
@@ -497,8 +531,10 @@ export function computeTriage(input: TriageInput): TaskTriage | null {
             error: lastOwn.error,
             waiting: lastOwn.status === 'queued' ? (lastOwn.waiting ?? null) : null,
           },
-    openQuestions: input.openQuestions.length,
+    openQuestions: input.openQuestions.length - later,
+    laterActions: later,
     blockedSubtasks: input.subtasks.filter(waiting).length,
+    subtasksRunning: input.subtasks.filter((subtask) => subtask.status === 'in_progress').length,
     subtasksDone: input.subtasks.filter((subtask) => subtask.status === 'done').length,
     subtasksTotal: input.subtasks.filter((subtask) => subtask.status !== 'cancelled').length,
   };
@@ -518,7 +554,7 @@ export function decisionParagraph(
   return `\n\nDécision du ${day} (${label}, ${title}) : ${said}.${extra}`;
 }
 
-/** [SPEC-PL-3] An open question with what it blocks, for the « À trancher » lists. */
+/** [SPEC-PL-3] An open question with what it blocks, for the « Attend ta réponse » lists. */
 export interface PendingQuestion {
   question: TaskQuestion;
   projectId: string;
@@ -529,10 +565,18 @@ export interface PendingQuestion {
   blockedIds: string[];
   /** Names (`c2d8·2`) of the sub-tasks it blocks directly; empty when it blocks the whole task. */
   subtaskLabels: string[];
+  /** « Plus tard »: what has to end before an action can be done. Empty or absent (older machine): it can be done now. */
+  after?: { label: string; title: string }[];
 }
 
+/** An action whose turn has not come: nothing is asked of the owner yet. */
+export const isLater = (pending: Pick<PendingQuestion, 'after'>): boolean => (pending.after ?? []).length > 0;
+
 /** Sub-tasks still to do that wait for the question, directly or through a chain of `after`. */
-export function subtasksBlockedBy(input: TriageInput, questionId: string): string[] {
+export function subtasksBlockedBy(
+  input: Pick<TriageInput, 'subtasks' | 'prerequisites'>,
+  questionId: string,
+): string[] {
   const direct = input.prerequisites.filter((row) => row.kind === 'question' && row.ref === questionId);
   const todo = input.subtasks.filter((subtask) => subtask.status === 'todo' || subtask.status === 'blocked');
   const named = new Set(input.prerequisites.filter((row) => row.kind === 'question').map((row) => row.ref));

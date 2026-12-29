@@ -1,6 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { PendingQuestion } from '../../../shared/analysis.ts';
-import type { PipelineColumn } from '../../../shared/pipeline.ts';
+import type { OwnerAnswers, PipelineColumn } from '../../../shared/pipeline.ts';
 import type { Project } from '../../../shared/types.ts';
 import { setTasksView } from '../backlog/tasks-view.ts';
 import { taskTitle } from '../backlog/tasks.ts';
@@ -42,22 +41,22 @@ function ProjectTag({ project }: { project: ProjectRef | undefined }) {
 }
 
 /**
- * [SPEC-PL-10] [SPEC-UI-4] « Pipeline » panel of the home: how many tasks each column holds, the decisions that wait for
- * the owner under the task that asks them, with a button to answer, and the next departures, the ones that start without the owner. The numbers come
+ * [SPEC-PL-10] [SPEC-UI-4] « Pipeline » panel of the home: how many tasks each column holds, what waits for the owner's
+ * answer under the task that asks it, with a button to answer, and the next departures, the ones that start without the owner. The numbers come
  * from the view the home reads once for the strip too; « Répondre » opens the task in the inspector of the list, every
  * other link opens the Pipeline view of the Tâches space.
  */
 export function PipelinePanel({
   projectId,
   state,
-  decisions,
+  answers,
   decisionsError,
   projectOf,
 }: {
   projectId: string | null;
   state: PipelineState;
-  /** The decisions of the scope waiting for the owner: one question line each, as the strip counts them. */
-  decisions: readonly PendingQuestion[];
+  /** « Attend ta réponse » of the scope, as the strip and the rail count it. */
+  answers: OwnerAnswers;
   decisionsError: string | null;
   projectOf: (id: string) => ProjectRef | undefined;
 }) {
@@ -67,7 +66,7 @@ export function PipelinePanel({
   const open = (): void => setTasksView('pipeline');
   const launch = view === null ? undefined : headFacts(view).find((fact) => fact.key === 'launch');
   const departures = view === null ? null : nextDepartures(view);
-  const answer = (task: TaskDecisions): void => {
+  const answer = (task: Pick<TaskDecisions, 'projectId' | 'taskId'>): void => {
     setTasksView('list');
     go(href(taskHash(task.projectId, task.taskId)));
   };
@@ -129,11 +128,37 @@ export function PipelinePanel({
           {decisionsError}
         </p>
       )}
-      {decisions.length === 0 ? null : (
-        <section aria-label="À trancher">
-          <h3 className="home-section warn">À trancher · {plural(decisions.length, 'décision')}</h3>
+      {answers.count === 0 ? null : (
+        <section aria-label="Attend ta réponse">
+          <h3 className="home-section warn">Attend ta réponse · {answers.count}</h3>
           <ul className="home-lines">
-            {decisionsByTask(decisions).map((task) => (
+            {answers.stopped.map((card) => (
+              <li key={card.key} className="home-decision">
+                <div className="home-line">
+                  <span className="home-line-id">{card.label}</span>
+                  <span className="home-line-title" title={card.title}>
+                    {card.subtask?.title ?? card.title}
+                  </span>
+                  {card.taskId === null ? null : (
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => answer({ projectId: card.projectId, taskId: card.taskId as string })}
+                    >
+                      Ouvrir
+                    </button>
+                  )}
+                  {projectId === null ? <ProjectTag project={projectOf(card.projectId)} /> : null}
+                </div>
+                <ul className="home-questions" aria-label="Raison">
+                  <li className="home-question" title={card.detail}>
+                    <span className="home-question-kind">Bloquée</span>
+                    <span className="home-line-title">{card.detail}</span>
+                  </li>
+                </ul>
+              </li>
+            ))}
+            {decisionsByTask(answers.now).map((task) => (
               <li key={task.taskId} className="home-decision">
                 <div className="home-line">
                   <span className="home-line-id">{task.taskId.slice(0, 4)}</span>

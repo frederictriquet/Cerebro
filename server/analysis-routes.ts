@@ -53,7 +53,7 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void, 
     };
   });
 
-  // « À trancher » ([SPEC-PL-3]): the open questions, the ones that block the most sub-tasks first, then the oldest.
+  // « Attend ta réponse » ([SPEC-PL-3]): the open questions, the ones that block the most sub-tasks first, then the oldest.
   app.get<{ Querystring: { status?: string } }>('/api/task-questions', async (request, reply) => {
     if (request.query.status !== undefined && request.query.status !== 'open')
       return error(reply, 400, 'Seul status=open est servi');

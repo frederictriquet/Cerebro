@@ -385,7 +385,7 @@ test('the Sessions space no longer carries the Slack threads: Topics does', asyn
   const app = await readFile(new URL('../web/src/App.tsx', import.meta.url), 'utf8');
   assert.match(home, /useTopicRouteFocus\(space, topicId\)/);
   assert.match(project, /useTopicRouteFocus\(space, topicId\)/);
-  assert.match(app, /<ProjectView [^>]*topicId=\{route\.topicId\}/);
+  assert.match(app, /<ProjectView\s[^>]*topicId=\{route\.topicId\}/);
   assert.match(app, /<HomeView space=\{space\} topicId=\{route\.topicId\} \/>/);
   assert.ok(mounts(home, 'agenda', '<AgendaSpace />'));
   assert.ok(mounts(project, 'agenda', '<AgendaSpace />'));

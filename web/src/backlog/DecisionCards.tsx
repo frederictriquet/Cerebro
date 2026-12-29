@@ -67,6 +67,20 @@ export function AnalysisCard({
   );
 }
 
+/** [SPEC-PL-3] An action whose turn has not come: what it will be and after what, with nothing to answer yet. */
+export function LaterCard({ question, after }: { question: TaskQuestion; after: readonly string[] }) {
+  return (
+    <section className="insp-verdict none" aria-label="Plus tard" data-kind={question.kind}>
+      <div className="insp-vh">
+        <span>Plus tard : ton action</span>
+        <span className="insp-conf">rien à faire maintenant</span>
+      </div>
+      <p className="insp-question">{question.text}</p>
+      <p className="meta">Possible après {after.join(', ')}</p>
+    </section>
+  );
+}
+
 const OTHER = 'other';
 
 /** What becomes of the answer, by the kind of the question. */
@@ -123,7 +137,7 @@ export function QuestionBlock({
   const send = question.kind === 'question' && reanalyzes ? 'Envoyer et relancer l’analyse' : 'Envoyer la réponse';
   return (
     <>
-      <section className="insp-verdict human" aria-label="À trancher" data-kind={question.kind}>
+      <section className="insp-verdict human" aria-label="Attend ta réponse" data-kind={question.kind}>
         {index === 0 ? (
           <div className="insp-vh">
             <TriageMark tone="human" />

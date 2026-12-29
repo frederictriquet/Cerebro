@@ -1,4 +1,5 @@
 import type { EpicRun } from '../../shared/backlog.ts';
+import { stoppedByError } from '../../shared/sessions.ts';
 import type { Session } from '../../shared/types.ts';
 import { needsAttention, plural } from './format.ts';
 
@@ -207,6 +208,7 @@ export function attentionState(item: AttentionItem): string {
     case 'findings':
       return 'Review terminée : findings à importer';
     case 'turn':
+      if (stoppedByError(item.session)) return 'Arrêté par une erreur';
       return TURN_STATE[readTurn(turnMessage(item.session)).expects];
   }
 }

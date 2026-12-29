@@ -43,7 +43,7 @@ const REVIEW_GESTURES: ReadonlySet<CardAction> = new Set(['validate', 'session',
 const NOTES: Partial<Record<BoardColumn, string>> = {
   analysis: 'Chaque tâche créée est analysée aussitôt : sous-tâches, prérequis de chacune, questions.',
   answer:
-    'Chaque réponse débloque aussitôt sa sous-tâche : elle part à la première place libre, ou à l’heure posée de sa tâche, à son tour si une session est imposée.',
+    'Tu réponds dans le panneau du même nom, sous les colonnes. Chaque réponse débloque aussitôt sa sous-tâche : elle part à la première place libre, ou à l’heure posée de sa tâche, à son tour si une session est imposée.',
   queue:
     'Une heure posée part à son heure si une place est libre, sinon en tête de file. Une session imposée prend les tâches de son epic dans l’ordre, sous-tâche par sous-tâche. Glisser une carte pour passer devant.',
   validate:

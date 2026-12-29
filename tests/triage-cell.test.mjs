@@ -58,6 +58,8 @@ test('a human task counts its open questions, a task that waits names what it wa
     'Humain · 3 questions',
   );
   assert.equal(triageCell(task({ triage: triage({ verdict: 'human', openQuestions: 0 }) }), 0.9, []).text, 'Humain');
+  const early = triageCell(task({ triage: triage({ laterActions: 1 }) }), 0.9, []);
+  assert.deepEqual([early.text, early.tone], ['Autonome · 0,95 · puis ton action', 'autonomous']);
   const waiting = triage({ verdict: 'prerequisite', confidence: null });
   assert.equal(
     triageCell(task({ triage: waiting }), 0.9, [{ id: 'd41f1111' }, { id: '9a771111' }]).text,
@@ -145,4 +147,11 @@ test('a command task is « Commande », never analyzed', () => {
     'Commande',
     'a due date is not a set hour',
   );
+});
+
+test('the threshold is told only while it can hold the task: before it starts', () => {
+  const low = triage({ confidence: 0.8 });
+  assert.equal(triageCell(task({ triage: low }), 0.9, []).text, 'Autonome · 0,80 · sous le seuil');
+  const started = triageCell(task({ status: 'started', triage: low }), 0.9, []);
+  assert.deepEqual([started.text, started.title], ['Autonome · 0,80', 'Un agent peut la traiter seul']);
 });

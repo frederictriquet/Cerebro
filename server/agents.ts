@@ -98,6 +98,8 @@ function hookSettings(agent: 'claude' | 'grok'): { hooks: Record<string, object[
       // Claude seul : l'outil et sa commande, montrés dans la file « À traiter ». Le hook ne répond rien, le
       // dialogue d'autorisation reste celui de Claude.
       ...(agent === 'claude' ? { PermissionRequest: [entry('PermissionRequest')] } : {}),
+      // Claude only: it runs instead of Stop when an API error ends the turn.
+      ...(agent === 'claude' ? { StopFailure: [entry('StopFailure')] } : {}),
       ...(agent === 'grok' ? { SessionStart: [entry('SessionStart')] } : {}),
     },
   };

@@ -671,6 +671,22 @@
   line-height: 1.35;
 }
 
+/* « Plus tard »: nothing to do yet, so nothing that calls the eye. */
+.pl-sec.pl-later {
+  padding: 8px 10px 4px;
+}
+
+.pl-q.later .pl-kind,
+.pl-q.later .pl-qt {
+  color: var(--muted);
+}
+
+.pl-after {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
 .pl-qa {
   display: flex;
   flex-wrap: wrap;

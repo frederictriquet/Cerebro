@@ -1,4 +1,5 @@
 import {
+  ownerAnswers,
   PIPELINE_COLUMN_LABELS,
   PIPELINE_COLUMNS,
   type PipelineCard,
@@ -6,7 +7,8 @@ import {
   type PipelineView,
   type PipelineWaits,
 } from '../../../shared/pipeline.ts';
-import type { PendingQuestion } from '../../../shared/analysis.ts';
+import { isLater, type PendingQuestion } from '../../../shared/analysis.ts';
+import { awaitsAnswer } from '../backlog/decision-signal.ts';
 import { plural } from '../format.ts';
 
 // [SPEC-PL-10] What the Pipeline screen says about the view the server computed: the words of the header, what each
@@ -15,7 +17,7 @@ import { plural } from '../format.ts';
 /** The word before a question, as the mockup writes it (« Confirmer » asks for a go, not for a confirmation page). */
 export const KIND_WORDS = { question: 'Question', action: 'Action', confirm: 'Confirmer', session: 'Session' } as const;
 
-/** The open questions of one task, for the « À trancher » of the home. */
+/** The open questions of one task, for the « Attend ta réponse » of the home. */
 export interface TaskDecisions {
   taskId: string;
   projectId: string;
@@ -75,7 +77,7 @@ export type BoardColumn = (typeof BOARD_COLUMNS)[number];
 /** The line under the name of a column: what makes a card come in. */
 export const COLUMN_RULES: Record<BoardColumn, string> = {
   analysis: 'dès la création de la tâche',
-  answer: 'toute la chaîne, posée d’un coup',
+  answer: 'ce que toi seul peux débloquer maintenant',
   task: 'part quand l’amont se termine',
   queue: 'place, quota ou heure posée',
   running: 'sessions · à la main comprises',
@@ -129,7 +131,8 @@ const QUESTION_WORDS: Record<string, string> = {
 
 /**
  * The line a card says under its title: what it waits for, in a few words. A question names how many sub-tasks it
- * blocks, a card of the queue its rank, an analysis at work how long it has lasted.
+ * blocks (a task that asks several says how many), a card of the queue its rank, an analysis at work how long it has
+ * lasted.
  */
 export function cardWhy(
   card: PipelineCard,
@@ -139,11 +142,17 @@ export function cardWhy(
   const tone = card.column === 'validate' && card.optional ? 'r' : WHY_TONES[card.waits];
   const asked = card.questionId === null ? undefined : decisions.find((entry) => entry.question.id === card.questionId);
   if (asked !== undefined) {
-    const word = QUESTION_WORDS[asked.question.kind] ?? 'question';
-    return {
-      text: asked.blockedSubtasks > 0 ? `${word} · bloque ${asked.blockedSubtasks}` : word,
-      tone: 'w',
-    };
+    const session = asked.question.kind === 'session';
+    const all = decisions.filter(
+      (entry) =>
+        entry.question.taskId === asked.question.taskId &&
+        !isLater(entry) &&
+        (entry.question.kind === 'session') === session,
+    );
+    const word =
+      all.length > 1 ? `${all.length} réponses attendues` : (QUESTION_WORDS[asked.question.kind] ?? 'question');
+    const blocked = all.length > 1 ? (decisionsByTask(all)[0]?.blocked ?? 0) : asked.blockedSubtasks;
+    return { text: blocked > 0 ? `${word} · bloque ${blocked}` : word, tone: 'w' };
   }
   const detail = card.detail === '' ? waitsText(card.waits) : card.detail;
   if (card.column === 'analysis' && detail === 'Analyse en cours')
@@ -183,12 +192,13 @@ export function headFacts(view: PipelineView): HeadFact[] {
       text: `${project.name} ${project.used}/${project.max}`,
       tone: 'plain',
     });
+  const answers = columnCount(view, 'answer');
   facts.push(
-    view.waitingForYou === 0
+    answers === 0
       ? { key: 'waiting', text: 'Rien n’attend ta réponse', tone: 'plain' }
       : {
           key: 'waiting',
-          text: plural(view.waitingForYou, 'tâche attend ta réponse', 'tâches attendent ta réponse'),
+          text: `${answers} ${awaitsAnswer(answers)}`,
           tone: 'warn',
         },
   );
@@ -276,9 +286,11 @@ export interface ColumnCount {
 
 /**
  * [SPEC-PL-10] The number a column says, on the board and on the home: the optional reviews are left out, they block
- * nothing and have their own count under « Relectures facultatives ».
+ * nothing and have their own count under « Relectures facultatives ». « Attend ta réponse » counts what is asked, not the
+ * tasks: the number of its panel, of the rail and of the home.
  */
 export function columnCount(view: PipelineView, column: PipelineColumn): number {
+  if (column === 'answer') return ownerAnswers(view.columns.answer, view.decisions).count;
   return view.columns[column].filter((card) => !card.optional).length;
 }
 

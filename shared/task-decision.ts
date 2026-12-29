@@ -1,4 +1,4 @@
-// [SPEC-PL-12] What the routes of the decision inspector and of « à trancher » answer, read by the web interface.
+// [SPEC-PL-12] What the routes of the decision inspector and of « Attend ta réponse » answer, read by the web interface.
 import { SESSION_TASK_STATUSES } from './backlog.ts';
 import {
   ANALYSIS_STATUSES,
@@ -152,6 +152,11 @@ export function parseTaskDecision(v: unknown): TaskDecision | null {
       };
 }
 
+function parseStep(v: unknown): { label: string; title: string } | null {
+  if (!isRecord(v) || typeof v.label !== 'string') return null;
+  return { label: v.label, title: typeof v.title === 'string' ? v.title : '' };
+}
+
 function parsePending(v: unknown): PendingQuestion | null {
   if (!isRecord(v)) return null;
   const question = parseTaskQuestion(v.question);
@@ -164,6 +169,7 @@ function parsePending(v: unknown): PendingQuestion | null {
     blockedSubtasks: asNumber(v.blockedSubtasks) ?? 0,
     blockedIds: strings(v.blockedIds),
     subtaskLabels: strings(v.subtaskLabels),
+    after: parseItems(v.after, parseStep),
   };
 }
 

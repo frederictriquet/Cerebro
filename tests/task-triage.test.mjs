@@ -6,6 +6,7 @@ import {
   computeTriage,
   decisionParagraph,
   parseTaskTriage,
+  stepsBefore,
   subtaskLabel,
   subtasksBlockedBy,
 } from '../shared/analysis.ts';
@@ -82,6 +83,38 @@ test('the verdict is human when an open question blocks a sub-task that remains,
   });
   assert.equal(computeTriage(settled).verdict, 'autonomous', 'it only blocks a sub-task that is done');
   assert.equal(computeTriage({ ...settled, openQuestions: [] }).openQuestions, 0);
+});
+
+test('an action whose sub-tasks first wait for others asks nothing yet: the verdict is not human', () => {
+  const chain = (over = {}) =>
+    input({
+      subtasks: [sub('a'), sub('b')],
+      prerequisites: [
+        { subtaskId: 'b', kind: 'subtask', ref: 'a' },
+        { subtaskId: 'b', kind: 'question', ref: 'q' },
+      ],
+      openQuestions: [{ id: 'q', kind: 'action' }],
+      ...over,
+    });
+  assert.deepEqual(stepsBefore(chain(), { id: 'q', kind: 'action' }), ['a']);
+  const early = computeTriage(chain());
+  assert.deepEqual([early.verdict, early.openQuestions, early.laterActions], ['autonomous', 0, 1]);
+  assert.equal(computeTriage(chain({ openDependencies: 1 })).verdict, 'prerequisite');
+  const due = computeTriage(chain({ subtasks: [sub('a', 'done'), sub('b')] }));
+  assert.deepEqual([due.verdict, due.openQuestions, due.laterActions], ['human', 1, 0]);
+  // The real case: the action holds « b » and « c », and « c » follows « b »; only « a » comes before the action.
+  const three = chain({ subtasks: [sub('a'), sub('b'), sub('c')] });
+  three.prerequisites.push(
+    { subtaskId: 'c', kind: 'subtask', ref: 'b' },
+    { subtaskId: 'c', kind: 'question', ref: 'q' },
+  );
+  assert.deepEqual(stepsBefore(three, { id: 'q', kind: 'action' }), ['a']);
+  // A question can always be answered ahead; an action that also holds a sub-task ready to start is due.
+  assert.deepEqual(stepsBefore(chain(), { id: 'q', kind: 'question' }), []);
+  const both = chain();
+  both.prerequisites.push({ subtaskId: 'a', kind: 'question', ref: 'q' });
+  assert.deepEqual(stepsBefore(both, { id: 'q', kind: 'action' }), []);
+  assert.deepEqual(stepsBefore(chain(), { id: 'orphan', kind: 'action' }), [], 'it blocks the whole task');
 });
 
 test('the confidence is the lowest of the sub-tasks that remain, the counts leave out the cancelled', () => {

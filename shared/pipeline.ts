@@ -1,4 +1,4 @@
-import { parseAnalysisWaiting, type AnalysisWaiting, type PendingQuestion } from './analysis.ts';
+import { isLater, parseAnalysisWaiting, type AnalysisWaiting, type PendingQuestion } from './analysis.ts';
 import {
   array,
   boolean,
@@ -98,13 +98,13 @@ export interface PipelineView {
   /** `error`: scheduler.json cannot be read, nothing starts. */
   launch: { state: 'on' | 'suspended' | 'error'; error: string | null };
   places: PipelinePlaces;
-  /** Tasks waiting for the owner: « Attend ta réponse » and « À valider ». */
+  /** What waits for the owner now: the number of « Attend ta réponse » (`ownerAnswers`). */
   waitingForYou: number;
   blockedSubtasks: number;
   /** « fin de c2d8·3 ou de 6c31 », or null when no session works on a task. */
   nextPlace: string | null;
   columns: Record<PipelineColumn, PipelineCard[]>;
-  /** « À trancher ». */
+  /** The open questions, those of « Plus tard » included. */
   decisions: PendingQuestion[];
   /** [SPEC-PL-10] « Dernières analyses » of the column Analyse, the latest first; absent from an older machine. */
   recentAnalyses?: PipelineHistoryLine[];
@@ -112,6 +112,25 @@ export interface PipelineView {
   answeredToday?: PipelineHistoryLine[];
   /** [SPEC-PL-2] Why the queued analyses wait, null when they do not; absent from an older machine. */
   analysisWaiting?: AnalysisWaiting | null;
+}
+
+export interface OwnerAnswers {
+  /** Questions, actions and confirmations the owner can settle now, the most blocking first. */
+  now: PendingQuestion[];
+  /** Work that stopped without asking a question: a failed run, a turn ended without closing its sub-task. */
+  stopped: PipelineCard[];
+  /** Actions that become possible once other steps are done. */
+  later: PendingQuestion[];
+  /** The one number of « Attend ta réponse », on every screen: `now` and `stopped`. */
+  count: number;
+}
+
+/** [SPEC-PL-3] [SPEC-PL-10] What « Attend ta réponse » holds, from the cards of the column and the open questions. */
+export function ownerAnswers(cards: readonly PipelineCard[], decisions: readonly PendingQuestion[]): OwnerAnswers {
+  const now = decisions.filter((entry) => !isLater(entry)).sort((a, b) => b.blockedSubtasks - a.blockedSubtasks);
+  const asked = new Set(now.map((entry) => entry.question.id));
+  const stopped = cards.filter((card) => card.questionId === null || !asked.has(card.questionId));
+  return { now, stopped, later: decisions.filter(isLater), count: now.length + stopped.length };
 }
 
 /** The hours a finished task stays in « Terminées ». */

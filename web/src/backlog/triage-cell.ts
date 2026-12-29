@@ -34,7 +34,11 @@ export function rowStatus(task: Task, pill: { label: string; className: string }
   if (task.status === 'done') return { text: pill.label, tone: 'done', title: 'Cette tâche est terminée' };
   if (task.status === 'started') {
     const tone = pill.className === 'waiting' || pill.className === 'review' ? pill.className : 'started';
-    return { text: pill.label, tone, title: `Cette tâche est ${pill.label.toLowerCase()}` };
+    const title =
+      pill.label === 'Session arrêtée'
+        ? 'Sa session s’est arrêtée avant la fin : choisis la tâche pour voir pourquoi et la reprendre'
+        : `Cette tâche est ${pill.label.toLowerCase()}`;
+    return { text: pill.label, tone, title };
   }
   if (cell === null || cell.tone === 'none') {
     const blocked = pill.className === 'blocked';
@@ -101,18 +105,24 @@ export function triageCell(task: Task, threshold: number | null, blockers: reado
     };
   }
   const confidence = triage.confidence === null ? '' : ` · ${formatConfidence(triage.confidence)}`;
+  // The threshold only decides whether a task starts alone: once it is under way, it holds nothing.
   const under =
-    threshold !== null && triage.confidence !== null && triage.confidence < threshold ? ' · sous le seuil' : '';
+    task.status === 'todo' && threshold !== null && triage.confidence !== null && triage.confidence < threshold
+      ? ' · sous le seuil'
+      : '';
   const corrected = triage.corrected ? ' · corrigé' : '';
+  const then = (triage.laterActions ?? 0) > 0 ? ' · puis ton action' : '';
   switch (triage.verdict) {
     case 'autonomous':
       return {
-        text: `Autonome${confidence}${under}${corrected}`,
+        text: `Autonome${confidence}${under}${corrected}${then}`,
         tone: 'autonomous',
         title:
-          under === ''
-            ? 'Un agent peut la traiter seul'
-            : `Un agent peut la traiter seul, mais sa confiance est sous le seuil de ${formatConfidence(threshold ?? 0)}`,
+          then !== ''
+            ? 'Un agent la commence seul ; ton action viendra après ses premières sous-tâches'
+            : under === ''
+              ? 'Un agent peut la traiter seul'
+              : `Un agent peut la traiter seul, mais sa confiance est sous le seuil de ${formatConfidence(threshold ?? 0)}`,
       };
     case 'human': {
       const asked = triage.openQuestions > 0 ? ` · ${plural(triage.openQuestions, 'question')}` : '';
@@ -125,9 +135,12 @@ export function triageCell(task: Task, threshold: number | null, blockers: reado
     case 'prerequisite': {
       const names = blockers.map((blocker) => taskCode(blocker)).join(', ');
       return {
-        text: names === '' ? `Attend une tâche${corrected}` : `Attend ${names}${corrected}`,
+        text: `Attend ${names === '' ? 'une tâche' : names}${corrected}${then}`,
         tone: 'prerequisite',
-        title: 'Elle attend la fin d’une autre tâche',
+        title:
+          then === ''
+            ? 'Elle attend la fin d’une autre tâche'
+            : 'Elle attend la fin d’une autre tâche ; ton action viendra plus tard, rien à faire maintenant',
       };
     }
     default:

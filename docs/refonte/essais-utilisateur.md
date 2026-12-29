@@ -147,7 +147,7 @@ Préparation : une instance avec le bot Slack, la case « Confirmations » coch�
 ### Une vraie analyse, sur l'instance de test
 
 1. Créer une tâche vague dans un projet de test. Attendu : « En analyse » dans la colonne Triage, puis un verdict (« Humain · N questions » ou « Autonome · 0,9x »), les sous-tâches et les questions dans l'inspecteur. L'analyse consomme une petite part du quota du compte retenu.
-2. Répondre à une question par un bouton, puis par « Autre réponse… ». Attendu : la réponse s'ajoute à la description de la tâche, la question disparaît de « À trancher » et le badge du rail baisse.
+2. Répondre à une question par un bouton, puis par « Autre réponse… ». Attendu : la réponse s'ajoute à la description de la tâche, la question disparaît de « Attend ta réponse » et le badge du rail baisse.
 3. Cliquer « Valider ». Attendu : la tâche reste en attente (aucune session ne part avant le lot 5) et l'historique écrit « Tâche validée. ».
 
 ### La Liste à 1440 px avec l'inspecteur ouvert, sur des données réelles
@@ -161,7 +161,7 @@ Seules des tâches inventées ont été mesurées (13 tâches, titres de 16 à 4
 
 Seule l'émulation à 390×844 a été vue. Le téléphone sert `web/dist` : `npm run build` sur la machine cible avant l'essai.
 
-1. Onglet « À traiter ». Attendu : une section « À trancher » avec les questions ouvertes ; une question de session n'y figure pas.
+1. Onglet « À traiter ». Attendu : une section « Attend ta réponse » avec les questions ouvertes ; une question de session n'y figure pas.
 
 ## Lot 5 · file, lancement automatique et écran Pipeline
 
@@ -210,7 +210,7 @@ Les tests et l'essai du 25/12/2026 emploient des charges de compte simulées et 
 
 ### Accueil et jauges
 
-1. Accueil : le panneau « Pipeline » compte les cartes par colonne ; cliquer un compte ouvre la vue Pipeline de l'espace Tâches. « Prochains départs, sans toi » liste au plus 5 cartes de « En file » puis « et N autres en file ». Avec une tâche qui pose deux questions, « À trancher · 2 décisions » montre son titre une fois, puis une ligne par question.
+1. Accueil : le panneau « Pipeline » compte les cartes par colonne ; cliquer un compte ouvre la vue Pipeline de l'espace Tâches. « Prochains départs, sans toi » liste au plus 5 cartes de « En file » puis « et N autres en file ». Avec une tâche qui pose deux questions, « Attend ta réponse · 2 » montre son titre une fois, puis une ligne par question.
 2. Barre d'état : un trait marque le plafond de quota sur chaque jauge de compte. Régler le quota du planificateur à 1 %. Attendu : « hors lancements » apparaît à côté de tout compte déjà au-dessus de 1 %, aussi dans le panneau des quotas. Remettre 90 %.
 
 ### Seconde machine
@@ -228,9 +228,9 @@ Constaté sur une instance jetable avec douze modules modifiés d'un coup. À es
 
 Lever le verrou : `node --disable-warning=ExperimentalWarning scripts/refonte-test-base.mjs --add-caps` (plafond de machine 1, `parallel` 1 par projet), puis Réglages › Machine › Planificateur, « Lancement automatique » sur « actif » : depuis le lot 6 le verrou pose aussi la suspension, que `--add-caps` laisse. Les projets d'exemple restent en « après ma validation » : rien ne part avant un geste.
 
-Le bouton « Lancer » de l'inspecteur démarre la tâche tout de suite, hors plafonds : ce n'est pas le départ par la file, ne pas l'utiliser pour cet essai. La réponse « Lancer » à la question de confirmation de la tâche (« À trancher » de l'écran Pipeline, ou l'inspecteur de la tâche qu'ouvre « Répondre » sur l'accueil) valide la tâche sans la démarrer : c'est le planificateur qui la prend ensuite dans la file.
+Le bouton « Lancer » de l'inspecteur démarre la tâche tout de suite, hors plafonds : ce n'est pas le départ par la file, ne pas l'utiliser pour cet essai. La réponse « Lancer » à la question de confirmation de la tâche (« Attend ta réponse » de l'écran Pipeline, ou l'inspecteur de la tâche qu'ouvre « Répondre » sur l'accueil) valide la tâche sans la démarrer : c'est le planificateur qui la prend ensuite dans la file.
 
-1. Régler pour le projet d'exemple Réglages › Projet › « Commit et push » sur le modèle le moins cher (le commit automatique de fin de tâche appelle un agent). Choisir une tâche dont l'analyse est faite et qui attend une confirmation, régler dans l'inspecteur (Exécution) le modèle le moins cher et l'effort le plus bas, puis répondre « Lancer » dans « À trancher ». Attendu : la carte passe de « Attend ta réponse » à « En file », puis à « En cours » au tour suivant du planificateur ; une session « Session au travail » s'ouvre, une copie de travail de la tâche apparaît dans Git › Copies de travail.
+1. Régler pour le projet d'exemple Réglages › Projet › « Commit et push » sur le modèle le moins cher (le commit automatique de fin de tâche appelle un agent). Choisir une tâche dont l'analyse est faite et qui attend une confirmation, régler dans l'inspecteur (Exécution) le modèle le moins cher et l'effort le plus bas, puis répondre « Lancer » dans « Attend ta réponse ». Attendu : la carte passe de « Attend ta réponse » à « En file », puis à « En cours » au tour suivant du planificateur ; une session « Session au travail » s'ouvre, une copie de travail de la tâche apparaît dans Git › Copies de travail.
 2. À la fin de la sous-tâche. Attendu : la sous-tâche passe à terminée avec son résumé, la session se ferme sans apparaître dans « En sommeil », la copie est commitée puis intégrée dans le dépôt jetable (`git log` du dépôt sous `~/.cerebro-refonte/repos/`), la carte passe dans « Terminées 48 h ». La branche `cerebro/session-…` reste dans le dépôt.
 3. Contrôler le quota des comptes avant et après : l'essai jetable n'a pas fait bouger le pourcent affiché, mais une tâche réelle consomme davantage. Le commit automatique appelle aussi un agent (réglage « Commit » du projet, Sonnet par défaut).
 
@@ -238,8 +238,9 @@ Le bouton « Lancer » de l'inspecteur démarre la tâche tout de suite, hors pl
 
 À faire avec des sous-tâches dont l'issue est connue d'avance :
 1. Une tâche dont la consigne demande d'appeler `cerebro-backlog --step-fail "raison"`. Attendu : la carte passe dans « Attend ta réponse » avec la raison, une alerte de session à traiter est émise ; « Relancer » ouvre une nouvelle session pour la même sous-tâche dans la même copie, « Annuler » ferme les sessions, garde la copie et sort la tâche de l'automatisation.
-2. Une tâche validée par la réponse « Lancer, relecture à la fin » dans « À trancher » (et non par le bouton de l'inspecteur, qui démarre hors file). Attendu : à la fin, la carte est « À valider », la session reste ouverte ; « Valider » refait le commit, intègre et ferme la session.
+2. Une tâche validée par la réponse « Lancer, relecture à la fin » dans « Attend ta réponse » (et non par le bouton de l'inspecteur, qui démarre hors file). Attendu : à la fin, la carte est « À valider », la session reste ouverte ; « Valider » refait le commit, intègre et ferme la session.
 3. Arrêter le serveur pendant un lancement (pendant l'état « Lancement en cours »). Attendu : au redémarrage l'exécution est « échouée » avec « Lancement interrompu par un redémarrage ».
+4. Session d'une sous-tâche coupée par une erreur (fermer le couvercle du Mac pendant qu'elle travaille, le rouvrir). Attendu : une alerte ; la tâche porte « Session arrêtée » dans la Liste, et son inspecteur la raison et « Ouvrir la session », sans « Ré-analyser » ni « Corriger le verdict » ; écrire « continue » dans la session la remet « En cours ». Vu avec un faux signal sur une copie de la base, pas avec une vraie mise en veille.
 
 ### Question en cours de travail
 

@@ -108,7 +108,7 @@ const { verdictProblem } = await real.load('backlog/VerdictForm.tsx');
 const { effectiveRunSelection } = await real.load('backlog/run-selection.ts');
 const { taskState } = await real.load('backlog/task-state.ts');
 const { triageCell } = await real.load('backlog/triage-cell.ts');
-const { AnalysisCard, QuestionBlock } = await real.load('backlog/DecisionCards.tsx');
+const { AnalysisCard, LaterCard, QuestionBlock } = await real.load('backlog/DecisionCards.tsx');
 const { TaskInspector } = await real.load('backlog/TaskInspector.tsx');
 const { ExecutionTable: TableOf } = await real.load('backlog/ExecutionTable.tsx');
 
@@ -412,7 +412,7 @@ const questionProps = (over = {}) => {
 
 test('a question is a card with its options as A, B, C, then « Où répondre » with the letters and the precision, then what the answer relaunches', () => {
   const markup = html(h(QuestionBlock, questionProps()));
-  assert.match(markup, /<section class="insp-verdict human" aria-label="À trancher" data-kind="question">/);
+  assert.match(markup, /<section class="insp-verdict human" aria-label="Attend ta réponse" data-kind="question">/);
   assert.match(markup, /Décision humaine : 2 questions/);
   assert.match(markup, /haiku low/);
   assert.match(markup, /Pour c2d8·1 : Quel prestataire de paiement utiliser \?/);
@@ -453,6 +453,15 @@ test('a question is a card with its options as A, B, C, then « Où répondre »
   assert.ok(!next.includes('Décision humaine'));
   assert.ok(!next.includes('id="insp-answer'));
   assert.match(html(h(QuestionBlock, questionProps({ reanalyzes: false }))), />Envoyer la réponse<\/button>/);
+});
+
+test('an action whose turn has not come says after what, with nothing to answer', () => {
+  const action = question('qa', { kind: 'action', text: 'Essayer l’application', options: [] });
+  const markup = html(h(LaterCard, { question: action, after: ['ca76', 'c2d8·1'] }));
+  assert.match(markup, /Plus tard : ton action/);
+  assert.match(markup, /rien à faire maintenant/);
+  assert.match(markup, /Possible après ca76, c2d8·1/);
+  assert.doesNotMatch(markup, /<button|<textarea|<input/);
 });
 
 test('a confirmation has its letters and no « Autre »; a question of a session has no option, only the text to type', () => {
@@ -621,13 +630,8 @@ test('the head says that the session waits for its owner, leads to it and puts t
   assert.equal(link.props.className, 'btn sm primary');
   assert.deepEqual(labels(shut), ['…'], 'nothing competes with the banner');
 
-  const open = await shown({}, [true]);
-  assert.deepEqual(labels(open).slice(0, 3), ['…', 'Ré-analyser', 'Corriger le verdict']);
-  calls.length = 0;
-  button(open, 'Ré-analyser').props.onClick();
-  button(open, 'Corriger le verdict').props.onClick();
-  await settle();
-  assert.deepEqual(calls, [['analyzeTask', 'c2d8aaaa', false], ['correct']], 'they still work from there');
+  const open = labels(await shown({}, [true]));
+  assert.ok(!open.includes('Ré-analyser') && !open.includes('Corriger le verdict'), 'the verdict is behind it');
 
   const tool = await shown({ attentionDetail: { kind: 'permission', tool: 'Bash', summary: 'npm test\nsuite' } });
   assert.match(text(banner(tool)[0]), /^La session attend ton autorisationBash · npm test/);
@@ -641,10 +645,57 @@ test('the head says that the session waits for its owner, leads to it and puts t
   assert.match(text(banner(notified)[0]), /^La session attend ta réponse/);
 
   for (const status of ['running', 'idle', 'exited']) {
-    const other = await shown({ status });
+    const other = await shown({ status, subtaskId: null, attentionReason: 'Tour terminé' });
     assert.equal(banner(other).length, 0, `no banner while the session is ${status}`);
-    assert.ok(labels(other).includes('Ré-analyser'), `the analysis gestures stay out for ${status}`);
+    assert.ok(!labels(other).includes('Ré-analyser'), `no analysis of a task under way: ${status}`);
   }
+});
+
+test('a session stopped before the end says why and how to go on; finished work waits for its validation [SPEC-PL-7] [SPEC-PL-10]', async () => {
+  full();
+  const at = async (session, triageOver) => {
+    const started = task({
+      status: 'started',
+      sessionId: 's1',
+      triage: triage({ openQuestions: 0, subtasksDone: 4, subtasksTotal: 6, ...triageOver }),
+    });
+    const sessions =
+      session === null
+        ? []
+        : [{ id: 's1', title: 'Fenêtre ·5', attentionDetail: null, updatedAt: 1, subtaskId: 'x', ...session }];
+    const state = taskState(started, { sessions, tasks: [], launching: new Set(), commandActive: false });
+    const { tree } = await head({ task: started, state }, [false]);
+    return {
+      pill: state.pill.label,
+      banner: findAll(tree, (node) => node.props?.className === 'insp-wait')
+        .map(text)
+        .join(''),
+    };
+  };
+  const slept = 'Arrêt sur erreur : l’ordinateur s’est mis en veille pendant la réponse';
+  const error = await at({ status: 'idle', attentionReason: slept }, { subtasksRunning: 1 });
+  assert.equal(error.pill, 'Session arrêtée');
+  assert.equal(
+    error.banner,
+    `La session s’est arrêtée avant la fin${slept}Pour qu’elle reprenne, ouvre-la et écris « continue ».Ouvrir la session`,
+  );
+  const silent = await at({ status: 'idle', attentionReason: 'Inactif (heuristique)' }, { subtasksRunning: 1 });
+  assert.equal(silent.pill, 'Session arrêtée');
+  assert.match(silent.banner, /Session silencieuse, sans fin de tour signalée/);
+  const closed = await at({ status: 'exited', attentionReason: null }, { subtasksRunning: 1 });
+  assert.equal(closed.pill, 'Session arrêtée');
+  assert.match(closed.banner, /« Relancer » est sur sa carte du Pipeline/);
+  const byHand = await at({ status: 'idle', attentionReason: slept, subtaskId: null }, { subtasksRunning: 0 });
+  assert.equal(byHand.pill, 'Session arrêtée', 'an error stops a session opened by hand too');
+
+  const toRead = await at({ status: 'idle', attentionReason: 'Tour terminé' }, { subtasksRunning: 0, subtasksDone: 6 });
+  assert.deepEqual(toRead, { pill: 'À valider', banner: '' });
+  assert.deepEqual(await at({ status: 'running', attentionReason: null }, { subtasksRunning: 1 }), {
+    pill: 'En cours',
+    banner: '',
+  });
+  assert.equal((await at(null, { subtasksRunning: 0 })).pill, 'En cours', 'between two sub-tasks');
+  assert.equal((await at(null, { subtasksRunning: 0, subtasksDone: 6 })).pill, 'À valider', 'every sub-task is done');
 });
 
 test('the head names « Lancer quand même » for a dependency still open, and no launch for a task that cannot start', async () => {

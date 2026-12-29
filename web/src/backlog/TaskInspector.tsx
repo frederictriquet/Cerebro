@@ -5,12 +5,13 @@ import { href } from '../route.ts';
 import { useStore } from '../store.tsx';
 import { CommandRunView } from './CommandRunView.tsx';
 import { useBacklog } from './context.ts';
-import { AnalysisCard, QuestionBlock } from './DecisionCards.tsx';
-import { historyLines, latestResult } from './decision-model.ts';
+import { AnalysisCard, LaterCard, QuestionBlock } from './DecisionCards.tsx';
+import { historyLines, latestResult, stepsBeforeAction } from './decision-model.ts';
 import { DecisionSubtasks } from './DecisionSubtasks.tsx';
 import { ExecutionTable } from './ExecutionTable.tsx';
 import { descriptionOf, isAnalyzable } from './inspector-model.ts';
 import { taskState } from './task-state.ts';
+import { taskCode } from './tasks.ts';
 import { TaskHead } from './TaskHead.tsx';
 import { TaskRelations } from './TaskRelations.tsx';
 import { projectThreshold, triageCell } from './triage-cell.ts';
@@ -47,7 +48,12 @@ export function TaskInspector({
   const cell = triageCell(task, threshold, state.blockers);
   const explained = decision === null ? null : latestResult(decision.analyses);
   const questions = decision?.questions ?? [];
-  const open = questions.filter((question) => question.status === 'open');
+  const waiting = questions
+    .filter((question) => question.status === 'open')
+    .map((question) => ({ question, steps: stepsBeforeAction(question, decision?.subtasks ?? []) }));
+  // [SPEC-PL-3] An action that other sub-tasks have to make possible first asks nothing of the owner yet.
+  const open = waiting.filter(({ steps }) => steps.length === 0).map(({ question }) => question);
+  const later = waiting.filter(({ steps }) => steps.length > 0);
   const history = decision === null ? [] : historyLines(decision.analyses, events);
   const description = descriptionOf(task.text);
   const files = explained?.result?.files ?? [];
@@ -107,7 +113,12 @@ export function TaskInspector({
         ) : analyzable && cell !== null ? (
           <AnalysisCard task={task} cell={cell} explained={explained} loading={decision === null && error === null} />
         ) : null}
-        {correcting ? (
+        {analyzable
+          ? later.map(({ question, steps }) => (
+              <LaterCard key={question.id} question={question} after={[...state.blockers.map(taskCode), ...steps]} />
+            ))
+          : null}
+        {correcting && task.status === 'todo' ? (
           <section className="insp-sec" aria-label="Corriger le verdict">
             <h3 className="sec">Corriger le verdict</h3>
             <VerdictForm task={task} onClose={() => setCorrecting(false)} />
@@ -118,7 +129,7 @@ export function TaskInspector({
         <ExecutionTable
           task={task}
           epics={epics}
-          questions={questions}
+          questions={open}
           subtasks={decision?.subtasks ?? []}
           threshold={threshold}
         />
@@ -165,7 +176,11 @@ export function TaskInspector({
           )}
         </section>
         {decision === null ? null : (
-          <DecisionSubtasks subtasks={decision.subtasks} questions={decision.questions} threshold={threshold} />
+          <DecisionSubtasks
+            subtasks={decision.subtasks}
+            questions={decision.questions}
+            threshold={task.status === 'todo' ? threshold : null}
+          />
         )}
         {files.length > 0 ? (
           <section className="insp-sec" aria-label="Fichiers prévus">

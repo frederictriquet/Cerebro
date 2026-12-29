@@ -1,4 +1,5 @@
 import {
+  stepsBefore,
   subtaskLabel,
   taskExcerpt,
   type AnalysisTrigger,
@@ -169,6 +170,17 @@ export function blockedLabels(question: TaskQuestion, subtasks: readonly TaskSub
         ),
     )
     .map((subtask) => subtaskLabel(question.taskId, order, subtask.id));
+}
+
+/** The sub-tasks (`c2d8·1`) to finish before the owner can do what an action asks. Empty: it can be done now. */
+export function stepsBeforeAction(question: TaskQuestion, subtasks: readonly TaskSubtask[]): string[] {
+  const order = subtasks.map((subtask) => subtask.id);
+  const prerequisites = subtasks.flatMap((subtask) =>
+    subtask.prerequisites.map((prerequisite) => ({ subtaskId: subtask.id, ...prerequisite })),
+  );
+  return stepsBefore({ subtasks: [...subtasks], prerequisites }, question).map((id) =>
+    subtaskLabel(question.taskId, order, id),
+  );
 }
 
 export type SplitTone = 'ok' | 'warn' | 'info';

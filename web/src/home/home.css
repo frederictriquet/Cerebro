@@ -592,7 +592,7 @@
   font-size: 12.5px;
 }
 
-/* « À trancher »: a task, then a line per question it asks. */
+/* « Attend ta réponse »: a task, then a line per question it asks. */
 .home-decision {
   padding-bottom: 5px;
   border-bottom: 1px solid var(--line-soft);

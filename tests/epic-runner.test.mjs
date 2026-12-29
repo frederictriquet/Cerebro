@@ -497,6 +497,18 @@ test('auto validation leaves questions, explicit blocks, and failed sessions unr
     await f.until(() => f.latest().status === 'failed');
     assert.equal(f.db.getTask(a.id).status, 'started');
   }));
+test('auto validation does not take a turn an error cut short for the end of the work', async () =>
+  fixture(async (f) => {
+    const a = f.task('work');
+    await f.runner.start(f.epic.id, DEFAULT_SESSION_DEFAULTS);
+    await f.until(() => f.latest().status === 'waiting-validation');
+    const reason = 'Arrêt sur erreur : l’ordinateur s’est mis en veille pendant la réponse';
+    f.db.updateSession(f.launches[0].id, { status: 'idle', attentionReason: reason });
+    f.runner.setAutoValidate(f.latest().id, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(f.latest().status, 'waiting-validation');
+    assert.equal(f.db.getTask(a.id).status, 'started');
+  }));
 test('auto validation does not accept failed commands', async () =>
   fixture(async (f) => {
     const a = f.task('failed command', f.command('process.exit(4)'));

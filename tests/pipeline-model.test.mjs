@@ -71,7 +71,7 @@ test('the header says the state of the launch, the places, who is waited for and
   const busy = headFacts(
     view({
       launch: { state: 'suspended', error: null },
-      waitingForYou: 3,
+      columns: { ...view().columns, answer: [card({ key: 'a' }), card({ key: 'b' }), card({ key: 'c' })] },
       blockedSubtasks: 1,
       nextPlace: 'dans environ 12 min',
     }),
@@ -82,14 +82,14 @@ test('the header says the state of the launch, the places, who is waited for and
       ['launch', 'Lancement automatique suspendu', 'warn'],
       ['places', 'Places : 1 sur 4', 'plain'],
       ['place-p1', 'Alpha 1/2', 'plain'],
-      ['waiting', '3 tâches attendent ta réponse', 'warn'],
+      ['waiting', '3 attendent ta réponse', 'warn'],
       ['blocked', '1 sous-tâche bloquée', 'warn'],
       ['next', 'Prochaine place : dans environ 12 min', 'plain'],
     ],
   );
   assert.equal(
-    headFacts(view({ waitingForYou: 1 })).find((fact) => fact.key === 'waiting').text,
-    '1 tâche attend ta réponse',
+    headFacts(view({ columns: { ...view().columns, answer: [card()] } })).find((fact) => fact.key === 'waiting').text,
+    '1 attend ta réponse',
   );
   assert.equal(
     headFacts(view({ blockedSubtasks: 2 })).find((fact) => fact.key === 'blocked').text,

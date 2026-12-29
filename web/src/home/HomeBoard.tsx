@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { AttentionPanel } from '../attention/AttentionPanel.tsx';
 import type { AttentionFilter } from '../attention-items.ts';
-import { decisionsToTake } from '../backlog/decision-signal.ts';
+import { scopeAnswers } from '../backlog/decision-signal.ts';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
 import { useTodayAgenda } from '../agenda/useTodayAgenda.ts';
@@ -45,7 +45,6 @@ function TodoPersoPanel() {
 export function HomeBoard({ projectId }: { projectId: string | null }) {
   const { sessions, questions, questionsError, projects } = useStore();
   const now = useNow();
-  const toDecide = useMemo(() => decisionsToTake(questions, projectId), [questions, projectId]);
   const scoped = useMemo(
     () => (projectId === null ? sessions : sessions.filter((session) => session.projectId === projectId)),
     [sessions, projectId],
@@ -56,8 +55,12 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
   const indicators = { ...sessionIndicators, attention: sessionIndicators.attention + held };
   const watchList = usePipelineWatchList();
   const copies = useCopiesToIntegrate(projectId);
-  // Read once for the strip (« en file ») and the panel « Pipeline ».
+  // Read once for the strip (« en file », « attend ta réponse ») and the panel « Pipeline ».
   const pipeline = usePipeline(projectId);
+  const answers = useMemo(
+    () => scopeAnswers(pipeline.view, questions, projectId),
+    [pipeline.view, questions, projectId],
+  );
   // The runs of the Agenda of this scope that still have to start today ([SPEC-AG-6]).
   const planner = useTodayAgenda(projectId);
   const failing = useMemo(
@@ -79,7 +82,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         indicators={indicators}
         copies={copies.copies.length}
         failing={failing.length}
-        toDecide={toDecide.length}
+        answers={answers.count}
         queued={pipeline.view?.columns.queue.length ?? 0}
         remaining={planner.remaining ?? 0}
         enriched={enriched}
@@ -108,7 +111,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
           <PipelinePanel
             projectId={projectId}
             state={pipeline}
-            decisions={toDecide}
+            answers={answers}
             decisionsError={questionsError}
             projectOf={(id) => projects.find((project) => project.id === id)}
           />

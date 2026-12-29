@@ -99,7 +99,7 @@ export interface Store {
   pipelineVersion: number;
   // [SPEC-TP-9] Incrémenté à chaque changement d'un topic, d'une contribution, d'une proposition ou d'un lot.
   topicsVersion: number;
-  // [SPEC-PL-3] Les questions ouvertes de la machine (« à trancher »), les plus bloquantes d'abord.
+  // [SPEC-PL-3] Les questions ouvertes de la machine (« Attend ta réponse »), les plus bloquantes d'abord.
   questions: PendingQuestion[];
   // Pourquoi la liste des questions n'a pas pu être lue ; null quand elle l'a été.
   questionsError: string | null;

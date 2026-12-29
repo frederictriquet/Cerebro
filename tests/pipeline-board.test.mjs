@@ -136,7 +136,7 @@ test('the board has six columns, each with its rule in the help of its title, wh
   );
   const rules = [
     'Dès la création de la tâche.',
-    'Toute la chaîne, posée d’un coup.',
+    'Ce que toi seul peux débloquer maintenant.',
     'Part quand l’amont se termine.',
     'Place, quota ou heure posée.',
     'Sessions · à la main comprises.',
@@ -359,20 +359,24 @@ test('[SPEC-PL-2] the column Analyse says over its cards why the queue of the an
 });
 
 test('the strip tells the launch, the sessions, who waits for the owner, and « Suspendre »', async () => {
-  const on = await html({}, {}, { waitingForYou: 4, blockedSubtasks: 5 });
+  const on = await html({ answer: ['a', 'b', 'c', 'd'] }, {}, { blockedSubtasks: 5 });
   assert.match(on, /<b>Lancement automatique<\/b> actif/);
   assert.match(on, /sessions <b>1\/4<\/b><span> · Alpha <b>1\/2<\/b><\/span>/);
-  assert.match(on, /<b>4<\/b> attendent ta réponse ou ton action<\/span> · <span><b>5<\/b> sous-tâches bloquées/);
+  assert.match(
+    on,
+    /<span class="pl-st w"><b>4<\/b> attendent ta réponse<\/span><span class="pl-st"><b>5<\/b> sous-tâches bloquées/,
+    'the blocked sub-tasks inform, they ask nothing of the owner',
+  );
   assert.match(on, />Suspendre<\/button><button[^>]*>Nouvelle tâche<\/button>/);
-  const onlyAsked = await html({}, {}, { waitingForYou: 1 });
-  assert.match(onlyAsked, /<b>1<\/b> attend ta réponse ou ton action<\/span><\/span>/);
+  const onlyAsked = await html({ answer: ['a'] });
+  assert.match(onlyAsked, /<b>1<\/b> attend ta réponse<\/span>/);
   assert.doesNotMatch(
     onlyAsked,
-    /<span class="pl-st w">[^]*?<b>\d+<\/b> sous-tâches? bloquées?/,
+    /<b>\d+<\/b> sous-tâches? bloquées?/,
     'nothing is said about sub-tasks when none is blocked',
   );
   const onlyBlocked = await html({}, {}, { blockedSubtasks: 1 });
-  assert.match(onlyBlocked, /<span class="pl-st w"><span><b>1<\/b> sous-tâche bloquée<\/span><\/span>/);
+  assert.match(onlyBlocked, /<span class="pl-st"><b>1<\/b> sous-tâche bloquée<\/span>/);
   assert.doesNotMatch(onlyBlocked, /<b>\d+<\/b> attendent? ta réponse/);
   const quiet = await html({}, {}, {});
   assert.match(quiet, /Rien n’attend ta réponse/);
@@ -394,7 +398,7 @@ test('a project of another machine with no place used is left out of the strip u
   assert.match(await html({}, {}, { places }, 'p2'), /Beta <b>0\/2<\/b>/);
 });
 
-test('the questions to settle are listed by the number of sub-tasks they block, the first task is split on the right', async () => {
+test('« Attend ta réponse »: the questions to settle are listed by the number of sub-tasks they block, the first task is split on the right', async () => {
   const ask = (id, taskId, blocked) => ({
     question: { id, taskId, kind: 'question', text: `Texte ${id}`, options: [], status: 'open', createdAt: 0 },
     taskTitle: `Tâche ${taskId}`,
@@ -404,15 +408,57 @@ test('the questions to settle are listed by the number of sub-tasks they block, 
   });
   const markup = await html({}, {}, { decisions: [ask('q1', 't1', 1), ask('q2', 't2', 3)] });
   assert.ok(markup.indexOf('Texte q2') < markup.indexOf('Texte q1'), 'the question that blocks the most comes first');
-  assert.match(foldHelp(markup), /<h3>À trancher<\/h3><span class="pl-cnt w">2<\/span>/);
-  const decide = helpsOf(markup).find((help) => help.label === 'À trancher');
-  assert.match(decide.text, /^Triées par nombre de sous-tâches bloquées, posées dès l’analyse\./);
+  assert.match(foldHelp(markup), /<h3>Attend ta réponse<\/h3><span class="pl-cnt w">2<\/span>/);
+  assert.match(markup, /Le détail de la colonne du même nom/);
+  assert.doesNotMatch(markup, /À trancher/);
+  assert.equal(columnsIn(markup)[1].count, '2', 'the column says the number of its panel');
   assert.match(markup, /data-split="t2"/, 'without a pick, the splitting is the one of the first question');
-  assert.match(decide.text, /Notifiées dans Cerebro, sur mobile et par message direct Slack/);
   assert.doesNotMatch(foldHelp(markup), /pl-foot|pl-sub2/);
   const none = await html({}, {}, {});
-  assert.match(none, /Rien à trancher\./);
+  assert.match(none, /Rien n’attend ta réponse\./);
   assert.match(none, /data-split="null"/);
+});
+
+test('an action that other steps must make possible is under « Plus tard », out of every count, without an answer', async () => {
+  const early = {
+    question: {
+      id: 'q1',
+      taskId: 't1',
+      kind: 'action',
+      text: 'Essayer l’app',
+      options: [],
+      status: 'open',
+      createdAt: 0,
+    },
+    taskTitle: 'Tâche t1',
+    projectId: 'p1',
+    blockedSubtasks: 1,
+    subtaskLabels: ['a1b2·3'],
+    after: [
+      { label: 'ca76', title: 'Une autre tâche' },
+      { label: 'a1b2·1', title: 'Préparer' },
+    ],
+  };
+  const markup = await html({}, {}, { decisions: [early] });
+  const panel = /<section class="pl-panel pl-answers".*?<\/section>/s.exec(markup)[0];
+  assert.match(foldHelp(panel), /<h3>Attend ta réponse<\/h3><span class="pl-cnt">0<\/span>/);
+  assert.match(panel, /Rien n’attend ta réponse\.<\/p><div class="pl-sec pl-later">Plus tard<span class="pl-end">1</);
+  assert.match(panel, /Possible après ca76, a1b2·1/);
+  assert.doesNotMatch(panel, /<input|<button/, 'nothing to answer yet');
+  assert.equal(columnsIn(markup)[1].count, '0');
+  // Once possible, an action without a button of its own is answered in words.
+  const due = await html({}, {}, { decisions: [{ ...early, after: [] }] });
+  assert.match(due, /aria-label="C’est fait"/);
+  assert.doesNotMatch(due, /Plus tard<span/);
+  assert.equal(columnsIn(due)[1].count, '1');
+});
+
+test('a task that stopped is a row of the panel too, with its reason and its gestures', async () => {
+  const markup = await html({ answer: ['a'] }, { a: { detail: 'Session sortie avec le code 3', runId: 'r1' } });
+  const panel = /<section class="pl-panel pl-answers".*?<\/section>/s.exec(markup)[0];
+  assert.match(panel, /<span class="pl-kind">Bloquée<\/span>.*Session sortie avec le code 3/s);
+  assert.match(panel, /<div class="pl-qa" role="group" aria-label="Gestes"><button/);
+  assert.match(markup, /data-split="a"/);
 });
 
 /** The board as plain nodes (hooks faked, columns run as functions): what a drag over a column reaches. */

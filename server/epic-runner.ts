@@ -26,6 +26,7 @@ import { git } from './git.ts';
 import type { TopicLaunch } from './topic-collector.ts';
 import { canonicalWorktreePath } from './worktree-gate.ts';
 import { errorMessage } from './util.ts';
+import { idleStepReason, stoppedByError } from '../shared/sessions.ts';
 import type { Epic, Session, Task } from '../shared/types.ts';
 import type { WorkspaceContext } from '../shared/git.ts';
 import { isActiveRun, type CommandRun, type EpicRun } from '../shared/backlog.ts';
@@ -747,8 +748,9 @@ export class EpicRunner {
     // The fallback idle state raises no alert: flag the session so the step shows in « À traiter » and notifies.
     if (silent && session.attentionReason === HEURISTIC_IDLE_REASON)
       this.sessions.setReliableState(session.id, 'idle', SILENT_STEP_REASON);
-    // Only an end of turn reported by the agent counts: a quiet screen or an exit proves no work.
-    const autoValidated = task.status !== 'done' && run.autoValidate && session.status === 'idle' && !silent;
+    // Only an end of turn reported by the agent counts: a quiet screen, an error or an exit proves no work.
+    const autoValidated =
+      task.status !== 'done' && run.autoValidate && session.status === 'idle' && !silent && !stoppedByError(session);
     if (autoValidated) this.changeTask(task.id, { status: 'done' });
     if (task.status !== 'done' && !autoValidated) {
       if (session.status === 'exited' && session.exitCode !== null && session.exitCode !== 0) {
@@ -1233,7 +1235,7 @@ export class EpicRunner {
     }
     // Turn over without `--step-done`: nothing proves the sub-task is done.
     run.results[task.id] = 'waiting-validation';
-    this.halt(run, 'waiting-validation', 'Tour terminé sans clôture de la sous-tâche');
+    this.halt(run, 'waiting-validation', idleStepReason(session));
     return false;
   }
   // [SPEC-PL-8] The sub-task goes to the session as the message of [SPEC-PL-7], closed by `--step-done`.

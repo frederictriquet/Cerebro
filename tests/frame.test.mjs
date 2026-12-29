@@ -144,6 +144,7 @@ const { Rail } = await (
   '../format.ts': format,
   '../route.ts': { href: (path) => path },
   '../backlog/decision-signal.ts': decisionSignal,
+  '../pipeline/usePipeline.ts': { usePipeline: () => ({ view: null }) },
   '../Help.tsx': helpModule,
   '../store.tsx': { useStore: () => ({ sessions, questions: [] }) },
   '../worktrees/CopiesToIntegrate.tsx': {

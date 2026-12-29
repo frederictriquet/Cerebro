@@ -58,7 +58,7 @@ function TodoList() {
       {toDecide.length > 0 || questionsError !== null ? (
         <section className="m-section" aria-labelledby="m-todo-decide">
           <h3 className="m-section-title" id="m-todo-decide">
-            À trancher
+            Attend ta réponse
           </h3>
           {questionsError === null ? null : (
             <p className="form-error" role="alert">

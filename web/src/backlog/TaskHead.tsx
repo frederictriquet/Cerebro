@@ -16,7 +16,7 @@ import { analyzeTask, launchTask, takeOverTask } from './decision-api.ts';
 import { launchLabel } from './decision-model.ts';
 import { DelegateButton, TaskDelegation } from './Delegation.tsx';
 import { epicProgress, isAnalyzable } from './inspector-model.ts';
-import { sessionWait } from './session-wait.ts';
+import { sessionStop, sessionWait } from './session-wait.ts';
 import type { TaskState } from './task-state.ts';
 import { TaskSessionLink } from './TaskSessionLink.tsx';
 import { taskCode, taskTitle } from './tasks.ts';
@@ -34,8 +34,8 @@ export function focusAnswer(taskId: string): void {
 
 // [SPEC-UI-6] [SPEC-PL-10] The head of the inspector of a task, as the mockup draws it: its code, its epic with how far the
 // epic is, its state and the button that closes the inspector; its title; its gestures as small buttons on one or two
-// lines, the others behind « … » and opened in place (no menu). While its session waits for the owner, a banner says so
-// and leads to it: the gestures of the analysis, which do not answer the session, go behind « … ».
+// lines, the others behind « … » and opened in place (no menu). While its session waits for the owner or stopped before the
+// end, a banner says why and leads to it. The gestures of the analysis are those of a task still to start.
 export function TaskHead({
   task,
   state,
@@ -70,7 +70,7 @@ export function TaskHead({
   const launchable = !confirmOpen && task.automation === 'auto' && task.status === 'todo' && task.sessionId === null;
   const waitsForTasks = task.dependsOn.some((id) => tasks.some((other) => other.id === id && other.status !== 'done'));
   const plannable = isPlannableTask(task);
-  const wait = task.status === 'started' ? sessionWait(state.session) : null;
+  const wait = task.status === 'started' ? (sessionWait(state.session) ?? sessionStop(task, state.session)) : null;
   // What lifts the hold on its integration leads then, not a new session.
   const integrationHeld = useIntegrations().pending.some((entry) => entry.taskId === task.id);
   const { run, busy, error } = useAsyncAction(
@@ -155,8 +155,9 @@ export function TaskHead({
     if (chips.length === 0 || !analyzable) chips.push(start);
     else rest.unshift(small(start.key, start.label, start.onClick, start));
   }
-  if (analyzable) {
-    const analysis = [
+  // The verdict decides how a task starts: once it is under way, the server no longer analyses it.
+  if (analyzable && task.status === 'todo')
+    chips.push(
       {
         key: 'again',
         label: 'Ré-analyser',
@@ -164,10 +165,7 @@ export function TaskHead({
         onClick: () => (task.subtasksEditedAt === null ? void run('analyze') : setConfirming(true)),
       },
       { key: 'correct', label: 'Corriger le verdict', disabled: busy || correcting, onClick: onCorrect },
-    ];
-    if (wait === null) chips.push(...analysis);
-    else rest.push(...analysis.map((gesture) => small(gesture.key, gesture.label, gesture.onClick, gesture)));
-  }
+    );
   if (state.canDelegate)
     rest.push(<DelegateButton key="delegate" kind="tasks" id={task.id} projectId={projectId} onError={reportError} />);
   if (state.canClaim) rest.push(<ClaimToSessionButton key="claim" task={task} onError={reportError} />);
@@ -239,6 +237,7 @@ export function TaskHead({
         <div className="insp-wait" role="status">
           <p className="insp-wait-title">{wait.title}</p>
           {wait.reason === null ? null : <p className="insp-wait-reason">{wait.reason}</p>}
+          {wait.hint === undefined ? null : <p className="meta">{wait.hint}</p>}
           <a className="btn sm primary" href={href(`#/s/${state.session.id}`)}>
             Ouvrir la session
           </a>

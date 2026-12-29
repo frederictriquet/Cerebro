@@ -11,7 +11,8 @@ process.env.CEREBRO_DATA_DIR = join(root, 'data');
 const { CerebroDatabase } = await import('../server/db.ts');
 const { SessionManager } = await import('../server/sessions.ts');
 const { createServices } = await import('../server/services.ts');
-const { handleHook } = await import('../server/hooks.ts');
+const { failureReason, handleHook } = await import('../server/hooks.ts');
+const { reportsEndOfTurn, stoppedByError } = await import('../shared/sessions.ts');
 
 const db = new CerebroDatabase(':memory:');
 const manager = new SessionManager(db, createServices(db));
@@ -81,4 +82,31 @@ test('idle_prompt does not downgrade a session waiting for an answer', () => {
   const after = db.getSession('question');
   assert.equal(after.status, 'waiting');
   assert.equal(after.attentionReason, 'Question');
+});
+
+test('an API error that cuts the turn stops the session with its reason, and is not an end of turn', () => {
+  const turns = [];
+  const stop = manager.onEvent((event) => {
+    if (event.type === 'turn-complete') turns.push(event.id);
+  });
+  session('cut');
+  alerts.length = 0;
+  const message = 'API Error: Your computer went to sleep mid-response. The response above may be incomplete.';
+  handleHook(manager, 'cut', 'claude', 'StopFailure', { error: 'unknown', last_assistant_message: message });
+  handleHook(manager, 'cut', 'claude', 'Notification', idlePrompt);
+  const after = db.getSession('cut');
+  assert.equal(after.status, 'idle');
+  assert.equal(after.attentionReason, 'Arrêt sur erreur : l’ordinateur s’est mis en veille pendant la réponse');
+  assert.deepEqual(after.attentionDetail, { kind: 'turn', message });
+  assert.deepEqual(alerts, ['cut'], 'told once');
+  assert.deepEqual(turns, []);
+  assert.equal(stoppedByError(after), true);
+  assert.equal(reportsEndOfTurn(after), false);
+  handleHook(manager, 'cut', 'claude', 'UserPromptSubmit', { prompt: 'continue' });
+  assert.equal(db.getSession('cut').status, 'running');
+  if (typeof stop === 'function') stop();
+
+  assert.equal(failureReason('API Error: 400 faux refus'), 'Arrêt sur erreur : 400 faux refus');
+  assert.equal(failureReason(null), 'Arrêt sur erreur : Claude n’a pas dit laquelle');
+  assert.equal(failureReason(`API Error: ${'x'.repeat(400)}`).length, 160);
 });

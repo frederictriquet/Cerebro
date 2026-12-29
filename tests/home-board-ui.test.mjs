@@ -92,6 +92,7 @@ const { HomeIndicators } = await (
   await compile('home/HomeIndicators')
 )({
   'react/jsx-runtime': jsx,
+  '../backlog/decision-signal.ts': decisionSignal,
   '../backlog/tasks-view.ts': { setTasksView: (view) => tasksViews.push(view) },
   '../format.ts': format,
   '../route.ts': route,
@@ -147,7 +148,7 @@ test('the strip draws the nine tiles of the mockup, each number leading to its l
   );
   assert.match(html, /<li class="home-kpi attention active">/);
   assert.match(tile(html, 'queued'), /href="#\/tasks".*<b>0<\/b>.*en file · départ auto/);
-  assert.match(tile(html, 'decide'), /href="#\/tasks".*<b>0<\/b>.*à trancher/);
+  assert.match(tile(html, 'decide'), /href="#\/tasks".*<b>0<\/b>.*attend ta réponse/);
   assert.match(tile(html, 'remaining'), /href="#\/agenda".*<b>0<\/b>.*exécution restante/);
   assert.match(tile(html, 'enriched'), /href="#\/topics".*<b>0<\/b>.*topic enrichi/);
   assert.match(tile(html, 'integrate'), /href="#\/git".*<b>0<\/b>.*copie à intégrer/);
@@ -183,9 +184,9 @@ test('the strip counts the decisions, the queue, the runs, the topics, the copie
         ...props,
       }),
     );
-  const html = render({ copies: 3, failing: 1, toDecide: 7, queued: 11, remaining: 2, enriched: 3 });
+  const html = render({ copies: 3, failing: 1, answers: 7, queued: 11, remaining: 2, enriched: 3 });
   assert.match(tile(html, 'queued'), /<b>11<\/b>/);
-  assert.match(tile(html, 'decide'), /<b>7<\/b>.*à trancher/);
+  assert.match(tile(html, 'decide'), /<b>7<\/b>.*attendent ta réponse/);
   assert.match(html, /<li class="home-kpi decide active">/);
   assert.match(tile(html, 'remaining'), /<b>2<\/b>.*exécutions restantes/);
   assert.match(tile(html, 'enriched'), /<b>3<\/b>.*topics enrichis/);
@@ -230,7 +231,7 @@ test('the strip counts the decisions, the queue, the runs, the topics, the copie
       onShowAttention() {},
     }),
   );
-  assert.equal(anchors.length, 2, '« en file » and « à trancher »');
+  assert.equal(anchors.length, 2, '« en file » and « attendent ta réponse »');
   tasksViews.length = 0;
   for (const anchor of anchors) anchor.props.onClick();
   assert.deepEqual(tasksViews, ['pipeline', 'pipeline']);
@@ -1005,12 +1006,12 @@ const { HomeBoard } = await (
   './HomePanel.tsx': { HomePanel },
   './model.ts': homeModel,
   './PipelinePanel.tsx': {
-    PipelinePanel: ({ projectId, state, decisions, decisionsError, projectOf }) =>
+    PipelinePanel: ({ projectId, state, answers, decisionsError, projectOf }) =>
       h('i', {
         'data-part': 'pipeline',
         'data-project': String(projectId),
         'data-same': String(state === boardPipeline),
-        'data-decisions': decisions.map((item) => item.question.id).join(','),
+        'data-decisions': answers.now.map((item) => item.question.id).join(','),
         'data-decisions-error': String(decisionsError),
         'data-project-name': String(projectOf('fournil')?.name) + '/' + String(projectOf('absent')?.name),
       }),
@@ -1178,7 +1179,7 @@ test('the home gives the decisions to take to the Pipeline panel, for the scope 
       'a session question and an answered one are not to decide',
     );
     assert.match(all, /data-project-name="Fournil\/undefined"/);
-    assert.match(tile(all, 'decide'), /<b>2<\/b><\/a><span class="l">à trancher<\/span>/);
+    assert.match(tile(all, 'decide'), /<b>2<\/b><\/a><span class="l">attendent ta réponse<\/span>/);
     assert.match(all, /<li class="home-kpi decide active">/);
     const project = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
     assert.match(project, /data-decisions="q2"/);
@@ -1287,7 +1288,12 @@ test('the home reads the runs of today for its scope and gives the strip their n
 test('the home reads the Pipeline once for the scope, gives it to the strip and to its panel', () => {
   panelSessions = sessions;
   const queue = (count) => Array.from({ length: count }, (_, index) => ({ key: `k${index}` }));
-  boardPipeline = { view: { columns: { queue: queue(2) } }, error: null, missing: false, retry() {} };
+  boardPipeline = {
+    view: { columns: { queue: queue(2), answer: [] }, decisions: [] },
+    error: null,
+    missing: false,
+    retry() {},
+  };
   try {
     pipelineScopes.length = 0;
     const html = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
