@@ -796,7 +796,7 @@ async function planSettled(
   step.state = settled ? 'settled' : 'mixed';
   step.action = 'settle';
   step.reason = settled
-    ? 'Le contenu de départ n’apparaît plus dans ses changements non commités.'
+    ? 'Les changements recopiés du projet n’y apparaissent plus.'
     : 'Vérifié par vous : ne contient que le travail de la conversation.';
   if (versions.changedByMerge) {
     const carried = await versions.carry();
@@ -823,7 +823,7 @@ async function separation(
   found: { content: () => Promise<Buffer> } | null,
 ): Promise<Buffer | string> {
   const { file, current } = versions;
-  if (!found) return 'Contenu de départ introuvable (ni dans la cible, ni conservé à la création).';
+  if (!found) return 'Changements recopiés du projet introuvables (ni dans la cible, ni conservés à la création).';
   if (!current) return 'Fichier supprimé ou remplacé par un lien depuis la création.';
   if (!file.next) return 'Fichier absent de la version à jour de la copie.';
   if (
@@ -836,7 +836,7 @@ async function separation(
     return 'Fichier déjà modifié par un commit de la copie.';
   return (
     (await versions.threeWay(current, await found.content(), file.next)) ??
-    'Les changements faits depuis la création touchent les mêmes lignes que le contenu de départ.'
+    'Le travail fait dans la copie touche les mêmes lignes que les changements recopiés du projet.'
   );
 }
 /**
@@ -895,8 +895,8 @@ async function assertPlanApplicable(
   if (!steps.some((step) => step.action !== 'keep'))
     throw new WorktreeError(
       kept.length
-        ? `Aucun contenu de départ ne peut être retiré automatiquement :\n${kept.map((step) => `${step.path} : ${step.reason}`).join('\n')}`
-        : 'Aucun fichier n’a encore le contenu de départ.',
+        ? `Aucun changement recopié du projet ne peut être retiré automatiquement :\n${kept.map((step) => `${step.path} : ${step.reason}`).join('\n')}`
+        : 'Aucun fichier ne contient encore de changements recopiés du projet.',
     );
   // Compared again right before writing: anything edited since the plan stops the action.
   for (const file of plan.files)
@@ -942,6 +942,16 @@ async function applyStartingPlan(view: WorktreeView, plan: PlannedStarting): Pro
   await writePlannedFiles(view.path, written, (file) => file.write!);
 }
 /**
+ * Reads again the dates and sizes of the files recorded in the index. An index written by `read-tree`, as an automatic
+ * commit leaves it, has none: `read-tree -m -u` then takes every file for modified (« not uptodate ») and refuses.
+ */
+async function refreshIndex(root: string): Promise<void> {
+  const refreshed = await runGit(['-C', root, 'update-index', '-q', '--refresh'], { env: gitEnv(), kind: 'write' });
+  // Code 1: some files really are modified. `read-tree` refuses by itself those that the merge would overwrite.
+  if (refreshed.code !== 0 && refreshed.code !== 1)
+    throw new WorktreeError(refreshed.stderr.toString('utf8').trim() || 'L’index Git n’a pas pu être relu.');
+}
+/**
  * Moves the copy onto the simulated merge with its target, a merge commit. On failure, the rewritten files get their
  * previous content back.
  */
@@ -955,11 +965,12 @@ async function commitTargetMerge(
   // The worktree too, so the tree can switch to the merge.
   if (inHead.length) await git(view.path, ['checkout', 'HEAD', '--', ...inHead.map((path) => `:(literal)${path}`)]);
   for (const file of written) if (!inHead.includes(file.path)) await rm(join(view.path, file.path), { force: true });
-  const message = `Copie : intégrer ${branchLabel(view.targetBranch, 'la cible')} avant de retirer le contenu de départ`;
+  const message = `Copie : intégrer ${branchLabel(view.targetBranch, 'la cible')} avant de retirer les changements recopiés du projet`;
   try {
     const commit = (
       await git(view.path, ['commit-tree', merge.tree, '-p', head, '-p', view.targetHead!, '-m', message])
     ).trim();
+    await refreshIndex(view.path);
     await git(view.path, ['read-tree', '-m', '-u', head, commit]);
     try {
       await git(view.path, ['update-ref', '-m', mergeCommitReflog(message), 'HEAD', commit, head]);
@@ -1608,7 +1619,7 @@ export class WorktreeManager {
     if (view.dirty && !view.mergeInProgress)
       add(
         'copy-dirty',
-        `La copie contient ${view.dirty} fichier(s) modifié(s) non commité(s) : commitez-les, ou retirez le contenu de départ, avant cette action.`,
+        `La copie contient ${view.dirty} fichier(s) modifié(s) non commité(s) : commitez-les, ou retirez les changements recopiés du projet, avant cette action.`,
         { files: view.files.slice(0, BLOCK_FILES_LIMIT), count: view.dirty },
       );
     if (entry.locked || existsSync(join(gitDir, 'index.lock'))) add('other', 'Worktree ou index verrouillé par Git.');
@@ -1829,7 +1840,7 @@ export class WorktreeManager {
     const workspace = view.sessionId ? this.workspaceOf(view.sessionId) : null;
     if (workspace?.mode !== 'isolated' || canonicalWorktreePath(workspace.root) !== view.path)
       throw new WorktreeError(
-        'Le contenu de départ de cette copie est inconnu : rien ne peut être retiré automatiquement.',
+        'Les changements recopiés du projet dans cette copie sont inconnus : rien ne peut être retiré automatiquement.',
       );
     return workspace;
   }
@@ -2233,7 +2244,7 @@ export class WorktreeManager {
       steps: plan.files.flatMap((file) => (file.step ? [file.step] : [])),
     };
   }
-  /** Preview of « Retirer le contenu de départ », without touching the copy. */
+  /** Preview of « Retirer les changements recopiés », without touching the copy. */
   async startingContentPlan(id: string): Promise<StartingContentPlan> {
     const view = await this.get(id);
     if (view.error) throw new WorktreeError(view.error);
@@ -2255,7 +2266,7 @@ export class WorktreeManager {
       const plan = this.publicPlan(view, await this.planStartingContent(view, workspace, temporary));
       if (!plan.steps.some((step) => step.action === 'keep'))
         throw new WorktreeError(
-          'Aucun fichier n’est laissé à examiner : « Retirer le contenu de départ » les traite tous.',
+          'Aucun fichier n’est laissé à examiner : « Retirer les changements recopiés » les traite tous.',
         );
       return { view, workspace, plan };
     } finally {

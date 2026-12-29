@@ -50,7 +50,7 @@ export function startingResolutionPrompt(
     : '';
   return `Tu travailles dans la copie de travail d’une conversation Cerebro (worktree Git ${view.path}, branche ${branchLabel(view.branch ?? view.expectedBranch, 'branche inconnue')}, destinée à être intégrée dans ${target}).
 
-À sa création, la copie a reçu les fichiers alors non commités du dossier du projet : c’est le « contenu de départ ». Il n’appartient pas au travail de la conversation et doit quitter la copie, sans perdre ce que la conversation a changé depuis. Cerebro n’a pas pu séparer automatiquement les fichiers ci-dessous : fais-le au mieux, fichier par fichier.
+À sa création, la copie a reçu les changements alors non commités du dossier du projet : c’est le « contenu de départ », que Cerebro nomme à l’écran « changements recopiés ». Il n’appartient pas au travail de la conversation et doit quitter la copie, sans perdre ce que la conversation a changé depuis. Cerebro n’a pas pu séparer automatiquement les fichiers ci-dessous : fais-le au mieux, fichier par fichier.
 
 Objectif pour chaque fichier : son contenu final = sa version au dernier commit de la copie (\`git show HEAD:<fichier>\`, absente si le fichier n’y existe pas) + uniquement les changements faits par la conversation depuis la création de la copie.
 
@@ -69,9 +69,9 @@ Méthode :
 4. Vérifie le résultat avec \`git diff HEAD -- <fichier>\` : il ne doit montrer que le travail de la conversation.
 
 Contraintes :
-- Ne modifie que les fichiers listés ci-dessus.${automatic.length ? ` Les autres fichiers du contenu de départ (${automatic.map((step) => step.path).join(', ')}) seront traités automatiquement par « Retirer le contenu de départ » : n’y touche pas.` : ''}
+- Ne modifie que les fichiers listés ci-dessus.${automatic.length ? ` Les autres fichiers du contenu de départ (${automatic.map((step) => step.path).join(', ')}) seront traités automatiquement par « Retirer les changements recopiés » : n’y touche pas.` : ''}
 - Ne crée aucun commit, ne fais ni merge, ni rebase, ni stash, ni checkout de branche : les changements restent non commités pour être relus.
 - Ne modifie pas le dossier du projet (${view.targetPath ?? 'dossier cible'}).${plan.targetUpdate ? `\n- ${target} a reçu ${plan.targetUpdate.commits} commit${plan.targetUpdate.commits === 1 ? '' : 's'} depuis la création : ne les intègre pas, Cerebro le fera au retrait du contenu de départ. Travaille par rapport à HEAD de la copie.` : ''}
 
-Termine par un bilan court, fichier par fichier : résolu (ce qui a été retiré, ce qui a été gardé) ou laissé à examiner (pourquoi). Rappelle ensuite les étapes suivantes dans Cerebro : relire tes changements, puis ouvrir « Retirer le contenu de départ… » dans la copie. Cerebro y reconnaît automatiquement les fichiers dont le contenu de départ a disparu ; les autres s’y valident en cochant leur diff une fois vérifié. Viendra ensuite « Créer le commit ».`;
+Termine par un bilan court, fichier par fichier : résolu (ce qui a été retiré, ce qui a été gardé) ou laissé à examiner (pourquoi). Rappelle ensuite les étapes suivantes dans Cerebro : relire tes changements, puis ouvrir « Retirer les changements recopiés… » dans la copie. Cerebro y reconnaît automatiquement les fichiers dont le contenu de départ a disparu ; les autres s’y valident en cochant leur diff une fois vérifié. Viendra ensuite « Créer le commit ».`;
 }

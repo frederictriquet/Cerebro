@@ -307,7 +307,11 @@ export function copyAction(view: WorktreeView, locked: boolean): CopyAction | nu
       danger: false,
     };
   if (view.dirty && startingContentGroups(plan).removable)
-    return work('remove-starting', 'Retirer le contenu de départ', 'Retirer le contenu copié du projet à la création');
+    return work(
+      'remove-starting',
+      'Retirer les changements recopiés',
+      'Retirer les changements recopiés du projet à la création de la copie, en gardant le travail fait depuis',
+    );
   if (view.dirty && plan.ownWork)
     return work('commit', 'Créer le commit', 'Créer le commit du travail de la conversation');
   if (view.dirty && changes?.count !== 0)

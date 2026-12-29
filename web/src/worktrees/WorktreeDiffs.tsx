@@ -80,7 +80,7 @@ export function WorktreeDiffs({
       {snapshot ? (
         <p className="meta">
           Diffs par rapport au dernier commit de la copie : pour les fichiers modifiés avant sa création, ils
-          contiennent aussi le contenu de départ.
+          contiennent aussi les changements recopiés du projet.
         </p>
       ) : null}
       {snapshot && onCommitReviewed ? (

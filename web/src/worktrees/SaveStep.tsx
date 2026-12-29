@@ -64,15 +64,15 @@ export function SaveStep({
         <p className="worktree-notice" role="status">
           Session de résolution lancée dans la copie :{' '}
           <a href={href(`#/s/${resolver.id}`)}>{sessionTitle(resolver.title)}</a>. Une fois son tour terminé, relisez
-          ses changements dans les diffs, puis retirez le contenu de départ restant.
+          ses changements dans les diffs, puis retirez les changements recopiés restants.
         </p>
       ) : null}
       {!view.mergeInProgress && plan.inherited.length ? (
         <div className="worktree-group">
           <p>
             <strong>{plural(plan.inherited.length, 'fichier')} sans nouveau travail.</strong>{' '}
-            {plan.inherited.length === 1 ? 'Ce fichier a' : 'Ces fichiers ont'} encore le contenu copié du dossier du
-            projet à la création de la copie : ce n’est pas le travail de la conversation.
+            {plan.inherited.length === 1 ? 'Ce fichier a' : 'Ces fichiers ont'} encore les changements recopiés du
+            dossier du projet à la création de la copie : ce n’est pas le travail de la conversation.
           </p>
           <ul className="worktree-files">
             {(view.startingContent ?? [])
@@ -92,16 +92,16 @@ export function SaveStep({
         <div className="worktree-group">
           <p>
             <strong>
-              {plural(separable.length, 'fichier')} mêlant contenu de départ et travail récent,{' '}
+              {plural(separable.length, 'fichier')} mêlant changements recopiés du projet et travail récent,{' '}
               {pluralize(separable.length, 'séparable')}.
             </strong>{' '}
-            Le contenu de départ peut en être retiré automatiquement, en gardant le travail fait dans la copie.
+            Les changements recopiés peuvent en être retirés automatiquement, en gardant le travail fait dans la copie.
           </p>
           <ul className="worktree-files">
             {separable.map((file) => (
               <li key={file.path}>
                 <code>{file.path}</code>{' '}
-                <span className="meta">— contenu de départ {originLabel(file.origin, target)}</span>
+                <span className="meta">— changements recopiés : {originLabel(file.origin, target)}</span>
               </li>
             ))}
           </ul>
@@ -110,18 +110,18 @@ export function SaveStep({
       {!view.mergeInProgress && plan.settled.length ? (
         <div className="worktree-group">
           <p>
-            <strong>{plural(plan.settled.length, 'fichier')} sans contenu de départ restant.</strong>{' '}
+            <strong>{plural(plan.settled.length, 'fichier')} sans changement recopié restant.</strong>{' '}
             {plan.settled.length === 1
               ? 'Ses changements non commités ne contiennent'
               : 'Leurs changements non commités ne contiennent'}{' '}
-            plus que du travail récent : le contenu de départ en a été retiré, par la conversation ou par une session de
-            résolution.
+            plus que du travail récent : les changements recopiés en ont été retirés, par la conversation ou par une
+            session de résolution.
           </p>
           <ul className="worktree-files">
             {plan.settled.map((file) => (
               <li key={file.path}>
                 <code>{file.path}</code>{' '}
-                <span className="meta">— contenu de départ {originLabel(file.origin, target)}</span>
+                <span className="meta">— changements recopiés : {originLabel(file.origin, target)}</span>
               </li>
             ))}
           </ul>
@@ -129,7 +129,7 @@ export function SaveStep({
       ) : null}
       {!view.mergeInProgress && removable && view.dirty ? (
         <button type="button" className="btn primary" disabled={commitBlocked} onClick={startDiscard}>
-          Retirer le contenu de départ…
+          Retirer les changements recopiés…
         </button>
       ) : null}
       {!view.mergeInProgress && plan.ownWork && view.dirty ? (
@@ -156,8 +156,8 @@ export function SaveStep({
                 <strong>
                   {plural(manual.length, 'fichier')} à commiter {pluralize(manual.length, 'tel quel', 'tels quels')}.
                 </strong>{' '}
-                {manual.length === 1 ? 'Il mêle' : 'Ils mêlent'} contenu de départ et travail récent, sans séparation
-                automatique possible :
+                {manual.length === 1 ? 'Il mêle' : 'Ils mêlent'} changements recopiés du projet et travail récent, sans
+                séparation automatique possible :
               </p>
               <ul className="worktree-files">
                 {manual.map((file) => (
@@ -166,8 +166,8 @@ export function SaveStep({
                     <span className="worktree-warning">
                       —{' '}
                       {file.origin
-                        ? `contenu de départ ${originLabel(file.origin, target)}, mais le travail récent touche les mêmes lignes ou a déjà été commité`
-                        : 'contenu de départ introuvable'}
+                        ? `changements recopiés : ${originLabel(file.origin, target)}, mais le travail récent touche les mêmes lignes ou a déjà été commité`
+                        : 'changements recopiés introuvables'}
                     </span>
                   </li>
                 ))}
@@ -175,12 +175,12 @@ export function SaveStep({
               <p className="meta">
                 Pour terminer cette étape,{' '}
                 {manual.length === 1
-                  ? 'lisez son diff puis cochez-le : le commit emportera aussi son'
-                  : 'lisez leur diff puis cochez-les : le commit emportera aussi leur'}{' '}
-                contenu de départ. S’il diffère de {target}, l’écart apparaîtra comme conflit à l’étape 2 et se résoudra
-                dans la copie. Pour ne garder que le travail de la conversation, confiez plutôt{' '}
-                {manual.length === 1 ? 'ce fichier' : 'ces fichiers'} à l’IA : une session sépare le contenu de départ
-                dans la copie, sans rien commiter. Une fois ce tri fait, validez{' '}
+                  ? 'lisez son diff puis cochez-le : le commit emportera aussi ses'
+                  : 'lisez leur diff puis cochez-les : le commit emportera aussi leurs'}{' '}
+                changements recopiés. S’ils diffèrent de {target}, l’écart apparaîtra comme conflit à l’étape 2 et se
+                résoudra dans la copie. Pour ne garder que le travail de la conversation, confiez plutôt{' '}
+                {manual.length === 1 ? 'ce fichier' : 'ces fichiers'} à l’IA : une session sépare les changements
+                recopiés dans la copie, sans rien commiter. Une fois ce tri fait, validez{' '}
                 {manual.length === 1 ? 'le fichier' : 'les fichiers'} dans la même fenêtre après lecture de{' '}
                 {manual.length === 1 ? 'son' : 'leur'} diff :{' '}
                 {manual.length === 1 ? 'il est rattaché' : 'ils sont rattachés'} au travail de la conversation.

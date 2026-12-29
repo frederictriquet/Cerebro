@@ -211,6 +211,12 @@
   border-left: 3px solid var(--accent);
   background: var(--bg-2);
 }
+.worktree-notice p {
+  margin: 4px 0;
+}
+.worktree-notice + details {
+  margin-top: 8px;
+}
 .worktree-warning {
   color: var(--waiting);
 }

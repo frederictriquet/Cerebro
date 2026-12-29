@@ -42,7 +42,7 @@ export const PROJECT_CARDS: readonly SettingsCard[] = [
     column: 'project',
     title: 'Résolution des conflits',
     keywords: 'fichiers à examiner agent modèle effort mode résoudre avec l’ia',
-    help: 'Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre avec l’IA » dans les copies de travail (séparation du contenu de départ et conflits de copie).',
+    help: 'Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre avec l’IA » dans les copies de travail (tri des changements recopiés du projet et conflits de copie).',
   },
   {
     id: 'copies',
@@ -121,7 +121,7 @@ export const GLOBAL_CARDS: readonly SettingsCard[] = [
     column: 'global',
     title: 'Résolution des conflits',
     keywords: 'fichiers à examiner agent modèle effort mode résoudre avec l’ia',
-    help: 'Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre avec l’IA » dans les copies de travail (séparation du contenu de départ et conflits de copie).',
+    help: 'Utilisé pour résoudre automatiquement les conflits lors d’un pull ou d’un push rebasé, ainsi que par « Résoudre avec l’IA » dans les copies de travail (tri des changements recopiés du projet et conflits de copie).',
   },
   {
     id: 'planning',

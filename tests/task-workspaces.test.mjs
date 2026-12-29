@@ -343,7 +343,7 @@ test('[SPEC-PL-7] a copy made from a project with uncommitted files is integrate
   const offered = (state) => state.lines.map((line) => [line.action?.label, line.files]);
   const held = await hold();
   assert.deepEqual(offered(held), [
-    ['Retirer le contenu de départ…', ['file']],
+    ['Retirer les changements recopiés…', ['file']],
     ['Commiter…', ['file', 'draft']],
   ]);
   // The button offered before could not succeed: this commit is always refused.

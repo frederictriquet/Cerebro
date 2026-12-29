@@ -110,19 +110,22 @@ test('a copy that still holds content of the project offers its removal, not a c
     );
   const inherited = [starting('b.ts', 'inherited'), starting('c.ts', 'inherited')];
   const both = held({ count: 1, files: ['a.ts'], inheritedCount: 2 }, [starting('a.ts', 'mixed'), ...inherited]);
-  assert.equal(both.lines[0].text, '1 fichier modifié dans la copie, et 2 fichiers recopiés du projet à sa création.');
+  assert.equal(
+    both.lines[0].text,
+    'À toi : retire les changements recopiés du projet (2 fichiers), puis commite le travail fait dans la copie (1 fichier).',
+  );
   assert.deepEqual([both.lines[0].files, both.lines[0].more], [['a.ts'], 0], 'the copied files are not listed again');
-  assert.deepEqual([actions(both), both.validate], [['Retirer le contenu de départ…'], false]);
+  assert.deepEqual([actions(both), both.validate], [['Retirer les changements recopiés…'], false]);
   assert.equal(
     held({ count: 0, files: [], inheritedCount: 2 }, inherited).lines[0].text,
-    '2 fichiers recopiés du projet à la création de la copie, sans changement depuis.',
+    'À toi : retire les changements recopiés du projet (2 fichiers). Rien d’autre n’attend de commit.',
   );
   const mixed = held({ count: 3, files: ['a.ts', 'b.ts', 'c.ts'], inheritedCount: 0 }, [starting('a.ts', 'mixed')]);
-  assert.match(mixed.lines[0].text, /^3 fichiers modifiés dans la copie, avec du contenu recopié/);
+  assert.match(mixed.lines[0].text, /^À toi : .* mêlés au travail fait dans la copie \(3 fichiers\), puis commite/);
   const review = held({ count: 0, files: [], inheritedCount: 2 }, inherited, [copyDirty], { review: true });
   assert.equal(review.validate, false, 'its commit would be refused');
   const project = held({ count: 0, files: [], inheritedCount: 2 }, inherited, [copyDirty, dirty]);
-  assert.deepEqual(actions(project), ['Retirer le contenu de départ…', 'Commiter…']);
+  assert.deepEqual(actions(project), ['Retirer les changements recopiés…', 'Commiter…']);
   const own = held({ count: 3, files: ['a.ts', 'b.ts', 'c.ts'], inheritedCount: 0 }, []);
   assert.deepEqual([actions(own), own.validate], [['Commiter la copie…'], true]);
 });

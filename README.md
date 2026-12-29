@@ -1261,29 +1261,29 @@ du nouveau travail à intégrer. Ce compteur décrit des changements depuis la
 création, sans en déduire l'auteur. Un fichier déjà modifié au départ qui a encore
 changé est signalé comme nécessitant un examen.
 
-Une ligne par copie : tâche ou session, projet, branche, **Cycle** (quatre marques : commit, mise à jour, intégration, publication ; ✓ fait, ● à faire, ✕ bloqué, ○ en attente), état, **Diff** (les fichiers non commités changés depuis la création et les commits d'avance sur la cible, par exemple « 3 fichiers · 2 commits » ; un tiret quand il n'y a ni l'un ni l'autre), **Conflits** et l'action suivante du parcours (**Résoudre…**, **Retirer le contenu de départ**, **Créer le commit**, **Diff**, **Mettre à jour**, **Intégrer**, **Retirer la copie**). **Détails** ouvre l'inspecteur de la copie, à droite du tableau : **Intégrer dans** la cible, **Code review** (la conversation de la copie doit exister), **Mettre à jour avec** la cible (fusionne la cible dans la copie, pour régler les conflits dans la copie), **VS Code** sur le dossier de la copie, les **Vérifications** que le serveur fait déjà (fusion en cours, sessions au travail, intégration, blocages, publication) et les fichiers de la copie. Les onglets **Actives** et **Historique** séparent les copies présentes des copies nettoyées.
+Une ligne par copie : tâche ou session, projet, branche, **Cycle** (quatre marques : commit, mise à jour, intégration, publication ; ✓ fait, ● à faire, ✕ bloqué, ○ en attente), état, **Diff** (les fichiers non commités changés depuis la création et les commits d'avance sur la cible, par exemple « 3 fichiers · 2 commits » ; un tiret quand il n'y a ni l'un ni l'autre), **Conflits** et l'action suivante du parcours (**Résoudre…**, **Retirer les changements recopiés**, **Créer le commit**, **Diff**, **Mettre à jour**, **Intégrer**, **Retirer la copie**). **Détails** ouvre l'inspecteur de la copie, à droite du tableau : **Intégrer dans** la cible, **Code review** (la conversation de la copie doit exister), **Mettre à jour avec** la cible (fusionne la cible dans la copie, pour régler les conflits dans la copie), **VS Code** sur le dossier de la copie, les **Vérifications** que le serveur fait déjà (fusion en cours, sessions au travail, intégration, blocages, publication) et les fichiers de la copie. Les onglets **Actives** et **Historique** séparent les copies présentes des copies nettoyées.
 
 Chaque copie suit un parcours en quatre étapes, affiché dans son inspecteur. La
 prochaine action est aussi proposée directement sur la ligne de la copie.
 
 1. **Enregistrer le travail dans la copie.** Une copie reçoit, à sa création, les
-   fichiers alors non commités du dossier du projet : c'est le *contenu de départ*,
-   qui n'est pas le travail de la conversation. Le panneau le montre par groupe
+   fichiers alors non commités du dossier du projet : ce sont les *changements recopiés du projet*,
+   qui ne sont pas le travail de la conversation. Le panneau les montre par groupe
    (fichiers inchangés depuis la création, fichiers modifiés depuis) et indique où
    ce contenu se trouve encore : déjà commité dans la cible, toujours dans le dossier
    du projet, conservé par Cerebro à la création, ou seulement dans la copie.
-   **Retirer le contenu de départ** affiche d'abord, fichier par fichier, ce qui sera
-   fait : remise à l'état de la copie, ou conservation du seul travail fait depuis la
+   **Retirer les changements recopiés** dit d'abord ce qu'il y a à faire et montre les fichiers
+   à examiner ; les autres, traités automatiquement, sont repliés avec le détail de ce qui sera fait : remise à l'état de la copie, ou conservation du seul travail fait depuis la
    création (avec son diff). Si la cible a avancé sans conflit, la copie reçoit
    d'abord ses commits, pour que ce travail s'applique à la version à jour. Les
    fichiers qui ne peuvent pas être séparés restent à examiner dans les diffs, ou
    peuvent être confiés à **Résoudre avec l'IA** : une session, lancée dans la copie
    avec les réglages de résolution du projet (carte **Résolution des conflits** des **Réglages**), reçoit pour chacun
-   où lire son contenu de départ et le constat de Cerebro, et réécrit le fichier pour
+   où lire ses changements recopiés et le constat de Cerebro, et réécrit le fichier pour
    ne garder que la version de la copie plus le travail de la conversation. Elle ne
    touche pas aux autres fichiers et ne commite rien : relisez ses changements, puis
-   rouvrez **Retirer le contenu de départ**. Un fichier dont le contenu de départ a
-   disparu de ses changements non commités (retiré par la conversation ou par cette
+   rouvrez **Retirer les changements recopiés**. Un fichier dont les changements recopiés ont
+   disparu de ses changements non commités (retirés par la conversation ou par cette
    session) y est reconnu automatiquement ; les autres se valident en cochant leur
    diff une fois vérifié. Ces fichiers sont alors rattachés tels quels au travail
    de la conversation.

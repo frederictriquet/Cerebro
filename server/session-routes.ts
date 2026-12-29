@@ -309,7 +309,7 @@ export function registerSessionRoutes(ctx: RouteContext): void {
         { ...settings, ...tuning, prompt },
         {
           contextPath: view.path,
-          title: `Contenu de départ · ${conversation?.title ?? basename(view.path)}`.slice(0, 120),
+          title: `Changements recopiés · ${conversation?.title ?? basename(view.path)}`.slice(0, 120),
           rememberDefaults: false,
           workspace: { mode: 'isolated', path: view.path },
           extensionIds: [],

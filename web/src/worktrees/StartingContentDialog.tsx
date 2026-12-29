@@ -12,16 +12,107 @@ import { ActivityStatus } from '../ActivityStatus.tsx';
 import { apiParsed } from '../api.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { Modal } from '../Dialog.tsx';
-import { AGENT_LABEL, errorMessage, MODE_CHIP } from '../format.ts';
+import { AGENT_LABEL, errorMessage, MODE_CHIP, plural } from '../format.ts';
 import { useStore } from '../store.tsx';
-import { branchName, copyTitle, originLabel, type Resolver } from './model.ts';
+import { branchName, copyTitle, needsReading, originLabel, startingAdvice, type Resolver } from './model.ts';
 
 const ACTION_LABEL: Record<StartingContentStep['action'], string> = {
-  restore: 'remis à l’état de la copie',
-  separate: 'seul le travail fait depuis la création est gardé',
-  settle: 'rattaché tel quel au travail de la conversation',
-  keep: 'laissé tel quel, à examiner',
+  restore: 'changements recopiés retirés',
+  separate: 'changements recopiés retirés, travail fait dans la copie gardé',
+  settle: 'gardé tel quel, sans changement recopié restant',
+  keep: 'à examiner',
 };
+function PlanStep({
+  step,
+  target,
+  confirmed,
+  disabled,
+  onConfirm,
+}: {
+  step: StartingContentStep;
+  target: string;
+  confirmed: boolean;
+  disabled: boolean;
+  onConfirm: (step: StartingContentStep, checked: boolean) => void;
+}) {
+  return (
+    <li>
+      <code>{step.path}</code> : {ACTION_LABEL[step.action]}
+      <div className="meta">Changements recopiés : {originLabel(step.origin, target)}</div>
+      {step.reason ? <div className={needsReading(step) ? 'worktree-warning' : 'meta'}>{step.reason}</div> : null}
+      {step.diff ? (
+        <details>
+          <summary>{step.action === 'keep' ? 'Changements non commités' : 'Travail gardé'}</summary>
+          <pre>{step.diff}</pre>
+        </details>
+      ) : null}
+      {step.action === 'keep' && step.state === 'mixed' && step.version ? (
+        <label className="worktree-reviewed">
+          <input
+            type="checkbox"
+            checked={confirmed}
+            disabled={disabled}
+            onChange={(event) => onConfirm(step, event.target.checked)}
+          />{' '}
+          Vérifié : ne contient que le travail de la conversation
+        </label>
+      ) : null}
+    </li>
+  );
+}
+/** What to do, the files that need the owner, then the others folded: the removal settles them by itself. */
+export function StartingPlan({
+  plan,
+  target,
+  confirmed,
+  disabled,
+  onConfirm,
+}: {
+  plan: StartingContentPlan;
+  target: string;
+  confirmed: ReadonlyMap<string, string>;
+  disabled: boolean;
+  onConfirm: (step: StartingContentStep, checked: boolean) => void;
+}) {
+  const automatic = plan.steps.filter((step) => !needsReading(step));
+  const list = (steps: StartingContentStep[]) => (
+    <ul className="worktree-plan">
+      {steps.map((step) => (
+        <PlanStep
+          key={step.path}
+          step={step}
+          target={target}
+          confirmed={confirmed.has(step.path)}
+          disabled={disabled}
+          onConfirm={onConfirm}
+        />
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      <div className="worktree-notice">
+        {startingAdvice(plan.steps).map((sentence) => (
+          <p key={sentence}>{sentence}</p>
+        ))}
+      </div>
+      {automatic.length < plan.steps.length ? list(plan.steps.filter(needsReading)) : null}
+      {automatic.length ? (
+        <details>
+          <summary>{plural(automatic.length, 'fichier traité', 'fichiers traités')} automatiquement</summary>
+          {list(automatic)}
+        </details>
+      ) : null}
+      {plan.targetUpdate ? (
+        <p className="meta">
+          La copie reçoit aussi{' '}
+          {plan.targetUpdate.commits === 1 ? 'le nouveau commit' : `les ${plan.targetUpdate.commits} nouveaux commits`}{' '}
+          de {branchName(plan.targetUpdate.branch)}, par un commit de merge.
+        </p>
+      ) : null}
+    </>
+  );
+}
 /** Preview, then removal of the content copied from the project when the copy was created. */
 export function StartingContentDialog({
   view,
@@ -92,67 +183,26 @@ export function StartingContentDialog({
     });
   const toReview = plan?.steps.filter((step) => step.action === 'keep').length ?? 0;
   return (
-    <Modal title="Retirer le contenu de départ" onClose={onClose}>
+    <Modal title="Retirer les changements recopiés du projet" onClose={onClose}>
       <p>{copyTitle(view)}</p>
       <p className="meta">
-        À sa création, la copie a reçu les fichiers alors non commités du dossier du projet. Ce contenu n’est pas le
-        travail de la conversation : le retirer laisse dans la copie uniquement ce qu’elle a changé. Le dossier du
-        projet n’est pas modifié.
+        À sa création, la copie a reçu les changements non commités du dossier du projet. Ils ne font pas partie du
+        travail de la copie et l’empêchent d’être commitée. Les retirer garde ce travail et ne modifie pas le dossier du
+        projet.
       </p>
       {busy === 'loading' ? (
         <p>
           <ActivityStatus active>Analyse des fichiers…</ActivityStatus>
         </p>
       ) : null}
-      {plan?.targetUpdate ? (
-        <p className="worktree-notice">
-          La copie reçoit d’abord{' '}
-          {plan.targetUpdate.commits === 1 ? 'le nouveau commit' : `les ${plan.targetUpdate.commits} nouveaux commits`}{' '}
-          de {branchName(plan.targetUpdate.branch)} (un commit de merge) : le travail gardé s’applique ainsi à la
-          version à jour des fichiers.
-        </p>
-      ) : null}
       {plan ? (
-        <ul className="worktree-plan">
-          {plan.steps.map((step) => (
-            <li key={step.path} className={`worktree-plan-${step.action}`}>
-              <code>{step.path}</code> — {ACTION_LABEL[step.action]}
-              <div className="meta">Contenu de départ : {originLabel(step.origin, target)}</div>
-              {step.reason ? (
-                <div className={step.action === 'keep' ? 'worktree-warning' : 'meta'}>{step.reason}</div>
-              ) : null}
-              {step.diff ? (
-                <details>
-                  <summary>{step.action === 'keep' ? 'Changements non commités' : 'Travail gardé'}</summary>
-                  <pre>{step.diff}</pre>
-                </details>
-              ) : null}
-              {step.action === 'keep' && step.state === 'mixed' && step.version ? (
-                <label className="worktree-reviewed">
-                  <input
-                    type="checkbox"
-                    checked={confirmed.has(step.path)}
-                    disabled={busy !== null}
-                    onChange={(event) => confirm(step, event.target.checked)}
-                  />{' '}
-                  Vérifié : ne contient que le travail de la conversation
-                </label>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {plan && !actionable ? (
-        <p className="worktree-warning">
-          Aucun fichier ne peut être traité automatiquement : examinez leurs changements, puis cochez ceux qui ne
-          contiennent que le travail de la conversation{toReview ? ', ou confiez-les à l’IA' : ''}.
-        </p>
+        <StartingPlan plan={plan} target={target} confirmed={confirmed} disabled={busy !== null} onConfirm={confirm} />
       ) : null}
       {toReview ? (
         <p className="meta">
-          « Résoudre avec l’IA » lance une session dans la copie pour séparer le contenu de départ du travail de la
-          conversation dans {toReview === 1 ? 'le fichier laissé' : `les ${toReview} fichiers laissés`} à examiner. Elle
-          ne commite rien : relisez ensuite ses changements, puis retirez le contenu de départ restant.
+          « Résoudre avec l’IA » lance une session dans la copie, qui sépare les changements recopiés du travail fait
+          dans {toReview === 1 ? 'le fichier' : `les ${toReview} fichiers`} à examiner. Elle ne commite rien : relisez
+          ensuite ses changements, puis rouvrez cette fenêtre.
           {settings
             ? ` Session : ${AGENT_LABEL[settings.agent]} · ${settings.model ?? 'modèle par défaut'} · ${settings.effort ?? 'effort par défaut'} · ${MODE_CHIP[normalizeMode(settings.mode)]} (Réglages LLM, onglet Réglages du projet).`
             : ''}
@@ -171,7 +221,7 @@ export function StartingContentDialog({
           onClick={() => void run()}
         >
           <ActivityStatus active={busy === 'running'}>
-            {busy === 'running' ? 'Retrait du contenu de départ…' : 'Retirer le contenu de départ'}
+            {busy === 'running' ? 'Retrait des changements recopiés…' : 'Retirer les changements recopiés'}
           </ActivityStatus>
         </button>
         {toReview ? (

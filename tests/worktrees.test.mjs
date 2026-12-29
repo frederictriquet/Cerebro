@@ -1761,6 +1761,22 @@ test('when the target received the starting content, the copy is first updated w
       document({ 2: 'project edit', 3: 'conversation', 6: 'target later' }),
     );
   }, projectWithEditedDocument()));
+test('an index without stat data, as an automatic commit leaves it, does not stop the update of the copy', async () =>
+  fixture(async (f) => {
+    const copy = f.workspace.root;
+    writeFileSync(join(copy, 'doc'), document({ 2: 'project edit', 9: 'conversation' }));
+    // The target changes a file that the copy never touched.
+    writeFileSync(join(f.repo, 'file'), 'target later\n');
+    git(f.repo, 'commit', '-qam', 'project edit');
+    git(copy, 'read-tree', 'HEAD');
+    assert.match(git(copy, 'diff-files', '--name-only'), /^file$/m, 'the clean file looks modified to Git');
+    const own = await f.view();
+    const result = await f.manager.discardInherited(own.id);
+    assert.deepEqual([result.separated, result.targetUpdate?.commits], [['doc'], 1]);
+    assert.equal(readFileSync(join(copy, 'file'), 'utf8'), 'target later\n');
+    assert.equal(readFileSync(join(copy, 'doc'), 'utf8'), document({ 2: 'project edit', 9: 'conversation' }));
+    assert.deepEqual(git(copy, 'diff', '--name-only', 'HEAD').split('\n'), ['doc']);
+  }, projectWithEditedDocument()));
 test('a file whose recent changes overlap the starting content is left for a manual review', async () =>
   fixture(async (f) => {
     writeFileSync(join(f.workspace.root, 'doc'), document({ 2: 'conversation over the project edit' }));
@@ -1775,7 +1791,7 @@ test('a file whose recent changes overlap the starting content is left for a man
     assert.match(plan.steps[0].reason, /mêmes lignes/);
     await assert.rejects(
       f.manager.discardInherited(own.id),
-      /Aucun contenu de départ ne peut être retiré automatiquement/,
+      /Aucun changement recopié du projet ne peut être retiré automatiquement/,
     );
     assert.equal(
       readFileSync(join(f.workspace.root, 'doc'), 'utf8'),

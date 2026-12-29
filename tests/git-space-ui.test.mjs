@@ -1009,7 +1009,7 @@ const change = (path, overrides = {}) => ({
 });
 const ready = (value) => ({ status: 'ready', value });
 
-test('« Fichiers » : une ligne par fichier avec ses lignes, le choix, ce qui n’est pas commité et le contenu de départ', () => {
+test('« Fichiers » : une ligne par fichier avec ses lignes, le choix, ce qui n’est pas commité et ce qui est recopié du projet', () => {
   const changes = {
     target: 'main',
     files: [
@@ -1049,7 +1049,7 @@ test('« Fichiers » : une ligne par fichier avec ses lignes, le choix, ce qui n
   assert.match(markup, /<span class="plus">—<\/span> <span class="minus">—<\/span>/);
   assert.match(
     markup,
-    /<span class="pill" title="Contenu copié du projet à la création de la copie">contenu de départ<\/span>/,
+    /<span class="pill" title="Changements recopiés du projet à la création de la copie">recopié du projet<\/span>/,
   );
   assert.match(
     html(

@@ -164,22 +164,22 @@ function startingLine(key: string, copy: WorktreeView): HoldLine {
     files: [],
     inheritedCount: copy.startingContent?.length ?? 0,
   };
-  const own = plural(count, 'fichier modifié', 'fichiers modifiés');
-  const copied = plural(inheritedCount, 'fichier recopié', 'fichiers recopiés');
+  const own = plural(count, 'fichier');
+  const copied = plural(inheritedCount, 'fichier');
   const text =
     count === 0
-      ? `${copied} du projet à la création de la copie, sans changement depuis.`
+      ? `À toi : retire les changements recopiés du projet (${copied}). Rien d’autre n’attend de commit.`
       : inheritedCount === 0
-        ? `${own} dans la copie, avec du contenu recopié du projet à sa création.`
-        : `${own} dans la copie, et ${copied} du projet à sa création.`;
+        ? `À toi : retire les changements recopiés du projet, mêlés au travail fait dans la copie (${own}), puis commite ce travail.`
+        : `À toi : retire les changements recopiés du projet (${copied}), puis commite le travail fait dans la copie (${own}).`;
   return holdLine(key, text, {
     files,
     more: Math.max(0, count - files.length),
     action: {
       kind: 'remove-starting',
-      label: 'Retirer le contenu de départ…',
+      label: 'Retirer les changements recopiés…',
       title:
-        'À faire avant de commiter la copie : n’y laisse que ce qui a changé depuis sa création. Le dossier du projet n’est pas modifié.',
+        'À sa création, la copie a reçu les changements non commités du dossier du projet. Les retirer garde le travail fait dans la copie et ne modifie pas le dossier du projet.',
     },
   });
 }

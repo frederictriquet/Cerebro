@@ -61,11 +61,11 @@ export function ChangedFiles({
                       className="pill"
                       title={
                         origin === 'départ'
-                          ? 'Contenu copié du projet à la création de la copie'
-                          : 'Contenu copié du projet, mêlé au travail fait depuis'
+                          ? 'Changements recopiés du projet à la création de la copie'
+                          : 'Changements recopiés du projet, mêlés au travail fait depuis'
                       }
                     >
-                      {origin === 'départ' ? 'contenu de départ' : 'mêlé au contenu de départ'}
+                      {origin === 'départ' ? 'recopié du projet' : 'en partie recopié du projet'}
                     </span>
                   ) : null}
                   <span className="git-file-count">

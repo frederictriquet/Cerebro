@@ -27,6 +27,30 @@ export function originLabel(origin: StartingOrigin | null, target: string): stri
   return 'conservé par Cerebro à la création de la copie';
 }
 
+/** The copied changes of this file exist nowhere else: removing them loses them. */
+const losesContent = (step: StartingContentStep): boolean => step.action === 'restore' && step.origin === null;
+/** The files the removal does not settle safely by itself: left for a review, or with changes it would lose. */
+export const needsReading = (step: StartingContentStep): boolean => step.action === 'keep' || losesContent(step);
+/** What the owner has to do in the window that removes the copied changes, in the order they do it. */
+export function startingAdvice(steps: readonly StartingContentStep[]): string[] {
+  const review = steps.filter((step) => step.action === 'keep').length;
+  const lost = steps.filter(losesContent).length;
+  const advice: string[] = [];
+  if (review)
+    advice.push(
+      `${plural(review, 'fichier')} à examiner : Cerebro ne sait pas y séparer les changements recopiés du travail fait dans la copie. Lisez ${review === 1 ? 'son diff, puis cochez-le s’il ne contient' : 'leurs diffs, puis cochez ceux qui ne contiennent'} que ce travail, ou choisissez « Résoudre avec l’IA ».`,
+    );
+  if (lost)
+    advice.push(
+      `${plural(lost, 'fichier')} dont les changements recopiés n’existent plus que dans cette copie : les retirer les supprime définitivement. Récupérez-les d’abord si vous en avez besoin.`,
+    );
+  if (!review && !lost)
+    advice.push(
+      'Rien à examiner : cliquez sur « Retirer les changements recopiés ». S’il reste du travail à enregistrer, commitez ensuite la copie.',
+    );
+  return advice;
+}
+
 /** The conflicts with the target are being forecast: they are known within seconds. */
 export const forecastPending = (view: WorktreeView): boolean =>
   view.integrationBlocks?.some((block) => block.kind === 'computing') ?? false;
@@ -102,13 +126,13 @@ export function journey(view: WorktreeView): Journey {
               : 'Les conflits sont résolus : terminez la mise à jour.';
   } else if (dirty && !view.ahead && !changes?.count) {
     status = 'Copie de départ';
-    next = 'Aucun travail de la conversation : la copie ne contient que le contenu copié du projet.';
+    next = 'Aucun travail de la conversation : la copie ne contient que des changements recopiés du projet.';
   } else if (dirty && (inherited.length || mixed.some((file) => file.separable))) {
-    status = 'Contenu de départ à retirer';
-    next = `Retirez le contenu copié du projet à la création (${plural(inherited.length + mixed.filter((file) => file.separable).length + settled.length, 'fichier')}), pour ne garder que le travail de la conversation.`;
+    status = 'Changements recopiés à retirer';
+    next = `Retirez les changements recopiés du projet à la création (${plural(inherited.length + mixed.filter((file) => file.separable).length + settled.length, 'fichier')}), pour ne garder que le travail de la conversation.`;
   } else if (dirty && settled.length) {
-    status = 'Contenu de départ à retirer';
-    next = `Le contenu de départ a déjà disparu de ${plural(settled.length, 'fichier')} : « Retirer le contenu de départ » ${settled.length === 1 ? 'le rattache' : 'les rattache'} au travail de la conversation, sans ${settled.length === 1 ? 'le' : 'les'} modifier.`;
+    status = 'Changements recopiés à retirer';
+    next = `Les changements recopiés du projet ont déjà disparu de ${plural(settled.length, 'fichier')} : « Retirer les changements recopiés » ${settled.length === 1 ? 'le rattache' : 'les rattache'} au travail de la conversation, sans ${settled.length === 1 ? 'le' : 'les'} modifier.`;
   } else if (dirty && ownWork) {
     status = 'Travail à enregistrer';
     next = mixed.length
@@ -116,7 +140,7 @@ export function journey(view: WorktreeView): Journey {
       : 'Créez le commit du travail de la conversation.';
   } else if (dirty && mixed.length) {
     status = 'Fichiers à commiter tels quels';
-    next = `Lisez le diff de ${plural(mixed.length, 'fichier')} qui mêlent contenu de départ et travail récent, puis commitez-${mixed.length === 1 ? 'le tel quel' : 'les tels quels'}.`;
+    next = `Lisez le diff de ${plural(mixed.length, 'fichier')} qui mêlent changements recopiés du projet et travail récent, puis commitez-${mixed.length === 1 ? 'le tel quel' : 'les tels quels'}.`;
   } else if (dirty) {
     status = 'Changements à examiner';
     next = `Examinez ${plural(view.dirty!, 'fichier')} : leur origine ne peut pas être vérifiée automatiquement.`;
