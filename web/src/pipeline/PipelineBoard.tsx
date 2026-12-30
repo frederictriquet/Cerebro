@@ -7,6 +7,7 @@ import {
 } from '../../../shared/pipeline.ts';
 import { analysisWaitingText, type PendingQuestion } from '../../../shared/analysis.ts';
 import { TARGET_KEY } from '../backlog/target-project.ts';
+import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { errorMessage } from '../format.ts';
 import { Help } from '../Help.tsx';
 import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
@@ -330,6 +331,7 @@ export function Column({
   pickedTask,
   onPick,
   onAct,
+  onDismissAll,
   onDropOn,
   onDropEnd,
 }: {
@@ -341,6 +343,8 @@ export function Column({
   pickedTask: string | null;
   onPick: (taskId: string) => void;
   onAct: (card: PipelineCard, action: CardAction) => void;
+  /** « Tout classer »: the optional reviews shown, by the id of their sub-task. */
+  onDismissAll: (subtaskIds: string[]) => void;
   onDropOn: (dragged: string, target: string) => void;
   onDropEnd: (dragged: string) => void;
 }) {
@@ -405,6 +409,18 @@ export function Column({
         {optional.length === 0 ? null : (
           <div className="pl-sec">
             Relectures facultatives<span className="pl-end">{optional.length}</span>
+            {/* Nothing brings a review back: the click can be undone for five seconds, as for a deletion. */}
+            {optional.length < 2 ? null : (
+              <DelayedActionButton
+                className="btn sm"
+                title="Retire ces relectures facultatives de la colonne ; ce qui attend ta validation reste"
+                onAction={() =>
+                  onDismissAll(optional.flatMap((card) => (card.subtask === null ? [] : [card.subtask.id])))
+                }
+              >
+                Tout classer
+              </DelayedActionButton>
+            )}
           </div>
         )}
         {list(optional)}

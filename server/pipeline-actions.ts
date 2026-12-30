@@ -45,6 +45,23 @@ export async function moveInQueue(
   return next;
 }
 
+/**
+ * « Tout classer » ([SPEC-PL-7]): the optional reviews of these sub-tasks are set aside together. One set aside or gone
+ * meanwhile is what was asked for: it is passed over. Returns how many were set aside.
+ */
+export function dismissReviews(db: CerebroDatabase, body: unknown): number {
+  const ids = typeof body === 'object' && body !== null ? (body as { ids?: unknown }).ids : undefined;
+  if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === 'string'))
+    throw new PipelineError(400, 'ids doit être une liste de sous-tâches');
+  const now = Date.now();
+  return db.transaction(() => {
+    const dismiss = db.connection.prepare(
+      "UPDATE task_subtasks SET review_dismissed_at = ? WHERE id = ? AND status = 'done' AND review_dismissed_at IS NULL",
+    );
+    return ids.reduce<number>((count, id) => count + Number(dismiss.run(now, id as string).changes), 0);
+  });
+}
+
 /** « Classer » ([SPEC-PL-7]): the optional review of a finished sub-task is set aside. */
 export function dismissReview(db: CerebroDatabase, subtaskId: string): void {
   const row = db.connection

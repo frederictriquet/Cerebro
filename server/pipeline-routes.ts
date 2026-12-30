@@ -2,7 +2,14 @@ import type { FastifyReply } from 'fastify';
 import type { RouteContext } from './route-context.ts';
 import { error } from './routes-util.ts';
 import { buildPipeline } from './pipeline.ts';
-import { dismissReview, editSubtasks, moveInQueue, parseSubtaskEdits, PipelineError } from './pipeline-actions.ts';
+import {
+  dismissReview,
+  dismissReviews,
+  editSubtasks,
+  moveInQueue,
+  parseSubtaskEdits,
+  PipelineError,
+} from './pipeline-actions.ts';
 import { entrustEpic } from './epic-entrust.ts';
 
 /** [SPEC-PL-12] `GET /api/pipeline?projectId=`: the screen of the queue, computed at each read. */
@@ -47,6 +54,15 @@ export function registerPipelineRoutes(context: RouteContext): void {
       dismissReview(db, request.params.id);
       broadcast({ type: 'pipeline' });
       return { ok: true };
+    }),
+  );
+
+  // « Tout classer » : `{ ids }`, the sub-tasks shown when the owner clicked; one that ended since is not among them.
+  app.post('/api/subtasks/dismiss-reviews', async (request, reply) =>
+    guarded(reply, () => {
+      const dismissed = dismissReviews(db, request.body);
+      broadcast({ type: 'pipeline' });
+      return { dismissed };
     }),
   );
 

@@ -37,6 +37,11 @@ export async function dismissReview(subtaskId: string): Promise<void> {
   await api(apiPath`/api/subtasks/${subtaskId}/dismiss-review`, send('POST', {}));
 }
 
+/** « Tout classer »: in one write, so the cards leave together. */
+export async function dismissReviews(subtaskIds: readonly string[]): Promise<void> {
+  await api('/api/subtasks/dismiss-reviews', send('POST', { ids: subtaskIds }));
+}
+
 export async function markSubtaskDone(subtaskId: string): Promise<void> {
   await api(apiPath`/api/subtasks/${subtaskId}/done`, send('POST', {}));
 }

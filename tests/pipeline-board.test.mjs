@@ -12,6 +12,7 @@ let state = null;
 let stored = null;
 const moves = [];
 const created = [];
+const dismissed = [];
 const setViews = [];
 // The tasks the interface holds, the projects whose analysis was asked for, and the reasons for which a project refuses.
 let heldTasks = [];
@@ -49,6 +50,9 @@ const stubs = {
   'pipeline/pipeline-api.ts': {
     cancelRun: nothing,
     dismissReview: nothing,
+    dismissReviews: async (ids) => {
+      dismissed.push(ids);
+    },
     markSubtaskDone: nothing,
     moveInQueue: async (taskId, before) => {
       moves.push([taskId, before]);
@@ -245,7 +249,7 @@ test('« À valider » puts what waits for the owner first and the optional revi
     assert.notEqual(index, -1, text);
     return index;
   };
-  const heading = at('<div class="pl-sec">Relectures facultatives<span class="pl-end">2</span></div>');
+  const heading = at('<div class="pl-sec">Relectures facultatives<span class="pl-end">2</span>');
   assert.ok(at('>Tâche v<') < heading, 'the review asked for is above the group');
   assert.ok(heading < at('>Facultative x1<'));
   assert.ok(at('>Facultative x1<') < at('>Facultative x2<'), 'the group keeps the order of the server');
@@ -253,11 +257,15 @@ test('« À valider » puts what waits for the owner first and the optional revi
   assert.match(validate.body, />Relecture demandée</);
   assert.doesNotMatch(validate.body, />Relecture facultative</, 'the heading says it, the cards do not repeat it');
 
+  assert.ok(heading < at('>Tout classer<'), 'the group has the gesture that empties it');
+
   const onlyOptional = columnsIn(await html({ validate: ['o1'] }, over))[5];
+  assert.doesNotMatch(onlyOptional.body, /Tout classer/, 'one card has its own « Classer »');
   assert.match(onlyOptional.body, /<span class="pl-cnt">0<\/span>/, 'nothing waits: no warn tone');
   assert.equal(onlyOptional.blank, false);
   const asked = columnsIn(await html({ validate: ['v'] }, over))[5];
   assert.doesNotMatch(asked.body, /<div class="pl-sec">Relectures facultatives/, 'no optional review, no heading');
+  assert.doesNotMatch(asked.body, /Tout classer/);
 });
 
 test('a column with nothing to show is a narrow band; a history, a line or the places keep it open', async () => {
@@ -470,6 +478,17 @@ async function columnsOf(filled, over, pickedTask = null) {
   const found = findAll(tree, (node) => typeof node.type === 'function' && typeof node.props.column === 'string');
   return Object.fromEntries(found.map((node) => [node.props.column, node.type({ ...node.props, pickedTask })]));
 }
+
+test('« Tout classer » sets aside the optional reviews shown, and nothing that waits for a validation', async () => {
+  dismissed.length = 0;
+  const review = (id) => ({ optional: true, subtask: { id, title: id, status: 'done' }, sessionId: 's' });
+  const over = { o1: review('x1'), v: { runId: 'r', subtask: { id: 'asked', title: 'v' } }, o2: review('x2') };
+  const { validate } = await columnsOf({ validate: ['o1', 'v', 'o2'] }, over);
+  const [button] = findAll(validate, (node) => node.type?.name === 'DelayedActionButton');
+  button.props.onAction();
+  await settle();
+  assert.deepEqual(dismissed, [['x1', 'x2']], 'one call for all of them');
+});
 
 /** A drag event carrying `taskId`, counting how many times the page was told to accept it. */
 function dragOf(taskId) {

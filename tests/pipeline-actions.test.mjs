@@ -132,6 +132,24 @@ test('« Classer » sets an optional review aside, once', async (t) => {
   assert.equal((await send('POST', '/api/subtasks/inconnue/dismiss-review')).statusCode, 404);
 });
 
+test('« Tout classer » sets the reviews it names aside together, and passes over one already gone', async (t) => {
+  const { send, ready, db } = await serve(t);
+  const [first, second] = [ready(['done', 'done', 'todo']), ready(['done'])];
+  const at = (id) =>
+    db.connection.prepare('SELECT review_dismissed_at AS at FROM task_subtasks WHERE id = ?').get(id).at;
+  await send('POST', `/api/subtasks/${first.subtasks[0]}/dismiss-review`);
+  const before = at(first.subtasks[0]);
+  const ids = [...first.subtasks, 'inconnue'];
+  const answer = await send('POST', '/api/subtasks/dismiss-reviews', { ids });
+  assert.deepEqual([answer.statusCode, answer.json()], [200, { dismissed: 1 }]);
+  assert.equal(at(first.subtasks[0]), before);
+  assert.notEqual(at(first.subtasks[1]), null);
+  assert.equal(at(first.subtasks[2]), null, 'not finished');
+  assert.equal(at(second.subtasks[0]), null, 'not named: it ended after the click');
+  for (const body of [{}, { ids: [] }, { ids: [5] }, { ids: 'x' }])
+    assert.equal((await send('POST', '/api/subtasks/dismiss-reviews', body)).statusCode, 400);
+});
+
 test('« Modifier » rewrites, reorders, adds and cancels the sub-tasks still to do, and nothing else', async (t) => {
   const { send, ready, db } = await serve(t);
   const task = ready(['done', 'todo', 'todo', 'in_progress']);

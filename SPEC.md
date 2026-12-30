@@ -965,6 +965,7 @@ Migration : les tables et colonnes se créent à l'ouverture de la base, sans to
 | POST | `/api/tasks/:id/queue` | Place la carte avant `before` (`null` : en fin de file) |
 | PUT | `/api/tasks/:id/subtasks` | Réécrit le découpage à la main ; 409 si une sous-tâche est déjà partie |
 | POST | `/api/subtasks/:id/dismiss-review`, `/api/subtasks/:id/done` | « Classer » une relecture facultative ; « Marquer terminée » |
+| POST | `/api/subtasks/dismiss-reviews` | « Tout classer » : `{ids}` → `{dismissed}`, en une transaction ; ce qui est déjà classé ou pas terminé est passé, 400 sans liste |
 | POST | `/api/task-runs/:id/retry`, `/cancel`, `/validate` | Décisions du propriétaire sur une exécution |
 | POST | `/api/epics/:id/entrust` | Confie un epic à une session |
 | POST | `/api/backlog/:sessionId/step` | `--step-done` et `--step-fail` |

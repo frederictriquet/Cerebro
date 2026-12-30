@@ -544,6 +544,17 @@
   text-transform: none;
 }
 
+.pl-sec:has(> .btn) {
+  align-items: center;
+}
+
+.pl-sec > .btn {
+  align-items: center;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 .pl-hist {
   display: grid;
   flex: none;

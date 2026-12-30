@@ -9,6 +9,7 @@ import { go, href, taskHash } from '../route.ts';
 import {
   cancelRun,
   dismissReview,
+  dismissReviews,
   markSubtaskDone,
   moveInQueue,
   retryRun,
@@ -243,6 +244,7 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
                 pickedTask={pickedTask}
                 onPick={setPickedTask}
                 onAct={onAct}
+                onDismissAll={(ids) => act(() => dismissReviews(ids), 'Impossible de classer les relectures')}
                 onDropOn={drop}
                 onDropEnd={(dragged) => drop(dragged, null)}
               />
