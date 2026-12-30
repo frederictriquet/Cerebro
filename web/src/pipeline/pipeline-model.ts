@@ -123,38 +123,36 @@ const WHY_TONES: Record<PipelineWaits, WhyTone> = {
   none: '',
 };
 
-const QUESTION_WORDS: Record<string, string> = {
-  question: 'question',
-  action: 'action',
-  confirm: 'confirmer',
-  session: 'question',
-};
+/** The questions of a task in the order they are settled: whether to start comes after what the start depends on. */
+export function askOrder(items: readonly PendingQuestion[]): PendingQuestion[] {
+  const last = (item: PendingQuestion): number => (item.question.kind === 'confirm' ? 1 : 0);
+  return [...items].sort((a, b) => last(a) - last(b));
+}
 
 /**
- * The line a card says under its title: what it waits for, in a few words. A question names how many sub-tasks it
- * blocks (a task that asks several says how many), a card of the queue its rank, an analysis at work how long it has
- * lasted.
+ * [SPEC-PL-10] What a card of « Attend ta réponse » asks, a line each: the questions of its task that can be settled
+ * now. A question of a session and those of the analysis have a card each. Empty: work that stopped without a question.
  */
-export function cardWhy(
-  card: PipelineCard,
-  now: number,
-  decisions: readonly PendingQuestion[] = [],
-): { text: string; tone: WhyTone } {
-  const tone = card.column === 'validate' && card.optional ? 'r' : WHY_TONES[card.waits];
+export function cardAsks(card: PipelineCard, decisions: readonly PendingQuestion[]): PendingQuestion[] {
   const asked = card.questionId === null ? undefined : decisions.find((entry) => entry.question.id === card.questionId);
-  if (asked !== undefined) {
-    const session = asked.question.kind === 'session';
-    const all = decisions.filter(
+  if (asked === undefined) return [];
+  const session = asked.question.kind === 'session';
+  return askOrder(
+    decisions.filter(
       (entry) =>
         entry.question.taskId === asked.question.taskId &&
         !isLater(entry) &&
         (entry.question.kind === 'session') === session,
-    );
-    const word =
-      all.length > 1 ? `${all.length} réponses attendues` : (QUESTION_WORDS[asked.question.kind] ?? 'question');
-    const blocked = all.length > 1 ? (decisionsByTask(all)[0]?.blocked ?? 0) : asked.blockedSubtasks;
-    return { text: blocked > 0 ? `${word} · bloque ${blocked}` : word, tone: 'w' };
-  }
+    ),
+  );
+}
+
+/**
+ * The line a card says under its title: what it waits for, in a few words. A card of the queue names its rank, an
+ * analysis at work how long it has lasted.
+ */
+export function cardWhy(card: PipelineCard, now: number): { text: string; tone: WhyTone } {
+  const tone = card.column === 'validate' && card.optional ? 'r' : WHY_TONES[card.waits];
   const detail = card.detail === '' ? waitsText(card.waits) : card.detail;
   if (card.column === 'analysis' && detail === 'Analyse en cours')
     return { text: `${detail} · ${elapsed(now - card.at)}`, tone };
@@ -302,7 +300,7 @@ export interface ColumnCount {
 /**
  * [SPEC-PL-10] The number a column says, on the board and on the home: the optional reviews are left out, they block
  * nothing and have their own count under « Relectures facultatives ». « Attend ta réponse » counts what is asked, not the
- * tasks: the number of its panel, of the rail and of the home.
+ * tasks: the number of the rail and of the home.
  */
 export function columnCount(view: PipelineView, column: PipelineColumn): number {
   if (column === 'answer') return ownerAnswers(view.columns.answer, view.decisions).count;
@@ -321,7 +319,7 @@ export function columnCounts(view: PipelineView): ColumnCount[] {
 /** [SPEC-PL-10] A column with nothing to show, neither card nor history: the board draws it as a narrow band. */
 export function isBlank(view: PipelineView, column: BoardColumn): boolean {
   if (view.columns[column].length > 0) return false;
-  if (column === 'answer') return (view.answeredToday ?? []).length === 0;
+  if (column === 'answer') return (view.answeredToday ?? []).length === 0 && !view.decisions.some(isLater);
   if (column === 'validate') return view.columns.done.length === 0;
   // « Analyse » keeps its line « Nouvelle tâche… » and « En cours » the places.
   return column === 'task' || column === 'queue';

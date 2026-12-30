@@ -5,7 +5,7 @@ import { createTree, expand, fakeReact, findAll, h, settle, textOf } from './fix
 import { foldHelp, helpsOf } from './fixtures/help-markup.mjs';
 
 // [SPEC-PL-10] The board of the Pipeline screen as the mockup draws it: six columns, compact cards,
-// what each column explains under its cards, the strip above, and the two panels under the columns.
+// what each column explains under its cards, the strip above, and which task the panel under the columns shows.
 globalThis.window = { location: { hash: '' } };
 const nothing = async () => {};
 let state = null;
@@ -62,7 +62,7 @@ const stubs = {
     validateRun: nothing,
   },
   'polling.tsx': { useNow: () => NOW },
-  'pipeline/SplitPanel.tsx': { SplitPanel: ({ taskId }) => h('div', { 'data-split': String(taskId) }) },
+  'pipeline/TaskPanel.tsx': { TaskPanel: ({ taskId }) => h('div', { 'data-task': taskId }) },
   'pipeline/OtherMachines.tsx': { OtherMachines: () => null },
   'pipeline/usePipeline.ts': { usePipeline: () => state },
 };
@@ -406,67 +406,89 @@ test('a project of another machine with no place used is left out of the strip u
   assert.match(await html({}, {}, { places }, 'p2'), /Beta <b>0\/2<\/b>/);
 });
 
-test('« Attend ta réponse »: the questions to settle are listed by the number of sub-tasks they block, the first task is split on the right', async () => {
-  const ask = (id, taskId, blocked) => ({
-    question: { id, taskId, kind: 'question', text: `Texte ${id}`, options: [], status: 'open', createdAt: 0 },
-    taskTitle: `Tâche ${taskId}`,
-    projectId: 'p1',
-    blockedSubtasks: blocked,
-    subtaskLabels: ['a1b2·1'],
-  });
-  const markup = await html({}, {}, { decisions: [ask('q1', 't1', 1), ask('q2', 't2', 3)] });
-  assert.ok(markup.indexOf('Texte q2') < markup.indexOf('Texte q1'), 'the question that blocks the most comes first');
-  assert.match(foldHelp(markup), /<h3>Attend ta réponse<\/h3><span class="pl-cnt w">2<\/span>/);
-  assert.match(markup, /Le détail de la colonne du même nom/);
-  assert.doesNotMatch(markup, /À trancher/);
-  assert.equal(columnsIn(markup)[1].count, '2', 'the column says the number of its panel');
-  assert.match(markup, /data-split="t2"/, 'without a pick, the splitting is the one of the first question');
-  assert.doesNotMatch(foldHelp(markup), /pl-foot|pl-sub2/);
-  const none = await html({}, {}, {});
-  assert.match(none, /Rien n’attend ta réponse\./);
-  assert.match(none, /data-split="null"/);
+const ask = (id, taskId, over = {}) => ({
+  question: {
+    id,
+    taskId,
+    kind: 'question',
+    text: `Texte ${id}\n\nLe contexte`,
+    options: [],
+    status: 'open',
+    createdAt: 0,
+    ...over,
+  },
+  taskTitle: `Tâche ${taskId}`,
+  projectId: 'p1',
+  blockedSubtasks: 1,
+  subtaskLabels: ['a1b2·1'],
+});
+/** The task the panel under the columns shows, or null when there is no panel. */
+const panelOf = (markup) => /<div data-task="([^"]*)"/.exec(markup)?.[1] ?? null;
+
+test('« Attend ta réponse » is one list: a card says what its task asks, and the panel below opens the first one', async () => {
+  const over = { t1: { questionId: 'q1', waits: 'you' }, t2: { questionId: 'q3', waits: 'you' } };
+  const decisions = [ask('q1', 't1', { kind: 'confirm' }), ask('q2', 't1'), ask('q3', 't2')];
+  const markup = await html({ answer: ['t1', 't2'] }, over, { decisions });
+  const answer = columnsIn(markup)[1];
+  assert.equal(answer.cards, 2);
+  assert.equal(answer.count, '3', 'the title counts what is asked');
+  assert.deepEqual(
+    [...answer.body.matchAll(/<span class="pl-why w">([^<]*)<\/span><span class="pl-trunc">([^<]*)<\/span>/g)].map(
+      ([, kind, text]) => [kind, text],
+    ),
+    [
+      ['Question', 'Texte q2'],
+      ['Confirmer', 'Texte q1'],
+      ['Question', 'Texte q3'],
+    ],
+    'the first line of each question, whether to start after the rest',
+  );
+  assert.equal(panelOf(markup), 't1');
+  assert.equal(markup.split('Texte q3').length - 1, 2, 'once in its line, once in its title: no second list');
+  assert.doesNotMatch(answer.body, /<button class="btn|>Ouvrir</, 'the gestures are in the panel');
+  assert.equal(panelOf(await html({ running: ['r'] }, {}, {})), null, 'nothing waits: the columns keep the height');
 });
 
-test('an action that other steps must make possible is under « Plus tard », out of every count, without an answer', async () => {
-  const early = {
-    question: {
-      id: 'q1',
-      taskId: 't1',
-      kind: 'action',
-      text: 'Essayer l’app',
-      options: [],
-      status: 'open',
-      createdAt: 0,
-    },
-    taskTitle: 'Tâche t1',
-    projectId: 'p1',
-    blockedSubtasks: 1,
-    subtaskLabels: ['a1b2·3'],
-    after: [
-      { label: 'ca76', title: 'Une autre tâche' },
-      { label: 'a1b2·1', title: 'Préparer' },
-    ],
-  };
+test('an action that other steps must make possible is under « Plus tard », out of every count', async () => {
+  const early = { ...ask('q1', 't1', { kind: 'action' }), after: [{ label: 'ca76', title: 'Une autre tâche' }] };
   const markup = await html({}, {}, { decisions: [early] });
-  const panel = /<section class="pl-panel pl-answers".*?<\/section>/s.exec(markup)[0];
-  assert.match(foldHelp(panel), /<h3>Attend ta réponse<\/h3><span class="pl-cnt">0<\/span>/);
-  assert.match(panel, /Rien n’attend ta réponse\.<\/p><div class="pl-sec pl-later">Plus tard<span class="pl-end">1</);
-  assert.match(panel, /Possible après ca76, a1b2·1/);
-  assert.doesNotMatch(panel, /<input|<button/, 'nothing to answer yet');
-  assert.equal(columnsIn(markup)[1].count, '0');
-  // Once possible, an action without a button of its own is answered in words.
-  const due = await html({}, {}, { decisions: [{ ...early, after: [] }] });
-  assert.match(due, /aria-label="C’est fait"/);
+  const answer = columnsIn(markup)[1];
+  assert.equal(answer.blank, false, 'it is read in the column');
+  assert.equal(answer.count, '0');
+  assert.match(
+    answer.body,
+    /Plus tard<span class="pl-end">1<\/span>.*<span>t1<\/span><button[^>]*>Texte q1<\/button>/s,
+  );
+  assert.equal(panelOf(markup), null, 'nothing to do yet: it does not open by itself');
+  const due = await html({ answer: ['t1'] }, { t1: { questionId: 'q1' } }, { decisions: [{ ...early, after: [] }] });
   assert.doesNotMatch(due, /Plus tard<span/);
   assert.equal(columnsIn(due)[1].count, '1');
 });
 
-test('a task that stopped is a row of the panel too, with its reason and its gestures', async () => {
-  const markup = await html({ answer: ['a'] }, { a: { detail: 'Session sortie avec le code 3', runId: 'r1' } });
-  const panel = /<section class="pl-panel pl-answers".*?<\/section>/s.exec(markup)[0];
-  assert.match(panel, /<span class="pl-kind">Bloquée<\/span>.*Session sortie avec le code 3/s);
-  assert.match(panel, /<div class="pl-qa" role="group" aria-label="Gestes"><button/);
-  assert.match(markup, /data-split="a"/);
+test('a task picked for its question gives way to the next one once answered; another stays; « Fermer » closes', async () => {
+  const shown = async (picked, filled) => {
+    state = { view: view(filled), error: null, missing: false, retry() {} };
+    const { react, updates } = fakeReact([picked]);
+    const { Pipeline } = await createTree(stubs, react).load('pipeline/Pipeline.tsx');
+    const tree = Pipeline({ projectId: 'p1' });
+    const [panel] = findAll(tree, (node) => node.props?.taskId !== undefined && node.props.onClose !== undefined);
+    const [column] = findAll(tree, (node) => node.props?.column === 'answer');
+    return { task: panel?.props.taskId ?? null, panel, column, updates };
+  };
+  const filled = { answer: ['a', 'b'], queue: ['c'] };
+  assert.equal((await shown({ taskId: 'b', asking: true }, filled)).task, 'b');
+  assert.equal((await shown({ taskId: 'c', asking: true }, filled)).task, 'a', 'answered, it left for the queue');
+  assert.equal((await shown({ taskId: 'c', asking: false }, filled)).task, 'c', 'picked in the queue, it stays');
+  assert.equal((await shown(null, filled)).task, null);
+  const first = await shown(undefined, filled);
+  assert.equal(first.task, 'a');
+  first.column.props.onPick('b');
+  first.column.props.onPick('c');
+  first.panel.props.onClose();
+  assert.deepEqual(
+    first.updates.map((update) => update.value),
+    [{ taskId: 'b', asking: true }, { taskId: 'c', asking: false }, null],
+  );
 });
 
 /** The board as plain nodes (hooks faked, columns run as functions): what a drag over a column reaches. */

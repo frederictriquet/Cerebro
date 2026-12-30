@@ -1,37 +1,35 @@
-import { useState, type CSSProperties } from 'react';
+import { useState, type ReactNode } from 'react';
 import { isLater, type PendingQuestion } from '../../../shared/analysis.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from '../backlog/decision-api.ts';
-import { taskTitle } from '../backlog/tasks.ts';
+import { optionDetail } from '../backlog/decision-model.ts';
+import { AskDetails, QuestionExplanation } from '../backlog/QuestionDetails.tsx';
 import { relativeTime } from '../format.ts';
+import { Markdown } from '../Markdown.tsx';
+import { href } from '../route.ts';
 import { KIND_WORDS } from './pipeline-model.ts';
 
 /**
- * [SPEC-PL-3] [SPEC-PL-10] A question to settle in one dense block, as the Pipeline screen draws it: its kind, the
- * task it belongs to, how many sub-tasks it blocks, the text, then a button per option and a field for another answer.
- * A click answers; the note of the answer is typed in the inspector of the task. An action whose turn has not come says
- * what has to end first, and takes no answer yet.
+ * [SPEC-PL-3] [SPEC-PL-10] A question to settle with what it takes to settle it: its text in full, what was explained
+ * about it, then one line per option, the button that answers beside what the choice leads to, and « Demander des
+ * détails… » when that is not enough. The note of an answer is typed in the inspector of the task. An action whose turn
+ * has not come says what has to end first, and takes no answer yet.
  */
 export function QuestionRow({
   item,
-  color,
   now,
-  selected,
-  onPick,
+  children,
 }: {
   item: PendingQuestion;
-  /** The color of the project of the task. */
-  color: string | undefined;
   now: number;
-  selected: boolean;
-  onPick: (taskId: string) => void;
+  /** What the choice rests on besides the text: the reasons of the analysis for a confirmation. */
+  children?: ReactNode;
 }) {
   const { question } = item;
   const [other, setOther] = useState('');
   const { run, busy, error } = useAsyncAction((answer: string) => answerQuestion(question.id, answer, ''), {
     fallback: 'Réponse impossible',
   });
-  const label = item.subtaskLabels[0] ?? question.taskId.slice(0, 4);
   const later = isLater(item);
   // An action without a button of its own is answered in words too: « fait », or what it asks to report.
   const free = question.kind !== 'confirm' && (question.kind !== 'action' || question.options.length === 0);
@@ -42,46 +40,41 @@ export function QuestionRow({
         ? 'C’est fait'
         : 'Autre réponse';
   return (
-    <li
-      className={`pl-q${selected ? ' selected' : ''}${later ? ' later' : ''}`}
-      data-task={question.taskId}
-      data-kind={question.kind}
-      onClick={() => onPick(question.taskId)}
-    >
+    <li className={later ? 'pl-q later' : 'pl-q'} data-kind={question.kind}>
       <div className="pl-qm">
         <span className={`pl-kind ${question.kind}`}>{KIND_WORDS[question.kind]}</span>
-        <span className="pl-dot" style={{ '--c': color ?? 'var(--faint)' } as CSSProperties} aria-hidden="true" />
-        <span className="pl-id">{label}</span>
-        <span className="pl-trunc" title={item.taskTitle}>
-          {taskTitle(item.taskTitle)}
-        </span>
-        {item.blockedSubtasks > 0 && !later ? (
-          <span className="pl-blk" title={item.subtaskLabels.join(', ')}>
-            bloque {item.blockedSubtasks}
-          </span>
-        ) : null}
+        {item.subtaskLabels.length === 0 ? null : (
+          <span className="pl-trunc">pour {item.subtaskLabels.join(', ')}</span>
+        )}
         <span className="pl-when">{relativeTime(question.createdAt, now)}</span>
       </div>
-      <p className="pl-qt">{question.text}</p>
+      <Markdown className="pl-qt" text={question.text} />
       {later ? (
         <p className="pl-after" title={item.after?.map((step) => `${step.label} · ${step.title}`).join('\n')}>
           Possible après {item.after?.map((step) => step.label).join(', ')}
         </p>
       ) : (
-        <div className="pl-qa" role="group" aria-label="Réponses" onClick={(event) => event.stopPropagation()}>
-          {question.options.map((option) => (
-            <button
-              key={option.label}
-              type="button"
-              className={option.proposed ? 'btn sm primary' : 'btn sm'}
-              title={option.detail === '' ? undefined : option.detail}
-              disabled={busy}
-              onClick={() => void run(option.label)}
-            >
-              {option.label}
-              {option.proposed ? ' · proposé' : ''}
-            </button>
-          ))}
+        <>
+          {children}
+          <QuestionExplanation question={question} />
+          {question.options.length === 0 ? null : (
+            <div className="pl-opts" role="group" aria-label="Réponses">
+              {question.options.map((option, index) => (
+                <div key={option.label} className="pl-opt">
+                  <button
+                    type="button"
+                    className={option.proposed ? 'btn sm primary' : 'btn sm'}
+                    disabled={busy}
+                    onClick={() => void run(option.label)}
+                  >
+                    {option.label}
+                    {option.proposed ? ' · proposé' : ''}
+                  </button>
+                  <span>{optionDetail(question, index)}</span>
+                </div>
+              ))}
+            </div>
+          )}
           {free ? (
             <form
               className="pl-other"
@@ -97,9 +90,18 @@ export function QuestionRow({
                 disabled={busy}
                 onChange={(event) => setOther(event.target.value)}
               />
+              <button type="submit" className="btn sm" disabled={busy || other.trim() === ''}>
+                Répondre
+              </button>
             </form>
           ) : null}
-        </div>
+          {question.kind === 'session' && question.sessionId !== null ? (
+            <a className="btn sm pl-session" href={href(`#/s/${encodeURIComponent(question.sessionId)}`)}>
+              Ouvrir la session
+            </a>
+          ) : null}
+          <AskDetails question={question} />
+        </>
       )}
       {error === null ? null : (
         <p className="form-error" role="alert">

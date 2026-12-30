@@ -158,6 +158,11 @@ export const QUESTION_KIND_LABELS: Record<TaskQuestion['kind'], string> = {
   session: 'Session',
 };
 
+/** What an option leads to: the details asked for say more than the option did, they take its place. */
+export function optionDetail(question: TaskQuestion, index: number): string {
+  return question.details?.options[index] || (question.options[index]?.detail ?? '');
+}
+
 /** The sub-tasks (`c2d8·2`) that wait for the answer to a question. Empty: it holds the whole task. */
 export function blockedLabels(question: TaskQuestion, subtasks: readonly TaskSubtask[]): string[] {
   const order = subtasks.map((subtask) => subtask.id);
@@ -181,123 +186,4 @@ export function stepsBeforeAction(question: TaskQuestion, subtasks: readonly Tas
   return stepsBefore({ subtasks: [...subtasks], prerequisites }, question).map((id) =>
     subtaskLabel(question.taskId, order, id),
   );
-}
-
-export type SplitTone = 'ok' | 'warn' | 'info';
-
-/** One row of « Découpage »: the sub-task, what it waits for as pills, and its status in words. */
-export interface SplitRow {
-  id: string;
-  /** `·2`, the name without the task. */
-  short: string;
-  title: string;
-  needs: { text: string; tone: SplitTone }[];
-  status: string;
-  /** `w` when the sub-task waits for the owner. */
-  statusTone: 'w' | '';
-}
-
-export interface SplitView {
-  rows: SplitRow[];
-  /** `·1 → ·3`: the sub-tasks that follow another, with what they follow. */
-  chain: { after: string[]; short: string; owner: boolean }[];
-  /** « 2 sous-tâches sur 4, ·1 puis ·3 ; ta réponse libère ·2, puis ·4 ». */
-  withoutYou: string;
-  plan: string;
-}
-
-const NEEDS_OWNER: Record<TaskQuestion['kind'], string> = {
-  question: 'ta réponse',
-  session: 'ta réponse',
-  action: 'ton action',
-  confirm: 'ta validation',
-};
-
-/**
- * [SPEC-PL-10] « Découpage » as the mockup reads it: each sub-task with what it waits for, the chains of sub-tasks, and
- * what starts without the owner against what the owner's answers free. Pure: computed from the rows of the analysis.
- */
-export function splitView(subtasks: readonly TaskSubtask[], questions: readonly TaskQuestion[]): SplitView {
-  const short = (subtask: TaskSubtask): string => `·${subtasks.indexOf(subtask) + 1}`;
-  const alive = (subtask: TaskSubtask | undefined): subtask is TaskSubtask =>
-    subtask !== undefined && subtask.status !== 'done' && subtask.status !== 'cancelled';
-  const openQuestion = (ref: string): TaskQuestion | undefined =>
-    questions.find((question) => question.id === ref && question.status === 'open');
-  const byId = new Map(subtasks.map((subtask) => [subtask.id, subtask]));
-  const gated = new Map<string, boolean>();
-  const gatedByOwner = (subtask: TaskSubtask, seen: ReadonlySet<string> = new Set()): boolean => {
-    const known = gated.get(subtask.id);
-    if (known !== undefined) return known;
-    if (seen.has(subtask.id)) return false;
-    const next = new Set(seen).add(subtask.id);
-    const answer = subtask.prerequisites.some((prerequisite) =>
-      prerequisite.kind === 'question'
-        ? openQuestion(prerequisite.ref) !== undefined
-        : alive(byId.get(prerequisite.ref)) && gatedByOwner(byId.get(prerequisite.ref)!, next),
-    );
-    gated.set(subtask.id, answer);
-    return answer;
-  };
-  const rows = subtasks.map((subtask): SplitRow => {
-    const needs: SplitRow['needs'] = [];
-    const waits: string[] = [];
-    for (const prerequisite of subtask.prerequisites) {
-      if (prerequisite.kind === 'question') {
-        const asked = openQuestion(prerequisite.ref);
-        if (asked !== undefined) {
-          needs.push({ text: NEEDS_OWNER[asked.kind], tone: 'warn' });
-          waits.push('question posée');
-        }
-        continue;
-      }
-      const before = byId.get(prerequisite.ref);
-      if (alive(before)) {
-        needs.push({ text: short(before), tone: gatedByOwner(before) ? 'warn' : 'info' });
-        waits.push(short(before));
-      }
-    }
-    const done = subtask.status === 'done' || subtask.status === 'cancelled';
-    const questionAsked = waits.includes('question posée');
-    const after = waits.filter((wait) => wait !== 'question posée');
-    const status = done
-      ? SUBTASK_STATUS_LABELS[subtask.status]
-      : subtask.status === 'in_progress'
-        ? SUBTASK_STATUS_LABELS.in_progress
-        : waits.length === 0
-          ? SUBTASK_STATUS_LABELS.todo
-          : `Bloquée · ${[...(questionAsked ? ['question posée'] : []), ...(after.length > 0 ? [`attend ${after.join(' et ')}`] : [])].join(' · ')}`;
-    return {
-      id: subtask.id,
-      short: short(subtask),
-      title: subtask.title,
-      needs: needs.length === 0 ? [{ text: 'aucun', tone: 'ok' }] : needs,
-      status,
-      statusTone: !done && questionAsked ? 'w' : '',
-    };
-  });
-  const remaining = subtasks.filter(alive);
-  const free = remaining.filter((subtask) => !gatedByOwner(subtask));
-  const freed = remaining.filter((subtask) => gatedByOwner(subtask));
-  const names = (list: readonly TaskSubtask[], joiner: string): string => list.map(short).join(joiner);
-  const chain = remaining.flatMap((subtask) => {
-    const after = subtask.prerequisites
-      .filter((prerequisite) => prerequisite.kind === 'subtask' && alive(byId.get(prerequisite.ref)))
-      .map((prerequisite) => short(byId.get(prerequisite.ref)!));
-    return after.length === 0 ? [] : [{ after, short: short(subtask), owner: gatedByOwner(subtask) }];
-  });
-  const withoutYou =
-    remaining.length === 0
-      ? 'rien à faire'
-      : free.length === 0
-        ? 'rien ne part sans ta réponse'
-        : `${free.length} sous-tâche${free.length > 1 ? 's' : ''} sur ${remaining.length}, ${names(free, ' puis ')}${
-            freed.length > 0 ? ` ; ta réponse libère ${names(freed, ', puis ')}` : ''
-          }`;
-  const plan =
-    remaining.length === 0
-      ? 'Toutes les sous-tâches sont terminées ou annulées.'
-      : `${free.length === 0 ? 'Aucune sous-tâche ne part sans toi.' : `${names(free, ' puis ')} ${free.length > 1 ? 'partent' : 'part'} sans toi.`}${
-          freed.length > 0 ? ` Ta réponse libère ${names(freed, ', puis ')}.` : ''
-        }`;
-  return { rows, chain, withoutYou, plan };
 }

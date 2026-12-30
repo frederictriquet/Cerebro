@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ownerAnswers, type PipelineCard, type PipelineView } from '../../../shared/pipeline.ts';
+import { isLater } from '../../../shared/analysis.ts';
+import type { PipelineCard, PipelineView } from '../../../shared/pipeline.ts';
 import { TasksViewToggle } from '../backlog/TasksViewToggle.tsx';
 import { useTasksView } from '../backlog/tasks-view.ts';
 import { errorMessage } from '../format.ts';
@@ -18,16 +19,14 @@ import {
 } from './pipeline-api.ts';
 import { analyzeTask } from '../backlog/decision-api.ts';
 import { awaitsAnswer } from '../backlog/decision-signal.ts';
-import { AnswerPanel } from './AnswerPanel.tsx';
 import { BOARD_COLUMNS, Column } from './PipelineBoard.tsx';
 import { columnCount, dropOrder, stepOrders, type CardAction } from './pipeline-model.ts';
-import { SplitPanel } from './SplitPanel.tsx';
+import { TaskPanel } from './TaskPanel.tsx';
 import { usePipeline } from './usePipeline.ts';
 import './pipeline.css';
 
 // [SPEC-PL-10] The Pipeline screen, as the mockup lays it out: a strip (view, state of the launch, places, who waits),
-// the columns where the tasks wait, and under them what waits for the owner's answer and the splitting of the task picked. The
-// screen fills the height of the space; every column and panel scrolls by itself.
+// the columns where the tasks wait, and under them the task picked: what it asks, with what it takes to answer. The screen fills the height of the space; every column and panel scrolls by itself.
 
 function Strip({
   view,
@@ -122,8 +121,8 @@ function Strip({
 
 export function Pipeline({ projectId }: { projectId: string | null }) {
   const { view, error, missing, retry } = usePipeline(projectId);
-  // `undefined`: nothing picked yet, the splitting shows the task of the first row of « Attend ta réponse » (as the mockup does).
-  const [picked, setPickedTask] = useState<string | null | undefined>(undefined);
+  // `undefined`: nothing picked yet, the panel shows the first task that waits for an answer; null: the panel was closed.
+  const [picked, setPicked] = useState<{ taskId: string; asking: boolean } | null | undefined>(undefined);
   const [actionError, setActionError] = useState<string | null>(null);
   // [SPEC-PL-10] A new analysis replaces a splitting edited by hand only once the owner confirmed it.
   const [replacing, setReplacing] = useState<{ taskId: string; title: string } | null>(null);
@@ -136,9 +135,18 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
     void work().catch((cause: unknown) => setActionError(errorMessage(cause, fallback)));
   };
 
-  const answers = view === null ? null : ownerAnswers(view.columns.answer, view.decisions);
-  const first = answers?.stopped[0]?.taskId ?? (answers?.now[0] ?? answers?.later[0])?.question.taskId ?? null;
-  const pickedTask = picked === undefined ? first : picked;
+  const waiting = view?.columns.answer.flatMap((card) => (card.taskId === null ? [] : [card.taskId])) ?? [];
+  const asking = (taskId: string): boolean =>
+    waiting.includes(taskId) ||
+    view?.decisions.some((entry) => isLater(entry) && entry.question.taskId === taskId) === true;
+  // A task picked for what it asks gives way to the next one once it is answered.
+  const pickedTask =
+    picked === null
+      ? null
+      : picked !== undefined && (!picked.asking || asking(picked.taskId))
+        ? picked.taskId
+        : (waiting[0] ?? null);
+  const pick = (taskId: string): void => setPicked({ taskId, asking: asking(taskId) });
   const queue = view?.columns.queue ?? [];
   const drop = (dragged: string, target: string | null): void => {
     const order = dropOrder(queue, dragged, target);
@@ -242,7 +250,7 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
                 colors={colors}
                 projectId={projectId}
                 pickedTask={pickedTask}
-                onPick={setPickedTask}
+                onPick={pick}
                 onAct={onAct}
                 onDismissAll={(ids) => act(() => dismissReviews(ids), 'Impossible de classer les relectures')}
                 onDropOn={drop}
@@ -250,15 +258,17 @@ export function Pipeline({ projectId }: { projectId: string | null }) {
               />
             ))}
           </div>
-          <AnswerPanel
-            view={view}
-            colors={colors}
-            now={now}
-            pickedTask={pickedTask}
-            onPick={setPickedTask}
-            onAct={onAct}
-          />
-          <SplitPanel taskId={pickedTask} onClose={() => setPickedTask(null)} />
+          {pickedTask === null ? null : (
+            <TaskPanel
+              key={pickedTask}
+              taskId={pickedTask}
+              view={view}
+              colors={colors}
+              now={now}
+              onAct={onAct}
+              onClose={() => setPicked(null)}
+            />
+          )}
         </>
       )}
     </section>

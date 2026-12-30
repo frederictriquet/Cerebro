@@ -2,11 +2,14 @@ import { useState, type ReactNode } from 'react';
 import type { TaskQuestion } from '../../../shared/analysis.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from './decision-api.ts';
-import { QUESTION_KIND_LABELS } from './decision-model.ts';
+import { optionDetail, QUESTION_KIND_LABELS } from './decision-model.ts';
+import { AskDetails, QuestionExplanation } from './QuestionDetails.tsx';
 import './backlog.css';
+import './inspector.css';
 
 // [SPEC-PL-3] [SPEC-PL-10] A question of the analysis still open, as the attention panel lists it: the text, what it
-// holds, one button per option (a click answers, with the precision typed above), and why an answer was refused. The
+// holds, one button per option with what it leads to (a click answers, with the precision typed above), « Demander des
+// détails… », and why an answer was refused. The
 // inspector of a task draws the same question as a card (`DecisionCards.tsx`).
 export function QuestionItem({
   question,
@@ -31,6 +34,7 @@ export function QuestionItem({
         <span className="pill task-status triage-human">{QUESTION_KIND_LABELS[question.kind]}</span> {question.text}
       </p>
       {holds.length > 0 ? <p className="meta">Retient {holds.join(', ')}</p> : null}
+      <QuestionExplanation question={question} />
       <input
         className="decision-note"
         aria-label="Précision"
@@ -40,18 +44,19 @@ export function QuestionItem({
         onChange={(event) => setNote(event.target.value)}
       />
       <div className="row-actions decision-options" role="group" aria-label="Réponses">
-        {question.options.map((option) => (
-          <button
-            key={option.label}
-            type="button"
-            className={option.proposed ? 'btn primary' : 'btn'}
-            title={option.detail === '' ? undefined : option.detail}
-            disabled={busy}
-            onClick={() => void run(option.label)}
-          >
-            {option.label}
-            {option.proposed ? ' (proposé)' : ''}
-          </button>
+        {question.options.map((option, index) => (
+          <div key={option.label} className="decision-option">
+            <button
+              type="button"
+              className={option.proposed ? 'btn primary' : 'btn'}
+              disabled={busy}
+              onClick={() => void run(option.label)}
+            >
+              {option.label}
+              {option.proposed ? ' (proposé)' : ''}
+            </button>
+            {optionDetail(question, index) === '' ? null : <p className="meta">{optionDetail(question, index)}</p>}
+          </div>
         ))}
       </div>
       {question.kind === 'question' || question.kind === 'session' ? (
@@ -76,6 +81,7 @@ export function QuestionItem({
           </button>
         </form>
       ) : null}
+      <AskDetails question={question} />
       {error === null ? null : (
         <p className="form-error" role="alert">
           {error}

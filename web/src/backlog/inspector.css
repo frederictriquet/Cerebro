@@ -282,6 +282,16 @@
   text-align: right;
 }
 
+.insp-why p {
+  margin: 0;
+}
+
+.insp-why .insp-reasons {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .insp-reasons {
   margin: 6px 0 0;
   padding-left: 16px;

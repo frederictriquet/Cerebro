@@ -1,5 +1,5 @@
-/* [SPEC-PL-10] The Pipeline screen, as the mockup lays it out: a strip, six columns, and under them the questions to settle
-   and the splitting of the task picked. The pane gives it the whole height; every column and panel scrolls by itself. */
+/* [SPEC-PL-10] The Pipeline screen: a strip, six columns, and under them the task picked, with what it asks and what it
+   takes to answer. The pane gives it the whole height; every column and side of the panel scrolls by itself. */
 
 .pane.padded:has(.pipeline-space) {
   padding: 8px;
@@ -19,26 +19,13 @@
 }
 
 .pl {
-  display: grid;
+  display: flex;
   flex: 1;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
-  grid-template-rows: 30px minmax(0, 1.05fr) minmax(0, 1fr);
+  flex-direction: column;
   gap: 8px;
   height: 100%;
   min-height: 0;
   min-width: 0;
-}
-
-.pl > .pl-strip,
-.pl > .pl-cols,
-.pl > .pl-alerts,
-.pl > .pl-empty {
-  grid-column: 1 / -1;
-}
-
-/* An alert above the strip takes a row of its own. */
-.pl:has(> .pl-alerts) {
-  grid-template-rows: auto 30px minmax(0, 1.05fr) minmax(0, 1fr);
 }
 
 .pl-alerts {
@@ -77,9 +64,11 @@
 /* The strip. */
 .pl-strip {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  height: 30px;
   overflow: hidden;
 }
 
@@ -148,6 +137,7 @@
 /* The columns. */
 .pl-cols {
   display: flex;
+  flex: 1 1 0;
   gap: 8px;
   min-height: 0;
 }
@@ -238,14 +228,6 @@
   color: var(--waiting);
 }
 
-.pl-sub2 {
-  overflow: hidden;
-  color: var(--faint);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pl-pb {
   display: flex;
   flex: 1;
@@ -257,8 +239,7 @@
   scrollbar-width: thin;
 }
 
-.pl-cards,
-.pl-questions {
+.pl-cards {
   display: contents;
   margin: 0;
   padding: 0;
@@ -613,22 +594,42 @@
   text-align: right;
 }
 
-/* The panels at the bottom. */
-.pl-panel > .pl-pb {
+/* The task picked: what it asks on the left, what it will do on the right. Without a pick the columns have the height. */
+.pl-task {
+  flex: 1.25 1 0;
+}
+
+.pl-task-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.pl-task-body.asks {
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+}
+
+.pl-asks,
+.pl-work {
+  min-height: 0;
+  margin: 0;
   padding: 0;
-  gap: 0;
+  overflow: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.pl-asks {
+  border-right: 1px solid var(--line);
 }
 
 .pl-q {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 10px 7px;
+  gap: 6px;
+  padding: 8px 10px 10px;
   border-bottom: 1px solid var(--line-soft);
-}
-
-.pl-q.selected {
-  background: var(--accent-soft);
 }
 
 .pl-qm {
@@ -655,23 +656,12 @@
   color: var(--review);
 }
 
-.pl-blk {
-  margin-left: auto;
-  color: var(--waiting);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .pl-when {
   color: var(--faint);
   white-space: nowrap;
 }
 
-.pl-blk + .pl-when {
-  margin-left: 0;
-}
-
-.pl-qm .pl-trunc + .pl-when {
+.pl-qm .pl-when {
   margin-left: auto;
 }
 
@@ -679,14 +669,50 @@
   margin: 0;
   color: var(--text);
   font-size: 12.5px;
-  line-height: 1.35;
+  line-height: 1.45;
+}
+
+.pl-qt > * {
+  margin: 0;
+}
+
+.pl-qt > * + * {
+  margin-top: 5px;
+}
+
+/* The question on its first line, then its context. */
+.pl-qt > :first-child:not(:last-child) {
+  font-weight: 600;
+}
+
+/* The button that answers, and beside it what the choice leads to. */
+.pl-opts {
+  display: grid;
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
+  gap: 6px 10px;
+}
+
+.pl-opt {
+  display: contents;
+}
+
+.pl-opt .btn.sm {
+  align-self: start;
+  justify-content: center;
+}
+
+.pl-opt > span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  padding-top: 2px;
+}
+
+.pl-session {
+  align-self: flex-start;
 }
 
 /* « Plus tard »: nothing to do yet, so nothing that calls the eye. */
-.pl-sec.pl-later {
-  padding: 8px 10px 4px;
-}
-
 .pl-q.later .pl-kind,
 .pl-q.later .pl-qt {
   color: var(--muted);
@@ -707,229 +733,74 @@
 
 .pl-other {
   display: flex;
-  flex: 1 1 140px;
-  min-width: 120px;
+  gap: 5px;
 }
 
 .pl-other input {
   flex: 1;
-  height: 20px;
+  height: 22px;
   min-width: 0;
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--bg);
   color: var(--text);
-  font-size: 11px;
-}
-
-/* « Découpage ». */
-.pl-kv {
-  display: grid;
-  grid-template-columns: 92px minmax(0, 1fr);
-  gap: 0 8px;
-  margin: 0;
-  padding: 6px 10px;
   font-size: 12px;
 }
 
-.pl-kv dt,
-.pl-kv dd {
-  display: flex;
-  align-items: center;
-  height: 24px;
-  margin: 0;
-  overflow: hidden;
+/* What the task will do. */
+.pl-desc {
+  padding: 0 10px;
   border-bottom: 1px solid var(--line-soft);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pl-kv dt {
-  color: var(--muted);
-}
-
-.pl-kv dd.pl-mono {
-  display: block;
-  line-height: 24px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-
-.pl-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  table-layout: fixed;
-}
-
-.pl-table th {
-  height: 26px;
-  padding: 0 6px;
-  border-bottom: 1px solid var(--line);
-  color: var(--faint);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-align: left;
-  text-transform: uppercase;
-}
-
-.pl-table th:nth-child(1),
-.pl-table td:nth-child(1) {
-  width: 34px;
-  padding-left: 10px;
-}
-
-.pl-table th:nth-child(3),
-.pl-table td:nth-child(3) {
-  width: 24%;
-}
-
-.pl-table th:nth-child(4),
-.pl-table td:nth-child(4) {
-  width: 36%;
-}
-
-.pl-table td:nth-child(4) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pl-table td {
-  height: 26px;
-  padding: 0 6px;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.pl-table td .pl-trunc {
-  display: block;
-}
-
-.pl-status {
-  color: var(--muted);
-}
-
-.pl-status.w {
-  color: var(--waiting);
-}
-
-.pl-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  margin-right: 4px;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg-2);
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.pl-pill.ok {
-  border-color: var(--running-border);
-  background: rgba(62, 207, 142, 0.08);
-  color: var(--running);
-}
-
-.pl-pill.warn {
-  border-color: var(--waiting-border);
-  background: rgba(240, 160, 75, 0.08);
-  color: var(--waiting);
-}
-
-.pl-pill.info {
-  border-color: var(--idle-border);
-  background: rgba(94, 162, 216, 0.08);
-  color: var(--idle);
-}
-
-.pl-chain {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px 3px;
-  font-size: 12px;
-}
-
-.pl-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.pl-link > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.pl-node {
-  padding: 0 5px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.pl-node.w {
-  border-color: var(--waiting-border);
-  color: var(--waiting);
-}
-
-.pl-plan {
-  margin: 5px 10px 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg-2);
-  color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
 }
 
-.pl-plan b {
-  margin-right: 4px;
-  color: var(--text);
+.pl-desc > summary {
+  height: 30px;
+  color: var(--muted);
+  line-height: 30px;
+  cursor: pointer;
 }
 
-.pl-secpad {
-  padding: 6px 10px 0;
-}
-
-.pl-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 5px 10px 6px;
-}
-
-.pl-split .pl-note {
-  padding: 4px 10px;
-}
-
-.subtasks-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.subtasks-editor-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.pl-work > .pl-note,
+.pl-work > .form-error {
   margin: 0;
-  padding-left: 18px;
+  padding: 6px 10px;
 }
 
-.subtasks-editor-row {
+.pl-work .sec {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pl-work .sec .r {
+  letter-spacing: 0;
+}
+
+.pl-work .sec > .btn {
+  margin-left: auto;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.pl-work .decision-subtask {
+  padding: 2px 10px 6px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+
+.pl-work .decision-subtask p {
+  margin: 0 0 4px 22px;
+  line-height: 1.45;
 }

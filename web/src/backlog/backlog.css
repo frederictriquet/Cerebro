@@ -940,6 +940,8 @@ li.task-line.selected {
 
 .decision-question-text {
   margin: 0;
+  /* The question on its first line, then its context. */
+  white-space: pre-line;
 }
 
 .decision-note {
@@ -948,6 +950,18 @@ li.task-line.selected {
 
 .decision-options {
   flex-wrap: wrap;
+}
+
+.decision-option {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.decision-option p {
+  margin: 0;
 }
 
 .decision-subtask details > summary {

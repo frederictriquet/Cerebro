@@ -1,11 +1,31 @@
 import { useState } from 'react';
 import type { TaskQuestion } from '../../../shared/analysis.ts';
+import type { AnalysisSummary } from '../../../shared/task-decision.ts';
 import { ActivityStatus } from '../ActivityStatus.tsx';
 import { useAsyncAction } from '../async-action.ts';
 import { Markdown } from '../Markdown.tsx';
 import { askDetails } from './decision-api.ts';
 
 // [SPEC-PL-3] « Demander des détails »: a question that is not clear enough to be answered is explained on its own card.
+
+/**
+ * [SPEC-PL-4] What a confirmation asks to judge: the reasons the analysis gave for its confidence. Details that were asked
+ * for say it better, and take their place.
+ */
+export function AnalysisReasons({ question, analysis }: { question: TaskQuestion; analysis: AnalysisSummary | null }) {
+  const reasons = analysis?.result?.reasons ?? [];
+  if (question.kind !== 'confirm' || reasons.length === 0 || (question.details?.text ?? '') !== '') return null;
+  return (
+    <div className="insp-why">
+      <p className="meta">Ce que dit l’analyse</p>
+      <ul className="insp-reasons">
+        {reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** What was explained about the question, under its text. */
 export function QuestionExplanation({ question }: { question: TaskQuestion }) {

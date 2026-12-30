@@ -620,6 +620,9 @@ export class TaskAnalysisStore {
           opened.push(this.question(confirmId) as TaskQuestion);
         } else {
           confirmId = openConfirm.id;
+          // What was explained speaks of the analysis before this one: another confidence makes it wrong.
+          if (text !== openConfirm.text && openConfirm.details?.status !== 'running')
+            sql.prepare('UPDATE task_questions SET details = NULL WHERE id = ?').run(confirmId);
           sql.prepare('UPDATE task_questions SET text = ? WHERE id = ?').run(text, confirmId);
         }
         for (const subtask of concerned) addPrerequisite.run(subtask.id, 'question', confirmId);

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { subtaskLabel, type TaskQuestion, type TaskSubtask } from '../../../shared/analysis.ts';
 import { SUBTASK_STATUS_LABELS, waitsFor } from './decision-model.ts';
 import { formatConfidence } from './triage-cell.ts';
@@ -9,10 +10,16 @@ export function DecisionSubtasks({
   subtasks,
   questions,
   threshold,
+  results = false,
+  aside = null,
 }: {
   subtasks: readonly TaskSubtask[];
   questions: readonly TaskQuestion[];
   threshold: number | null;
+  /** The result each must reach is read without opening it: what the owner decides on, on the Pipeline. */
+  results?: boolean;
+  /** Gestures beside the title. */
+  aside?: ReactNode;
 }) {
   if (subtasks.length === 0) return null;
   const order = subtasks.map((subtask) => subtask.id);
@@ -20,6 +27,7 @@ export function DecisionSubtasks({
     <section className="insp-sec" aria-label="Sous-tâches">
       <h3 className="sec">
         Sous-tâches <span className="r">{subtasks.length}</span>
+        {aside}
       </h3>
       <ol className="decision-subtasks">
         {subtasks.map((subtask) => {
@@ -45,8 +53,13 @@ export function DecisionSubtasks({
                   )}
                 </summary>
                 {subtask.detail === '' ? null : <p>{subtask.detail}</p>}
-                {subtask.doneCriterion === '' ? null : <p className="meta">Terminée quand : {subtask.doneCriterion}</p>}
+                {subtask.doneCriterion === '' || results ? null : (
+                  <p className="meta">Terminée quand : {subtask.doneCriterion}</p>
+                )}
               </details>
+              {results && subtask.doneCriterion !== '' ? (
+                <p className="meta decision-result">Terminée quand : {subtask.doneCriterion}</p>
+              ) : null}
               {waits.length === 0 ? null : <p className="meta decision-waits">Attend {waits.join(', ')}</p>}
             </li>
           );

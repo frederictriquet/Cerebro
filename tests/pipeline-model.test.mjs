@@ -4,6 +4,7 @@ import { test } from 'node:test';
 const {
   BOARD_COLUMNS,
   cardGestures,
+  cardAsks,
   cardWhy,
   COLUMN_RULES,
   dropOrder,
@@ -329,9 +330,9 @@ test('a moment of the history is the hour today, « hier » yesterday, the short
   );
 });
 
-test('what a card says under its title: the wait, with its tone, the rank in the queue, the question it asks', () => {
+test('what a card says under its title: the wait, with its tone, the rank in the queue', () => {
   const now = 10 * 60_000;
-  const why = (over, decisions) => cardWhy(card(over), now, decisions);
+  const why = (over) => cardWhy(card(over), now);
   assert.deepEqual(why({ column: 'task', waits: 'task', detail: 'attend a1b2·1' }), {
     text: 'attend a1b2·1',
     tone: 'i',
@@ -362,22 +363,20 @@ test('what a card says under its title: the wait, with its tone, the rank in the
     text: 'relecture facultative',
     tone: 'r',
   });
-  const asked = (kind, blocked) => [{ question: { id: 'q1', kind }, blockedSubtasks: blocked }];
-  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('confirm', 1)), {
-    text: 'confirmer · bloque 1',
-    tone: 'w',
-  });
-  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('question', 3)), {
-    text: 'question · bloque 3',
-    tone: 'w',
-  });
-  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('action', 0)), {
-    text: 'action',
-    tone: 'w',
-  });
-  assert.deepEqual(why({ column: 'answer', waits: 'you', questionId: 'q1' }, asked('session', 2)), {
-    text: 'question · bloque 2',
-    tone: 'w',
-  });
-  assert.equal(why({ column: 'answer', waits: 'you', questionId: 'gone', detail: 'x' }, asked('action', 1)).text, 'x');
+});
+
+test('[SPEC-PL-10] a card of « Attend ta réponse » lists what its task asks now: whether to start comes last', () => {
+  const ask = (id, kind, over = {}) => ({ question: { id, kind, taskId: 't1' }, ...over });
+  const decisions = [
+    ask('go', 'confirm'),
+    ask('q', 'question'),
+    ask('live', 'session'),
+    ask('soon', 'action', { after: [{ label: 'a1b2·1', title: 'Préparer' }] }),
+    { question: { id: 'other', kind: 'question', taskId: 't2' } },
+  ];
+  const ids = (questionId) => cardAsks(card({ column: 'answer', questionId }), decisions).map((e) => e.question.id);
+  assert.deepEqual(ids('go'), ['q', 'go'], 'neither the one of the session nor the one that cannot be done yet');
+  assert.deepEqual(ids('live'), ['live'], 'a question of a session has a card of its own');
+  assert.deepEqual(ids(null), [], 'work that stopped asks no question');
+  assert.deepEqual(ids('gone'), []);
 });

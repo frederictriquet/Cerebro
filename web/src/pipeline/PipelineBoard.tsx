@@ -5,8 +5,9 @@ import {
   type PipelineHistoryLine,
   type PipelineView,
 } from '../../../shared/pipeline.ts';
-import { analysisWaitingText, type PendingQuestion } from '../../../shared/analysis.ts';
+import { analysisWaitingText, isLater, type PendingQuestion } from '../../../shared/analysis.ts';
 import { TARGET_KEY } from '../backlog/target-project.ts';
+import { taskTitle } from '../backlog/tasks.ts';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { errorMessage } from '../format.ts';
 import { Help } from '../Help.tsx';
@@ -18,6 +19,7 @@ import { readStored } from '../storage.ts';
 import { useStore } from '../store.tsx';
 import {
   BOARD_COLUMNS,
+  cardAsks,
   cardGestures,
   cardWhy,
   COLUMN_RULES,
@@ -27,6 +29,7 @@ import {
   historyTime,
   isBlank,
   isMovable,
+  KIND_WORDS,
   stepOrders,
   type BoardColumn,
   type CardAction,
@@ -45,7 +48,7 @@ const REVIEW_GESTURES: ReadonlySet<CardAction> = new Set(['validate', 'session',
 const NOTES: Partial<Record<BoardColumn, string>> = {
   analysis: 'Chaque tâche créée est analysée aussitôt : sous-tâches, prérequis de chacune, questions.',
   answer:
-    'Tu réponds dans le panneau du même nom, sous les colonnes. Chaque réponse débloque aussitôt sa sous-tâche : elle part à la première place libre, ou à l’heure posée de sa tâche, à son tour si une session est imposée.',
+    'Choisis une tâche : ses questions et de quoi y répondre s’ouvrent sous les colonnes. « Plus tard » : les actions qu’une étape précédente doit d’abord rendre possibles, rien à faire d’ici là. Chaque réponse débloque aussitôt sa sous-tâche : elle part à la première place libre, ou à l’heure posée de sa tâche, à son tour si une session est imposée.',
   queue:
     'Une heure posée part à son heure si une place est libre, sinon en tête de file. Une session imposée prend les tâches de son epic dans l’ordre, sous-tâche par sous-tâche. Glisser une carte pour passer devant.',
   validate:
@@ -83,11 +86,14 @@ function Card({
   onDropOn: (dragged: string, target: string) => void;
 }) {
   // [SPEC-PL-7] What holds the integration or the update of the copy now, instead of the reason of the last attempt.
-  const waiting = heldEntry(card, useIntegrations().pending);
+  // A task that waits for an answer has it in its panel, with its gestures.
+  const pending = useIntegrations().pending;
+  const waiting = card.column === 'answer' ? undefined : heldEntry(card, pending);
   const updating = card.copyUpdate !== undefined;
   const movable = isMovable(card);
   const steps = movable && card.taskId !== null ? stepOrders(queue, card.taskId) : { up: null, down: null };
-  const why = cardWhy(card, now, decisions);
+  const why = cardWhy(card, now);
+  const asks = card.column === 'answer' ? cardAsks(card, decisions) : [];
   const title = card.subtask?.title ?? card.title;
   const working = card.column === 'running' && !card.byHand && !updating;
   // The buttons of the column « À valider » are always there; a card elsewhere shows its gestures once it is picked.
@@ -96,7 +102,7 @@ function Card({
     (gesture) => waiting === undefined || gesture.action !== (updating ? 'session' : 'validate'),
   );
   const always = card.column === 'validate' ? gestures.filter((gesture) => REVIEW_GESTURES.has(gesture.action)) : [];
-  const shown = picked ? gestures : always;
+  const shown = card.column === 'answer' ? [] : picked ? gestures : always;
   return (
     <li
       className={`pl-card${picked ? ' selected' : ''}${card.column === 'running' || card.byHand ? ' run' : ''}${movable ? ' movable' : ''}${card.optional ? ' optional' : ''}`}
@@ -168,6 +174,13 @@ function Card({
         </div>
       ) : waiting !== undefined ? (
         <IntegrationHold copy={waiting.copy} run={waiting.run} since={waiting.since} />
+      ) : asks.length > 0 ? (
+        asks.map(({ question }) => (
+          <div key={question.id} className="pl-r2" title={question.text}>
+            <span className="pl-why w">{KIND_WORDS[question.kind]}</span>
+            <span className="pl-trunc">{taskTitle(question.text)}</span>
+          </div>
+        ))
       ) : card.optional ? null : (
         <div className="pl-r2">
           <span className={`pl-why${updating ? '' : ' pl-trunc'} ${why.tone}`} title={why.text}>
@@ -264,6 +277,26 @@ function History({
           <span className="pl-trunc">
             <span className="pl-id">{line.label}</span> {line.text}
           </span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** « Plus tard »: the actions other steps have to make possible first, in no count; one opens its task below. */
+function Later({ items, onPick }: { items: readonly PendingQuestion[]; onPick: (taskId: string) => void }) {
+  if (items.length === 0) return null;
+  return (
+    <>
+      <div className="pl-sec">
+        Plus tard<span className="pl-end">{items.length}</span>
+      </div>
+      {items.map(({ question }) => (
+        <div key={question.id} className="pl-hist" title={question.text}>
+          <span>{question.taskId.slice(0, 4)}</span>
+          <button type="button" className="pl-name pl-trunc" onClick={() => onPick(question.taskId)}>
+            {taskTitle(question.text)}
+          </button>
         </div>
       ))}
     </>
@@ -428,6 +461,7 @@ export function Column({
         {column === 'analysis' ? (
           <History title="Dernières analyses" lines={view.recentAnalyses ?? []} now={now} />
         ) : null}
+        {column === 'answer' ? <Later items={view.decisions.filter(isLater)} onPick={onPick} /> : null}
         {column === 'answer' ? (
           <History title="Répondues aujourd’hui" lines={view.answeredToday ?? []} now={now} />
         ) : null}

@@ -190,6 +190,32 @@ test('a failure is told and keeps what was explained before; the confirmation ca
   assert.equal((await f.ask(f.question.id, { asked: 'x'.repeat(2001) })).statusCode, 400);
 });
 
+test('[SPEC-PL-4] a confirmation asked again with another confidence drops what was explained of the former one', (t) => {
+  for (const suffix of ['', '-wal', '-shm']) rmSync(join(dataDir, `cerebro.db${suffix}`), { force: true });
+  const db = new CerebroDatabase();
+  t.after(() => db.close());
+  const store = new TaskAnalysisStore(db);
+  const task = db.createTask(db.createProject('Alpha', root).id, 'Protéger l’instance', null);
+  const analyze = (confidence) => {
+    const analysis = store.enqueue(task.id, 'manual');
+    store.start(analysis.id, { version: taskVersion(task.text), agent: 'claude', model: null, effort: null });
+    const subtasks = [{ ...RESULT.subtasks[0], confidence }];
+    store.apply(db.getTask(task.id), analysis, parseAnalysisResult({ ...RESULT, subtasks }), {
+      threshold: 0.9,
+      launch: 'auto',
+    });
+    return store.questions(task.id).find((entry) => entry.kind === 'confirm');
+  };
+  const details = { status: 'done', asked: '', at: 1, text: 'Sa confiance est de 0,65.', options: [], error: null };
+  store.setDetails(analyze(0.65).id, details);
+  assert.equal(analyze(0.65).details.text, details.text, 'the same question keeps its explanation');
+  const changed = analyze(0.78);
+  assert.match(changed.text, /0,78/);
+  assert.equal(changed.details, null);
+  store.setDetails(changed.id, { ...details, status: 'running' });
+  assert.equal(analyze(0.7).details.status, 'running', 'a search under way ends by itself');
+});
+
 test('an answer that fits without the details is not refused because of them', async (t) => {
   const long = { ...EXPLAINED, options: [{ letter: 'A', detail: 'd'.repeat(500) }] };
   const f = await setup(t, async () => long, 'T'.repeat(MAX_TASK_LENGTH - 200));

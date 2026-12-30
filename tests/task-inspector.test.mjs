@@ -501,6 +501,9 @@ test('a confirmation has its letters and no « Autre »; a question of a session
     ['A', 'B', 'C'],
   );
   assert.match(confirmation, /décide du lancement de la tâche/);
+  const [reason] = scripted.decision.analyses[0].result.reasons;
+  assert.ok(confirmation.includes(`<li>${reason}</li>`), 'the reasons of the analysis, to decide on');
+  assert.ok(!html(h(QuestionBlock, questionProps())).includes('Ce que dit l’analyse'));
   assert.match(confirmation, />Envoyer la réponse<\/button>/);
   const asked = question('qs', { kind: 'session', text: 'Quel nom donner au fichier ?', options: [] });
   const session = html(h(QuestionBlock, questionProps({ question: asked, questions: [asked] })));
