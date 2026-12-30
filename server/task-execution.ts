@@ -282,14 +282,17 @@ export class TaskExecution {
     if (task === null) throw new ExecutionError(404, 'Tâche introuvable');
     if (run.status !== 'failed' && run.status !== 'active')
       throw new ExecutionError(409, 'Cette exécution ne peut pas être relancée.');
-    const current = analyses.subtasks(task.id).find((subtask) => subtask.status === 'in_progress');
-    if (current === undefined) throw new ExecutionError(409, 'Aucune sous-tâche en cours à relancer.');
-    if (current.sessionId !== null) {
+    const subtasks = analyses.subtasks(task.id);
+    const current = subtasks.find((subtask) => subtask.status === 'in_progress');
+    // A launch that failed took no sub-task: the one it was for is still to do and starts as it is.
+    const neverStarted = run.status === 'failed' && subtasks.some((subtask) => subtask.status === 'todo');
+    if (current === undefined && !neverStarted) throw new ExecutionError(409, 'Aucune sous-tâche en cours à relancer.');
+    if (current !== undefined && current.sessionId !== null) {
       const session = db.getSession(current.sessionId);
       if (session !== null && session.status !== 'exited') this.deps.kill(current.sessionId);
     }
     db.transaction(() => {
-      runs.setSubtask(current.id, { status: 'todo' });
+      if (current !== undefined) runs.setSubtask(current.id, { status: 'todo' });
       db.updateTask(task.id, { sessionId: null });
       runs.update(run.id, { status: 'active', reason: null });
     });

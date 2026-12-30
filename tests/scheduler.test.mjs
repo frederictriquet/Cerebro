@@ -44,7 +44,10 @@ function fixture({ maxSessions = 4, quota = 90, topics = false } = {}) {
     ...(topics ? { topics: collector } : {}),
     createSession: async (project, overrides, options) => {
       launched.push({ project, overrides, options });
-      if (failures.length) throw new Error(failures.shift());
+      if (failures.length) {
+        const failure = failures.shift();
+        throw failure instanceof Error ? failure : new Error(failure);
+      }
       const id = randomUUID();
       return db.createSession(
         {
@@ -429,6 +432,31 @@ test('a launch that fails is recorded on the run and never repeated by itself', 
   assert.equal(f.launched.length, 1, 'no automatic retry');
   assert.equal((await f.held())[id], undefined, 'the task leaves the queue until its owner decides');
   assert.equal((await f.scheduler.launch(id)).reason, 'Une exécution a échoué : relancez-la ou annulez-la');
+});
+
+test('[SPEC-PL-7] a launch that failed, first or between two sub-tasks, is told with the task and starts again by « Relancer »', async () => {
+  const f = fixture();
+  const { id, subtasks } = f.task(f.project(), [[0.95], [0.95]]);
+  const status = (index) => f.sql.prepare('SELECT status FROM task_subtasks WHERE id = ?').get(subtasks[index]).status;
+  const sent = () => f.db.withTriage([f.db.getTask(id)])[0];
+  f.failNext('Agent introuvable');
+  await f.scheduler.tick();
+  const [run] = f.scheduler.runs.list(id);
+  assert.deepEqual(sent().failedRun, { id: run.id, reason: 'Agent introuvable' });
+  assert.equal((await f.scheduler.execution.retry(run.id)).started, true);
+  assert.equal(status(0), 'in_progress');
+  assert.equal(sent().failedRun, null);
+
+  // The first sub-task is done; the launch of the next one hits a fault of the code.
+  f.scheduler.runs.setSubtask(subtasks[0], { status: 'done' });
+  f.db.updateTask(id, { sessionId: null });
+  f.failNext(new ReferenceError('settledActions is not defined'));
+  await f.scheduler.tick();
+  assert.deepEqual([status(0), status(1), sent().status], ['done', 'todo', 'started']);
+  assert.equal(sent().failedRun.reason, 'Erreur interne de Cerebro au lancement : settledActions is not defined');
+  assert.equal((await f.scheduler.execution.retry(run.id)).started, true);
+  assert.equal(status(1), 'in_progress');
+  assert.equal(f.scheduler.runs.list(id).length, 1, 'the same run');
 });
 
 test('a copy refused because the project changed is tried again before the run is classed as failed', async () => {

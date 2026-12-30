@@ -8,6 +8,7 @@ import {
   taskTitle,
 } from '../backlog/tasks.ts';
 import { errorMessage } from '../format.ts';
+import { retryRun } from '../pipeline/pipeline-api.ts';
 import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { go, href } from '../route.ts';
 import { useStore } from '../store.tsx';
@@ -54,6 +55,11 @@ export function MobileBacklog({ project }: { project: Project }) {
     setLaunching(task.id);
     setError(null);
     try {
+      // [SPEC-PL-7] A failed run goes on where it stopped, in its copy; another session would leave it behind.
+      if (task.failedRun) {
+        await retryRun(task.failedRun.id);
+        return;
+      }
       const session = await startTask(task.id, { ...project.sessionDefaults, prompt: task.text });
       go(`#/s/${session.id}`);
     } catch (err) {
@@ -115,7 +121,9 @@ function TaskItem({
   // pendant que sa session tourne (le serveur refuserait). Une commande ne crée pas de session : elle se lance depuis
   // la version complète.
   const sessionActive = task.status === 'started' && session !== undefined && session.status !== 'exited';
-  const startable = blockers.length === 0 && !sessionActive && !command && !onlyIntegrationLeft(task);
+  const failedRun = task.failedRun ?? null;
+  const startable =
+    failedRun !== null || (blockers.length === 0 && !sessionActive && !command && !onlyIntegrationLeft(task));
   return (
     <li className="m-task">
       <button type="button" className="m-task-title" aria-expanded={expanded} onClick={onToggle}>
@@ -132,11 +140,18 @@ function TaskItem({
       {blockers.length > 0 ? (
         <p className="m-task-blockers">Attend : {blockers.map((blocker) => taskLabel(blocker, 60)).join(' · ')}</p>
       ) : null}
+      {failedRun === null ? null : (
+        <p className="m-task-blockers">La tâche s’est arrêtée. {failedRun.reason ?? 'Aucune raison n’a été donnée.'}</p>
+      )}
       {expanded ? <pre className="m-task-text">{task.text}</pre> : null}
       <QuotaProposalNotice subject={{ taskId: task.id }} buttonClass="m-button" />
       {startable ? (
         <button type="button" className="m-button primary" disabled={launching !== null} onClick={onStart}>
-          {launching === task.id ? 'Lancement…' : task.status === 'started' ? 'Relancer' : 'Démarrer'}
+          {launching === task.id
+            ? 'Lancement…'
+            : failedRun !== null || task.status === 'started'
+              ? 'Relancer'
+              : 'Démarrer'}
         </button>
       ) : null}
       {error === null ? null : (

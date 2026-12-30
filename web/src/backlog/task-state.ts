@@ -67,10 +67,11 @@ export function taskState(task: Task, world: TaskWorld): TaskState {
     pill: taskPill(task, session, blockers.length > 0, world.conflicts ?? null),
     delegated,
     sessionActive,
-    // While its copy is held, a session by hand would work outside of it: what lifts the hold comes first.
+    // While its copy is held or its run has failed, a session by hand would work outside of it: what lifts the hold comes first.
     start:
       task.status !== 'done' &&
       (world.conflicts ?? null) === null &&
+      !task.failedRun &&
       !sessionActive &&
       !commandActive &&
       !delegated &&
@@ -111,6 +112,7 @@ export function executionLabel(task: Task, run: EpicRun | null): string {
     return run.singleSession === true ? `étape ${step} · session de l'epic` : `étape ${step}`;
   }
   if (task.execution?.type === 'command') return 'commande';
+  if (task.failedRun) return 'exécution arrêtée';
   return task.status === 'started' ? 'session lancée' : 'nouvelle session';
 }
 

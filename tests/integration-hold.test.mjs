@@ -351,8 +351,8 @@ test('[SPEC-PL-7] each reason an update cannot be made has its line and its butt
   });
   const own = blocked([copyDirty], { dirty: 1 });
   const cases = [
-    ['starting-content', starting, 'Retirer le contenu de départ…'],
-    ['copy-dirty', starting, 'Retirer le contenu de départ…'],
+    ['starting-content', starting, 'Retirer les changements recopiés…'],
+    ['copy-dirty', starting, 'Retirer les changements recopiés…'],
     ['copy-dirty', own, 'Commiter la copie…'],
     ['target', blocked([]), 'Choisir la branche…'],
     ['operation', blocked([]), 'Ouvrir la copie'],

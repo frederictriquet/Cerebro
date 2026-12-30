@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { Task } from '../../../shared/types.ts';
 import type { CopyTaskRun, WorktreeView } from '../../../shared/worktrees.ts';
 import { ActivityStatus } from '../ActivityStatus.tsx';
 import { useAsyncAction } from '../async-action.ts';
@@ -15,7 +16,7 @@ import {
   settleOperation,
   validateIntegration,
 } from './integration-api.ts';
-import { holdOf, type Hold, type HoldAction, type HoldLine } from './integration-model.ts';
+import { failedLine, holdOf, type Hold, type HoldAction, type HoldLine } from './integration-model.ts';
 import { useIntegrations } from './context.ts';
 import './integrations.css';
 
@@ -217,6 +218,17 @@ export function IntegrationHold({
         </p>
       )}
     </div>
+  );
+}
+
+/** The block of a task whose run failed: why, « Relancer » and « Annuler l’exécution ». */
+export function FailedRunHold({ run }: { run: NonNullable<Task['failedRun']> }) {
+  return (
+    <IntegrationHold
+      copy={null}
+      run={{ id: run.id, status: 'failed', review: false, reason: run.reason }}
+      hold={{ lines: [failedLine(run.reason)], note: null, validate: false }}
+    />
   );
 }
 

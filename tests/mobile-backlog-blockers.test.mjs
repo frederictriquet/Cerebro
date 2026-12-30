@@ -43,6 +43,15 @@ test('a task whose prerequisite is open in another project is blocked and cannot
   assert.doesNotMatch(html, /Ring the alarm<\/span><\/button>/, 'the tasks of other projects are not listed');
 });
 
+test('a task whose run failed says so, why, and is started again', () => {
+  const failed = task('failed', { status: 'started', failedRun: { id: 'r1', reason: 'Agent introuvable' } });
+  Object.assign(state, { tasks: [failed] });
+  const html = render();
+  assert.match(html, /task-status waiting">Bloquée/);
+  assert.match(html, /La tâche s’est arrêtée\. Agent introuvable/);
+  assert.match(html, />Relancer<\/button>/);
+});
+
 test('the same task starts once the prerequisite of the other project is finished', () => {
   const foreign = task('foreign', { projectId: 'q', text: 'Ring the alarm', status: 'done' });
   const waiting = task('waiting', { dependsOn: ['foreign'] });

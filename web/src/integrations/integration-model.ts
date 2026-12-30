@@ -74,6 +74,22 @@ export function holdLine(key: string, text: string, more: Partial<HoldLine> = {}
   return { key, text, files: [], more: 0, action: null, read: null, abandon: null, passing: false, ...more };
 }
 
+/** [SPEC-PL-7] The run of a task stopped on a failure: why, and what its owner can do, the same on every screen. */
+export function failedLine(reason: string | null): HoldLine {
+  return holdLine('failed', `La tâche s’est arrêtée. ${reason ?? 'Aucune raison n’a été donnée.'}`, {
+    action: {
+      kind: 'retry',
+      label: 'Relancer',
+      title: 'Une nouvelle session reprend la sous-tâche dans la même copie',
+    },
+    abandon: {
+      label: 'Annuler l’exécution',
+      title: 'Les sous-tâches restantes sont annulées ; la copie est gardée',
+      operation: null,
+    },
+  });
+}
+
 function openSession(id: string, title: string): HoldAction {
   return {
     kind: 'open-session',

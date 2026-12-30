@@ -156,7 +156,7 @@ export function onlyIntegrationLeft(task: Task): boolean {
 // Une tâche lancée suit l'état de sa session : « En cours » tant que l'agent travaille,
 // puis « À valider » une fois son travail fini (la clôture reste manuelle). [SPEC-PL-7] Une session arrêtée avant la
 // fin (erreur, sous-tâche non close) n'a rien à faire valider : « Session arrêtée ». Entre deux sous-tâches, aucune
-// session n'est ouverte et la tâche reste « En cours ». `conflicts` : ce que fait la session qui résout les conflits
+// session n'est ouverte et la tâche reste « En cours ». Une exécution en échec la dit « Bloquée », comme le Pipeline. `conflicts` : ce que fait la session qui résout les conflits
 // de sa copie, une fois le travail fini ou entre deux sous-tâches ; `held` : la mise à jour de la copie attend
 // l'utilisateur.
 export function taskPill(
@@ -165,6 +165,12 @@ export function taskPill(
   blocked: boolean,
   conflicts: CopyWork = null,
 ): TaskPill {
+  if (task.failedRun)
+    return {
+      label: 'Bloquée',
+      className: 'waiting',
+      title: `Son exécution s’est arrêtée : ${task.failedRun.reason ?? 'raison inconnue'}. Choisis la tâche pour la relancer ou l’annuler`,
+    };
   if (task.status === 'todo' && blocked) return { label: 'Bloquée', className: 'blocked' };
   if (task.status !== 'started') return { label: TASK_STATUS_LABEL[task.status], className: task.status };
   if (task.execution?.type === 'command') return { label: 'Commande — voir résultat', className: 'started' };

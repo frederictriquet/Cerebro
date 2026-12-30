@@ -32,6 +32,8 @@ export interface RowStatus {
  */
 export function rowStatus(task: Task, pill: TaskPill, cell: TriageCell | null): RowStatus {
   if (task.status === 'done') return { text: pill.label, tone: 'done', title: 'Cette tâche est terminée' };
+  // Stopped on a failure, before or after its first sub-task: the verdict no longer says what it waits for.
+  if (task.failedRun) return { text: pill.label, tone: 'waiting', title: pill.title ?? pill.label };
   if (task.status === 'started') {
     const tone = pill.className === 'waiting' || pill.className === 'review' ? pill.className : 'started';
     return { text: pill.label, tone, title: pill.title ?? `Cette tâche est ${pill.label.toLowerCase()}` };

@@ -604,7 +604,9 @@ export class Scheduler {
     }
     changed();
     const fail = (cause: unknown): LaunchResult => {
-      const reason = errorMessage(cause);
+      // A fault of the code says nothing to the owner by itself (« x is not defined »): name whose it is.
+      const internal = cause instanceof ReferenceError || cause instanceof TypeError;
+      const reason = `${internal ? 'Erreur interne de Cerebro au lancement : ' : ''}${errorMessage(cause)}`;
       this.runs.update(run.id, { status: 'failed', reason });
       this.db.recordTaskEvent(task.id, 'note', `Lancement impossible : ${reason}`);
       changed();

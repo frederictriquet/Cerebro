@@ -7,7 +7,7 @@ import { useAsyncAction } from '../async-action.ts';
 import { errorMessage } from '../format.ts';
 import { planTaskKey, requestFocus } from '../focus-request.ts';
 import { useIntegrations } from '../integrations/context.ts';
-import { TaskIntegrationHold } from '../integrations/IntegrationHold.tsx';
+import { FailedRunHold, TaskIntegrationHold } from '../integrations/IntegrationHold.tsx';
 import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { go, href, scopeHash } from '../route.ts';
 import { useStore } from '../store.tsx';
@@ -67,10 +67,20 @@ export function TaskHead({
   const progress = epic === undefined ? null : epicProgress(epic.id, tasks);
   const analyzable = isAnalyzable(task);
   const validated = task.validatedAt !== null;
-  const launchable = !confirmOpen && task.automation === 'auto' && task.status === 'todo' && task.sessionId === null;
+  // [SPEC-PL-7] The server refuses another launch until the failed run is started again or given up.
+  const failedRun = task.failedRun ?? null;
+  const launchable =
+    failedRun === null &&
+    !confirmOpen &&
+    task.automation === 'auto' &&
+    task.status === 'todo' &&
+    task.sessionId === null;
   const waitsForTasks = task.dependsOn.some((id) => tasks.some((other) => other.id === id && other.status !== 'done'));
-  const plannable = isPlannableTask(task);
-  const wait = task.status === 'started' ? (sessionWait(state.session) ?? sessionStop(task, state.session)) : null;
+  const plannable = failedRun === null && isPlannableTask(task);
+  const wait =
+    task.status === 'started' && failedRun === null
+      ? (sessionWait(state.session) ?? sessionStop(task, state.session))
+      : null;
   // What lifts the hold on its integration leads then, not a new session.
   const integrationHeld = useIntegrations().pending.some((entry) => entry.taskId === task.id);
   const { run, busy, error } = useAsyncAction(
@@ -246,11 +256,11 @@ export function TaskHead({
         </div>
       ) : null}
       <QuotaProposalNotice key={`quota:${task.id}`} subject={{ taskId: task.id }} className="in-inspector" />
-      <TaskIntegrationHold taskId={task.id} />
+      {failedRun === null ? <TaskIntegrationHold taskId={task.id} /> : <FailedRunHold run={failedRun} />}
       <div className="insp-gestures">
         {chips.map((chip, index) =>
           small(chip.key, chip.label, chip.onClick, {
-            primary: index === 0 && wait === null && !integrationHeld,
+            primary: index === 0 && wait === null && !integrationHeld && failedRun === null,
             title: chip.title,
             disabled: chip.disabled,
           }),

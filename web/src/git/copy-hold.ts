@@ -1,6 +1,13 @@
 import type { CopyTaskRun, PendingIntegration, WorktreeView } from '../../../shared/worktrees.ts';
 import { sessionTitle } from '../format.ts';
-import { blockLine, holdLine, holdOf, type Hold, type HoldLine } from '../integrations/integration-model.ts';
+import {
+  blockLine,
+  failedLine,
+  holdLine,
+  holdOf,
+  type Hold,
+  type HoldLine,
+} from '../integrations/integration-model.ts';
 import { finished, removalBlockers } from '../worktrees/model.ts';
 import { copyAtWork, operationNotice } from './copies.ts';
 
@@ -53,21 +60,7 @@ function standing(view: WorktreeView): { lines: HoldLine[]; keepsAction: boolean
         action: { kind: 'refresh', label: 'Réessayer', title: 'Relire l’état de la copie' },
       }),
     );
-  if (view.taskRun?.status === 'failed')
-    return alone(
-      holdLine('failed', `La tâche s’est arrêtée. ${view.taskRun.reason ?? 'Aucune raison n’a été donnée.'}`, {
-        action: {
-          kind: 'retry',
-          label: 'Relancer',
-          title: 'Une nouvelle session reprend la sous-tâche dans la même copie',
-        },
-        abandon: {
-          label: 'Annuler l’exécution',
-          title: 'Les sous-tâches restantes sont annulées ; la copie est gardée',
-          operation: null,
-        },
-      }),
-    );
+  if (view.taskRun?.status === 'failed') return alone(failedLine(view.taskRun.reason));
   if (copyAtWork(view) !== null || view.operation?.status === 'running') return null;
   const notice = operationNotice(view);
   if (notice?.tone === 'error') return alone(holdLine('operation', notice.text));

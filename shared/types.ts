@@ -630,6 +630,11 @@ export interface Task {
   runSettings: TaskRunSettings | null;
   /** [SPEC-PL-1] Verdict, confidence and counts of the analysis; null until a task has an analysis. */
   triage: TaskTriage | null;
+  /**
+   * [SPEC-PL-7] The run of the task that failed and waits for its owner, as the Pipeline shows it; null when none does.
+   * Absent from an older machine.
+   */
+  failedRun?: { id: string; reason: string | null } | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -1326,6 +1331,10 @@ export function parseTask(v: unknown): Task | null {
     subtasksEditedAt: typeof v.subtasksEditedAt === 'number' ? v.subtasksEditedAt : null,
     runSettings: parseTaskRunSettings(v.runSettings),
     triage: parseTaskTriage(v.triage),
+    failedRun:
+      isRecord(v.failedRun) && typeof v.failedRun.id === 'string'
+        ? { id: v.failedRun.id, reason: typeof v.failedRun.reason === 'string' ? v.failedRun.reason : null }
+        : null,
     createdAt,
     updatedAt,
   };

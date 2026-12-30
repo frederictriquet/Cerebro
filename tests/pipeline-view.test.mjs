@@ -284,6 +284,9 @@ test('a run shows where its session stands: at work, asking, waiting, ended its 
   assert.equal(only(cut).detail, 'Arrêt sur erreur : 400 faux refus');
   assert.deepEqual([only(failed).column, only(failed).waits], ['answer', 'you']);
   assert.match(only(failed).detail, /code 3/);
+  // The list, the Carte and the inspector read the same reason from the task ([SPEC-PL-7]).
+  const told = (task) => f.db.withTriage([f.db.getTask(task.id)])[0].failedRun;
+  assert.deepEqual([told(failed)?.reason, told(working)], [only(failed).detail, null]);
   assert.deepEqual([only(toRead).column, only(toRead).detail], ['validate', 'Relecture demandée']);
   assert.equal(view.waitingForYou, 5, 'asking, dialog, ended, cut, failed: what is to validate has its own count');
   assert.equal(view.nextPlace, `fin de ${only(working).label}`);

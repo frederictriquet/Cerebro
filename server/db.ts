@@ -1977,10 +1977,28 @@ export class CerebroDatabase {
     ).map((row) => taskFromRow(row, deps.get(row.id) ?? []));
   }
 
-  /** The tasks as the interface reads them, with their triage ([SPEC-PL-1]) computed from the analysis rows. */
+  /**
+   * The tasks as the interface reads them, with their triage ([SPEC-PL-1]) computed from the analysis rows and the run
+   * that failed ([SPEC-PL-7]): the list says « Bloquée » of the tasks the Pipeline says it of.
+   */
   withTriage(tasks: Task[]): Task[] {
     const triage = loadTriage(this.connection, tasks.length === 1 ? [(tasks[0] as Task).id] : null);
-    return tasks.map((task) => ({ ...task, triage: triage.get(task.id) ?? null }));
+    const failed = new Map(
+      (
+        this.connection
+          .prepare("SELECT id, task_id, reason FROM task_runs WHERE status = 'failed'")
+          .all() as unknown as {
+          id: string;
+          task_id: string;
+          reason: string | null;
+        }[]
+      ).map((row) => [row.task_id, { id: row.id, reason: row.reason }]),
+    );
+    return tasks.map((task) => ({
+      ...task,
+      triage: triage.get(task.id) ?? null,
+      failedRun: task.status !== 'done' && task.automation === 'auto' ? (failed.get(task.id) ?? null) : null,
+    }));
   }
 
   getTask(id: string): Task | null {

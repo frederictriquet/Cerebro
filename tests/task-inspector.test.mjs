@@ -68,6 +68,10 @@ const stubs = {
     },
   },
   'backlog/decision-api.ts': api,
+  'pipeline/pipeline-api.ts': {
+    retryRun: async (id) => calls.push(['retryRun', id]),
+    cancelRun: async (id) => calls.push(['cancelRun', id]),
+  },
   'LlmSelector.tsx': {
     LlmSelector: (props) => h('div', { 'data-stub': 'llm', 'data-value': JSON.stringify(props.value) }),
   },
@@ -106,8 +110,8 @@ const {
 } = await real.load('backlog/inspector-model.ts');
 const { verdictProblem } = await real.load('backlog/VerdictForm.tsx');
 const { effectiveRunSelection } = await real.load('backlog/run-selection.ts');
-const { taskState } = await real.load('backlog/task-state.ts');
-const { triageCell } = await real.load('backlog/triage-cell.ts');
+const { executionLabel, taskState } = await real.load('backlog/task-state.ts');
+const { rowStatus, triageCell } = await real.load('backlog/triage-cell.ts');
 const { AnalysisCard, LaterCard, QuestionBlock } = await real.load('backlog/DecisionCards.tsx');
 const { TaskInspector } = await real.load('backlog/TaskInspector.tsx');
 const { ExecutionTable: TableOf } = await real.load('backlog/ExecutionTable.tsx');
@@ -649,6 +653,37 @@ test('the head says that the session waits for its owner, leads to it and puts t
     assert.equal(banner(other).length, 0, `no banner while the session is ${status}`);
     assert.ok(!labels(other).includes('Ré-analyser'), `no analysis of a task under way: ${status}`);
   }
+});
+
+test('a task whose run failed is « Bloquée » as in the Pipeline, with the reason and what lifts it [SPEC-PL-7]', async () => {
+  full();
+  const over = { triage: triage({ openQuestions: 0, subtasksDone: 1, subtasksTotal: 7 }) };
+  const failedRun = { id: 'r1', reason: 'Agent introuvable' };
+  for (const status of ['started', 'todo']) {
+    const failed = task({ ...over, status, sessionId: null, failedRun });
+    const state = taskState(failed, { sessions: [], tasks: [], launching: new Set(), commandActive: false });
+    assert.equal(state.pill.label, 'Bloquée', status);
+    assert.match(state.pill.title, /Agent introuvable/);
+    assert.equal(state.start, null, 'a session by hand would leave the run behind');
+    assert.equal(rowStatus(failed, state.pill, triageCell(failed, 0.9, [])).text, 'Bloquée');
+    assert.equal(executionLabel(failed, null), 'exécution arrêtée');
+    const { tree } = await head({ task: failed, state }, [false]);
+    assert.match(text(tree), /La tâche s’est arrêtée\. Agent introuvable/);
+    calls.length = 0;
+    button(tree, 'Relancer').props.onClick();
+    button(tree, 'Annuler l’exécution').props.onClick();
+    await settle();
+    assert.deepEqual(calls, [
+      ['retryRun', 'r1'],
+      ['cancelRun', 'r1'],
+    ]);
+    assert.ok(!labels(tree).includes('Lancer'), 'the server would refuse it');
+  }
+  const healthy = task({ ...over, status: 'started', sessionId: null, failedRun: null });
+  assert.equal(
+    taskState(healthy, { sessions: [], tasks: [], launching: new Set(), commandActive: false }).pill.label,
+    'En cours',
+  );
 });
 
 test('a session stopped before the end says why and how to go on; finished work waits for its validation [SPEC-PL-7] [SPEC-PL-10]', async () => {
