@@ -174,7 +174,7 @@ Ajoutés au lot 4 (21/12/2026), détaillés dans [SPEC-PL-17] :
 - Non analysées en plus : tâche source d'une délégation, tâche de relecture d'epic ([SPEC-PL-2]).
 - Question sans sous-tâche visée : bloque toute la tâche ; décision trop longue refusée ; cycle dans la sortie rejeté ([SPEC-PL-3]).
 - Message direct d'une question de l'analyse : un par analyse, `notified_at` après envoi réussi, échec écrit dans l'historique de la tâche ; lien `#/p/<projet>/tasks/<tâche>` ([SPEC-SL-3], [SPEC-PL-13]).
-- Aucune notification du navigateur pour une question de l'analyse ni pour une proposition de topic ([SPEC-PL-3], [SPEC-TP-3]).
+- Aucune notification du navigateur pour une proposition de topic ([SPEC-TP-3]) ; une question de l'analyse en a une depuis le 30/12/2026 ([SPEC-PL-3]).
 - Redémarrage : une analyse `queued` repart ; projet en pause, analyse gardée ([SPEC-PL-14]).
 - Découpage : alias `sonnet`, effort `high` par défaut ; résolution de l'alias déduite, non vérifiée ([SPEC-PL-2]).
 - Liste à l'étroit : la colonne Exécution, puis le bouton de la ligne, quittent le tableau pour garder 28 caractères au titre ([SPEC-DP-3]).

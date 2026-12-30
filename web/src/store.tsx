@@ -19,6 +19,7 @@ import {
   sessionIsWatched,
   showAlertNotification,
   showFindingsNotification,
+  showOwnerCallNotification,
   updateAttentionFromSessions,
   writeDesktopNotif,
   writeMuted,
@@ -442,6 +443,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             setSessions((list) => upsertSession(list, msg.session));
             showFindingsNotification(msg.session);
             if (!mutedRef.current) playAlert('idle');
+            break;
+          case 'owner-call':
+            showOwnerCallNotification(msg.call);
+            if (!mutedRef.current) playAlert('waiting');
             break;
           case 'epic-run':
           case 'command-run':

@@ -3,6 +3,7 @@
 import { asNullableNumber, asNullableString, asNumber, asString, isRecord, parseItems } from './parse.ts';
 import type { CommandRun, EpicRun } from './backlog.ts';
 import { parseTaskTriage, type TaskTriage } from './analysis.ts';
+import { parseOwnerCall, type OwnerCall } from './owner-calls.ts';
 import { parseQuotaProposals, type QuotaProposal } from './quota-proposals.ts';
 import { parsePlanningSettings, type PlanningSettings } from './scheduler.ts';
 import { parseTopicProjectSettings, type TopicProjectSettings } from './topics.ts';
@@ -729,6 +730,9 @@ export type EventsMessage =
   | { type: 'topics' }
   // [SPEC-PL-12] The analysis of a task, its questions or its decisions changed.
   | { type: 'pipeline' }
+  // [SPEC-PL-3] A task began to wait for its owner: the page beeps and notifies. A server from before this message sends
+  // none.
+  | { type: 'owner-call'; call: OwnerCall }
   // [SPEC-AG-7] A scheduled item, one of its runs or the place of a to-do item in the grid changed.
   | { type: 'agenda' }
   | { type: 'git-sync' }
@@ -1594,6 +1598,10 @@ export function parseEventsMessage(v: unknown): EventsMessage | null {
       return { type: 'topics' };
     case 'pipeline':
       return { type: 'pipeline' };
+    case 'owner-call': {
+      const call = parseOwnerCall(v.call);
+      return call === null ? null : { type: 'owner-call', call };
+    }
     case 'agenda':
       return { type: 'agenda' };
     case 'git-sync':

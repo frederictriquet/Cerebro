@@ -58,7 +58,7 @@ export function NotificationsCard() {
       </Setting>
       <Setting
         label="Silence"
-        hint="Pendant une réunion Outlook en cours, ni bip ni toaster pour les sessions ; les alertes restent comptées."
+        hint="Pendant une réunion Outlook en cours, ni bip ni toaster pour les sessions et les tâches ; les alertes restent comptées."
         error={silenceError}
       >
         <label className="slack-toggle">

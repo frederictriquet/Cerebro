@@ -10,7 +10,13 @@ import {
   type SetStateAction,
 } from 'react';
 import { getMachines, wsUrl } from './api.ts';
-import { playAlert, readMuted, showAlertNotification, showFindingsNotification } from './notify.ts';
+import {
+  playAlert,
+  readMuted,
+  showAlertNotification,
+  showFindingsNotification,
+  showOwnerCallNotification,
+} from './notify.ts';
 import { attentionCounts, plural } from './format.ts';
 import { openReconnectingSocket } from './reconnectingSocket.ts';
 import { machineNameOf } from './machine-name.ts';
@@ -132,6 +138,10 @@ function startWatcher(target: WatchTarget, setState: Dispatch<SetStateAction<Rec
         case 'findings-available':
           showFindingsNotification(msg.session, target.machineId);
           if (!readMuted()) playAlert('idle');
+          break;
+        case 'owner-call':
+          showOwnerCallNotification(msg.call, target.machineId);
+          if (!readMuted()) playAlert('waiting');
           break;
       }
     },

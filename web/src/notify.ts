@@ -1,8 +1,9 @@
 import { attentionCounts, plural } from './format.ts';
-import { parseHash, parseMachine } from './route.ts';
+import { parseHash, parseMachine, taskHash } from './route.ts';
 import { alertsSilenced } from './meeting-state.ts';
 import { readFlag, writeFlag } from './storage.ts';
 import { stoppedByError } from '../../shared/sessions.ts';
+import type { OwnerCall } from '../../shared/owner-calls.ts';
 import type { Session } from '../../shared/types.ts';
 
 const MUTE_KEY = 'cerebro.mute';
@@ -106,6 +107,40 @@ export function showFindingsNotification(session: Session, machineId?: string | 
     notification.onclick = () => {
       window.focus();
       window.location.hash = sessionHash(session.id, target, 'findings');
+      notification.close();
+    };
+  } catch {
+    /* Notifications indisponibles. */
+  }
+}
+
+const CALL_HEADS: Record<OwnerCall['kind'], string> = {
+  question: 'une tâche attend ta réponse',
+  action: 'une tâche attend une action de ta part',
+  confirm: 'une tâche attend ta confirmation',
+  stopped: 'une tâche s’est arrêtée',
+};
+
+/** [SPEC-PL-3] A task began to wait for its owner: a click opens it. Nothing while the owner is looking at that task. */
+export function showOwnerCallNotification(call: OwnerCall, machineId?: string | null): void {
+  const target = machineId === undefined ? parseMachine(window.location.hash) : machineId;
+  if (!readDesktopNotif() || alertsSilenced()) return;
+  const route = parseHash(window.location.hash);
+  const shown =
+    route.kind === 'project' && route.taskId === call.taskId && parseMachine(window.location.hash) === target;
+  if (shown && document.visibilityState === 'visible' && document.hasFocus()) return;
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  const others = call.count > 1 ? ` (+${call.count - 1})` : '';
+  try {
+    const notification = new Notification(`Cerebro — ${CALL_HEADS[call.kind]}`, {
+      body: `${call.text}${others}\n${[call.title, call.projectName].filter(Boolean).join(' · ')}`,
+      tag: `task:${target ?? 'local'}:${call.taskId}`,
+      silent: true,
+    });
+    notification.onclick = () => {
+      window.focus();
+      const path = taskHash(call.projectId, call.taskId);
+      window.location.hash = target === null ? path : `#/m/${target}${path.slice(1)}`;
       notification.close();
     };
   } catch {

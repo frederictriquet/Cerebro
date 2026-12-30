@@ -298,6 +298,7 @@ const stubs = {
     sessionIsWatched: () => false,
     showAlertNotification() {},
     showFindingsNotification() {},
+    showOwnerCallNotification() {},
     updateAttentionFromSessions: () => () => {},
     writeDesktopNotif() {},
     writeMuted() {},

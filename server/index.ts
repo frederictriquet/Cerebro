@@ -21,6 +21,8 @@ import type { Catalog } from './catalog.ts';
 import { BIND_TOKEN, ensureDataDirs, HOST, PORT, ROOT } from './config.ts';
 import { CerebroDatabase } from './db.ts';
 import { installGeminiHook, installGrokHook } from './hooks.ts';
+import { OwnerCalls } from './owner-calls.ts';
+import { buildPipeline } from './pipeline.ts';
 import { PeerSync } from './peers.ts';
 import { workspaceFor } from './provenance.ts';
 import { secretMatches } from './secret-compare.ts';
@@ -186,7 +188,10 @@ export async function buildServer(
     const task = record?.type === 'task' ? (record.task as Task | undefined) : undefined;
     const sent = task === undefined ? event : { ...record, task: db.withTriage([task])[0] };
     for (const socket of eventSockets) sendSocket(socket, sent);
+    if (record?.type === 'pipeline' || record?.type === 'task') ownerCalls?.changed();
   };
+  // [SPEC-PL-3] Set once the scheduler, whose Pipeline it reads, is there.
+  let ownerCalls: OwnerCalls | null = null;
   // [SPEC-UI-1] The status bar says when `ps` cannot be read: the sessions then look dead without any visible cause.
   const stopProcFailure = onProcessReadingFailure((failure) => broadcast({ type: 'proc-failure', failure }));
   const peers = new PeerSync(db, () => broadcast({ type: 'peers' }));
@@ -298,6 +303,7 @@ export async function buildServer(
     await explainer?.stop();
     await topicClassifier?.stop();
     await quotaProposals.stop();
+    await ownerCalls?.stop();
     await scheduler.stop();
     clearInterval(purgeTimer);
     stopProcFailure();
@@ -530,7 +536,15 @@ export async function buildServer(
     },
   );
   scheduler.recover();
-  if (options.scheduler !== undefined) scheduler.start();
+  if (options.scheduler !== undefined) {
+    scheduler.start();
+    ownerCalls = new OwnerCalls(db, {
+      view: () => buildPipeline(db, scheduler, null),
+      onCall: (call) => broadcast({ type: 'owner-call', call }),
+      log: (cause, message) => app.log.error(cause, message),
+    });
+    ownerCalls.start();
+  }
   const quotaProposals = new QuotaProposals(db, {
     quotaCapPercent,
     queue: async () => (await scheduler.plan()).items,

@@ -587,12 +587,13 @@ const store = (overrides = {}) => ({
   ...overrides,
 });
 
-async function statusBar(state, trust = { enabled: true, setEnabled() {} }) {
+async function statusBar(state, trust = { enabled: true, setEnabled() {} }, permission = 'granted') {
   const { StatusBar } = await (
     await compile('frame/StatusBar')
   )({
     react,
     'react/jsx-runtime': jsx,
+    '../agenda/reminder-channels.ts': { notificationPermission: () => permission },
     '../ExtensionsDialog.tsx': { ExtensionsDialog: part('extensions-dialog') },
     '../format.ts': format,
     '../MachineSwitcher.tsx': { AppVersion: () => h('p', { className: 'app-version' }, 'Cerebro v1.0.0') },
@@ -652,6 +653,15 @@ test('la barre d’état dit une connexion perdue, le son coupé et les réglage
   assert.match(html, /status-button off"[^>]*aria-pressed="false"[^>]*>Notif<\/button>/);
   assert.match(html, /Trust …<\/button>/);
   assert.match(html, /Extensions 0<\/button>/);
+});
+
+test('la barre d’état dit que le navigateur n’affiche aucune notification, tant qu’elles sont activées', async () => {
+  const button = (html) => html.match(/<button[^>]*>(?:Notif[^<]*|Autoriser[^<]*)<\/button>/)?.[0] ?? '';
+  const trust = { enabled: true, setEnabled() {} };
+  assert.match(button(await statusBar(store(), trust, 'denied')), /failing"[^>]*>Notif bloquées</);
+  assert.match(button(await statusBar(store(), trust, 'default')), /failing"[^>]*>Autoriser les notifications</);
+  assert.match(button(await statusBar(store(), trust, 'unsupported')), /failing"[^>]*>Notif indisponibles</);
+  assert.doesNotMatch(button(await statusBar(store({ desktopNotif: false }), trust, 'denied')), /failing|bloquées/);
 });
 
 test('la barre d’état écrit pourquoi le serveur ne lit plus les processus, tant que la lecture échoue', async () => {

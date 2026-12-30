@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ExtensionsDialog } from '../ExtensionsDialog.tsx';
 import { AppVersion } from '../MachineSwitcher.tsx';
+import { notificationPermission } from '../agenda/reminder-channels.ts';
 import { useStore } from '../store.tsx';
 import { TrustFoldersPanel } from '../TrustFoldersSettings.tsx';
 import { UsageDetail, UsageSummary } from '../UsageGauges.tsx';
@@ -8,6 +9,47 @@ import { useMachineSettings } from './MachineSettings.tsx';
 import { PlannerItem } from './PlannerItem.tsx';
 import { Popover } from './Popover.tsx';
 import { SlackPanel } from './SlackPanel.tsx';
+
+/**
+ * [SPEC-PL-3] « Notif », and in red what keeps the browser from showing any notification: a switch that is on while the
+ * browser refuses would let the owner wait for a notice that never comes.
+ */
+function NotificationsButton({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const [, setAsked] = useState<NotificationPermission | null>(null);
+  // Read at each render: the browser changes it without telling the page.
+  const permission = on ? notificationPermission() : 'granted';
+  const [label, title] = {
+    granted: [
+      'Notif',
+      on
+        ? 'Couper les notifications système (toaster du bureau et son de l’OS)'
+        : 'Réactiver les notifications système',
+    ],
+    default: ['Autoriser les notifications', 'Le navigateur n’a pas encore l’autorisation de les afficher'],
+    denied: [
+      'Notif bloquées',
+      'Le navigateur refuse les notifications de Cerebro : autorise-les dans les réglages du site, à gauche de l’adresse. Un clic ici les coupe.',
+    ],
+    unsupported: [
+      'Notif indisponibles',
+      'Ce navigateur n’affiche pas de notifications système. Un clic ici les coupe.',
+    ],
+  }[permission];
+  return (
+    <button
+      type="button"
+      className={`status-item status-button${on ? '' : ' off'}${permission === 'granted' ? '' : ' failing'}`}
+      aria-pressed={on}
+      title={title}
+      onClick={() => {
+        if (permission === 'default') void Notification.requestPermission().then(setAsked);
+        else onChange(!on);
+      }}
+    >
+      {label}
+    </button>
+  );
+}
 
 /**
  * [SPEC-UI-1] Status bar: connection (and, in red, the reason why the server cannot read the processes while `ps`
@@ -84,19 +126,7 @@ export function StatusBar() {
       >
         Son
       </button>
-      <button
-        type="button"
-        className={`status-item status-button${desktopNotif ? '' : ' off'}`}
-        aria-pressed={desktopNotif}
-        title={
-          desktopNotif
-            ? 'Couper les notifications système (toaster du bureau et son de l’OS)'
-            : 'Réactiver les notifications système'
-        }
-        onClick={() => setDesktopNotif(!desktopNotif)}
-      >
-        Notif
-      </button>
+      <NotificationsButton on={desktopNotif} onChange={setDesktopNotif} />
       <Popover
         label="Trust"
         placement="top"

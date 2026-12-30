@@ -18,6 +18,7 @@ const stubs = {
     readMuted: () => true,
     showAlertNotification() {},
     showFindingsNotification() {},
+    showOwnerCallNotification() {},
   },
   'reconnectingSocket.ts': { openReconnectingSocket: () => ({ close() {} }) },
   'route.ts': { goMachine() {}, useMachine: () => current },

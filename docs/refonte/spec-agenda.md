@@ -50,7 +50,7 @@ Lot 6 du plan (`docs/refonte/PLAN.md`), après le planificateur du lot 5. Un poi
 - Message direct Slack coché par défaut quand le jeton du bot est défini et qu'aucune autre machine n'est déclarée (`remotes.json`) ; sinon décoché, avec la mention « à activer sur une seule machine » (choix de cette spec : deux machines qui lisent le même agenda enverraient chacune le rappel).
 - Bip et notification du navigateur : comportement actuel du widget (`beepAgenda`, notification `silent` au `tag` propre au rendez-vous, une fois par rendez-vous et par page), porté par la puce « prochaine réunion » de la barre du haut, montée sur tous les écrans. Les boutons cloche et haut-parleur passent dans l'en-tête de l'agenda (« Rappels : bip, notif, Slack »).
 - Message direct Slack : envoyé par le serveur, navigateur fermé compris, une fois par rendez-vous (début et titre) ; l'envoi est noté dans `calendar_reminders` pour ne pas se répéter après un redémarrage. Contenu : horaire, titre, lieu.
-- « Silence pendant les réunions Outlook » (Réglages › Notifications et son, décoché par défaut) : pendant une réunion en cours, les bips et notifications des sessions se taisent ; les alertes restent comptées. Un événement de 24 h ou plus ([SPEC-AG-1]) n'est pas une réunion : il n'a pas de rappel et ne déclenche pas le silence.
+- « Silence pendant les réunions Outlook » (Réglages › Notifications et son, décoché par défaut) : pendant une réunion en cours, les bips et notifications des sessions et des tâches ([SPEC-PL-3]) se taisent ; les alertes restent comptées. Un événement de 24 h ou plus ([SPEC-AG-1]) n'est pas une réunion : il n'a pas de rappel et ne déclenche pas le silence.
 
 ## [SPEC-AG-5] Rattrapage après une veille
 
