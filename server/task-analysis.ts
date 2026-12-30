@@ -109,7 +109,9 @@ export interface AnalyzerOptions {
   log?: (cause: unknown, message: string) => void;
 }
 
-async function pickAccountFromUsage(agent: Agent): Promise<{ account: string | null; load: number; name?: string }> {
+export async function pickAccountFromUsage(
+  agent: Agent,
+): Promise<{ account: string | null; load: number; name?: string }> {
   if (agent !== 'claude') return { account: null, load: 0 };
   const account = await chooseClaudeAccount();
   const load = usageTracker.claudeLoads().find((candidate) => candidate.id === account)?.load ?? 0;
@@ -136,6 +138,11 @@ export function analysisPrompt(
     task: { id: task.id, text: task.text },
     epic: epic === null ? null : { title: epic.title, description: epic.description },
     actionsAlreadyAnswered: settledActions(store.questions(task.id)),
+    questionsBeingDetailed: store
+      .questions(task.id)
+      .filter((question) => question.status === 'open' && (question.details ?? null) !== null)
+      .filter((question) => question.kind === 'question' || question.kind === 'action')
+      .map((question) => question.text),
     subtasksAlreadyStarted: frozen,
     openTasksOfTheProject: open.slice(0, MAX_LISTED_TASKS).map((other) => ({
       id: other.id,
@@ -155,6 +162,8 @@ export function analysisPrompt(
     '- `key` : nom court propre à chaque élément ; deux sous-tâches n’ont jamais la même clé, deux questions non plus.',
     '- `after` : clés des sous-tâches à terminer avant celle-ci. `questions` : clés des questions dont elle attend la réponse.',
     `- Pose maintenant, au plus ${MAX_QUESTIONS}, toutes les questions dont dépend le travail, y compris pour les dernières sous-tâches. \`kind: "question"\` propose des options (une seule marquée \`proposed\`) ; \`kind: "action"\` demande à l’utilisateur de faire lui-même quelque chose. \`blocks\` : clés des sous-tâches qui attendent la réponse. Ne repose pas une question déjà tranchée : les décisions prises figurent dans le texte de la tâche (« Décision du… »).`,
+    '- L’utilisateur lit une question sans avoir le code ni la tâche en tête. `text` : la question en une phrase courte, seule sur la première ligne ; puis une ligne vide et le contexte en deux à quatre phrases : ce qui se passe aujourd’hui, ce que cela provoque avec un exemple concret, et pourquoi il faut trancher. `detail` d’une option : ce qui change concrètement pour l’utilisateur, ce qui reste possible ou exposé, et ce que cela coûte. Emploie des mots courants ; explique tout sigle ou terme technique à sa première apparition.',
+    '- `questionsBeingDetailed` : questions encore ouvertes dont l’utilisateur a demandé des détails. Si l’une reste utile, repose-la avec exactement le même `text`.',
     '- `actionsAlreadyAnswered` : les actions déjà demandées à l’utilisateur (`request`) et ce qu’il en a dit (`answer`, `note`). Ne redemande jamais une action qu’il dit avoir faite, même formulée autrement, « s’il n’existe pas encore » ou pour la confirmer : tiens-la pour faite. S’il signale un problème, prévois une sous-tâche pour le traiter, ou ne demande que ce qui reste à faire de sa part.',
     '- `verdict` : `autonomous` si un agent peut tout faire seul, `human` si une réponse ou une action de l’utilisateur est nécessaire, `prerequisite` si la tâche attend une autre tâche. `confidence` : ta confiance globale.',
     '- `dependsOn` : identifiants, tels qu’écrits dans la liste, de tâches ouvertes du projet à terminer avant celle-ci. Liste vide s’il n’y en a pas. `files` : fichiers que le travail touchera. `reasons` : les raisons de ton verdict, une phrase chacune.',

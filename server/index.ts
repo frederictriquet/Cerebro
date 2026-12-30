@@ -60,6 +60,7 @@ import { ConflictSessions } from './conflict-sessions.ts';
 import { Scheduler, type SchedulerOptions } from './scheduler.ts';
 import { TaskWorkspaces } from './task-workspaces.ts';
 import { TaskAnalyzer, type AnalyzerOptions } from './task-analysis.ts';
+import { QuestionExplainer } from './question-details.ts';
 import { registerTaskRoutes } from './task-routes.ts';
 import { registerEpicRoutes } from './epic-routes.ts';
 import { registerBacklogRoutes } from './backlog-routes.ts';
@@ -294,6 +295,7 @@ export async function buildServer(
   app.addHook('onClose', async () => {
     detachDevRestart();
     await analyzer?.stop();
+    await explainer?.stop();
     await topicClassifier?.stop();
     await quotaProposals.stop();
     await scheduler.stop();
@@ -449,16 +451,26 @@ export async function buildServer(
   const autoFetch = new AutoFetch(db, pulls, pushes, () => broadcast({ type: 'git-sync' }));
   autoFetch.start({ immediate: options.autoFetch ?? options.refreshCatalog ?? false });
   epicRunner.initialize();
+  const analysisChanged = (taskId: string): void => {
+    const task = db.getTask(taskId);
+    if (task !== null) broadcast({ type: 'task', task });
+    broadcast({ type: 'pipeline' });
+  };
+  const explainer =
+    options.analyzer === undefined
+      ? null
+      : new QuestionExplainer(db, {
+          onChange: analysisChanged,
+          log: (cause, message) => app.log.error(cause, message),
+          ...options.analyzer,
+        });
+  explainer?.start();
   const analyzer =
     options.analyzer === undefined
       ? null
       : new TaskAnalyzer(db, {
           // The task leaves with its triage: the list, the cards and the inspector show the state of its analysis.
-          onChange: (taskId) => {
-            const task = db.getTask(taskId);
-            if (task !== null) broadcast({ type: 'task', task });
-            broadcast({ type: 'pipeline' });
-          },
+          onChange: analysisChanged,
           onQuestions: notifyAnalysisQuestions(
             db,
             notifier,
@@ -625,7 +637,7 @@ export async function buildServer(
   registerGlobalBacklogRoutes(context);
   registerDelegationRoutes(context);
   registerClaimRoutes(context);
-  registerAnalysisRoutes(context, () => analyzer?.poke(), scheduler);
+  registerAnalysisRoutes(context, () => analyzer?.poke(), scheduler, explainer);
   registerSchedulerRoutes(context, schedulerSettings, () => scheduler.poke());
   registerQuotaProposalRoutes(context, quotaProposals, scheduler);
   registerExecutionRoutes(context);

@@ -29,6 +29,11 @@ export function answerQuestion(questionId: string, answer: string, note: string)
   return apiParsed(apiPath`/api/task-questions/${questionId}/answer`, parseDecisionTask, post({ answer, note }));
 }
 
+/** [SPEC-PL-3] « Demander des détails »: the explanation is read with the decision once the agent has written it. */
+export async function askDetails(questionId: string, asked: string): Promise<void> {
+  await api(apiPath`/api/task-questions/${questionId}/details`, post({ asked }));
+}
+
 /**
  * « Lancer » ([SPEC-PL-4]): validates the task and starts its first ready sub-task at once, outside the caps. `force` is
  * « Lancer quand même »: the tasks it depends on are left out. The answer says why nothing started when that is so.

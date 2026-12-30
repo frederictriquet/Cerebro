@@ -5,6 +5,7 @@ import {
   type AnalysisWaiting,
   type AnalysisStatus,
   type AnalysisTrigger,
+  type QuestionDetails,
   type QuestionKind,
   type QuestionOption,
   type QuestionStatus,
@@ -79,6 +80,7 @@ interface QuestionRow {
   answered_at: number | null;
   delivered_at: number | null;
   notified_at: number | null;
+  details: string | null;
 }
 
 const analysisFromRow = (row: AnalysisRow): TaskAnalysis => ({
@@ -118,6 +120,7 @@ const questionFromRow = (row: QuestionRow): TaskQuestion => ({
   answeredAt: row.answered_at,
   deliveredAt: row.delivered_at,
   notifiedAt: row.notified_at,
+  details: row.details === null ? null : (JSON.parse(row.details) as QuestionDetails),
 });
 
 /** The settings of the project that decide whether a task asks for its owner's confirmation. */
@@ -326,6 +329,20 @@ export class TaskAnalysisStore {
     this.sql
       .prepare(`UPDATE task_questions SET status = 'answered', answer = ?, note = ?, answered_at = ? WHERE id = ?`)
       .run(answer, note, Date.now(), id);
+  }
+
+  /** [SPEC-PL-3] « Demander des détails »: the state of the request and what was explained. */
+  setDetails(id: string, details: QuestionDetails): void {
+    this.sql.prepare('UPDATE task_questions SET details = ? WHERE id = ?').run(JSON.stringify(details), id);
+  }
+
+  /** The questions whose details an agent was looking for. */
+  detailsRunning(): TaskQuestion[] {
+    return (
+      this.sql
+        .prepare(`SELECT * FROM task_questions WHERE json_extract(details, '$.status') = 'running'`)
+        .all() as unknown as QuestionRow[]
+    ).map(questionFromRow);
   }
 
   /** [SPEC-SL-3] The questions a direct message told the owner about: they are not told again. */

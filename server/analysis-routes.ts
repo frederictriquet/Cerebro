@@ -2,6 +2,7 @@ import type { FastifyReply } from 'fastify';
 import type { Task } from '../shared/types.ts';
 import { error } from './routes-util.ts';
 import type { RouteContext } from './route-context.ts';
+import type { QuestionExplainer } from './question-details.ts';
 import type { Scheduler } from './scheduler.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
 import { taskIneligibility } from './task-analysis.ts';
@@ -11,9 +12,14 @@ import { pendingQuestions } from './task-questions.ts';
 /**
  * [SPEC-PL-12] Routes of the analysis of the tasks: its history, « Ré-analyser », the questions and their answers,
  * « Lancer » (validation only until the scheduler of lot 5), « Je m'en charge », « Corriger le verdict ».
- * `wake` asks the analyzer to look at its queue; absent analyzer, the queue just waits.
+ * `wake` asks the analyzer to look at its queue; absent analyzer, the queue just waits. `explainer` is null then too.
  */
-export function registerAnalysisRoutes(context: RouteContext, wake: () => void, scheduler: Scheduler): void {
+export function registerAnalysisRoutes(
+  context: RouteContext,
+  wake: () => void,
+  scheduler: Scheduler,
+  explainer: QuestionExplainer | null,
+): void {
   const { app, db, broadcast } = context;
   const store = new TaskAnalysisStore(db);
   const decisions = new TaskDecisions(db, store);
@@ -67,6 +73,16 @@ export function registerAnalysisRoutes(context: RouteContext, wake: () => void, 
       // [SPEC-PL-9] The answer to a session's question is typed into it by the next pass.
       if (question.kind === 'session') scheduler.poke();
       return { task: db.withTriage([task])[0], question };
+    }),
+  );
+
+  // [SPEC-PL-3] « Demander des détails »: 202, the explanation comes with a `{type:'pipeline'}` event.
+  app.post<{ Params: { id: string } }>('/api/task-questions/:id/details', async (request, reply) =>
+    decide(reply, () => {
+      if (explainer === null) return error(reply, 503, 'L’analyse des tâches est arrêtée sur ce serveur');
+      const question = explainer.ask(request.params.id, request.body);
+      announce(question.taskId);
+      return reply.code(202).send({ question });
     }),
   );
 

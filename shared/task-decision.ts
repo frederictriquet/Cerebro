@@ -7,6 +7,7 @@ import {
   QUESTION_STATUSES,
   TASK_VERDICTS,
   type PendingQuestion,
+  type QuestionDetails,
   type QuestionOption,
   type TaskAnalysis,
   type TaskPrerequisite,
@@ -22,6 +23,19 @@ const strings = (v: unknown): string[] =>
 function parseOption(v: unknown): QuestionOption | null {
   if (!isRecord(v) || typeof v.label !== 'string') return null;
   return { label: v.label, detail: typeof v.detail === 'string' ? v.detail : '', proposed: v.proposed === true };
+}
+
+function parseDetails(v: unknown): QuestionDetails | null {
+  if (!isRecord(v) || (v.status !== 'running' && v.status !== 'done' && v.status !== 'failed')) return null;
+  return {
+    status: v.status,
+    asked: asString(v.asked) ?? '',
+    at: asNumber(v.at) ?? 0,
+    text: asString(v.text) ?? '',
+    // By position: an entry that is not a text counts as an option without details.
+    options: Array.isArray(v.options) ? v.options.map((option) => (typeof option === 'string' ? option : '')) : [],
+    error: asString(v.error),
+  };
 }
 
 export function parseTaskQuestion(v: unknown): TaskQuestion | null {
@@ -56,6 +70,7 @@ export function parseTaskQuestion(v: unknown): TaskQuestion | null {
     answeredAt: asNumber(v.answeredAt),
     deliveredAt: asNumber(v.deliveredAt),
     notifiedAt: asNumber(v.notifiedAt),
+    ...(v.details === undefined ? {} : { details: parseDetails(v.details) }),
   };
 }
 

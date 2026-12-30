@@ -27,7 +27,7 @@ function dayOf(now: Date): string {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 }
 
-function limited(value: unknown, field: string, required: boolean): string | null {
+export function limited(value: unknown, field: string, required: boolean): string | null {
   const blank = value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
   if (blank) {
     if (required) throw new DecisionError(400, `${field} attendu`);
@@ -107,7 +107,13 @@ export class TaskDecisions {
       .subtasks(task.id)
       .find((subtask) => subtask.prerequisites.some((p) => p.kind === 'question' && p.ref === question.id));
     const label = blocked === undefined ? task.id.slice(0, 4) : subtaskLabel(task.id, subtaskIds, blocked.id);
-    const text = `${task.text}${decisionParagraph(dayOf(new Date()), label, question.text, answer, note)}`;
+    // The owner chose on the details they asked for: the agents that follow read the same meaning. It is left out when
+    // the text of the task has no room for it, since nothing the owner typed could be shortened to make some.
+    const chosen = question.options.findIndex((option) => option.label === answer);
+    const added = (meaning: string): string =>
+      `${task.text}${decisionParagraph(dayOf(new Date()), label, question.text, answer, note, meaning)}`;
+    const full = added(question.details?.options[chosen] ?? '');
+    const text = full.length > MAX_TASK_LENGTH ? added('') : full;
     if (text.length > MAX_TASK_LENGTH)
       throw new DecisionError(
         400,

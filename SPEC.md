@@ -864,6 +864,7 @@ Code : `server/task-analysis.ts` (`TaskAnalyzer`, déclencheurs, file, appel de 
 Code : `server/task-decisions.ts` (`TaskDecisions`), `server/analysis-routes.ts`.
 
 - Répondre à une question (`POST /api/task-questions/:id/answer`, `{answer, note?}`) : transaction qui passe la question `answered` (le prérequis est levé aussitôt, une question qui n'est plus `open` ne bloque rien), ajoute au texte de la tâche « Décision du AAAA-MM-JJ (c2d8·2, <première ligne de la question>) : <réponse>. Précision : <note>. » (la sous-tâche nommée est la première qui attend la question, sinon la tâche), et note la réponse dans l'historique. Le texte ayant changé, l'analyse repart si le projet l'a réglé ainsi, et reprend la question répondue telle quelle. 404 question inconnue, 409 question qui n'est plus ouverte, 400 réponse absente ou texte final au-delà de `MAX_TASK_LENGTH` (20 000 caractères) : la question reste ouverte.
+- Demander des détails (`POST /api/task-questions/:id/details`, `{asked?}`, `server/question-details.ts`) : 202, puis `task_questions.details` (`QuestionDetails` : `running`, `done`, `failed`) et `{type:'pipeline'}` à la fin. 404 question inconnue, 409 question fermée, de session ou déjà en recherche, 400 texte de plus de 2 000 caractères, 503 sans analyseur. Un redémarrage pendant la recherche la passe en échec. La réponse qui suit ajoute « Sens de ce choix : <détail lu>. » avant « Précision ».
 - Une action (`kind: 'action'`) lève son prérequis sans toucher au texte ni lancer d'analyse ; sa réponse est « Fait » par défaut. Une confirmation n'accepte que ses trois options : « Lancer » valide la tâche, « Lancer, relecture à la fin » la valide et pose `runSettings.review`, « Je m'en charge » la sort de l'automatisation. Une question `session` se répond dans sa session (lot 5).
 - Valider une tâche (`validated_at`, événement `validated`) répond aussi aux confirmations qu'elle attendait ; la validation est gardée, une seconde n'écrase pas la première.
 
@@ -880,7 +881,7 @@ Code : `server/task-decisions.ts` (`TaskDecisions`), `server/analysis-routes.ts`
 | GET | /api/tasks/:id/analyses | analyses de la tâche, de la plus ancienne à la plus récente, corrections comprises |
 | GET | /api/tasks/:id/decision | `{task (avec triage), analyses, subtasks (avec prérequis), questions}` pour l'inspecteur de décision |
 | GET | /api/task-questions?status=open | questions ouvertes (`PendingQuestion`) : celles qui bloquent le plus de sous-tâches d'abord, puis les plus anciennes ; `task-questions` est une route relayée |
-| POST | /api/task-questions/:id/answer | voir [SPEC-PL-3] |
+| POST | /api/task-questions/:id/answer, /details | voir [SPEC-PL-3] |
 | POST | /api/tasks/:id/analyze | « Ré-analyser » : 202 `{queued}` (faux si une analyse attend déjà), 409 pour une tâche commencée ou terminée, de commande, de revue d'epic ou source d'une délégation |
 | POST | /api/projects/:id/analyze-open | « Analyser les N tâches ouvertes » : 202 `{queued}` ; seules les tâches jamais analysées et éligibles |
 | POST | /api/tasks/:id/verdict, /launch, /take-over | voir [SPEC-PL-4] |

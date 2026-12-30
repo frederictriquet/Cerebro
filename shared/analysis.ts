@@ -186,6 +186,23 @@ export interface TaskSubtask {
   updatedAt: number;
 }
 
+/**
+ * [SPEC-PL-3] « Demander des détails »: what an agent explained about an open question, at its owner's request. A
+ * second request replaces the first; what was explained before stays while the agent works and when it fails.
+ */
+export interface QuestionDetails {
+  status: 'running' | 'done' | 'failed';
+  /** What the owner said was not clear; empty when they asked for more without a word. */
+  asked: string;
+  at: number;
+  /** The explanation (Markdown); empty until one was received. */
+  text: string;
+  /** What each option means, in the order of the options of the question; empty: nothing more than its own detail. */
+  options: string[];
+  /** Why the last request failed. */
+  error: string | null;
+}
+
 /** [SPEC-PL-13] One row of `task_questions`. */
 export interface TaskQuestion {
   id: string;
@@ -202,6 +219,8 @@ export interface TaskQuestion {
   answeredAt: number | null;
   deliveredAt: number | null;
   notifiedAt: number | null;
+  /** Null: no detail was asked. Absent from an older machine, which cannot give any. */
+  details?: QuestionDetails | null;
 }
 
 /** The answer of the agent does not follow [SPEC-PL-2]: the message names what is wrong, for the analysis to show. */
@@ -547,11 +566,18 @@ export function decisionParagraph(
   question: string,
   answer: string,
   note: string | null,
+  /** What the owner read of the option they chose, when they asked for details. */
+  meaning = '',
 ): string {
   const title = taskExcerpt(question);
   const said = answer.trim().replace(/[.\s]+$/, '');
+  const read = meaning
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.\s]+$/, '');
+  const meant = read === '' ? '' : ` Sens de ce choix : ${read}.`;
   const extra = note === null || note.trim() === '' ? '' : ` Précision : ${note.trim().replace(/[.\s]+$/, '')}.`;
-  return `\n\nDécision du ${day} (${label}, ${title}) : ${said}.${extra}`;
+  return `\n\nDécision du ${day} (${label}, ${title}) : ${said}.${meant}${extra}`;
 }
 
 /** [SPEC-PL-3] An action its owner already did, or said something about: what was asked and what they answered. */

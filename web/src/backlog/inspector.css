@@ -295,6 +295,31 @@
   margin: 6px 0 4px;
   font-size: 12.5px;
   line-height: 1.4;
+  /* The question on its first line, then its context. */
+  white-space: pre-line;
+}
+
+.insp-explained {
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.insp-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 8px 0 0;
+}
+
+.insp-ask textarea {
+  width: 100%;
+  font-size: 12px;
+}
+
+.insp-ask .insp-gestures {
+  margin-top: 0;
 }
 
 .insp-opt {

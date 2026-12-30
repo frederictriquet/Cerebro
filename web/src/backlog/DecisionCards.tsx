@@ -7,6 +7,7 @@ import { formatDateTime, plural } from '../format.ts';
 import { answerQuestion } from './decision-api.ts';
 import { blockedLabels, QUESTION_KIND_LABELS, waitsFor } from './decision-model.ts';
 import { optionLetter } from './inspector-model.ts';
+import { AskDetails, QuestionExplanation } from './QuestionDetails.tsx';
 import type { TriageCell } from './triage-cell.ts';
 import { TriageMark } from './TriageMark.tsx';
 import './inspector.css';
@@ -117,6 +118,8 @@ export function QuestionBlock({
   reanalyzes: boolean;
 }) {
   const options = question.options;
+  // The details asked for say more than the option did: they take its place.
+  const detailOf = (index: number): string => question.details?.options[index] || (options[index]?.detail ?? '');
   const free = question.kind === 'question' || question.kind === 'session';
   const proposed = options.findIndex((option) => option.proposed);
   const [chosen, setChosen] = useState<string>(
@@ -150,6 +153,7 @@ export function QuestionBlock({
           {holds.length > 0 ? `Pour ${holds.join(', ')} : ` : ''}
           {question.text}
         </p>
+        <QuestionExplanation question={question} />
         {options.map((option, optionIndex) => (
           <button
             key={option.label}
@@ -165,10 +169,11 @@ export function QuestionBlock({
                 {option.label}
                 {option.proposed ? ' · proposé' : ''}
               </span>
-              {option.detail === '' ? null : <span className="insp-opt-detail">{option.detail}</span>}
+              {detailOf(optionIndex) === '' ? null : <span className="insp-opt-detail">{detailOf(optionIndex)}</span>}
             </span>
           </button>
         ))}
+        <AskDetails question={question} />
       </section>
       <section className="insp-sec" id={anchor} aria-label="Où répondre">
         <h3 className="sec">Où répondre</h3>

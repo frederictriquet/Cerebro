@@ -38,7 +38,7 @@ const backlog = {
   reportError: (message) => calls.push(['reportError', message]),
 };
 const api = Object.fromEntries(
-  ['answerQuestion', 'takeOverTask', 'analyzeTask', 'correctVerdict'].map((name) => [
+  ['answerQuestion', 'askDetails', 'takeOverTask', 'analyzeTask', 'correctVerdict'].map((name) => [
     name,
     async (...args) => calls.push([name, ...args]),
   ]),
@@ -457,6 +457,31 @@ test('a question is a card with its options as A, B, C, then « Où répondre »
   assert.ok(!next.includes('Décision humaine'));
   assert.ok(!next.includes('id="insp-answer'));
   assert.match(html(h(QuestionBlock, questionProps({ reanalyzes: false }))), />Envoyer la réponse<\/button>/);
+});
+
+test('[SPEC-PL-3] a question that is not clear can be explained from its card, and is answered on what was explained', async () => {
+  const shown = (over) => html(h(QuestionBlock, questionProps({ question: question('q1', over) })));
+  assert.match(shown({ details: null }), />Demander des détails…<\/button>/);
+  assert.match(shown({}), /disabled="" title="Le Cerebro de cette machine est trop ancien/);
+  assert.doesNotMatch(shown({ kind: 'session', options: [], details: null }), /Demander des détails/);
+  const running = { status: 'running', asked: 'Quels frais ?', at: 1, text: '', options: [], error: null };
+  assert.match(shown({ details: running }), /Recherche de détails en cours : « Quels frais \? »/);
+  const done = { ...running, status: 'done', text: 'Le **prestataire** encaisse.', options: ['', 'Sans abonnement'] };
+  const explained = shown({ details: done });
+  assert.match(explained, /insp-explained"?[^>]*>.*Le <strong>prestataire<\/strong> encaisse\./);
+  assert.match(explained, /insp-opt-detail">Frais fixes</, 'nothing more was said of it: its own detail stays');
+  assert.match(explained, /insp-opt-detail">Sans abonnement</);
+  assert.match(explained, />Demander d’autres détails…<\/button>/);
+  const failed = shown({ details: { ...done, status: 'failed', error: 'Délai dépassé' } });
+  assert.match(failed, /role="alert">Détails non obtenus : Délai dépassé/);
+  assert.match(failed, /encaisse/, 'what was explained before stays');
+
+  calls.length = 0;
+  const props = { question: question('q1', { details: null }) };
+  const { tree } = await interactive('backlog/QuestionDetails.tsx', 'AskDetails', props, [true, ' Quels frais ? ']);
+  button(tree, 'Demander').props.onClick();
+  await settle();
+  assert.deepEqual(calls, [['askDetails', 'q1', 'Quels frais ?']]);
 });
 
 test('an action whose turn has not come says after what, with nothing to answer', () => {
