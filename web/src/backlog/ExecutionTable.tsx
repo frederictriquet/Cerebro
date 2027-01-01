@@ -36,9 +36,10 @@ export function ExecutionTable({
   subtasks: readonly TaskSubtask[];
   threshold: number | null;
 }) {
-  const { agents, projects, updateTask } = useStore();
+  const { agents, projects, sessions, updateTask } = useStore();
   const [editing, setEditing] = useState<'model' | 'due' | null>(null);
   const project = projects.find((candidate) => candidate.id === task.projectId);
+  const session = sessions.find((candidate) => candidate.id === task.sessionId);
   const settings = task.runSettings ?? null;
   const selection = effectiveRunSelection(project, settings);
   const own =
@@ -102,7 +103,7 @@ export function ExecutionTable({
           </div>
         ) : null}
         <Row label="Compte">{accountLabel(settings)}</Row>
-        <Row label="Dossier">{folderLabel(project?.workspaceMode)}</Row>
+        <Row label="Dossier">{folderLabel(task, project?.workspaceMode, session)}</Row>
         {release === null ? null : (
           <Row label="Au déblocage">
             <span className="insp-release">

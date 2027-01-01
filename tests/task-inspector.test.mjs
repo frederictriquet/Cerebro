@@ -284,9 +284,14 @@ test('the model of the inspector names the letters, the epic progress, the descr
   assert.equal(modeLabel(task(), 2), 'une session par sous-tâche');
   assert.equal(modeLabel(task(), 1), 'nouvelle session');
   assert.equal(modeLabel(task(), 0), 'nouvelle session');
-  assert.equal(folderLabel('shared'), 'dossier du projet');
-  assert.equal(folderLabel('isolated'), 'copie isolée de la tâche');
-  assert.equal(folderLabel(undefined), 'copie isolée de la tâche');
+  // [SPEC-WS-2] The queue works in a copy of the task even in a project that works in its own folder.
+  assert.equal(folderLabel(task(), 'shared', undefined), 'copie isolée de la tâche');
+  assert.equal(folderLabel(task(), 'isolated', undefined), 'copie isolée de la tâche');
+  assert.equal(folderLabel(task(), 'shared', { subtaskId: 't1' }), 'copie isolée de la tâche');
+  assert.equal(folderLabel(task(), 'shared', { subtaskId: null }), 'dossier de la session');
+  assert.equal(folderLabel(task({ automation: 'manual' }), 'shared', { subtaskId: null }), 'dossier du projet');
+  assert.equal(folderLabel(task({ automation: 'manual' }), 'isolated', undefined), 'copie isolée de la tâche');
+  assert.equal(folderLabel(task({ execution: { type: 'command' } }), 'isolated', undefined), 'dossier du projet');
   assert.equal(accountLabel(null), 'auto, le moins chargé');
   assert.equal(accountLabel({ review: true }), 'auto, le moins chargé', 'no account chosen: the least loaded one');
   assert.equal(accountLabel({ account: null }), 'compte principal');
@@ -1016,6 +1021,13 @@ test('« Exécution » is a table of the mode, the model, the account, the folde
       ['Relecture', 'à la fin'],
       ['Échéance', 'aucune +1 j +1 sem. +1 mois'],
     ]);
+    const [project] = store.projects;
+    store.projects = [{ ...project, workspaceMode: 'shared' }];
+    try {
+      assert.match(html(h(TableOf, tableProps())), /<dt>Dossier<\/dt><dd>copie isolée de la tâche<\/dd>/);
+    } finally {
+      store.projects = [project];
+    }
     assert.ok(!markup.includes('<select'));
     assert.ok(!markup.includes('data-stub="llm"'), 'the buttons of the model open on a click, not before');
     assert.ok(!markup.includes('propre à la tâche'));

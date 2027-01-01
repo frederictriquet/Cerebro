@@ -1,5 +1,5 @@
 import type { TaskQuestion } from '../../../shared/analysis.ts';
-import type { AgentInfo, Task, TaskRunSettings, WorkspaceMode } from '../../../shared/types.ts';
+import type { AgentInfo, Session, Task, TaskRunSettings, WorkspaceMode } from '../../../shared/types.ts';
 import { formatConfidence } from './triage-cell.ts';
 import { llmChoices, type LlmSelection } from '../llm-choices.ts';
 
@@ -41,8 +41,19 @@ export function modeLabel(task: Task, subtasks: number): string {
   return subtasks > 1 ? 'une session par sous-tâche' : 'nouvelle session';
 }
 
-/** Where the sessions of a task work, from the mode of its project. */
-export function folderLabel(mode: WorkspaceMode | undefined): string {
+/**
+ * [SPEC-WS-2] Where a task is worked on. The queue gives each task a copy of its own, whatever the mode of its project;
+ * that mode decides only for the session an owner opens by hand. A command runs in the folder of the project. A task
+ * under way in a session the queue did not launch (an epic entrusted to it) is worked on where that session is.
+ */
+export function folderLabel(
+  task: Task,
+  mode: WorkspaceMode | undefined,
+  session: Pick<Session, 'subtaskId'> | undefined,
+): string {
+  if (task.execution?.type === 'command') return 'dossier du projet';
+  if (task.automation !== 'manual')
+    return session !== undefined && session.subtaskId === null ? 'dossier de la session' : 'copie isolée de la tâche';
   return mode === 'shared' ? 'dossier du projet' : 'copie isolée de la tâche';
 }
 
