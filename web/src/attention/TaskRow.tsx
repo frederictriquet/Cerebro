@@ -12,6 +12,7 @@ import { QuestionRow } from '../pipeline/QuestionRow.tsx';
 import { StoppedRow } from '../pipeline/StoppedRow.tsx';
 import { go, href, taskHash } from '../route.ts';
 import { StatusDot } from '../StatusDot.tsx';
+import { DeleteTask } from './DeleteTask.tsx';
 import { ownerTaskState, type OwnerTask } from './owner-tasks.ts';
 import '../backlog/inspector.css';
 import '../pipeline/pipeline.css';
@@ -93,6 +94,11 @@ export function TaskRow({
           </QuestionRow>
         ))}
       </ul>
+      {task.taskId === null ? null : (
+        <div className="at-actions">
+          <DeleteTask taskId={task.taskId} />
+        </div>
+      )}
       {error === null ? null : (
         <p className="form-error at-error" role="alert">
           {error}

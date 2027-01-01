@@ -73,6 +73,7 @@ const sessions = [
 const stub = () => null;
 const store = {
   projects,
+  tasks: [],
   sessions,
   extensions: [],
   connected: true,
@@ -116,6 +117,7 @@ const { AttentionRow } = await (
   '../QuotaProposalNotice.tsx': { QuotaProposalNotice: stub },
   '../pipeline/QuestionRow.tsx': { QuestionRow: stub },
   '../pipeline/pipeline.css': {},
+  './DeleteTask.tsx': { DeleteTask: () => null },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot: stub },
   '../store.tsx': { useStore: () => store },

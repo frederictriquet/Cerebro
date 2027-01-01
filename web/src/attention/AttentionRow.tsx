@@ -20,6 +20,7 @@ import { useStore } from '../store.tsx';
 import { parseSavedReports } from '../../../shared/backlog.ts';
 import type { PendingQuestion } from '../../../shared/analysis.ts';
 import type { Project } from '../../../shared/types.ts';
+import { DeleteTask } from './DeleteTask.tsx';
 import '../pipeline/pipeline.css';
 
 /** Same pause as the quick reply of the session view: some TUIs ignore an Enter pasted along with the text. */
@@ -55,6 +56,12 @@ export function AttentionRow({
   onStepValidated: () => Promise<void>;
 }) {
   const { session, kind, run } = item;
+  const { tasks } = useStore();
+  // The task whose sub-task this session works on: a session opened by hand is not deleted from here.
+  const task =
+    session.subtaskId !== null && (kind === 'turn' || kind === 'question')
+      ? tasks.find((entry) => entry.sessionId === session.id)
+      : undefined;
   const quote = attentionQuote(item);
   const [expanded, setExpanded] = useState(false);
   const message = turnMessage(session);
@@ -166,6 +173,7 @@ export function AttentionRow({
             onToggle={() => setExpanded((open) => !open)}
           />
         ) : null}
+        {task === undefined ? null : <DeleteTask taskId={task.id} />}
         <a className="btn at-open" href={href(`#/s/${session.id}`)} onClick={onNavigate}>
           Ouvrir la session
         </a>

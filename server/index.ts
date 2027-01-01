@@ -513,7 +513,7 @@ export async function buildServer(
       kill: (sessionId) => sessions.kill(sessionId),
       alert: (sessionId, reason) => sessions.alertAttention(sessionId, reason),
       type: (sessionId, text) => typeIntoSession(sessions, sessionId, text),
-      deleteSession: (sessionId) => sessions.delete(sessionId),
+      deleteSession: (sessionId) => sessions.delete(sessionId, { withTask: true }),
       resolveConflicts: async (taskId) => {
         const copy = worktrees.taskCopy(taskId);
         if (copy === null) throw new Error('La copie de la tâche est introuvable.');

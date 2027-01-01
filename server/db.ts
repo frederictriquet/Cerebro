@@ -1956,11 +1956,12 @@ export class CerebroDatabase {
     return Number(row.count);
   }
 
-  deleteSession(id: string): boolean {
+  /** `withTask`: it goes with the task it worked on, whatever its own follow-up still lists ([SPEC-PL-7]). */
+  deleteSession(id: string, { withTask = false } = {}): boolean {
     if (this.getSession(id)?.protected) {
       throw new SessionProtectionError('Session protégée. Décochez sa protection avant de la supprimer.');
     }
-    const open = this.openSubtaskCount(id);
+    const open = withTask ? 0 : this.openSubtaskCount(id);
     if (open > 0) throw new SessionProtectionError(openSubtasksMessage(open));
     return Number(this.connection.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes) > 0;
   }

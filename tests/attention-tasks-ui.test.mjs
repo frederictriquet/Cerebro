@@ -7,12 +7,14 @@ import { createTree, expand, fakeReact, findAll, h, settle, textOf } from './fix
 // [SPEC-UI-3] « À traiter » is the one place that lists what waits for the owner: the sessions, and what the tasks ask.
 globalThis.window = { location: { hash: '' } };
 const NOW = 1_800_000_000_000;
-const world = { sessions: [], questions: [], questionsError: null, held: [] };
+const world = { sessions: [], tasks: [], questions: [], questionsError: null, held: [] };
 const project = { id: 'p1', name: 'Alpha', color: '#e25c6a' };
 const stubs = {
   'store.tsx': {
     useStore: () => ({
       sessions: world.sessions,
+      tasks: world.tasks,
+      deleteTask: async (id) => world.onDelete(id),
       questions: world.questions,
       questionsError: world.questionsError,
       projects: [project],
@@ -236,6 +238,40 @@ test('the question of a session without sub-task is read whole and answered on i
   } finally {
     world.sessions = [];
   }
+});
+
+test('a task is deleted from its row, whether its session stopped or the task itself asks', async () => {
+  world.sessions = [session('s1', { subtaskId: 'st' }), session('s2'), session('s3', { subtaskId: 'gone' })];
+  world.tasks = [
+    { id: 'b8e8aaaa', sessionId: 's1' },
+    { id: 'hand', sessionId: 's2' },
+  ];
+  try {
+    const html = panel(reading([asked('q', { taskTitle: 'Autre' }, { taskId: 'c2d8aaaa' })]));
+    const rows = html.split('<li class="at-row').slice(1);
+    const row = (text) => rows.find((part) => part.includes(text));
+    assert.match(row('Session s1<'), /Supprimer la tâche/);
+    assert.doesNotMatch(row('Session s2<'), /Supprimer/, 'the session was opened by hand');
+    assert.doesNotMatch(row('Session s3<'), /Supprimer/, 'its task is unknown');
+    assert.match(row('data-kind="task"'), /Supprimer la tâche/);
+  } finally {
+    world.sessions = [];
+    world.tasks = [];
+  }
+
+  // The click only starts the countdown of the button; the refusal of the server is written on the row.
+  const calls = [];
+  world.onDelete = (id) => {
+    calls.push(id);
+    throw new Error('Une session de cette tâche est protégée.');
+  };
+  const fake = fakeReact();
+  const { DeleteTask } = await createTree(stubs, fake.react).load('attention/DeleteTask.tsx');
+  const button = findAll(DeleteTask({ taskId: 'b8e8aaaa' }), (node) => node.props?.onAction !== undefined)[0];
+  button.props.onAction();
+  await settle();
+  assert.deepEqual(calls, ['b8e8aaaa']);
+  assert.ok(fake.updates.some((update) => update.value === 'Une session de cette tâche est protégée.'));
 });
 
 test('« Terminées » leaves the tasks out, and an unread or failed Pipeline never says that nothing waits', () => {

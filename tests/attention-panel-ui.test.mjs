@@ -116,6 +116,7 @@ const store = {
     return current;
   },
   projects,
+  tasks: [],
   markSeen: async () => {},
   sendSessionInput: async () => {},
   answerSessionQuestions: async () => {},
@@ -153,6 +154,7 @@ const { AttentionRow } = await (
   // Its own test is tests/attention-tasks-ui.test.mjs.
   '../pipeline/QuestionRow.tsx': { QuestionRow: () => null },
   '../pipeline/pipeline.css': {},
+  './DeleteTask.tsx': { DeleteTask: () => null },
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot },
   '../store.tsx': { useStore: () => store },

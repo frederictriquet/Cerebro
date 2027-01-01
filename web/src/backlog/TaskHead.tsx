@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Task } from '../../../shared/types.ts';
 import { ClaimToSessionButton } from '../ClaimControls.tsx';
+import { DELETE_TASK_HINT } from '../attention/DeleteTask.tsx';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
 import { isPlannableTask } from '../agenda/drop-model.ts';
 import { useAsyncAction } from '../async-action.ts';
@@ -190,7 +191,11 @@ export function TaskHead({
       act(() => updateTask(task.id, { status: task.status === 'done' ? 'todo' : 'done' }), 'Modification impossible'),
     ),
     small('edit', 'Éditer', onEdit),
-    <DelayedActionButton key="delete" onAction={() => act(() => deleteTask(task.id), 'Suppression impossible')}>
+    <DelayedActionButton
+      key="delete"
+      title={DELETE_TASK_HINT}
+      onAction={() => act(() => deleteTask(task.id), 'Suppression impossible')}
+    >
       Supprimer
     </DelayedActionButton>,
   );

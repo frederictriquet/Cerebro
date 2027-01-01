@@ -2,10 +2,11 @@ import { taskExcerpt, type TaskQuestion, type TaskSubtask } from '../shared/anal
 import { requestName } from '../shared/launch-message.ts';
 import type { TaskRun } from '../shared/scheduler.ts';
 import { INTEGRATION_CONFLICTS, type ConflictLaunch, type CopyUpdateHold } from '../shared/worktrees.ts';
-import type { Task } from '../shared/types.ts';
+import { HEURISTIC_IDLE_REASON, UNCONFIRMED_IDLE_REASON } from '../shared/sessions.ts';
+import type { Session, Task } from '../shared/types.ts';
 import { ConflictSessionError } from './conflict-sessions.ts';
 import { COPY_UPDATING } from './copy-update.ts';
-import type { CerebroDatabase } from './db.ts';
+import { SessionProtectionError, type CerebroDatabase } from './db.ts';
 import type { TaskAnalysisStore } from './task-analysis-store.ts';
 import type { TaskRunStore } from './task-runs.ts';
 import type { CopyUpdate, CopyUpdateReading, TaskWorkspaces } from './task-workspaces.ts';
@@ -29,6 +30,13 @@ export class NoSubtaskError extends ExecutionError {
   constructor() {
     super(409, noSubtaskMessage('--step-done et --step-fail'));
   }
+}
+
+/** The session waits for its owner or said its turn is over: a screen gone quiet proves neither. */
+function turnIsOver(session: Session): boolean {
+  if (session.status === 'waiting') return true;
+  const { attentionReason: reason } = session;
+  return session.status === 'idle' && reason !== HEURISTIC_IDLE_REASON && reason !== UNCONFIRMED_IDLE_REASON;
 }
 
 export interface ExecutionDeps {
@@ -909,14 +917,23 @@ export class TaskExecution {
     }
   }
 
-  /** The closed sessions of tasks about to be deleted go with them ([SPEC-PL-7]); a session still at work stays. */
-  async forgetSessions(taskIds: readonly string[]): Promise<void> {
+  /**
+   * The closed sessions of tasks about to be deleted go with them ([SPEC-PL-7]); a session still at work stays.
+   * `open`: so do the ones left open once their turn is over, which would go on asking for a task that is gone
+   * ([SPEC-UI-3]). A protected one refuses it all before anything is deleted.
+   */
+  async forgetSessions(taskIds: readonly string[], { open = false } = {}): Promise<void> {
     const { db, analyses } = this.deps;
-    for (const taskId of taskIds)
-      for (const subtask of analyses.subtasks(taskId)) {
-        const session = subtask.sessionId === null ? null : db.getSession(subtask.sessionId);
-        if (session !== null && session.status === 'exited') await this.deps.deleteSession(session.id);
-      }
+    const ids = taskIds.flatMap((taskId) => analyses.subtasks(taskId).map((subtask) => subtask.sessionId));
+    const sessions = [...new Set(ids)]
+      .map((id) => (id === null ? null : db.getSession(id)))
+      .filter((session) => session !== null)
+      .filter((session) => session.status === 'exited' || (open && turnIsOver(session)));
+    if (sessions.some((session) => session.protected))
+      throw new SessionProtectionError(
+        'Une session de cette tâche est protégée. Décochez sa protection avant de supprimer la tâche.',
+      );
+    for (const session of sessions) await this.deps.deleteSession(session.id);
   }
 
   async stop(): Promise<void> {

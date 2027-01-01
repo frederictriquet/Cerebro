@@ -1471,13 +1471,14 @@ export class SessionManager {
     return { deleted: deletable.length, kept: sessions.length - deletable.length };
   }
 
-  async delete(id: string): Promise<boolean> {
+  /** `withTask`: deleted with its task or long after it, not by hand: its open follow-up does not stop it. */
+  async delete(id: string, { withTask = false } = {}): Promise<boolean> {
     const session = this.db.getSession(id);
     if (session === null) return false;
     if (session.protected)
       throw new SessionProtectionError('Session protégée. Décochez sa protection avant de la supprimer.');
     // Checked before stopping anything: a refused deletion leaves the session running.
-    const openSubtasks = this.db.openSubtaskCount(id);
+    const openSubtasks = withTask ? 0 : this.db.openSubtaskCount(id);
     if (openSubtasks > 0) throw new SessionProtectionError(openSubtasksMessage(openSubtasks));
     if (this.deleting.has(id)) throw new SessionProtectionError('Suppression déjà en cours pour cette session.');
     this.deleting.add(id);
@@ -1492,7 +1493,7 @@ export class SessionManager {
         .listTasks()
         .filter((task) => task.sessionId === id)
         .map((task) => task.id);
-      this.db.deleteSession(id);
+      this.db.deleteSession(id, { withTask });
       this.onSessionReleased(id, root);
       this.cleanupAllArtifacts(id);
       this.questions.delete(id);

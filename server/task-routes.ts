@@ -11,7 +11,7 @@ import {
 } from '../shared/types.ts';
 import { asRecord } from './util.ts';
 import { error } from './routes-util.ts';
-import { badRequest, conflict, type RouteContext } from './route-context.ts';
+import { badRequest, conflict, orError, type RouteContext } from './route-context.ts';
 
 export const MAX_TASK_LENGTH = 20_000;
 const TASK_STATUSES: readonly TaskStatus[] = ['todo', 'started', 'done'];
@@ -256,7 +256,10 @@ export function registerTaskRoutes(ctx: RouteContext): void {
       return error(reply, 409, 'Arrêtez la commande avant de supprimer cette tâche.');
     const dependents = db.listDependents(request.params.id);
     if (db.getTask(request.params.id) === null) return error(reply, 404, 'Tâche introuvable');
-    await scheduler.execution.forgetSessions([request.params.id]);
+    const forgotten = await orError(reply, () =>
+      scheduler.execution.forgetSessions([request.params.id], { open: true }),
+    );
+    if (!forgotten.ok) return forgotten.reply;
     if (!db.deleteTask(request.params.id)) return error(reply, 404, 'Tâche introuvable');
     broadcast({ type: 'task-deleted', id: request.params.id });
     broadcastTasks(dependents);

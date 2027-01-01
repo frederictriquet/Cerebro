@@ -188,6 +188,41 @@ test('deleting a task deletes the closed sessions of its sub-tasks and leaves th
   assert.equal(db.getSession(completed.session.id), null);
 });
 
+test('[SPEC-UI-3] deleting a task deletes its sessions whose turn is over, and a protected one refuses it all', async (t) => {
+  const app = await buildServer();
+  t.after(() => app.close());
+  const db = new CerebroDatabase();
+  t.after(() => db.close());
+  const project = db.createProject('Alpha', root);
+  const remove = (task) => app.inject({ method: 'DELETE', url: `/api/tasks/${task.id}` });
+
+  const over = working(db, project, { status: 'idle', runStatus: 'failed' });
+  db.updateSession(over.session.id, { attention: true, attentionReason: 'Tour terminé' });
+  // The follow-up the agent left open stops a deletion by hand, not the one of its task ([SPEC-PL-7]).
+  db.connection
+    .prepare(
+      "INSERT INTO session_tasks (id, session_id, title, status, created_at, updated_at) VALUES ('st', ?, 'Reste', 'todo', 0, 0)",
+    )
+    .run(over.session.id);
+  const response = await remove(over.task);
+  assert.equal(response.statusCode, 204, response.body);
+  assert.equal(db.getTask(over.task.id), null);
+  assert.equal(db.getSession(over.session.id), null, 'nothing is left to answer');
+
+  const silent = working(db, project, { status: 'idle' });
+  db.updateSession(silent.session.id, { attentionReason: 'Inactif (heuristique)' });
+  assert.equal((await remove(silent.task)).statusCode, 204);
+  assert.notEqual(db.getSession(silent.session.id), null, 'a quiet screen does not prove that the work is over');
+
+  const kept = working(db, project, { status: 'idle' });
+  db.updateSession(kept.session.id, { attentionReason: 'Tour terminé' });
+  db.setSessionProtected(kept.session.id, true);
+  const refused = await remove(kept.task);
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /protégée/);
+  assert.notEqual(db.getTask(kept.task.id), null, 'nothing is deleted');
+});
+
 test('[SPEC-PL-9] a sub-task session that asks keeps its question, the owner answers it, a hand-typed prompt settles it', async (t) => {
   const app = await buildServer();
   t.after(() => app.close());
