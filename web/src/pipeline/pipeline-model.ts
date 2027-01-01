@@ -222,6 +222,15 @@ export interface CardGesture {
   primary?: boolean;
 }
 
+/**
+ * [SPEC-PL-10] « Sous-tâche 3 : Stabiliser la découpe »: the step a card stands for, under the title of its task. Null for
+ * the only sub-task of a task, which the title already tells.
+ */
+export function cardStep(card: Pick<PipelineCard, 'subtask'>): string | null {
+  const step = card.subtask;
+  return step === null || step.total < 2 ? null : `Sous-tâche ${step.position} : ${step.title}`;
+}
+
 /** What a card offers, by where it stands: the actions of [SPEC-PL-7] on a run, « Classer » on an optional review. */
 export function cardGestures(card: PipelineCard): CardGesture[] {
   const gestures: CardGesture[] = [];

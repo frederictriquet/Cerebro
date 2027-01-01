@@ -21,6 +21,7 @@ import {
   BOARD_COLUMNS,
   cardAsks,
   cardGestures,
+  cardStep,
   cardWhy,
   COLUMN_RULES,
   columnCount,
@@ -94,7 +95,7 @@ function Card({
   const steps = movable && card.taskId !== null ? stepOrders(queue, card.taskId) : { up: null, down: null };
   const why = cardWhy(card, now);
   const asks = card.column === 'answer' ? cardAsks(card, decisions) : [];
-  const title = card.subtask?.title ?? card.title;
+  const step = cardStep(card);
   const working = card.column === 'running' && !card.byHand && !updating;
   // The buttons of the column « À valider » are always there; a card elsewhere shows its gestures once it is picked.
   // The block already has « Valider », and the session that resolves the conflicts.
@@ -129,10 +130,10 @@ function Card({
         <span className="pl-dot" style={dot(color)} aria-hidden="true" />
         {card.byHand ? <span className="pl-hand">à la main</span> : <span className="pl-id">{card.label}</span>}
         {card.taskId === null ? (
-          <span className="pl-trunc">{title}</span>
+          <span className="pl-trunc">{card.title}</span>
         ) : (
           <button type="button" className="pl-name pl-trunc" onClick={() => onPick(card.taskId as string)}>
-            {title}
+            {card.title}
           </button>
         )}
         {card.byHand && card.progress != null ? (
@@ -155,7 +156,15 @@ function Card({
           </span>
         ) : null}
       </div>
-      {/* An optional review has no second line: the heading over the group already says what it is. */}
+      {/* The title is the one the task has in the Liste and the Carte; the sub-task comes under it. */}
+      {step === null ? null : (
+        <div className="pl-r2">
+          <span className="pl-trunc" title={card.subtask?.title}>
+            {step}
+          </span>
+        </div>
+      )}
+      {/* An optional review says no more: the heading over the group already says what it is. */}
       {card.byHand ? null : working ? (
         <div className="pl-r2">
           {card.agent == null ? null : <span className={`pl-agent ${card.agent}`}>{card.agent}</span>}
@@ -479,7 +488,7 @@ export function Column({
               lines={done.map((card) => ({
                 at: card.at,
                 label: card.label,
-                text: card.subtask?.title ?? card.title,
+                text: card.title,
               }))}
               now={now}
               aside={<span className="pl-end">{done.length}</span>}

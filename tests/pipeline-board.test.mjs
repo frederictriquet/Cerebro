@@ -157,11 +157,15 @@ test('the board has six columns, each with its rule in the help of its title, wh
   );
 });
 
-test('a card is compact: project dot, id, title of the sub-task, what it waits for', async () => {
+test('a card is compact: project dot, id, title of its task, its sub-task, what it waits for', async () => {
   const markup = await html(
     { task: ['a', 'b'], queue: ['c'] },
     {
-      a: { waits: 'task', detail: 'attend 7759·1', subtask: { id: 's1', title: 'Écrire le schéma', status: 'todo' } },
+      a: {
+        waits: 'task',
+        detail: 'attend 7759·1',
+        subtask: { id: 's1', position: 3, total: 7, title: 'Écrire le schéma' },
+      },
       b: { waits: 'you', detail: 'attend ta réponse' },
       c: { waits: 'place', rank: 2, detail: 'place Cerebro 2/2' },
     },
@@ -170,7 +174,16 @@ test('a card is compact: project dot, id, title of the sub-task, what it waits f
   assert.equal(task.cards, 2);
   assert.match(task.body, /<span class="pl-dot" style="--c:#e25c6a"/, 'the dot has the color of the project');
   assert.match(task.body, /<span class="pl-id">c2d8<\/span>/);
-  assert.match(task.body, /class="pl-name pl-trunc"[^>]*>Écrire le schéma<\/button>/, 'a sub-task shows its own title');
+  assert.match(
+    task.body,
+    /class="pl-name pl-trunc"[^>]*>Tâche a<\/button>/,
+    'a card keeps the title the task has in the Liste and the Carte',
+  );
+  assert.match(
+    task.body,
+    /<div class="pl-r2"><span class="pl-trunc" title="Écrire le schéma">Sous-tâche 3 : Écrire le schéma<\/span><\/div>/,
+  );
+  assert.equal(task.body.match(/Sous-tâche/g)?.length, 1, 'a card without sub-task has no such line');
   assert.match(task.body, /<span class="pl-why pl-trunc i" title="attend 7759·1">attend 7759·1<\/span>/);
   assert.match(task.body, /<span class="pl-why pl-trunc w"[^>]*>attend ta réponse<\/span>/);
   assert.match(
@@ -195,12 +208,13 @@ test('a running card shows its agent, its model, its progress and how long it ru
         model: 'Opus 5.5',
         progress: { done: 2, total: 6 },
         at: NOW - 4 * 60_000,
-        subtask: { id: 's', title: 'Tests', status: 'in_progress' },
+        subtask: { id: 's', position: 3, total: 6, title: 'Tests' },
       },
       m: { byHand: true, title: 'Comparer les farines' },
     },
   );
   const running = columnsIn(markup)[4];
+  assert.match(running.body, />Tâche r<\/button>.*>Sous-tâche 3 : Tests<.*<span class="pl-agent claude">/s);
   assert.match(running.body, /<span class="pl-agent claude">claude<\/span><span class="pl-faint">Opus 5\.5<\/span>/);
   assert.match(running.body, /<span class="pl-bar" aria-hidden="true"><i style="width:33%"><\/i><\/span>/);
   assert.match(running.body, /<span class="pl-faint">2\/6<\/span><span class="pl-faint pl-end">4 min<\/span>/);
@@ -213,11 +227,12 @@ test('the cards of « À valider » always have their buttons, and a finished ca
     { validate: ['v', 'o'], done: ['d'] },
     {
       v: { runId: 'run1', sessionId: 's1', waits: 'you' },
-      o: { optional: true, subtask: { id: 'x', title: 'Facultative', status: 'review' }, sessionId: 's2' },
-      d: { subtask: { id: 'y', title: 'Panier', status: 'done' }, label: 'a800', at: NOW - 3_600_000 },
+      o: { optional: true, subtask: { id: 'x', position: 1, total: 1, title: 'Facultative' }, sessionId: 's2' },
+      d: { title: 'Panier', label: 'a800', at: NOW - 3_600_000 },
     },
   );
   const validate = columnsIn(markup)[5];
+  assert.doesNotMatch(validate.body, /Facultative/, 'the only sub-task of a task has nothing to add to its title');
   assert.equal(validate.cards, 2, 'the finished card is a history line, not a card');
   assert.match(validate.body, />Valider<\/button>/);
   assert.equal(validate.body.match(/>Relire<\/button>/g)?.length, 2);
@@ -234,7 +249,7 @@ test('« À valider » puts what waits for the owner first and the optional revi
   const review = (id) => ({
     optional: true,
     detail: 'Relecture facultative',
-    subtask: { id, title: `Facultative ${id}`, status: 'done' },
+    subtask: { id, position: 1, total: 2, title: `Facultative ${id}` },
     sessionId: 's2',
   });
   const over = {
@@ -251,8 +266,8 @@ test('« À valider » puts what waits for the owner first and the optional revi
   };
   const heading = at('<div class="pl-sec">Relectures facultatives<span class="pl-end">2</span>');
   assert.ok(at('>Tâche v<') < heading, 'the review asked for is above the group');
-  assert.ok(heading < at('>Facultative x1<'));
-  assert.ok(at('>Facultative x1<') < at('>Facultative x2<'), 'the group keeps the order of the server');
+  assert.ok(heading < at('>Sous-tâche 1 : Facultative x1<'));
+  assert.ok(at(': Facultative x1<') < at(': Facultative x2<'), 'the group keeps the order of the server');
   assert.match(validate.body, /<span class="pl-cnt w">1<\/span>/, 'the title counts what waits, in the warn tone');
   assert.match(validate.body, />Relecture demandée</);
   assert.doesNotMatch(validate.body, />Relecture facultative</, 'the heading says it, the cards do not repeat it');

@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import type { PipelineColumn } from '../../../shared/pipeline.ts';
 import type { Project } from '../../../shared/types.ts';
 import { setTasksView } from '../backlog/tasks-view.ts';
-import { cardWhy, columnCount, headFacts, nextDepartures } from '../pipeline/pipeline-model.ts';
+import { cardStep, cardWhy, columnCount, headFacts, nextDepartures } from '../pipeline/pipeline-model.ts';
 import type { PipelineState } from '../pipeline/usePipeline.ts';
 import { plural } from '../format.ts';
 import { useNow } from '../polling.tsx';
@@ -126,11 +126,11 @@ export function PipelinePanel({
                   <a
                     className="home-line-main"
                     href={tasks}
-                    title={`${card.title} : ouvrir le Pipeline`}
+                    title={`${[card.title, cardStep(card)].filter((part) => part !== null).join(' · ')} : ouvrir le Pipeline`}
                     onClick={open}
                   >
                     {card.label === '' ? null : <span className="home-line-id">{card.label}</span>}
-                    <span className="home-line-title">{card.subtask?.title ?? card.title}</span>
+                    <span className="home-line-title">{card.title}</span>
                   </a>
                   <span className="home-line-why">{cardWhy(card, now).text}</span>
                   {projectId === null ? <ProjectTag project={projectOf(card.projectId)} /> : null}
