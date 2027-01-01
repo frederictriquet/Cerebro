@@ -1,6 +1,7 @@
 import { analysisWaitingShort, analysisWaitingText } from '../../../shared/analysis.ts';
 import type { Task } from '../../../shared/types.ts';
 import { plural } from '../format.ts';
+import { awaitsAnswer } from './decision-signal.ts';
 import { taskCode, type TaskPill } from './tasks.ts';
 
 // [SPEC-DP-3] [SPEC-PL-1] The « Triage » column of the list: the verdict of the analysis and its confidence
@@ -29,15 +30,21 @@ export interface RowStatus {
  * The merged « Triage » cell of a task. A finished task says « Terminée »; one under way says what its session does (the
  * verdict no longer decides anything); a task to do says its verdict, or « À faire » before it has one, and « Bloquée »
  * when it waits for a task its verdict does not already name.
+ * [SPEC-PL-3] What waits for the owner comes before the analysis and the prerequisites: the badge of the rail counts it,
+ * so the row it comes from has to show it.
  */
-export function rowStatus(task: Task, pill: TaskPill, cell: TriageCell | null): RowStatus {
+export function rowStatus(task: Task, pill: TaskPill, verdict: TriageCell | null): RowStatus {
   if (task.status === 'done') return { text: pill.label, tone: 'done', title: 'Cette tâche est terminée' };
   // Stopped on a failure, before or after its first sub-task: the verdict no longer says what it waits for.
   if (task.failedRun) return { text: pill.label, tone: 'waiting', title: pill.title ?? pill.label };
+  const asked = task.triage?.openQuestions ?? 0;
   if (task.status === 'started') {
+    if (asked > 0 && pill.className !== 'waiting')
+      return { text: `${pill.label} · ${plural(asked, 'question')}`, tone: 'waiting', title: askedTitle(asked) };
     const tone = pill.className === 'waiting' || pill.className === 'review' ? pill.className : 'started';
     return { text: pill.label, tone, title: pill.title ?? `Cette tâche est ${pill.label.toLowerCase()}` };
   }
+  const cell = asked > 0 && verdict?.tone !== 'human' ? askedCell(asked, verdict) : verdict;
   if (cell === null || cell.tone === 'none') {
     const blocked = pill.className === 'blocked';
     return {
@@ -53,6 +60,19 @@ export function rowStatus(task: Task, pill: TaskPill, cell: TriageCell | null): 
       title: `${cell.title}. Elle attend la fin d’une autre tâche`,
     };
   return cell;
+}
+
+const askedTitle = (asked: number): string =>
+  `${plural(asked, 'question')} ${awaitsAnswer(asked)} : choisis la tâche pour répondre`;
+
+/** « Humain · 2 questions » in place of a cell that says something else; what it said goes to the tooltip. */
+function askedCell(asked: number, cell: TriageCell | null): TriageCell {
+  const title = askedTitle(asked);
+  return {
+    text: `Humain · ${plural(asked, 'question')}`,
+    tone: 'human',
+    title: cell === null || cell.tone === 'none' ? title : `${title}. ${cell.title}`,
+  };
 }
 
 /** The confidence a project asks for before one of its tasks leaves alone; null for a project the list does not know. */

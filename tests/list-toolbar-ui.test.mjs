@@ -186,6 +186,33 @@ const task = (over = {}) => ({ status: 'todo', execution: { type: 'llm' }, ...ov
 const pill = (label, className) => ({ label, className });
 const cell = (text, tone, title = text) => ({ text, tone, title });
 
+test('[SPEC-PL-3] a question that waits for its owner shows on the row, whatever else the task is doing', () => {
+  const asking = (openQuestions, over = {}) => task({ triage: { openQuestions }, ...over });
+  const queued = cell('Analyse en file', 'running', 'Analyse en file : le verdict suivra');
+  const shown = (...args) => {
+    const { text, tone } = rowStatus(...args);
+    return [text, tone];
+  };
+  assert.deepEqual(shown(asking(2), pill('Bloquée', 'blocked'), queued), ['Bloquée · Humain · 2 questions', 'human']);
+  assert.deepEqual(shown(asking(1), pill('À faire', 'todo'), queued), ['Humain · 1 question', 'human']);
+  assert.deepEqual(shown(asking(1), pill('Bloquée', 'blocked'), cell('Attend d41f', 'prerequisite')), [
+    'Bloquée · Humain · 1 question',
+    'human',
+  ]);
+  const { title } = rowStatus(asking(2), pill('Bloquée', 'blocked'), queued);
+  assert.match(title, /^2 questions attendent ta réponse : choisis la tâche pour répondre\. Analyse en file/);
+  // A verdict that already says « Humain » keeps its words, a correction included.
+  const human = cell('Humain · 1 question · corrigé', 'human');
+  assert.deepEqual(rowStatus(asking(1), pill('À faire', 'todo'), human), human);
+  // Under way: the question of a later step is told beside the state; a session that waits already says so.
+  const started = (className, label) => shown(asking(1, { status: 'started' }), pill(label, className), queued);
+  assert.deepEqual(started('started', 'En cours'), ['En cours · 1 question', 'waiting']);
+  assert.deepEqual(started('waiting', 'En attente'), ['En attente', 'waiting']);
+  // Nothing asked now: the analysis is what the row says.
+  assert.deepEqual(shown(asking(0), pill('Bloquée', 'blocked'), queued), ['Bloquée · Analyse en file', 'running']);
+  assert.deepEqual(shown(asking(1, { status: 'done' }), pill('Terminée', 'done'), null), ['Terminée', 'done']);
+});
+
 test('[SPEC-PL-1] the Triage cell says where the task stands, and the verdict while it waits to be done', () => {
   assert.deepEqual(
     [rowStatus(task({ status: 'done' }), pill('Terminée', 'done'), null)].map(({ text, tone }) => [text, tone]),
