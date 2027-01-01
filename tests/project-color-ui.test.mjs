@@ -114,6 +114,8 @@ const { AttentionRow } = await (
   '../format.ts': format,
   '../Markdown.tsx': { Markdown: stub },
   '../QuotaProposalNotice.tsx': { QuotaProposalNotice: stub },
+  '../pipeline/QuestionRow.tsx': { QuestionRow: stub },
+  '../pipeline/pipeline.css': {},
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot: stub },
   '../store.tsx': { useStore: () => store },

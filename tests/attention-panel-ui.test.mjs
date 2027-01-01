@@ -126,6 +126,7 @@ const store = {
 const { ChoiceGroup } = await (await compile('ChoiceGroup'))({ 'react/jsx-runtime': jsx });
 const { StatusDot } = await (await compile('StatusDot'))({ 'react/jsx-runtime': jsx, './format.ts': format });
 const AgentLabel = ({ agent }) => h('span', { className: 'agent-label' }, agent);
+const { Markdown } = await (await compile('Markdown'))({ 'react/jsx-runtime': jsx });
 const { PermissionKeys, QuestionsForm, ValidateStepButton } = await (
   await compile('AttentionDetail')
 )({
@@ -133,9 +134,9 @@ const { PermissionKeys, QuestionsForm, ValidateStepButton } = await (
   'react/jsx-runtime': jsx,
   './epic-runs.ts': { useEpicRun: () => ({ run: null, refresh: async () => {} }) },
   './format.ts': format,
+  './Markdown.tsx': { Markdown },
   './store.tsx': { useStore: () => store },
 });
-const { Markdown } = await (await compile('Markdown'))({ 'react/jsx-runtime': jsx });
 const { AttentionRow } = await (
   await compile('attention/AttentionRow')
 )({
@@ -149,6 +150,9 @@ const { AttentionRow } = await (
   '../Markdown.tsx': { Markdown },
   // Its own test is tests/quota-proposal-ui.test.mjs.
   '../QuotaProposalNotice.tsx': { QuotaProposalNotice: () => null },
+  // Its own test is tests/attention-tasks-ui.test.mjs.
+  '../pipeline/QuestionRow.tsx': { QuestionRow: () => null },
+  '../pipeline/pipeline.css': {},
   '../route.ts': { href: (path) => path, scopeHash: routeModule.scopeHash },
   '../StatusDot.tsx': { StatusDot },
   '../store.tsx': { useStore: () => store },
@@ -178,7 +182,8 @@ const { AttentionPanel } = await (
   './useWaiting.ts': {
     useWaiting: (projectId) => {
       const held = integrationModel.integrationsToSettle(heldIntegrations, projectId, now);
-      return { held, tasks: [], count: held.length, error: null, loading: false };
+      const answers = { questions: new Map(), answered: new Set() };
+      return { held, tasks: [], answers, count: held.length, error: null, loading: false };
     },
   },
   '../integrations/context.ts': { useIntegrations: () => ({ pending: heldIntegrations, error: integrationsError }) },

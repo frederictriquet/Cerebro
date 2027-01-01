@@ -190,6 +190,20 @@ export function turnMessage(session: Session): string | null {
   return detail?.kind === 'turn' && detail.message.trim() !== '' ? detail.message.trim() : null;
 }
 
+const ASKED_PREFIX = 'Question : ';
+
+/**
+ * [SPEC-UI-3] The question a session asked in words (`cerebro_notify`), which takes an answer in words: whole when the
+ * server kept it, else what its reason says of it. Null for a prompt drawn on the screen, which waits for a key.
+ */
+export function askedText(session: Session): string | null {
+  const detail = session.attentionDetail;
+  if (session.status !== 'waiting' || detail?.kind === 'questions' || detail?.kind === 'permission') return null;
+  if (detail?.asked !== undefined) return detail.asked;
+  const reason = session.attentionReason ?? '';
+  return reason.startsWith(ASKED_PREFIX) ? reason.slice(ASKED_PREFIX.length) : null;
+}
+
 const TURN_STATE: Record<TurnExpectation, string> = {
   answer: 'Terminé : attend ta réponse',
   nothing: 'Terminé : n’attend rien de toi',

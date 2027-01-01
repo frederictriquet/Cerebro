@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useEpicRun } from './epic-runs.ts';
 import { errorMessage } from './format.ts';
+import { Markdown } from './Markdown.tsx';
 import { useStore } from './store.tsx';
 import type { AgentQuestion, Session } from '../../shared/types.ts';
 
@@ -42,8 +43,12 @@ export function AttentionDetail({
   }
   return (
     <div className="attention-detail">
-      {reason ? <p className={`reason-line ${tone}`}>{reason}</p> : null}
-      {detail?.kind === 'turn' ? (
+      {detail?.kind === 'turn' && detail.asked !== undefined ? (
+        <Markdown className={`reason-line ${tone}`} text={detail.asked} />
+      ) : reason ? (
+        <p className={`reason-line ${tone}`}>{reason}</p>
+      ) : null}
+      {detail?.kind === 'turn' && detail.message !== '' ? (
         <p className="attention-message" title={detail.message}>
           « {detail.message} »
         </p>

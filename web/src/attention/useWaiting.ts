@@ -6,12 +6,14 @@ import { integrationsToSettle } from '../integrations/integration-model.ts';
 import type { PipelineState } from '../pipeline/usePipeline.ts';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
-import { askedCount, ownerTasks, type OwnerTask } from './owner-tasks.ts';
+import { askedCount, ownerTasks, sessionAnswers, type OwnerTask, type SessionAnswers } from './owner-tasks.ts';
 
 export interface Waiting {
   /** Integrations and updates of copies only the owner can lift ([SPEC-PL-7]). */
   held: PendingIntegration[];
   tasks: OwnerTask[];
+  /** The questions of the sub-task sessions, answered on the row of their session. */
+  answers: SessionAnswers;
   /** The held integrations and everything the tasks ask: what « À traiter » counts besides the sessions. */
   count: number;
   /** What the tasks ask could not be read. */
@@ -30,13 +32,13 @@ export function useWaiting(projectId: string | null, pipeline: PipelineState): W
   const now = useNow();
   const { view, error, missing } = pipeline;
   const held = useMemo(() => integrationsToSettle(pending, projectId, now), [pending, projectId, now]);
-  const tasks = useMemo(
-    () => ownerTasks(scopeAnswers(view, questions, projectId), sessions, held),
-    [view, questions, projectId, sessions, held],
-  );
+  const asked = useMemo(() => scopeAnswers(view, questions, projectId), [view, questions, projectId]);
+  const tasks = useMemo(() => ownerTasks(asked, sessions, held), [asked, sessions, held]);
+  const answers = useMemo(() => sessionAnswers(asked.now, view?.columns.queue ?? []), [asked, view]);
   return {
     held,
     tasks,
+    answers,
     count: held.length + askedCount(tasks),
     // Without the view, the questions the store reads stand in for it.
     error: error ?? (view === null ? questionsError : null),

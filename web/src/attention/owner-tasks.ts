@@ -21,6 +21,29 @@ export interface OwnerTask {
   questions: PendingQuestion[];
 }
 
+/** What the owner can answer, or has answered, in the sessions of the sub-tasks ([SPEC-PL-9]). */
+export interface SessionAnswers {
+  /** The open question of a session, by session. */
+  questions: ReadonlyMap<string, PendingQuestion>;
+  /** Sessions whose answer is given and waits for a free place to be typed. */
+  answered: ReadonlySet<string>;
+}
+
+export function sessionAnswers(now: readonly PendingQuestion[], queue: readonly PipelineCard[]): SessionAnswers {
+  return {
+    questions: new Map(
+      now.flatMap((item) =>
+        item.question.kind === 'session' && item.question.sessionId !== null ? [[item.question.sessionId, item]] : [],
+      ),
+    ),
+    answered: new Set(
+      queue.flatMap((card) =>
+        card.sessionId !== null && card.key === `${card.taskId}:answer` ? [card.sessionId] : [],
+      ),
+    ),
+  };
+}
+
 /** An older server gives counts without ids: the largest count is then what is known for sure. */
 const blockedBy = (questions: readonly PendingQuestion[]): number =>
   Math.max(

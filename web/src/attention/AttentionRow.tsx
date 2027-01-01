@@ -2,28 +2,42 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { AgentLabel } from '../AgentLabel.tsx';
 import { PermissionKeys, QuestionsForm, ValidateStepButton } from '../AttentionDetail.tsx';
 import { apiParsed, apiPath } from '../api.ts';
-import { attentionQuote, attentionState, readTurn, turnMessage, type AttentionItem } from '../attention-items.ts';
+import {
+  askedText,
+  attentionQuote,
+  attentionState,
+  readTurn,
+  turnMessage,
+  type AttentionItem,
+} from '../attention-items.ts';
 import { errorMessage, plural, relativeTime, sessionTitle } from '../format.ts';
 import { Markdown } from '../Markdown.tsx';
+import { QuestionRow } from '../pipeline/QuestionRow.tsx';
 import { QuotaProposalNotice } from '../QuotaProposalNotice.tsx';
 import { href, scopeHash } from '../route.ts';
 import { StatusDot } from '../StatusDot.tsx';
 import { useStore } from '../store.tsx';
 import { parseSavedReports } from '../../../shared/backlog.ts';
+import type { PendingQuestion } from '../../../shared/analysis.ts';
 import type { Project } from '../../../shared/types.ts';
+import '../pipeline/pipeline.css';
 
 /** Same pause as the quick reply of the session view: some TUIs ignore an Enter pasted along with the text. */
 const ENTER_DELAY_MS = 150;
 
 /**
  * [SPEC-UI-3] One counted session of the « À traiter » panel: what is expected from the owner, for which session, the
- * request itself, and the direct answers of its kind. « Ouvrir la session » is on every row. Relancer, Annuler, Lancer and Sauter come with the lot that creates what they act on.
+ * request itself, and the direct answers of its kind. A question asked in words is shown whole with a field: the one of a
+ * sub-task is answered through its task ([SPEC-PL-9]), any other is typed into its session. « Ouvrir la session » is on every row. Relancer, Annuler, Lancer and Sauter come with the lot that creates what they act on.
  */
 export function AttentionRow({
   item,
   project,
   now,
   active,
+  question,
+  answered = false,
+  reading = false,
   onNavigate,
   onStepValidated,
 }: {
@@ -31,6 +45,12 @@ export function AttentionRow({
   project: Project | undefined;
   now: number;
   active: boolean;
+  /** The question its sub-task keeps for the owner. */
+  question?: PendingQuestion;
+  /** Its question has an answer that waits to be typed. */
+  answered?: boolean;
+  /** The questions of the sub-tasks are not read yet. */
+  reading?: boolean;
   onNavigate?: () => void;
   onStepValidated: () => Promise<void>;
 }) {
@@ -45,6 +65,11 @@ export function AttentionRow({
   // A question whose detail is known is shown by its own form (the text, then one button per option).
   const questions = session.attentionDetail?.kind === 'questions' ? session.attentionDetail.questions : null;
 
+  const asked = kind === 'question' ? askedText(session) : null;
+  const kept = asked === null ? undefined : question;
+  const typing = asked !== null && kept === undefined && answered;
+  const free = asked !== null && kept === undefined && !answered && !(reading && session.subtaskId !== null);
+
   return (
     <li
       className={`at-row ${kind}${active ? ' active' : ''}${color ? ' colored' : ''}`}
@@ -53,7 +78,9 @@ export function AttentionRow({
     >
       <div className="at-head">
         <StatusDot status={tone} />
-        <span className={`at-kind ${kind}${turn === null ? '' : ` ${turn.expects}`}`}>{attentionState(item)}</span>
+        <span className={`at-kind ${kind}${turn === null ? '' : ` ${turn.expects}`}`}>
+          {typing ? 'Réponse donnée : pas encore transmise' : attentionState(item)}
+        </span>
         <time
           dateTime={Number.isFinite(item.since) ? new Date(item.since).toISOString() : undefined}
           title={new Date(item.since).toLocaleString('fr-FR')}
@@ -75,6 +102,17 @@ export function AttentionRow({
       </div>
       {kind === 'question' && questions !== null ? (
         <QuestionsForm session={session} questions={questions} />
+      ) : kept !== undefined ? (
+        <ul className="at-asks" aria-label="Ce que la session demande">
+          <QuestionRow item={kept} now={now} sessionLink={false} />
+        </ul>
+      ) : typing ? (
+        <p className="at-quote plain" role="status">
+          Ta réponse est enregistrée : elle sera tapée dans la session dès qu’une place est libre et que le lancement
+          n’est pas suspendu.
+        </p>
+      ) : asked !== null ? (
+        <Markdown className="at-quote message open" text={expanded && message !== null ? message : asked} />
       ) : quote !== null && (quote.tone === 'message' || quote.tone === 'accent') ? (
         <Markdown
           className={`at-quote ${quote.tone}${turn === null ? '' : ` ${turn.expects}`}${expanded ? ' open' : ''}`}
@@ -108,6 +146,18 @@ export function AttentionRow({
             />
           </>
         ) : null}
+        {free && message !== null ? (
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={expanded}
+            title="Le dernier message de la session, avec ce qu’elle a fait"
+            onClick={() => setExpanded((open) => !open)}
+          >
+            {expanded ? 'Revenir à la question' : 'Tout lire'}
+          </button>
+        ) : null}
+        {free ? <ReplyForm sessionId={session.id} /> : null}
         {kind === 'turn' ? (
           <TurnActions
             sessionId={session.id}
@@ -181,37 +231,13 @@ function TurnActions({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const { markSeen, sendSessionInput } = useStore();
+  const { markSeen } = useStore();
   const [replying, setReplying] = useState(false);
-  const [text, setText] = useState('');
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (replying) field.current?.focus();
-  }, [replying]);
 
   const acknowledge = (): void => {
     setError(null);
     void markSeen(sessionId).catch((cause: unknown) => setError(errorMessage(cause, 'Impossible de marquer comme lu')));
-  };
-  const reply = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    const message = text.trim();
-    if (message === '' || pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      await sendSessionInput(sessionId, message);
-      await new Promise((resolve) => window.setTimeout(resolve, ENTER_DELAY_MS));
-      await sendSessionInput(sessionId, '\r');
-      setText('');
-      setReplying(false);
-    } catch (cause) {
-      setError(errorMessage(cause, 'Envoi impossible'));
-    } finally {
-      setPending(false);
-    }
   };
 
   return (
@@ -232,22 +258,57 @@ function TurnActions({
       >
         Marquer comme lu
       </button>
-      {replying ? (
-        <form className="at-reply" onSubmit={(event) => void reply(event)}>
-          <input
-            ref={field}
-            value={text}
-            autoComplete="off"
-            disabled={pending}
-            placeholder="Répondre à la session"
-            aria-label="Répondre à la session"
-            onChange={(event) => setText(event.target.value)}
-          />
-          <button type="submit" className="btn primary" disabled={pending || text.trim() === ''}>
-            Envoyer
-          </button>
-        </form>
-      ) : null}
+      {replying ? <ReplyForm sessionId={sessionId} focus onSent={() => setReplying(false)} /> : null}
+      {error ? <p className="form-error at-error">{error}</p> : null}
+    </>
+  );
+}
+
+/** A text typed into the session, as its composer would. `focus`: the field was asked for by a click. */
+function ReplyForm({ sessionId, focus = false, onSent }: { sessionId: string; focus?: boolean; onSent?: () => void }) {
+  const { sendSessionInput } = useStore();
+  const [text, setText] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focus) field.current?.focus();
+  }, [focus]);
+  const reply = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    const message = text.trim();
+    if (message === '' || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await sendSessionInput(sessionId, message);
+      await new Promise((resolve) => window.setTimeout(resolve, ENTER_DELAY_MS));
+      await sendSessionInput(sessionId, '\r');
+      setText('');
+      onSent?.();
+    } catch (cause) {
+      setError(errorMessage(cause, 'Envoi impossible'));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <>
+      <form className="at-reply" onSubmit={(event) => void reply(event)}>
+        <input
+          ref={field}
+          value={text}
+          autoComplete="off"
+          disabled={pending}
+          placeholder="Répondre à la session"
+          aria-label="Répondre à la session"
+          onChange={(event) => setText(event.target.value)}
+        />
+        <button type="submit" className="btn primary" disabled={pending || text.trim() === ''}>
+          Envoyer
+        </button>
+      </form>
       {error ? <p className="form-error at-error">{error}</p> : null}
     </>
   );

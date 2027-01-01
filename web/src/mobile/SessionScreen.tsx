@@ -305,7 +305,7 @@ function SessionDetail({ session }: { session: Session }) {
           <AttentionDetail session={session} reason={session.attentionReason} withKeys explicitKeys />
         </section>
       ) : null}
-      {detail?.kind === 'turn' ? (
+      {detail?.kind === 'turn' && detail.message !== '' ? (
         <section className="m-reply-block" aria-label="Dernier message de l'agent">
           <h2 className="m-reply-title">Dernier message de l’agent</h2>
           <Markdown className="m-reply-message" text={detail.message} />

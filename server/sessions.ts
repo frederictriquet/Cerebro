@@ -1062,8 +1062,12 @@ export class SessionManager {
     // The agent asked through cerebro-notify then ended its turn: it is waiting for an answer, not done.
     const asked = requested === 'idle' ? this.askedQuestions.get(id) : undefined;
     const status = asked === undefined ? requested : 'waiting';
-    const reason = asked === undefined ? requestedReason : `Question : ${asked}`.slice(0, 160);
-    const attentionDetail = detail === undefined ? session.attentionDetail : detail;
+    const reason =
+      asked === undefined ? requestedReason : `Question : ${asked.replace(/\s+/g, ' ').trim()}`.slice(0, 160);
+    const known = detail === undefined ? session.attentionDetail : detail;
+    // [SPEC-UI-3] The reason is cut for the lists: the whole question, with its choices, goes with the detail.
+    const attentionDetail: AttentionDetail | null =
+      asked === undefined ? known : { kind: 'turn', message: known?.kind === 'turn' ? known.message : '', asked };
     if (
       session.status === status &&
       session.attentionReason === reason &&
@@ -1127,7 +1131,7 @@ export class SessionManager {
 
   /** Called on `cerebro-notify --ask`: the end of the turn will then show as a question. */
   markAsked(id: string, question: string): void {
-    this.askedQuestions.set(id, question.replace(/\s+/g, ' ').trim());
+    this.askedQuestions.set(id, question.trim());
   }
 
   /** The user answered (prompt submitted): the next end of turn is a plain one again. */

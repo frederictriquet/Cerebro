@@ -23,9 +23,8 @@ const stubs = {
   'polling.tsx': { useNow: () => NOW, usePolling() {} },
   'epic-runs.ts': { useEpicRuns: () => ({ runs: new Map(), error: null, loaded: true, refresh: async () => {} }) },
   'integrations/context.ts': { useIntegrations: () => ({ pending: world.held, error: null }) },
-  'attention/AttentionRow.tsx': {
-    AttentionRow: ({ item }) => h('li', { className: 'at-row', 'data-session': item.session.id }),
-  },
+  'AgentLabel.tsx': { AgentLabel: ({ agent }) => h('span', null, agent) },
+  'QuotaProposalNotice.tsx': { QuotaProposalNotice: () => null },
   'attention/IntegrationRow.tsx': {
     IntegrationRow: ({ entry }) => h('li', { className: 'at-row', 'data-run': entry.run.id }),
   },
@@ -81,6 +80,10 @@ const session = (id, over = {}) => ({
   attention: true,
   pendingFindings: 0,
   epic: null,
+  agent: 'claude',
+  title: `Session ${id}`,
+  subtaskId: null,
+  attentionReason: null,
   attentionDetail: null,
   updatedAt: NOW,
   ...over,
@@ -151,11 +154,11 @@ test('one thing to do has one row: what a listed session or a held integration t
     );
     // The session, the question of the session already read, and the turn it left without closing its sub-task.
     assert.equal(count(html), 3);
-    assert.match(html, /data-session="s1"/);
+    assert.match(html, /Session s1/);
     assert.match(html, /Réponse à taper dans la session/);
     assert.match(html, /Lue, pas close/);
     assert.doesNotMatch(html, /Livrer/);
-    assert.ok(html.indexOf('data-session="s1"') < html.indexOf('data-kind="task"'), 'a stopped session comes first');
+    assert.ok(html.indexOf('Session s1') < html.indexOf('data-kind="task"'), 'a stopped session comes first');
   } finally {
     world.sessions = [];
   }
@@ -180,6 +183,58 @@ test('one thing to do has one row: what a listed session or a held integration t
     assert.doesNotMatch(html, /data-kind="task"/);
   } finally {
     world.held = [];
+  }
+});
+
+test('the question of a sub-task session is read whole and answered on its row', () => {
+  const text = `Veux-tu que la vidéo suive tes changements ?\n\n${'Constat. '.repeat(30)}\n\n1. Oui\n2. Non, comme aujourd’hui`;
+  const reason = `Question : ${text}`.slice(0, 160);
+  world.sessions = [session('s1', { status: 'waiting', subtaskId: 'st', attentionReason: reason })];
+  const question = asked('q', {}, { kind: 'session', sessionId: 's1', text, options: [] });
+  try {
+    const html = panel(reading([question]));
+    assert.equal(count(html), 1, 'still one row for one thing to do');
+    assert.match(html, /Non, comme aujourd’hui/, 'the choices at the end of the question are there');
+    assert.match(html, /<input aria-label="Réponse à taper dans la session"/);
+    assert.match(html, />Répondre<\/button>/);
+    assert.equal(html.match(/Ouvrir la session/g).length, 1);
+
+    // Answered, the session waits until the scheduler types the answer: nothing is asked again.
+    const typed = reading([]);
+    typed.view.columns.queue = [card({ key: 'b8e8aaaa:answer', taskId: 'b8e8aaaa', column: 'queue', sessionId: 's1' })];
+    const after = panel(typed);
+    assert.match(after, /Ta réponse est enregistrée/);
+    assert.doesNotMatch(after, /attend ta réponse/);
+    assert.doesNotMatch(after, /<input/);
+
+    // Until the Pipeline is read, the row does not offer a field that another one replaces under the pointer.
+    assert.doesNotMatch(panel({ ...reading([]), view: null }), /<input/);
+  } finally {
+    world.sessions = [];
+  }
+});
+
+test('the question of a session without sub-task is read whole and answered on its row too', () => {
+  const detail = { kind: 'turn', message: 'Le bilan du tour.', asked: 'Quel choix ?\n\n1. Le premier\n2. Le second' };
+  world.sessions = [
+    session('s1', { status: 'waiting', attentionReason: 'Question : Quel choix ? 1. Le', attentionDetail: detail }),
+    // Recorded before the whole question was kept: what is known of it, and the answer all the same.
+    session('s2', { status: 'waiting', attentionReason: 'Question : Et ici ?' }),
+    // A prompt drawn on the screen waits for a key, not for a text.
+    session('s3', { status: 'waiting', attentionReason: 'Trust this folder?' }),
+  ];
+  try {
+    const html = panel(reading([]));
+    const row = (id) => html.split('<li class="at-row').find((part) => part.includes(`Session ${id}<`));
+    assert.match(row('s1'), /Le second/);
+    assert.match(row('s1'), /aria-label="Répondre à la session"/);
+    assert.match(row('s1'), />Tout lire<\/button>/);
+    assert.doesNotMatch(row('s1'), /Marquer comme lu/, 'a question leaves the list once answered');
+    assert.match(row('s2'), /Et ici \?/);
+    assert.match(row('s2'), /aria-label="Répondre à la session"/);
+    assert.doesNotMatch(row('s3'), /<input/);
+  } finally {
+    world.sessions = [];
   }
 });
 

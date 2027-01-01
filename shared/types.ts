@@ -535,7 +535,8 @@ export type AttentionDetail =
   | { kind: 'questions'; questions: AgentQuestion[] }
   // summary : commande Bash ou fichier visé ; null quand l'agent n'a pas transmis l'outil.
   | { kind: 'permission'; tool: string | null; summary: string | null }
-  | { kind: 'turn'; message: string };
+  // asked : la question de `cerebro_notify` (ask) en entier, tant qu'elle attend sa réponse ; `message` peut alors être vide.
+  | { kind: 'turn'; message: string; asked?: string };
 
 export interface Session {
   id: string;
@@ -1171,7 +1172,8 @@ export function parseAttentionDetail(v: unknown): AttentionDetail | null {
       summary: typeof v.summary === 'string' ? v.summary : null,
     };
   }
-  if (v.kind === 'turn' && typeof v.message === 'string') return { kind: 'turn', message: v.message };
+  if (v.kind === 'turn' && typeof v.message === 'string')
+    return { kind: 'turn', message: v.message, ...(typeof v.asked === 'string' ? { asked: v.asked } : {}) };
   return null;
 }
 

@@ -96,6 +96,9 @@ export function AttentionPanel({
       project={projectOf(item.session.projectId)}
       now={now}
       active={item.session.id === activeSessionId}
+      question={waiting.answers.questions.get(item.session.id)}
+      answered={waiting.answers.answered.has(item.session.id)}
+      reading={waiting.loading}
       onNavigate={onNavigate}
       onStepValidated={refresh}
     />

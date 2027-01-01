@@ -121,6 +121,22 @@ test('le dernier message du tour est gardé, tronqué, puis effacé à la fin de
   assert.equal(db.getSession('turn').attentionDetail, null);
 });
 
+test('une question posée par cerebro_notify est gardée entière avec la session', () => {
+  session('asked');
+  const text = `Quel choix ?\n\n${'Contexte. '.repeat(40)}\n\n1. Le premier\n2. Le second`;
+  manager.markAsked('asked', text);
+  handleHook(manager, 'asked', 'claude', 'Stop', { last_assistant_message: 'Je m’arrête.' });
+  const waiting = db.getSession('asked');
+  assert.equal(waiting.status, 'waiting');
+  assert.equal(waiting.attentionReason.length, 160);
+  assert.deepEqual(waiting.attentionDetail, { kind: 'turn', message: 'Je m’arrête.', asked: text });
+
+  session('asked-alone');
+  manager.markAsked('asked-alone', 'Et là ?');
+  handleHook(manager, 'asked-alone', 'claude', 'Stop', {});
+  assert.deepEqual(db.getSession('asked-alone').attentionDetail, { kind: 'turn', message: '', asked: 'Et là ?' });
+});
+
 test('un second signal sans message garde le détail du tour', () => {
   session('second-signal');
   handleHook(manager, 'second-signal', 'claude', 'Stop', { last_assistant_message: 'Fini.' });

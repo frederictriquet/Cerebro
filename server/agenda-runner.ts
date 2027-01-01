@@ -87,7 +87,9 @@ const guardOf = (item: ReadyItem, key: keyof ScheduledGuards): boolean => item.g
 
 /** The last message of the turn that ended, when the agent gave one. */
 const excerpt = (session: Session): string | null =>
-  session.attentionDetail?.kind === 'turn' ? clip(session.attentionDetail.message, SUMMARY_MAX) : null;
+  session.attentionDetail?.kind === 'turn' && session.attentionDetail.message !== ''
+    ? clip(session.attentionDetail.message, SUMMARY_MAX)
+    : null;
 
 /** The last line of what a command wrote. */
 function lastLine(output: string): string | null {

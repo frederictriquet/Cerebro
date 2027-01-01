@@ -19,10 +19,13 @@ import { KIND_WORDS } from './pipeline-model.ts';
 export function QuestionRow({
   item,
   now,
+  sessionLink = true,
   children,
 }: {
   item: PendingQuestion;
   now: number;
+  /** Off where the row around it already opens the session. */
+  sessionLink?: boolean;
   /** What the choice rests on besides the text: the reasons of the analysis for a confirmation. */
   children?: ReactNode;
 }) {
@@ -92,7 +95,7 @@ export function QuestionRow({
               </button>
             </form>
           ) : null}
-          {question.kind === 'session' && question.sessionId !== null ? (
+          {sessionLink && question.kind === 'session' && question.sessionId !== null ? (
             <a className="btn sm pl-session" href={href(`#/s/${encodeURIComponent(question.sessionId)}`)}>
               Ouvrir la session
             </a>
