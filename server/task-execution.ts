@@ -920,14 +920,18 @@ export class TaskExecution {
   /**
    * The closed sessions of tasks about to be deleted go with them ([SPEC-PL-7]); a session still at work stays.
    * `open`: so do the ones left open once their turn is over, which would go on asking for a task that is gone
-   * ([SPEC-UI-3]). A protected one refuses it all before anything is deleted.
+   * ([SPEC-UI-3]), but `except`, the session that asks for the deletion. A protected one refuses it all before anything is deleted.
    */
-  async forgetSessions(taskIds: readonly string[], { open = false } = {}): Promise<void> {
+  async forgetSessions(
+    taskIds: readonly string[],
+    { open = false, except }: { open?: boolean; except?: string | undefined } = {},
+  ): Promise<void> {
     const { db, analyses } = this.deps;
     const ids = taskIds.flatMap((taskId) => analyses.subtasks(taskId).map((subtask) => subtask.sessionId));
     const sessions = [...new Set(ids)]
       .map((id) => (id === null ? null : db.getSession(id)))
       .filter((session) => session !== null)
+      .filter((session) => session.id !== except)
       .filter((session) => session.status === 'exited' || (open && turnIsOver(session)));
     if (sessions.some((session) => session.protected))
       throw new SessionProtectionError(

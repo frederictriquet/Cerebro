@@ -11,15 +11,23 @@ import {
 } from './epic-routes.ts';
 import type { EpicRunView } from './epic-runner.ts';
 import type { RouteContext } from './route-context.ts';
+import { SessionProtectionError } from './db.ts';
 import { refused, type OpResult } from './routes-util.ts';
 import { ExecutionError, NoSubtaskError, noSubtaskMessage } from './task-execution.ts';
-import { checkDependencies, checkEpic, MAX_TASK_LENGTH, taskText } from './task-routes.ts';
+import {
+  checkDependencies,
+  checkEpic,
+  COMMAND_RUNNING,
+  deleteTaskAndSessions,
+  MAX_TASK_LENGTH,
+  taskText,
+} from './task-routes.ts';
 import { asRecord, errorMessage } from './util.ts';
 
 // What an agent does to the backlog, whatever carries the call: the routes of bin/cerebro-backlog and the MCP server of
 // the session. Every operation takes the session that acts, already authenticated, and returns its value or a refusal
 // (HTTP status and message). `project` (name or identifier) targets the backlog of another project, to read and to add only;
-// elsewhere a session deletes nothing but what it created there.
+// elsewhere a session deletes nothing but the tasks it created there and the epics it created.
 
 export const MAX_BACKLOG_TASKS = 100;
 const MAX_CLAIMED = 100;
@@ -355,19 +363,30 @@ export function addNote(
   return done({ id: task.id, text: task.text });
 }
 
-/** Deletes a task, only when this session created it (in any project) and nothing started it. */
-export function removeTask(ctx: RouteContext, session: Session, taskId: string): OpResult<undefined> {
-  const { db, broadcast, broadcastTasks } = ctx;
+/**
+ * Deletes a task for the user who asked this session to (01/01/2027): any task of its project, started or not, unless
+ * another session is working on it. In another project, only a task this session created and nothing started.
+ */
+export async function removeTask(ctx: RouteContext, session: Session, taskId: string): Promise<OpResult<undefined>> {
+  const { db, commands } = ctx;
   const task = db.getTask(taskId);
-  if (task === null || (task.projectId !== session.projectId && task.sourceSessionId !== session.id))
+  const elsewhere = task !== null && task.projectId !== session.projectId;
+  if (task === null || (elsewhere && task.sourceSessionId !== session.id))
     return refused(404, 'Tâche introuvable dans ce projet');
-  if (task.sourceSessionId !== session.id)
-    return refused(403, 'Seules les tâches créées par cette session peuvent être supprimées ici');
-  if (task.status !== 'todo') return refused(409, "Tâche déjà démarrée : à supprimer depuis l'interface");
-  const dependents = db.listDependents(task.id);
-  db.deleteTask(task.id);
-  broadcast({ type: 'task-deleted', id: task.id });
-  broadcastTasks(dependents);
+  if (elsewhere && task.status !== 'todo')
+    return refused(409, "Tâche déjà démarrée dans un autre projet : à supprimer depuis l'interface");
+  if (commands.active(task.id)) return refused(409, COMMAND_RUNNING);
+  if (task.sessionId !== null && task.sessionId !== session.id) {
+    const worker = db.getSession(task.sessionId);
+    if (worker !== null && (worker.status === 'running' || worker.status === 'starting'))
+      return refused(409, `Une autre session travaille sur cette tâche : « ${worker.title} ». Arrêtez-la d'abord.`);
+  }
+  try {
+    if (!(await deleteTaskAndSessions(ctx, task.id, session.id))) return refused(404, 'Tâche introuvable');
+  } catch (cause) {
+    if (cause instanceof SessionProtectionError) return refused(409, cause.message);
+    throw cause;
+  }
   return done(undefined);
 }
 

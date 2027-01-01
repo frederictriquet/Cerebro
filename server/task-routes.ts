@@ -103,6 +103,22 @@ export function checkDependencies(
   return { ok: true, ids };
 }
 
+/**
+ * Deletes a task with its sessions whose turn is over ([SPEC-PL-7]). `by`: the session that asks, kept whatever its
+ * state. Throws when a protected session forbids it, before anything is deleted; false when the task is gone.
+ */
+export async function deleteTaskAndSessions(ctx: RouteContext, taskId: string, by?: string): Promise<boolean> {
+  const { db, scheduler, broadcast, broadcastTasks } = ctx;
+  const dependents = db.listDependents(taskId);
+  await scheduler.execution.forgetSessions([taskId], { open: true, except: by });
+  if (!db.deleteTask(taskId)) return false;
+  broadcast({ type: 'task-deleted', id: taskId });
+  broadcastTasks(dependents);
+  return true;
+}
+
+export const COMMAND_RUNNING = 'Arrêtez la commande avant de supprimer cette tâche.';
+
 export function registerTaskRoutes(ctx: RouteContext): void {
   const {
     app,
@@ -252,17 +268,11 @@ export function registerTaskRoutes(ctx: RouteContext): void {
   });
 
   app.delete<{ Params: { id: string } }>('/api/tasks/:id', async (request, reply) => {
-    if (commands.active(request.params.id))
-      return error(reply, 409, 'Arrêtez la commande avant de supprimer cette tâche.');
-    const dependents = db.listDependents(request.params.id);
+    if (commands.active(request.params.id)) return error(reply, 409, COMMAND_RUNNING);
     if (db.getTask(request.params.id) === null) return error(reply, 404, 'Tâche introuvable');
-    const forgotten = await orError(reply, () =>
-      scheduler.execution.forgetSessions([request.params.id], { open: true }),
-    );
-    if (!forgotten.ok) return forgotten.reply;
-    if (!db.deleteTask(request.params.id)) return error(reply, 404, 'Tâche introuvable');
-    broadcast({ type: 'task-deleted', id: request.params.id });
-    broadcastTasks(dependents);
+    const deleted = await orError(reply, () => deleteTaskAndSessions(ctx, request.params.id));
+    if (!deleted.ok) return deleted.reply;
+    if (!deleted.value) return error(reply, 404, 'Tâche introuvable');
     return reply.code(204).send();
   });
 

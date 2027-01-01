@@ -881,7 +881,7 @@ export const cerebroBacklogTool: McpToolDefinition = {
         type: 'string',
         enum: Object.keys(BACKLOG_ACTION_PARAMS),
         description:
-          "Opération : 'list' et 'epics' (full?, project?), 'projects', 'add' (tasks, epic?, project?), 'epic_create' (title, description?, taskIds?, project?), 'epic_add' (epicId, taskIds), 'epic_remove' (taskIds : sort des tâches de leur epic), 'epic_edit' (epicId, title?, description?), 'epic_delete' (epicId d'un epic créé par cette session ; ses tâches restent dans le backlog), 'claim' (ids : tâches, ou epics pour leurs tâches ouvertes), 'release' (ids : de nouveau à faire et en automatique), 'depends' (id, dependsOn), 'note' (id, text : paragraphe daté ajouté au texte), 'delete' (id d'une tâche non démarrée créée par cette session), 'done' (id ; refusé dans une session de sous-tâche, utiliser 'step_done'), 'step_done' (text : résumé ; requests? : ce que deviennent les demandes prévues pour l'utilisateur), 'step_fail' (text : raison), 'epic_result' (id, status, message).",
+          "Opération : 'list' et 'epics' (full?, project?), 'projects', 'add' (tasks, epic?, project?), 'epic_create' (title, description?, taskIds?, project?), 'epic_add' (epicId, taskIds), 'epic_remove' (taskIds : sort des tâches de leur epic), 'epic_edit' (epicId, title?, description?), 'epic_delete' (epicId d'un epic créé par cette session ; ses tâches restent dans le backlog), 'claim' (ids : tâches, ou epics pour leurs tâches ouvertes), 'release' (ids : de nouveau à faire et en automatique), 'depends' (id, dependsOn), 'note' (id, text : paragraphe daté ajouté au texte), 'delete' (id d'une tâche du projet, même démarrée ou confiée à cette session ; supprime aussi ses conversations terminées, sans retour possible : seulement si l'utilisateur l'a demandé, ou pour une tâche ajoutée par erreur par cette session ; dans un autre projet, seulement une tâche non démarrée créée par cette session), 'done' (id ; refusé dans une session de sous-tâche, utiliser 'step_done'), 'step_done' (text : résumé ; requests? : ce que deviennent les demandes prévues pour l'utilisateur), 'step_fail' (text : raison), 'epic_result' (id, status, message).",
       },
       project: {
         type: 'string',
@@ -993,7 +993,7 @@ export const cerebroBacklogTool: McpToolDefinition = {
     destructiveHint: false,
     openWorldHint: false,
   },
-  handler: (args, call) => {
+  handler: async (args, call) => {
     const { ctx, session } = call;
     const { action } = args;
     if (!isBacklogAction(action)) throw new McpInvalidParamsError(`Action inconnue : ${String(action)}`);
@@ -1086,7 +1086,12 @@ export const cerebroBacklogTool: McpToolDefinition = {
       }
       case 'delete': {
         const id = requireTaskParamId(args.id, 'id', action);
-        return opOutput(removeTask(ctx, session, id), () => `${id} supprimée.`);
+        const own = session.subtaskId !== null && ctx.db.getTask(id)?.sessionId === session.id;
+        return opOutput(
+          await removeTask(ctx, session, id),
+          () =>
+            `${id} supprimée.${own ? " C'était la tâche de cette session : plus rien à clore, termine ton tour." : ''}`,
+        );
       }
       case 'done': {
         const id = requireTaskParamId(args.id, 'id', action);

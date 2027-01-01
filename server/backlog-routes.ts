@@ -113,9 +113,11 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
     answer(request, reply, (session) => addNote(ctx, session, request.params.taskId, asRecord(request.body)?.text)),
   );
 
-  app.delete<TaskParams>('/api/backlog/:id/tasks/:taskId', async (request, reply) =>
-    answer(request, reply, (session) => removeTask(ctx, session, request.params.taskId), 204),
-  );
+  app.delete<TaskParams>('/api/backlog/:id/tasks/:taskId', async (request, reply) => {
+    const checked = tokenSession(request, reply);
+    if (!checked.ok) return checked.reply;
+    return sendResult(reply, await removeTask(ctx, checked.value, request.params.taskId), 204);
+  });
 
   app.post<Params>('/api/backlog/:id/claim', async (request, reply) =>
     answer(request, reply, (session) => claimTasks(ctx, session, asRecord(request.body)?.ids)),

@@ -70,7 +70,8 @@ Autres commandes :
       --answered <id> "réponse"  clôt une demande prévue à laquelle l'utilisateur a déjà répondu
       --request <id> "demande"   réécrit une demande prévue, à lire maintenant (répétables)
   --step-fail "raison"         signale que cette sous-tâche ne peut pas être terminée
-  --delete <id>                supprime une tâche créée par cette session, non démarrée
+  --delete <id>                supprime une tâche du projet, même démarrée, et ses conversations terminées,
+                               à la demande de l'utilisateur ; refusé si une autre session y travaille
   --help, -h                   cette aide
 `;
 

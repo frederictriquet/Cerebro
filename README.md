@@ -541,7 +541,7 @@ mettre ses findings dans le backlog, puis les traiter séparément.
   du même projet ou d'un autre projet de la machine ; un identifiant inconnu
   ou une dépendance qui ferait un cycle est refusé.
   La commande affiche les identifiants créés ; `--list`, `--depends` et
-  `--delete` (tâches créées par la session) agissent avec le seul jeton de
+  `--delete` (tâches du projet, même démarrées) agissent avec le seul jeton de
   session. `cerebro-backlog --note <id> "texte"` ajoute à la fin du texte d'une
   tâche du projet un paragraphe `Note du AAAA-MM-JJ : texte` (route
   `POST /api/backlog/:sessionId/tasks/:taskId/note`, `{text}`) ; une session déjà

@@ -223,6 +223,42 @@ test('[SPEC-UI-3] deleting a task deletes its sessions whose turn is over, and a
   assert.notEqual(db.getTask(kept.task.id), null, 'nothing is deleted');
 });
 
+test('a session asked to delete the task it works on deletes it, never one another agent is working on', async (t) => {
+  const app = await buildServer();
+  t.after(() => app.close());
+  const db = new CerebroDatabase();
+  t.after(() => db.close());
+  const project = db.createProject('Alpha', root);
+  const remove = (session, task) =>
+    app.inject({
+      method: 'DELETE',
+      url: `/api/backlog/${session.id}/tasks/${task.id}`,
+      headers: { 'x-cerebro-token': 'token' },
+    });
+
+  const own = working(db, project, { status: 'running' });
+  const busy = working(db, project, { status: 'running' });
+  const over = working(db, project, { status: 'idle', runStatus: 'failed' });
+  db.updateSession(over.session.id, { attentionReason: 'Tour terminé' });
+
+  const refused = await remove(own.session, busy.task);
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /Une autre session travaille sur cette tâche/);
+  assert.notEqual(db.getTask(busy.task.id), null);
+
+  const other = await remove(own.session, over.task);
+  assert.equal(other.statusCode, 204, other.body);
+  assert.equal(db.getTask(over.task.id), null);
+  assert.equal(db.getSession(over.session.id), null);
+
+  // Whatever the state Cerebro reads on its screen, the session that deletes its own task is the one answering.
+  db.updateSession(own.session.id, { status: 'waiting' });
+  const mine = await remove(own.session, own.task);
+  assert.equal(mine.statusCode, 204, mine.body);
+  assert.equal(db.getTask(own.task.id), null);
+  assert.notEqual(db.getSession(own.session.id), null, 'its conversation goes on');
+});
+
 test('[SPEC-PL-9] a sub-task session that asks keeps its question, the owner answers it, a hand-typed prompt settles it', async (t) => {
   const app = await buildServer();
   t.after(() => app.close());

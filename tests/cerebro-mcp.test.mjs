@@ -2244,7 +2244,7 @@ test('cerebro_backlog : claim, release (retour en automatique), depends, note, d
   assert.match(db.getTask(alone.id).text, /^Seule\ndétail\n\nNote du \d{4}-\d{2}-\d{2} : Vu en review$/);
   assert.ok(db.listTaskEvents(alone.id).some((event) => event.kind === 'note' && event.text === 'Vu en review'));
 
-  // delete : tâche non démarrée créée par la session, dans tout projet.
+  // delete : toute tâche du projet, même démarrée ; ailleurs, celles que la session a créées, non démarrées.
   const created = db.createTask(home.id, 'Créée ici', source.id);
   const createdElsewhere = db.createTask(other.id, 'Créée ailleurs', source.id);
   const startedHere = db.createTask(home.id, 'Créée et démarrée', source.id);
@@ -2254,6 +2254,13 @@ test('cerebro_backlog : claim, release (retour en automatique), depends, note, d
   await waitForEvent((msg) => msg.type === 'task-deleted' && msg.id === created.id);
   await text({ action: 'delete', id: createdElsewhere.id, project: 'Ailleurs MCP' });
   assert.equal(db.getTask(createdElsewhere.id), null);
+  const byOwner = db.createTask(home.id, 'Créée par l’utilisateur', null);
+  for (const id of [byOwner.id, startedHere.id]) {
+    assert.equal(await text({ action: 'delete', id }), `${id} supprimée.`);
+    assert.equal(db.getTask(id), null);
+  }
+  const startedElsewhere = db.createTask(other.id, 'Démarrée ailleurs', source.id);
+  db.updateTask(startedElsewhere.id, { status: 'started' });
 
   // Refus métier (isError) et contrat d'entrée (-32602) : aucune écriture.
   const before = snapshot();
@@ -2270,8 +2277,7 @@ test('cerebro_backlog : claim, release (retour en automatique), depends, note, d
     [{ action: 'depends', id: foreign.id, dependsOn: [] }, /Tâche introuvable dans ce projet/],
     [{ action: 'note', id: foreign.id, text: 'Non' }, /Tâche introuvable dans ce projet/],
     [{ action: 'note', id: alone.id, text: 'x'.repeat(20_000) }, /Note trop longue/],
-    [{ action: 'delete', id: alone.id }, /Seules les tâches créées par cette session/],
-    [{ action: 'delete', id: startedHere.id }, /Tâche déjà démarrée/],
+    [{ action: 'delete', id: startedElsewhere.id }, /Tâche déjà démarrée/],
     [{ action: 'delete', id: foreign.id, project: 'Ailleurs MCP' }, /Tâche introuvable dans ce projet/],
     [{ action: 'done', id: alone.id }, /n'est pas confiée à cette session/],
     [{ action: 'done', id: held.id }, /n'est pas confiée à cette session/],
