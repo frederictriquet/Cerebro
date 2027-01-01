@@ -1,4 +1,11 @@
-import { stepsBefore, subtaskLabel, subtasksBlockedBy, taskExcerpt, type PendingQuestion } from '../shared/analysis.ts';
+import {
+  earlierAnswer,
+  stepsBefore,
+  subtaskLabel,
+  subtasksBlockedBy,
+  taskExcerpt,
+  type PendingQuestion,
+} from '../shared/analysis.ts';
 import type { CerebroDatabase } from './db.ts';
 import type { TaskAnalysisStore } from './task-analysis-store.ts';
 import { loadTriageInputs } from './task-triage.ts';
@@ -34,6 +41,7 @@ export function pendingQuestions(db: CerebroDatabase, store: TaskAnalysisStore):
       blockedSubtasks: blocked.length,
       blockedIds: blocked,
       subtaskLabels: direct,
+      earlier: question.kind === 'action' ? earlierAnswer(question, store.questions(task.id), subtasks) : null,
       after: [
         ...blockers.flatMap((other) =>
           other === null || other.status === 'done'

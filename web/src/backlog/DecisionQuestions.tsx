@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import type { TaskQuestion } from '../../../shared/analysis.ts';
+import type { EarlierAnswer, TaskQuestion } from '../../../shared/analysis.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from './decision-api.ts';
-import { optionDetail, QUESTION_KIND_LABELS } from './decision-model.ts';
+import { answerField, optionDetail, QUESTION_KIND_LABELS } from './decision-model.ts';
+import { AlreadyAnswered } from './EarlierAnswer.tsx';
 import { AskDetails, QuestionExplanation } from './QuestionDetails.tsx';
 import './backlog.css';
 import './inspector.css';
@@ -14,11 +15,14 @@ import './inspector.css';
 export function QuestionItem({
   question,
   holds,
+  earlier,
   context,
 }: {
   question: TaskQuestion;
   /** Names (`c2d8·2`) of the sub-tasks the answer is awaited by. */
   holds: readonly string[];
+  /** What the owner already answered to the sub-task before this action. */
+  earlier?: EarlierAnswer | null | undefined;
   /** The task it belongs to, when the question is read away from the task. */
   context?: ReactNode;
 }) {
@@ -59,9 +63,13 @@ export function QuestionItem({
           </div>
         ))}
       </div>
-      {question.kind === 'question' || question.kind === 'session' ? (
+      <AlreadyAnswered earlier={earlier} busy={busy} onAnswer={(answer) => void run(answer)} />
+      {question.kind === 'question' ||
+      question.kind === 'session' ||
+      (question.kind === 'action' && question.options.length === 0) ? (
         // [SPEC-PL-3] « Autre réponse… » : a question also takes an answer of the owner's own. [SPEC-PL-9] A question a
-        // session asked has no option: its answer is the owner's text, which Cerebro types into the session.
+        // session asked has no option: its answer is the owner's text, which Cerebro types into the session. Nor has an
+        // action without a button: it would else have no way to be answered.
         <form
           className="decision-other"
           onSubmit={(event) => {
@@ -70,8 +78,8 @@ export function QuestionItem({
           }}
         >
           <input
-            aria-label={question.kind === 'session' ? 'Réponse à taper dans la session' : 'Autre réponse'}
-            placeholder={question.kind === 'session' ? 'Réponse à taper dans la session…' : 'Autre réponse…'}
+            aria-label={answerField(question)}
+            placeholder={`${answerField(question)}…`}
             value={other}
             disabled={busy}
             onChange={(event) => setOther(event.target.value)}

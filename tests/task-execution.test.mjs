@@ -15,6 +15,7 @@ const { CerebroDatabase } = await import('../server/db.ts');
 const { Scheduler } = await import('../server/scheduler.ts');
 const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
 const { ExecutionError, MAX_STEP_TEXT, CLOSED_SESSION_DAYS } = await import('../server/task-execution.ts');
+const { pendingQuestions } = await import('../server/task-questions.ts');
 const { ConflictSessionError } = await import('../server/conflict-sessions.ts');
 const { parseAutomationSettings } = await import('../shared/types.ts');
 const { DEFAULT_PLANNING_SETTINGS } = await import('../shared/scheduler.ts');
@@ -1261,4 +1262,87 @@ test('[SPEC-PL-7] a held task whose remaining sub-tasks are cancelled ends, and 
   await gone.scheduler.tick();
   await updated(gone);
   assert.equal(gone.runs.get(deleted.run.id), null);
+});
+
+/**
+ * The case of the report: the analysis planned « choose the effects » for after the first sub-task, whose session asks it
+ * too and gets the answer in its terminal.
+ */
+async function planned(f) {
+  const started = await start(f, f.project(), 2);
+  const [first, second] = started.task.subtasks;
+  const action = f.analyses.openAction(
+    started.task.id,
+    'Une fois les vidéos livrées, choisis les effets.',
+    'Fait',
+    second,
+  );
+  f.sql.prepare(`UPDATE task_questions SET options = '[]', created_at = 1 WHERE id = ?`).run(action.id);
+  f.sql
+    .prepare(`INSERT INTO subtask_prerequisites (subtask_id, kind, ref) VALUES (?, 'subtask', ?)`)
+    .run(second, first);
+  return { ...started, action, pending: () => pendingQuestions(f.db, f.analyses) };
+}
+
+test('[SPEC-PL-3] what the owner already answered to a sub-task is not asked again by the action planned after it', async () => {
+  const f = fixture();
+  const { task, session, action, pending } = await planned(f);
+  assert.equal(pending()[0].after.length, 1, 'its turn has not come');
+  f.execution.askQuestion(session.id, 'Quels effets gardes-tu ?');
+  f.execution.answeredByHand(session.id);
+  const name = action.id.slice(0, 8);
+  reject(() => f.execution.stepDone(session.id, 'Livré.'), 409, new RegExp(`${name} : Une fois les vidéos livrées`));
+  assert.equal(f.subtask(task.subtasks[0]).status, 'in_progress', 'a refusal writes nothing');
+
+  f.execution.stepDone(session.id, 'Livré.', [{ id: name, answer: 'Le flou et le halo' }]);
+  assert.deepEqual(pending(), []);
+  assert.equal(f.analyses.getQuestion(action.id).answer, 'Le flou et le halo');
+  f.finish(session);
+  await f.scheduler.tick();
+  await f.scheduler.tick();
+  assert.equal(f.launched.length, 2, 'the next sub-task starts by itself');
+  assert.match(f.launched[1].overrides.prompt, /Réponse : Le flou et le halo/);
+});
+
+test('[SPEC-PL-3] a planned action still useful is rewritten by the session that leads to it', async () => {
+  const f = fixture();
+  const { session, action, pending } = await planned(f);
+  f.execution.askQuestion(session.id, 'Puis-je écrire les scripts ?');
+  f.execution.answeredByHand(session.id);
+  const refused = (requests, status, pattern) =>
+    reject(() => f.execution.stepDone(session.id, 'Livré.', requests), status, pattern);
+  refused([{ id: 'inconnue', answer: 'x' }], 400, /Demande prévue inconnue/);
+  refused([{ id: action.id }], 400, /answer ou text/);
+  refused([{ id: action.id, answer: 'a', text: 'b' }], 400, /answer ou text/);
+  refused('tout', 400, /doit être une liste/);
+  f.execution.stepDone(session.id, 'Livré.', [
+    { id: action.id, text: 'Quels effets gardes-tu ?\n\nRegarde apercu.mp4.' },
+  ]);
+  const [item] = pending();
+  assert.equal(item.question.text, 'Quels effets gardes-tu ?\n\nRegarde apercu.mp4.');
+  assert.deepEqual(item.after, []);
+  assert.equal(item.earlier, null, 'the answer given before is not an answer to what is asked now');
+});
+
+test('[SPEC-PL-3] a sub-task its owner closes settles nothing: the action says what was already answered', async () => {
+  const f = fixture();
+  const { task, session, pending } = await planned(f);
+  f.execution.askQuestion(session.id, 'Quels effets gardes-tu ?');
+  f.execution.answeredByHand(session.id);
+  f.finish(session);
+  f.execution.markDone(task.subtasks[0]);
+  const [item] = pending();
+  assert.deepEqual(item.after, []);
+  assert.equal(item.earlier.label, `${task.id.slice(0, 4)}·1`);
+  assert.equal(item.earlier.answer, null);
+  assert.ok(item.earlier.at > 0);
+});
+
+test('[SPEC-PL-7] the launch message names the requests planned for after the sub-task', async () => {
+  const f = fixture();
+  const { task, action } = await planned(f);
+  const { message } = f.scheduler.previewLaunchMessage(task.id);
+  assert.match(message, /## Demandes prévues pour l’utilisateur/);
+  assert.match(message, new RegExp(`- ${action.id.slice(0, 8)} \\(à la fin de cette sous-tâche\\) : Une fois`));
+  assert.match(message, /--answered <id>/);
 });

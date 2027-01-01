@@ -410,13 +410,15 @@ export function closeStep(
   session: Session,
   summary: unknown,
   wording: BacklogWording = CLI_WORDING,
+  /** [SPEC-PL-3] What becomes of the actions planned for after this sub-task. */
+  requests?: unknown,
 ): OpResult<{ remaining: number }> {
   const { epicRunner, scheduler } = ctx;
   return attemptStep(wording, () => {
     // [SPEC-PL-8] The session an epic was entrusted to closes the sub-task through the epic's run.
-    const entrusted = epicRunner.stepDone(session.id, summary);
+    const entrusted = epicRunner.stepDone(session.id, summary, requests);
     if (entrusted !== null) return { remaining: entrusted.remaining };
-    const { remaining } = scheduler.execution.stepDone(session.id, summary);
+    const { remaining } = scheduler.execution.stepDone(session.id, summary, requests);
     scheduler.poke();
     return { remaining };
   });

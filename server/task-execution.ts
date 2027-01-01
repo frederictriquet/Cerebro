@@ -1,4 +1,5 @@
 import { taskExcerpt, type TaskQuestion, type TaskSubtask } from '../shared/analysis.ts';
+import { requestName } from '../shared/launch-message.ts';
 import type { TaskRun } from '../shared/scheduler.ts';
 import { INTEGRATION_CONFLICTS, type ConflictLaunch, type CopyUpdateHold } from '../shared/worktrees.ts';
 import type { Task } from '../shared/types.ts';
@@ -92,6 +93,74 @@ export function stepText(value: unknown, label: string): string {
   return text;
 }
 
+const MAX_REQUEST_ANSWER = 2000;
+
+/**
+ * [SPEC-PL-3] What becomes of the actions planned for later when a sub-task ends: `requests` closes one with the answer
+ * its owner already gave, or rewrites it now that what it speaks of exists. The ones whose turn comes must all be in it:
+ * the owner would else read a request written before the work, or be asked twice. Checked first, written by the function
+ * it returns.
+ */
+export function settleRequests(
+  db: CerebroDatabase,
+  analyses: TaskAnalysisStore,
+  subtaskId: string,
+  subtask: Pick<TaskSubtask, 'taskId' | 'position'>,
+  value: unknown,
+): () => void {
+  const planned = analyses.plannedRequests(subtask.taskId, subtaskId);
+  if (value !== undefined && !Array.isArray(value)) throw new ExecutionError(400, 'requests doit être une liste');
+  const given = new Map<string, { answer: string } | { text: string }>();
+  for (const entry of (value ?? []) as unknown[]) {
+    const record = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;
+    const { id } = record;
+    const found = planned.find((request) => id === request.id || id === requestName(request.id));
+    if (found === undefined) throw new ExecutionError(400, `Demande prévue inconnue : ${String(id)}`);
+    const name = requestName(found.id);
+    if (given.has(found.id)) throw new ExecutionError(400, `Demande ${name} donnée deux fois`);
+    const filled = (field: unknown): field is string => typeof field === 'string' && field.trim() !== '';
+    if (filled(record.answer) === filled(record.text))
+      throw new ExecutionError(400, `Demande ${name} : donne answer ou text, l’un des deux`);
+    if (filled(record.answer)) {
+      if (record.answer.length > MAX_REQUEST_ANSWER)
+        throw new ExecutionError(400, `Demande ${name} : réponse de plus de ${MAX_REQUEST_ANSWER} caractères`);
+      given.set(found.id, { answer: record.answer.trim() });
+    } else given.set(found.id, { text: stepText(record.text, `Demande ${name} : le texte`) });
+  }
+  const missing = planned.filter((request) => request.due && !given.has(request.id));
+  if (missing.length > 0)
+    throw new ExecutionError(
+      409,
+      [
+        'La fin de cette sous-tâche présente à l’utilisateur ce qui suit, écrit avant le travail. Recommence en disant dans `requests` ce que devient chaque demande :',
+        ...missing.map((request) => `- ${requestName(request.id)} : ${request.text}`),
+        'S’il y a déjà répondu : `{ id, answer }`, sa réponse (terminal : `--answered <id> "réponse"`). Sinon : `{ id, text }`, la demande réécrite pour être lue maintenant, avec la demande sur la première ligne, puis où regarder, les choix possibles et ton avis (terminal : `--request <id> "demande"`).',
+      ].join('\n'),
+    );
+  return () => {
+    for (const request of planned) {
+      const settled = given.get(request.id);
+      if (settled === undefined) continue;
+      const where = `sous-tâche ${subtask.position}`;
+      if ('answer' in settled) {
+        analyses.markAnswered(request.id, settled.answer, null);
+        db.recordTaskEvent(
+          subtask.taskId,
+          'note',
+          `Réponse à « ${taskExcerpt(request.text)} », donnée pendant la ${where} : ${taskExcerpt(settled.answer)}`,
+        );
+      } else {
+        analyses.rewriteAction(request.id, settled.text);
+        db.recordTaskEvent(
+          subtask.taskId,
+          'note',
+          `Demande réécrite à la fin de la ${where} : ${taskExcerpt(settled.text)}`,
+        );
+      }
+    }
+  };
+}
+
 /**
  * [SPEC-PL-7] [SPEC-PL-14] What happens to a run once its sessions work: the sub-task they close or fail, the session
  * closed at the end of its turn, the commit and the merge that end the task, and what the owner decides afterwards.
@@ -159,11 +228,13 @@ export class TaskExecution {
   }
 
   /** `cerebro-backlog --step-done "résumé"`: the sub-task is done; its session is closed when its turn ends. */
-  stepDone(sessionId: string, summary: unknown): { remaining: number } {
+  stepDone(sessionId: string, summary: unknown, requests?: unknown): { remaining: number } {
     const text = this.text(summary, 'Le résumé');
     const { run, task, subtask, subtaskId } = this.stepContext(sessionId);
-    const { db, runs } = this.deps;
+    const { db, runs, analyses } = this.deps;
+    const settle = settleRequests(db, analyses, subtaskId, subtask, requests);
     db.transaction(() => {
+      settle();
       runs.setSubtask(subtaskId, { status: 'done', summary: text });
       db.recordTaskEvent(task.id, 'note', `Sous-tâche ${subtask.position} terminée : ${taskExcerpt(text)}`);
     });

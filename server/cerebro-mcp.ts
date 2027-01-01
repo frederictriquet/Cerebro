@@ -826,7 +826,7 @@ const BACKLOG_ACTION_PARAMS = {
   note: ['id', 'text'],
   delete: ['id', 'project'],
   done: ['id'],
-  step_done: ['text'],
+  step_done: ['text', 'requests'],
   step_fail: ['text'],
   epic_result: ['id', 'status', 'message'],
 } as const satisfies Record<string, readonly string[]>;
@@ -881,7 +881,7 @@ export const cerebroBacklogTool: McpToolDefinition = {
         type: 'string',
         enum: Object.keys(BACKLOG_ACTION_PARAMS),
         description:
-          "Opération : 'list' et 'epics' (full?, project?), 'projects', 'add' (tasks, epic?, project?), 'epic_create' (title, description?, taskIds?, project?), 'epic_add' (epicId, taskIds), 'epic_remove' (taskIds : sort des tâches de leur epic), 'epic_edit' (epicId, title?, description?), 'epic_delete' (epicId d'un epic créé par cette session ; ses tâches restent dans le backlog), 'claim' (ids : tâches, ou epics pour leurs tâches ouvertes), 'release' (ids : de nouveau à faire et en automatique), 'depends' (id, dependsOn), 'note' (id, text : paragraphe daté ajouté au texte), 'delete' (id d'une tâche non démarrée créée par cette session), 'done' (id ; refusé dans une session de sous-tâche, utiliser 'step_done'), 'step_done' (text : résumé), 'step_fail' (text : raison), 'epic_result' (id, status, message).",
+          "Opération : 'list' et 'epics' (full?, project?), 'projects', 'add' (tasks, epic?, project?), 'epic_create' (title, description?, taskIds?, project?), 'epic_add' (epicId, taskIds), 'epic_remove' (taskIds : sort des tâches de leur epic), 'epic_edit' (epicId, title?, description?), 'epic_delete' (epicId d'un epic créé par cette session ; ses tâches restent dans le backlog), 'claim' (ids : tâches, ou epics pour leurs tâches ouvertes), 'release' (ids : de nouveau à faire et en automatique), 'depends' (id, dependsOn), 'note' (id, text : paragraphe daté ajouté au texte), 'delete' (id d'une tâche non démarrée créée par cette session), 'done' (id ; refusé dans une session de sous-tâche, utiliser 'step_done'), 'step_done' (text : résumé ; requests? : ce que deviennent les demandes prévues pour l'utilisateur), 'step_fail' (text : raison), 'epic_result' (id, status, message).",
       },
       project: {
         type: 'string',
@@ -951,6 +951,25 @@ export const cerebroBacklogTool: McpToolDefinition = {
         type: 'string',
         description:
           "Note ('note'), résumé de ce qui a été fait ('step_done') ou raison de l'échec ('step_fail'), ces deux derniers de 4 000 caractères au plus.",
+      },
+      requests: {
+        type: 'array',
+        description:
+          "Pour 'step_done' : chaque demande prévue pour l'utilisateur dont le tour vient à la fin de la sous-tâche (liste du message de lancement).",
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Identifiant de la demande prévue.' },
+            answer: { type: 'string', description: "Réponse que l'utilisateur a déjà donnée : clôt la demande." },
+            text: {
+              type: 'string',
+              description:
+                'Sinon, demande réécrite pour être lue maintenant : la demande sur la première ligne, puis où regarder, les choix possibles et ton avis.',
+            },
+          },
+          required: ['id'],
+          additionalProperties: false,
+        },
       },
       status: {
         type: 'string',
@@ -1076,7 +1095,7 @@ export const cerebroBacklogTool: McpToolDefinition = {
       case 'step_done': {
         const summary = requireTaskParamId(args.text, 'text', action);
         return opOutput(
-          closeStep(ctx, session, summary, MCP_WORDING),
+          closeStep(ctx, session, summary, MCP_WORDING, args.requests),
           ({ remaining }) => `Sous-tâche terminée (${remaining} restante(s) dans la tâche) : termine ton tour.`,
         );
       }

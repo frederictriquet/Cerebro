@@ -163,7 +163,7 @@ test('an action takes its answer in words, a question of a session leads to it, 
   tasks = [TASK];
   decisionState = decide();
   const action = await panel([asking({ kind: 'action', options: [] })]);
-  assert.match(action, /aria-label="C’est fait"/);
+  assert.match(action, /aria-label="C’est fait, ou ce qui est demandé"/);
   const session = await panel([asking({ kind: 'session', options: [], sessionId: 's9' })]);
   assert.match(session, /placeholder="Réponse à taper dans la session…"/);
   assert.match(session, /<a class="btn sm pl-session" href="[^"]*s9">Ouvrir la session<\/a>/);

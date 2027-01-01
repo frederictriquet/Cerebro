@@ -460,6 +460,22 @@ export function stepsBefore(
   return [...new Set(steps.flat())].filter((id) => !held.has(id));
 }
 
+/** [SPEC-PL-3] The open actions whose turn comes when `subtaskId` ends: nothing else has to be finished before them. */
+export function actionsDueAfter(
+  input: Pick<TriageInput, 'subtasks' | 'prerequisites' | 'openQuestions'>,
+  subtaskId: string,
+): string[] {
+  const ended = {
+    ...input,
+    subtasks: input.subtasks.map((subtask) =>
+      subtask.id === subtaskId ? { ...subtask, status: 'done' as const } : subtask,
+    ),
+  };
+  return input.openQuestions
+    .filter((question) => stepsBefore(input, question).length > 0 && stepsBefore(ended, question).length === 0)
+    .map((question) => question.id);
+}
+
 /** What the open questions and the unfinished sub-tasks hold back: the whole task, some sub-tasks, or nothing. */
 function blocking(input: TriageInput): {
   wholeTask: boolean;
@@ -623,6 +639,47 @@ export interface PendingQuestion {
   subtaskLabels: string[];
   /** « Plus tard »: what has to end before an action can be done. Empty or absent (older machine): it can be done now. */
   after?: { label: string; title: string }[];
+  /** What the owner already answered to the sub-task before this action. Absent from an older machine. */
+  earlier?: EarlierAnswer | null;
+}
+
+/** [SPEC-PL-3] What the owner already told the sub-task an action follows: when, and what when Cerebro knows it. */
+export interface EarlierAnswer {
+  /** Name (`c2d8·2`) of the sub-task that asked. */
+  label: string;
+  at: number;
+  /** Null when it was typed in the session: only the summary of the sub-task repeats it. */
+  answer: string | null;
+}
+
+/**
+ * [SPEC-PL-3] The last answer the owner gave to a sub-task that had to end before this action, since it was written: the
+ * action may ask the same thing again. Null when there is none.
+ */
+export function earlierAnswer(
+  question: TaskQuestion,
+  questions: readonly TaskQuestion[],
+  subtasks: readonly TaskSubtask[],
+): EarlierAnswer | null {
+  if (question.kind !== 'action') return null;
+  const before = new Set(
+    subtasks
+      .filter((subtask) => subtask.prerequisites.some((p) => p.kind === 'question' && p.ref === question.id))
+      .flatMap((subtask) => subtask.prerequisites.filter((p) => p.kind === 'subtask').map((p) => p.ref)),
+  );
+  const steps = subtasks.filter((subtask) => before.has(subtask.id) && subtask.sessionId !== null);
+  const order = subtasks.map((subtask) => subtask.id);
+  const [last] = questions
+    .flatMap((asked) => {
+      const step = steps.find((subtask) => subtask.sessionId === asked.sessionId);
+      if (asked.kind !== 'session' || asked.status !== 'answered' || step === undefined) return [];
+      const at = asked.answeredAt ?? 0;
+      return at > question.createdAt
+        ? [{ label: subtaskLabel(question.taskId, order, step.id), at, answer: asked.answer }]
+        : [];
+    })
+    .sort((a, b) => b.at - a.at);
+  return last ?? null;
 }
 
 /** An action whose turn has not come: nothing is asked of the owner yet. */

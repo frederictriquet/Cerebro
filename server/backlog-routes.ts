@@ -87,13 +87,16 @@ export function registerBacklogRoutes(ctx: RouteContext): void {
     answer(request, reply, (session) => closeTask(ctx, session, request.params.taskId)),
   );
 
-  // [SPEC-PL-12] Closes or fails the sub-task of this session: `{ action: 'done' | 'fail', text }`.
+  // [SPEC-PL-12] Closes or fails the sub-task of this session: `{ action: 'done' | 'fail', text, requests? }`.
   app.post<Params>('/api/backlog/:id/step', async (request, reply) =>
     answer(request, reply, (session) => {
       const body = asRecord(request.body);
       if (body?.action !== 'done' && body?.action !== 'fail')
         return refused(400, 'action doit valoir « done » ou « fail »');
-      const result = body.action === 'done' ? closeStep(ctx, session, body.text) : failStep(ctx, session, body.text);
+      const result =
+        body.action === 'done'
+          ? closeStep(ctx, session, body.text, undefined, body.requests)
+          : failStep(ctx, session, body.text);
       return result.ok ? { ok: true, value: { ok: true, ...result.value } } : result;
     }),
   );

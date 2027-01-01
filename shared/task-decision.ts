@@ -6,6 +6,7 @@ import {
   QUESTION_KINDS,
   QUESTION_STATUSES,
   TASK_VERDICTS,
+  type EarlierAnswer,
   type PendingQuestion,
   type QuestionDetails,
   type QuestionOption,
@@ -172,6 +173,11 @@ function parseStep(v: unknown): { label: string; title: string } | null {
   return { label: v.label, title: typeof v.title === 'string' ? v.title : '' };
 }
 
+function parseEarlier(v: unknown): EarlierAnswer | null {
+  if (!isRecord(v) || typeof v.label !== 'string' || typeof v.at !== 'number') return null;
+  return { label: v.label, at: v.at, answer: asString(v.answer) };
+}
+
 function parsePending(v: unknown): PendingQuestion | null {
   if (!isRecord(v)) return null;
   const question = parseTaskQuestion(v.question);
@@ -185,6 +191,7 @@ function parsePending(v: unknown): PendingQuestion | null {
     blockedIds: strings(v.blockedIds),
     subtaskLabels: strings(v.subtaskLabels),
     after: parseItems(v.after, parseStep),
+    earlier: parseEarlier(v.earlier),
   };
 }
 

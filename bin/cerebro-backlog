@@ -67,6 +67,8 @@ Autres commandes :
                                d'un epic : à exécuter après chaque tâche terminée)
   --step-done "résumé"         clôt la sous-tâche de cette session (session lancée par la file
                                des tâches) ; Cerebro ferme la session à la fin du tour
+      --answered <id> "réponse"  clôt une demande prévue à laquelle l'utilisateur a déjà répondu
+      --request <id> "demande"   réécrit une demande prévue, à lire maintenant (répétables)
   --step-fail "raison"         signale que cette sous-tâche ne peut pas être terminée
   --delete <id>                supprime une tâche créée par cette session, non démarrée
   --help, -h                   cette aide
@@ -274,8 +276,22 @@ async function main(args) {
     case '--step-done':
     case '--step-fail': {
       const done = command === '--step-done';
-      if (rest.length !== 1 || rest[0].trim() === '') throw new Error(`${command} "${done ? 'résumé' : 'raison'}"`);
-      await call('POST', '/step', { action: done ? 'done' : 'fail', text: rest[0] });
+      const [text, ...options] = rest;
+      const requests = [];
+      for (let i = 0; i < options.length; i += 3) {
+        const field = { '--answered': 'answer', '--request': 'text' }[options[i]];
+        if (!done || field === undefined || options[i + 2] === undefined)
+          throw new Error(
+            `${command} "${done ? 'résumé" [--answered <id> "réponse"] [--request <id> "demande"]' : 'raison"'}`,
+          );
+        requests.push({ id: options[i + 1], [field]: options[i + 2] });
+      }
+      if (text === undefined || text.trim() === '') throw new Error(`${command} "${done ? 'résumé' : 'raison'}"`);
+      await call('POST', '/step', {
+        action: done ? 'done' : 'fail',
+        text,
+        ...(requests.length > 0 ? { requests } : {}),
+      });
       process.stdout.write(done ? 'Sous-tâche terminée.\n' : 'Échec de la sous-tâche signalé.\n');
       return;
     }

@@ -55,6 +55,19 @@ test('--step-done and --step-fail send the text with the session token and say w
     assert.deepEqual(JSON.parse(requests[1].body), { action: 'fail', text: 'Le dépôt est illisible' });
   }));
 
+test('[SPEC-PL-3] --step-done says what becomes of the planned requests', () =>
+  withServer({ status: 200, body: { ok: true } }, async (url, requests) => {
+    const args = ['--step-done', 'Livré', '--answered', '2c238c94', 'Le flou', '--request', 'aaaa1111', 'Choisis.'];
+    assert.equal((await runBacklog(args, url)).code, 0);
+    assert.deepEqual(JSON.parse(requests[0].body).requests, [
+      { id: '2c238c94', answer: 'Le flou' },
+      { id: 'aaaa1111', text: 'Choisis.' },
+    ]);
+    for (const wrong of [args.slice(0, 4), ['--step-fail', 'Non', ...args.slice(2, 5)]])
+      assert.equal((await runBacklog(wrong, url)).code, 1);
+    assert.equal(requests.length, 1);
+  }));
+
 test('--step-done without text is refused before any request', () =>
   withServer({ status: 200, body: { ok: true } }, async (url, requests) => {
     for (const args of [['--step-done'], ['--step-done', '  '], ['--step-fail'], ['--step-done', 'un', 'deux']]) {

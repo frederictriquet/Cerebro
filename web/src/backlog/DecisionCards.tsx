@@ -1,11 +1,19 @@
 import { useState } from 'react';
-import { analysisWaitingText, subtaskLabel, type TaskQuestion, type TaskSubtask } from '../../../shared/analysis.ts';
+import {
+  analysisWaitingText,
+  earlierAnswer,
+  subtaskLabel,
+  type TaskQuestion,
+  type TaskSubtask,
+} from '../../../shared/analysis.ts';
 import type { AnalysisSummary } from '../../../shared/task-decision.ts';
 import type { Task } from '../../../shared/types.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { formatDateTime, plural } from '../format.ts';
+import { Markdown } from '../Markdown.tsx';
 import { answerQuestion } from './decision-api.ts';
-import { blockedLabels, optionDetail, QUESTION_KIND_LABELS, waitsFor } from './decision-model.ts';
+import { answerField, blockedLabels, optionDetail, QUESTION_KIND_LABELS, waitsFor } from './decision-model.ts';
+import { AlreadyAnswered } from './EarlierAnswer.tsx';
 import { optionLetter } from './inspector-model.ts';
 import { AnalysisReasons, AskDetails, QuestionExplanation } from './QuestionDetails.tsx';
 import type { TriageCell } from './triage-cell.ts';
@@ -76,7 +84,7 @@ export function LaterCard({ question, after }: { question: TaskQuestion; after: 
         <span>Plus tard : ton action</span>
         <span className="insp-conf">rien à faire maintenant</span>
       </div>
-      <p className="insp-question">{question.text}</p>
+      <Markdown className="insp-question" text={question.text} />
       <p className="meta">Possible après {after.join(', ')}</p>
     </section>
   );
@@ -126,7 +134,7 @@ export function QuestionBlock({
   const [note, setNote] = useState('');
   const [other, setOther] = useState('');
   const answer = chosen === OTHER ? other.trim() : chosen;
-  const { run, busy, error } = useAsyncAction(() => answerQuestion(question.id, answer, note.trim()), {
+  const { run, busy, error } = useAsyncAction((said: string) => answerQuestion(question.id, said, note.trim()), {
     fallback: 'Réponse impossible',
   });
   const holds = blockedLabels(question, subtasks);
@@ -142,15 +150,15 @@ export function QuestionBlock({
         {index === 0 ? (
           <div className="insp-vh">
             <TriageMark tone="human" />
-            <span>Décision humaine : {plural(total, 'question')}</span>
+            <span>Attend ta réponse{total > 1 ? ` : ${total} demandes` : ''}</span>
             {stamp === null ? null : <span className="insp-conf">{analysisStamp(stamp)}</span>}
           </div>
         ) : null}
-        <p className="insp-question">
-          <span className="pill task-status triage-human">{QUESTION_KIND_LABELS[question.kind]}</span>{' '}
-          {holds.length > 0 ? `Pour ${holds.join(', ')} : ` : ''}
-          {question.text}
+        <p className="insp-asks">
+          <span className="pill task-status triage-human">{QUESTION_KIND_LABELS[question.kind]}</span>
+          {holds.length > 0 ? <span className="fnt">pour {holds.join(', ')}</span> : null}
         </p>
+        <Markdown className="insp-question" text={question.text} />
         <AnalysisReasons question={question} analysis={stamp} />
         <QuestionExplanation question={question} />
         {options.map((option, optionIndex) => (
@@ -174,6 +182,11 @@ export function QuestionBlock({
             </span>
           </button>
         ))}
+        <AlreadyAnswered
+          earlier={earlierAnswer(question, questions, subtasks)}
+          busy={busy}
+          onAnswer={(said) => void run(said)}
+        />
         <AskDetails question={question} />
       </section>
       <section className="insp-sec" id={anchor} aria-label="Où répondre">
@@ -208,8 +221,8 @@ export function QuestionBlock({
           </div>
           {chosen === OTHER ? (
             <input
-              aria-label={question.kind === 'session' ? 'Réponse à taper dans la session' : 'Autre réponse'}
-              placeholder={question.kind === 'session' ? 'Réponse à taper dans la session…' : 'Autre réponse…'}
+              aria-label={answerField(question)}
+              placeholder={`${answerField(question)}…`}
               value={other}
               disabled={busy}
               onChange={(event) => setOther(event.target.value)}
@@ -228,7 +241,7 @@ export function QuestionBlock({
               type="button"
               className="btn sm primary"
               disabled={busy || answer === ''}
-              onClick={() => void run()}
+              onClick={() => void run(answer)}
             >
               {send}
             </button>

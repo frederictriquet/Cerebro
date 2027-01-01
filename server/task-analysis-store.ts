@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  actionsDueAfter,
+  stepsBefore,
   taskExcerpt,
   type AnalysisResult,
   type AnalysisWaiting,
@@ -16,6 +18,7 @@ import {
   type TaskVerdict,
 } from '../shared/analysis.ts';
 import type { SessionTaskStatus } from '../shared/backlog.ts';
+import type { PlannedRequest } from '../shared/launch-message.ts';
 import type { Agent, Effort, Task, TaskLaunch } from '../shared/types.ts';
 import type { CerebroDatabase } from './db.ts';
 import { checkDependencies } from './task-routes.ts';
@@ -329,6 +332,30 @@ export class TaskAnalysisStore {
     this.sql
       .prepare(`UPDATE task_questions SET status = 'answered', answer = ?, note = ?, answered_at = ? WHERE id = ?`)
       .run(answer, note, Date.now(), id);
+  }
+
+  /** [SPEC-PL-3] The open actions that other sub-tasks come before, and the ones the end of `subtaskId` brings. */
+  plannedRequests(taskId: string, subtaskId: string): PlannedRequest[] {
+    const subtasks = this.subtasks(taskId);
+    const openQuestions = this.questions(taskId).filter((question) => question.status === 'open');
+    const prerequisites = subtasks.flatMap((subtask) =>
+      subtask.prerequisites.map((prerequisite) => ({ subtaskId: subtask.id, ...prerequisite })),
+    );
+    const input = { subtasks, prerequisites, openQuestions };
+    const due = new Set(actionsDueAfter(input, subtaskId));
+    return openQuestions
+      .filter((question) => stepsBefore(input, question).length > 0)
+      .map(({ id, text }) => ({ id, text, due: due.has(id) }));
+  }
+
+  /**
+   * [SPEC-PL-3] An action rewritten once what it speaks of exists. It is asked from now on: an answer given before is not
+   * an answer to it, and what was explained of the old text goes.
+   */
+  rewriteAction(id: string, text: string): void {
+    this.sql
+      .prepare('UPDATE task_questions SET text = ?, created_at = ?, details = NULL WHERE id = ?')
+      .run(text, Date.now(), id);
   }
 
   /** [SPEC-PL-3] « Demander des détails »: the state of the request and what was explained. */

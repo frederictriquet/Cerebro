@@ -309,6 +309,42 @@
   white-space: pre-line;
 }
 
+.insp-question p {
+  margin: 0 0 6px;
+  color: inherit;
+}
+
+/* The request itself stands out from its context. */
+.insp-question > p:first-child:not(:last-child) {
+  font-weight: 600;
+}
+
+.insp-asks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+
+.earlier-answer {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 6px 0;
+}
+
+.earlier-answer .btn {
+  flex: none;
+}
+
+.earlier-answer > span {
+  padding-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .insp-explained {
   margin: 6px 0;
   font-size: 12px;

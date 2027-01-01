@@ -17,11 +17,23 @@ export const parseLaunchPreview: Parser<LaunchPreview> = parser(
   }),
 );
 
+/** [SPEC-PL-3] An action the analysis planned for later, and whether the end of this sub-task brings its turn. */
+export interface PlannedRequest {
+  id: string;
+  text: string;
+  due: boolean;
+}
+
+/** How a planned request is named to an agent. */
+export const requestName = (id: string): string => id.slice(0, 8);
+
 export interface LaunchMessageInput {
   /** Text of the task, with the decisions its owner took ([SPEC-PL-3]). */
   taskText: string;
   /** What the owner did or reported when an action was asked of them ([SPEC-PL-3]): it is not in the text. */
   actions: readonly SettledAction[];
+  /** What the owner will be asked once other sub-tasks are done: the session that leads there settles or rewrites it. */
+  requests?: readonly PlannedRequest[];
   subtask: { position: number; title: string; detail: string; doneCriterion: string };
   subtaskTotal: number;
   epic: { title: string; description: string } | null;
@@ -70,6 +82,21 @@ export function launchMessage(input: LaunchMessageInput): string {
         ].join('\n'),
       ),
     );
+  const requests = input.requests ?? [];
+  if (requests.length > 0)
+    parts.push(
+      block(
+        'Demandes prévues pour l’utilisateur',
+        [
+          'L’analyse les a écrites avant le travail ; Cerebro les lui présente quand leur tour vient. Ne lui pose pas la même question de ton côté, même si le détail de la sous-tâche le demande : la demande s’en charge.',
+          'Avec `step_done`, dis dans `requests` ce que devient chaque demande « à la fin de cette sous-tâche » : `{ id, text }` la réécrit pour être lue maintenant (la demande sur la première ligne, puis où regarder, les choix possibles et ton avis) ; `{ id, answer }` la clôt avec sa réponse s’il te l’a déjà donnée.',
+          ...requests.map(
+            ({ id, text, due }) =>
+              `- ${requestName(id)} (${due ? 'à la fin de cette sous-tâche' : 'plus tard'}) : ${text.trim().replace(/\s*\n+\s*/g, ' ')}`,
+          ),
+        ].join('\n'),
+      ),
+    );
   if (input.done.length > 0) {
     const last = input.done.at(-1)!;
     parts.push(
@@ -113,6 +140,11 @@ export function launchMessage(input: LaunchMessageInput): string {
             ]),
         // [SPEC-MCP-1] A session started without the MCP server of Cerebro still gets this message.
         '- Sans ces outils MCP, dans un terminal : `cerebro-backlog --step-done "résumé"`, `cerebro-backlog --step-fail "raison"`, `cerebro-notify --ask "question"`.',
+        ...(requests.some((request) => request.due)
+          ? [
+              '- Dans un terminal, `requests` s’écrit après le résumé : `--request <id> "demande réécrite"` ou `--answered <id> "sa réponse"`, une fois par demande.',
+            ]
+          : []),
       ].join('\n'),
     ),
   );

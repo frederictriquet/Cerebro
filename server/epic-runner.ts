@@ -20,7 +20,7 @@ import { NEWS_TYPED_MAX } from '../shared/topic-news.ts';
 import { TaskAnalysisStore } from './task-analysis-store.ts';
 import { TaskRunStore } from './task-runs.ts';
 import { loadTriageInputs } from './task-triage.ts';
-import { ExecutionError, stepText } from './task-execution.ts';
+import { ExecutionError, settleRequests, stepText } from './task-execution.ts';
 import { join, resolve } from 'node:path';
 import { git } from './git.ts';
 import type { TopicLaunch } from './topic-collector.ts';
@@ -1295,6 +1295,7 @@ export class EpicRunner {
     const body = launchMessage({
       taskText: task.text,
       actions: settledActions(this.analyses.questions(task.id)),
+      requests: this.analyses.plannedRequests(task.id, subtask.id),
       subtask,
       subtaskTotal: all.length,
       epic: { title: epic.title, description: epic.description },
@@ -1331,14 +1332,16 @@ export class EpicRunner {
     return null;
   }
   /** `cerebro-backlog --step-done` from the session of an epic entrusted to it; null when it is not that. */
-  stepDone(sessionId: string, summary: unknown): { remaining: number } | null {
+  stepDone(sessionId: string, summary: unknown, requests?: unknown): { remaining: number } | null {
     const run = this.entrustedRun(sessionId);
     if (run === null) return null;
     const text = stepText(summary, 'Le résumé');
     const subtask = this.runs.subtask(run.currentSubtaskId!);
     if (subtask === null || subtask.status !== 'in_progress')
       throw new ExecutionError(409, 'Cette sous-tâche n’est plus en cours : rien à clore.');
+    const settle = settleRequests(this.db, this.analyses, run.currentSubtaskId!, subtask, requests);
     this.db.transaction(() => {
+      settle();
       this.runs.setSubtask(run.currentSubtaskId!, { status: 'done', summary: text });
       this.db.recordTaskEvent(subtask.taskId, 'note', `Sous-tâche ${subtask.position} terminée : ${taskExcerpt(text)}`);
     });

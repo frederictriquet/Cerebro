@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { isLater, type PendingQuestion } from '../../../shared/analysis.ts';
 import { useAsyncAction } from '../async-action.ts';
 import { answerQuestion } from '../backlog/decision-api.ts';
-import { optionDetail } from '../backlog/decision-model.ts';
+import { answerField, optionDetail } from '../backlog/decision-model.ts';
+import { AlreadyAnswered } from '../backlog/EarlierAnswer.tsx';
 import { AskDetails, QuestionExplanation } from '../backlog/QuestionDetails.tsx';
 import { relativeTime } from '../format.ts';
 import { Markdown } from '../Markdown.tsx';
@@ -33,12 +34,7 @@ export function QuestionRow({
   const later = isLater(item);
   // An action without a button of its own is answered in words too: « fait », or what it asks to report.
   const free = question.kind !== 'confirm' && (question.kind !== 'action' || question.options.length === 0);
-  const field =
-    question.kind === 'session'
-      ? 'Réponse à taper dans la session'
-      : question.kind === 'action'
-        ? 'C’est fait'
-        : 'Autre réponse';
+  const field = answerField(question);
   return (
     <li className={later ? 'pl-q later' : 'pl-q'} data-kind={question.kind}>
       <div className="pl-qm">
@@ -75,6 +71,7 @@ export function QuestionRow({
               ))}
             </div>
           )}
+          <AlreadyAnswered earlier={item.earlier} busy={busy} onAnswer={(answer) => void run(answer)} />
           {free ? (
             <form
               className="pl-other"
@@ -85,7 +82,7 @@ export function QuestionRow({
             >
               <input
                 aria-label={field}
-                placeholder={question.kind === 'action' ? 'C’est fait, ou ce qui est demandé…' : `${field}…`}
+                placeholder={`${field}…`}
                 value={other}
                 disabled={busy}
                 onChange={(event) => setOther(event.target.value)}

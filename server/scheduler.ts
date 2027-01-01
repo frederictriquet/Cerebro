@@ -357,6 +357,7 @@ export class Scheduler {
       message: launchMessage({
         taskText: task.text,
         actions: settledActions(this.analyses.questions(task.id)),
+        requests: this.analyses.plannedRequests(task.id, subtask.id),
         subtask,
         subtaskTotal: subtasks.filter((candidate) => candidate.status !== 'cancelled').length,
         epic: epic === null ? null : { title: epic.title, description: epic.description },
@@ -623,6 +624,7 @@ export class Scheduler {
       const message = launchMessage({
         taskText: task.text,
         actions: settledActions(this.analyses.questions(task.id)),
+        requests: this.analyses.plannedRequests(task.id, subtask.id),
         subtask,
         subtaskTotal: subtasks.filter((s) => s.status !== 'cancelled').length,
         epic: epic === null ? null : { title: epic.title, description: epic.description },

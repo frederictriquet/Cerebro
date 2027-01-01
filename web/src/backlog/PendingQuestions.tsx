@@ -16,6 +16,7 @@ export function PendingQuestions({ pending }: { pending: readonly PendingQuestio
           key={item.question.id}
           question={item.question}
           holds={item.subtaskLabels}
+          earlier={item.earlier}
           context={
             <a href={href(taskHash(item.projectId, item.question.taskId))} title="Ouvrir la tâche">
               {taskTitle(item.taskTitle)}

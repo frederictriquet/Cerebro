@@ -158,6 +158,13 @@ export const QUESTION_KIND_LABELS: Record<TaskQuestion['kind'], string> = {
   session: 'Session',
 };
 
+/** What the free field of a question takes. An action without a button is answered in words: done, or what it asks. */
+export function answerField(question: TaskQuestion): string {
+  if (question.kind === 'session') return 'Réponse à taper dans la session';
+  if (question.kind === 'action') return 'C’est fait, ou ce qui est demandé';
+  return 'Autre réponse';
+}
+
 /** What an option leads to: the details asked for say more than the option did, they take its place. */
 export function optionDetail(question: TaskQuestion, index: number): string {
   return question.details?.options[index] || (question.options[index]?.detail ?? '');

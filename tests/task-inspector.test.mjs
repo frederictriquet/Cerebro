@@ -417,9 +417,12 @@ const questionProps = (over = {}) => {
 test('a question is a card with its options as A, B, C, then « Où répondre » with the letters and the precision, then what the answer relaunches', () => {
   const markup = html(h(QuestionBlock, questionProps()));
   assert.match(markup, /<section class="insp-verdict human" aria-label="Attend ta réponse" data-kind="question">/);
-  assert.match(markup, /Décision humaine : 2 questions/);
+  assert.match(markup, /Attend ta réponse : 2 demandes/);
   assert.match(markup, /haiku low/);
-  assert.match(markup, /Pour c2d8·1 : Quel prestataire de paiement utiliser \?/);
+  assert.match(
+    markup,
+    />pour c2d8·1<\/span><\/p><div class="md insp-question"><p>Quel prestataire de paiement utiliser \?/,
+  );
   // The options as cards: the letter, the label with « proposé », the detail; the proposed one is the one chosen.
   assert.match(
     markup,
@@ -454,9 +457,37 @@ test('a question is a card with its options as A, B, C, then « Où répondre »
   assert.equal([...markup.matchAll(/<select/g)].length, 0);
   // The second question has no header of its own; a project that does not read a task again says so on the button.
   const next = html(h(QuestionBlock, questionProps({ index: 1, anchor: undefined, reanalyzes: false })));
-  assert.ok(!next.includes('Décision humaine'));
+  assert.ok(!next.includes('Attend ta réponse :'));
   assert.ok(!next.includes('id="insp-answer'));
   assert.match(html(h(QuestionBlock, questionProps({ reanalyzes: false }))), />Envoyer la réponse<\/button>/);
+});
+
+test('[SPEC-PL-3] an action reads as a request, and takes the answer already given to the sub-task before it', () => {
+  const action = question('a1', {
+    kind: 'action',
+    text: 'Choisis les effets à garder.\n\nRegarde `apercu.mp4`.',
+    options: [],
+  });
+  const asked = question('s1', { kind: 'session', status: 'answered', sessionId: 'sess', answeredAt: 1798803994284 });
+  const subtasks = [
+    subtask('t1', 1, { status: 'done', sessionId: 'sess', prerequisites: [] }),
+    subtask('t2', 2, {
+      status: 'todo',
+      prerequisites: [
+        { kind: 'subtask', ref: 't1' },
+        { kind: 'question', ref: 'a1' },
+      ],
+    }),
+  ];
+  const shown = (questions) =>
+    html(h(QuestionBlock, questionProps({ question: action, questions, subtasks, total: 1 })));
+  const markup = shown([action, asked]);
+  assert.match(markup, /<span>Attend ta réponse<\/span>/);
+  assert.doesNotMatch(markup, /Décision humaine/);
+  assert.match(markup, /<p>Choisis les effets à garder\.<\/p>.*<code>apercu\.mp4<\/code>/s);
+  assert.match(markup, /placeholder="C’est fait, ou ce qui est demandé…"/);
+  assert.match(markup, />J’ai déjà répondu<\/button><span>Tu as répondu à une question de c2d8·1 le /);
+  assert.doesNotMatch(shown([action]), /J’ai déjà répondu/);
 });
 
 test('[SPEC-PL-3] a question that is not clear can be explained from its card, and is answered on what was explained', async () => {
@@ -1109,7 +1140,7 @@ test('the inspector gives the sections in the order of the mockup: the question,
   const markup = html(h(TaskInspector, { task: task() }));
   const order = [
     'class="insp-h"',
-    'Décision humaine : 2 questions',
+    'Attend ta réponse : 2 demandes',
     'aria-label="Où répondre"',
     'aria-label="Ce que la réponse relance"',
     'data-stub="relations"',
