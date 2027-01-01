@@ -184,6 +184,8 @@ const PROMPT_PATTERNS = [
   /^\s*[❯›>]\s*1\.\s+\S/m,
   /allow (once|always|this)/i,
 ];
+// Quoted text. « … » may run over several lines; the other marks also appear alone in a command, so they stop at its end.
+const QUOTED = /«[^»]{0,400}»|«[^\n]*|“[^”\n]*”?|`[^`\n]*`|"[^"\n]*"/g;
 // Inline TUIs (Claude, Codex) draw their dialogs at the very bottom of the screen, in place of the composer.
 const PROMPT_WINDOW_LINES = 15;
 // Composer line (Claude « ❯ », Codex « › »), as opposed to a numbered dialog option (« ❯ 1. Yes »).
@@ -1038,8 +1040,13 @@ export class SessionManager {
   private inspectScreen(id: string, runtime: Runtime): void {
     const session = this.db.getSession(id);
     if (session === null || session.status === 'exited' || session.status === 'waiting') return;
+    // The agent said its turn is over: until the next prompt it has no dialog to show, and a last message that quotes
+    // one (« Trust this folder? ») would pass for it while the composer is redrawn.
+    if (session.status === 'idle' && session.attentionDetail?.kind === 'turn') return;
     const lines = this.promptRegion(runtime);
-    const screen = lines.join('\n');
+    // A dialog does not quote its own question: what is between quotes is a text about one, seen alone at the bottom
+    // while an agent at work redraws its screen.
+    const screen = lines.join('\n').replace(QUOTED, ' ');
     if (!PROMPT_PATTERNS.some((pattern) => pattern.test(screen))) return;
     // Use the question sentence as the reason (e.g. "Trust this folder?"), else a generic label.
     let question = 'Confirmation requise';

@@ -303,7 +303,7 @@ Explications en infobulle ([SPEC-UI-1], 23/12/2026) : ce qui explique comment un
 # Fonctions complémentaires
 
 Déjà fait (ne pas casser) : détection à l'écran des dialogues (`inspectScreen` dans sessions.ts : dialogues de
-confiance (dont « Do you trust the contents of this directory? » de grok), menus numérotés, y/n → `waiting` avec la question comme raison ; en buffer normal, seules les 15 dernières lignes non vides sous la dernière ligne de saisie `❯`/`›` sont examinées), dédoublonnage des alertes, filtrage des
+confiance (dont « Do you trust the contents of this directory? » de grok), menus numérotés, y/n → `waiting` avec la question comme raison ; en buffer normal, seules les 15 dernières lignes non vides sous la dernière ligne de saisie `❯`/`›` sont examinées ; une session dont l'agent a rendu son dernier message, donc au repos avec un détail `turn`, n'est pas examinée jusqu'au message suivant : un message qui cite un dialogue passait pour lui ; pendant le travail, un dialogue entre guillemets ou accents graves n'en est pas un), dédoublonnage des alertes, filtrage des
 fils codex auxiliaires (title generation), journal des hooks `DATA_DIR/hooks.jsonl` (rotation à 20 Mo, 3 archives `.1`…`.3`, `server/hook-log.ts`),
 `GET /api/sessions/:id/screen` → `{lines: string[]}` (dernières lignes texte de l'écran vivant, `[]` si la session est terminée). Avec `?lines=N` (1 à 200) : les N dernières lignes du buffer, scrollback compris, mises en page comme à l'écran (indentation et lignes vides internes gardées) ; utilisé par l'écran de session de la vue mobile.
 

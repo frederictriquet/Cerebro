@@ -34,7 +34,7 @@ const CLAUDE_COMPOSER = [
 ];
 
 /** Draws `lines` on a fresh terminal of a session in `status`, then runs the 2 s screen check. */
-async function inspect(status, lines, { agent = 'claude', alternate = false } = {}) {
+async function inspect(status, lines, { agent = 'claude', alternate = false, attentionDetail = null } = {}) {
   const id = randomUUID();
   db.createSession(
     {
@@ -51,6 +51,7 @@ async function inspect(status, lines, { agent = 'claude', alternate = false } = 
     },
     'token',
   );
+  if (attentionDetail !== null) db.updateSession(id, { attentionReason: 'Tour terminé', attentionDetail });
   const runtime = manager.newRuntime(agent);
   manager.runtimes.set(id, runtime);
   const data = (alternate ? '\x1b[?1049h\x1b[H' : '') + lines.join('\r\n');
@@ -73,6 +74,43 @@ test('transcript text matching a dialog pattern does not make an idle session wa
   ]);
   assert.equal(session.status, 'idle');
   assert.equal(alerted, false);
+});
+
+test('a finished turn whose message quotes a dialog stays finished while the composer is redrawn', async () => {
+  const message =
+    'Une invite (par exemple « Trust this folder? ») garde « Ouvrir la session ».\n\nEst-ce que je commite ?';
+  const lines = [
+    '● Une invite (par exemple « Trust this folder? ») garde « Ouvrir la session ».',
+    '',
+    'Est-ce que je commite ?',
+  ];
+  const { session, alerted } = await inspect('idle', lines, { attentionDetail: { kind: 'turn', message } });
+  assert.equal(session.status, 'idle');
+  assert.equal(session.attentionReason, 'Tour terminé');
+  assert.equal(alerted, false);
+  // A session at rest without a finished turn (a start, a silence) can still show a real dialog.
+  assert.equal(
+    (await inspect('idle', ['Do you trust the files in this folder?', ' ❯ 1. Yes'])).session.status,
+    'waiting',
+  );
+});
+
+test('a dialog quoted by a working agent is not one, even while the screen is half drawn', async () => {
+  // The composer is not redrawn yet: the text of the agent is the bottom of the screen.
+  for (const quoted of ['« Trust this folder? »', '« Trust this', '`Do you want to proceed?`', '"Enter to confirm"']) {
+    const lines = [
+      '❯ ici ça n’est pas corrigé',
+      `⏺ La cause est trouvée : ma réponse contenait ${quoted}, pris pour une invite.`,
+    ];
+    if (quoted === '« Trust this')
+      lines.splice(1, 1, '⏺ Ma réponse contenait « une invite, Trust this', 'folder? », à tort.');
+    const { session, alerted } = await inspect('running', lines);
+    assert.equal(session.status, 'running', quoted);
+    assert.equal(alerted, false);
+  }
+  // A command with quotes of its own does not hide the question below it.
+  const dialog = ['❯ vas-y', ' Bash command', '   echo "a', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'];
+  assert.equal((await inspect('running', dialog)).session.status, 'waiting');
 });
 
 test('a running agent printing a pattern above its composer keeps running', async () => {
