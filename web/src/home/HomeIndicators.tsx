@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import type { AttentionFilter } from '../attention-items.ts';
-import { awaitsAnswer } from '../backlog/decision-signal.ts';
 import { setTasksView } from '../backlog/tasks-view.ts';
 import { plural, pluralize } from '../format.ts';
 import { href, scopeHash } from '../route.ts';
@@ -46,12 +45,6 @@ const GLYPHS = {
       <path d="M2 13v3M22 13v3" />
     </Glyph>
   ),
-  person: (
-    <Glyph>
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 21c.6-4.2 3.8-7 8-7s7.4 2.8 8 7" />
-    </Glyph>
-  ),
   clock: (
     <Glyph>
       <circle cx="12" cy="12" r="8.5" />
@@ -83,7 +76,7 @@ const GLYPHS = {
 
 /**
  * One tile: the drawing and the number on a line, the label under them. The number leads to what it counts and its link
- * covers the whole tile; the part of the label that is a second action (« · 2 questions ») is a button above that link.
+ * covers the whole tile; the part of the label that is a second action (« · 2 bloquées ») is a button above that link.
  */
 function Tile({
   tone,
@@ -131,11 +124,10 @@ function Tile({
 }
 
 /**
- * [SPEC-UI-4] The nine tiles of the strip, always drawn (a zero is dimmed, so the strip never moves). Each number counts
+ * [SPEC-UI-4] The eight tiles of the strip, always drawn (a zero is dimmed, so the strip never moves). Each number counts
  * the lines of the list it leads to: « en cours » and « inactives » open the Sessions space of the scope, « à traiter »
- * moves to the panel of the same screen, and its « · N questions » filters that panel on what waits for a permission or
- * an answer. « copies à intégrer » and « pipelines en échec » lead to the Git space, « attend ta réponse » to the Pipeline,
- * « en file » to the Pipeline, « exécutions restantes » (the runs of today that still have to start, [SPEC-AG-6]) to
+ * moves to the panel of the same screen, and its « · N bloquées », said when something else is listed too, filters
+ * that panel. « copies à intégrer » and « pipelines en échec » lead to the Git space, « en file » to the Pipeline, « exécutions restantes » (the runs of today that still have to start, [SPEC-AG-6]) to
  * the Agenda, « topics enrichis » (the followed topics with news since they were last read, [SPEC-TP-7]) to the Topics
  * space.
  */
@@ -144,7 +136,6 @@ export function HomeIndicators({
   indicators,
   copies = 0,
   failing = 0,
-  answers = 0,
   queued = 0,
   remaining = 0,
   enriched = 0,
@@ -156,8 +147,6 @@ export function HomeIndicators({
   copies?: number;
   /** Pipelines of the scope whose latest watch ended in failure less than 48 hours ago. */
   failing?: number;
-  /** Decisions of the scope waiting for the owner: questions of the analyses, actions, confirmations. */
-  answers?: number;
   /** Tasks of the scope in the queue of the Pipeline, which start by themselves ([SPEC-PL-10]). */
   queued?: number;
   /** Runs of the Agenda for this scope that still have to start today ([SPEC-AG-6]). */
@@ -189,14 +178,14 @@ export function HomeIndicators({
         title="Aller au panneau « À traiter »"
         onOpen={() => onShowAttention('all')}
         sub={
-          indicators.questions > 0 ? (
+          indicators.blocked > 0 && indicators.blocked < indicators.attention ? (
             <button
               type="button"
               className="home-kpi-sub"
-              title="Autorisations et questions en attente : filtrer le panneau « À traiter »"
+              title="Ce qui bloque une session ou une tâche : filtrer le panneau « À traiter »"
               onClick={() => onShowAttention('questions')}
             >
-              · {plural(indicators.questions, 'question')}
+              · {plural(indicators.blocked, 'bloquée')}
             </button>
           ) : null
         }
@@ -218,15 +207,6 @@ export function HomeIndicators({
         to={tasks}
         onOpen={openPipeline}
         label="en file · départ auto"
-      />
-      <Tile
-        tone={`decide${answers > 0 ? ' active' : ''}`}
-        count={answers}
-        icon={GLYPHS.person}
-        title="Questions, actions et tâches bloquées que toi seul peux débloquer : ouvrir le Pipeline"
-        to={tasks}
-        onOpen={openPipeline}
-        label={awaitsAnswer(answers)}
       />
       <Tile
         tone="remaining"

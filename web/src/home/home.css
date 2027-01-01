@@ -1,4 +1,4 @@
-/* [SPEC-UI-4] The home as the mockup lays it out: nine tiles, then six panels on a grid of three columns. Narrow or short
+/* [SPEC-UI-4] The home as the mockup lays it out: eight tiles, then six panels on a grid of three columns. Narrow or short
    windows stack the panels and the page scrolls; wide ones give every panel its share of the height. */
 
 .home-board {
@@ -98,8 +98,7 @@
   color: var(--running);
 }
 
-.home-kpi.attention .v,
-.home-kpi.decide .v {
+.home-kpi.attention .v {
   color: var(--waiting);
 }
 
@@ -499,7 +498,7 @@
   color: var(--muted);
 }
 
-/* « Pipeline »: a cell per column, the decisions to take, the next departures. */
+/* « Pipeline »: a cell per column, the next departures. */
 .home-pipeline-launch {
   margin: 0;
   padding: 6px 10px 0;
@@ -516,19 +515,23 @@
   list-style: none;
 }
 
-.home-pipeline-count a {
+.home-pipeline-count :is(a, button) {
   display: flex;
   flex-direction: column;
+  width: 100%;
   min-width: 0;
   padding: 3px 8px;
   background: var(--bg-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   color: inherit;
+  font: inherit;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 
-.home-pipeline-count a:hover {
+.home-pipeline-count :is(a, button):hover {
   border-color: var(--line-strong);
 }
 
@@ -568,10 +571,6 @@
   border-bottom: 1px solid var(--line-soft);
 }
 
-.home-section.warn {
-  color: var(--waiting);
-}
-
 .home-section.run {
   color: var(--running);
 }
@@ -590,46 +589,6 @@
   padding: 0 10px;
   border-bottom: 1px solid var(--line-soft);
   font-size: 12.5px;
-}
-
-/* « Attend ta réponse »: a task, then a line per question it asks. */
-.home-decision {
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.home-decision > .home-line {
-  border-bottom: 0;
-}
-
-.home-questions {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.home-question {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 2px 10px 2px 20px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.home-question-kind {
-  flex: none;
-  width: 66px;
-  color: var(--waiting);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.home-question-kind.action,
-.home-question-kind.confirm {
-  color: var(--review);
 }
 
 .home-line-main {
@@ -665,25 +624,11 @@
   flex: 1 1 auto;
 }
 
-.home-line-block {
-  flex: none;
-  color: var(--waiting);
-  font-size: 11.5px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
 .home-line-why {
   flex: none;
   color: var(--muted);
   font-size: 11.5px;
   white-space: nowrap;
-}
-
-.home-line .btn.sm {
-  height: 20px;
-  padding: 0 8px;
-  font-size: 11.5px;
 }
 
 /* « Topics actifs »: a title, a badge for what is new, then a line of sources, project and age. */
@@ -952,7 +897,7 @@
   }
 
   .home-kpis {
-    grid-template-columns: repeat(9, minmax(0, 1fr));
+    grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 
   .home-grid {

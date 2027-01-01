@@ -1,12 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { AttentionPanel } from '../attention/AttentionPanel.tsx';
+import { useWaiting } from '../attention/useWaiting.ts';
 import type { AttentionFilter } from '../attention-items.ts';
-import { scopeAnswers } from '../backlog/decision-signal.ts';
 import { ErrorBoundary } from '../ErrorBoundary.tsx';
 import { TodoPanel } from '../frame/TodoPanel.tsx';
 import { useTodayAgenda } from '../agenda/useTodayAgenda.ts';
-import { integrationsToSettle } from '../integrations/integration-model.ts';
-import { useIntegrations } from '../integrations/context.ts';
 import { usePipeline } from '../pipeline/usePipeline.ts';
 import { usePipelineWatchList } from '../PipelineWatches.tsx';
 import { useNow } from '../polling.tsx';
@@ -43,24 +41,17 @@ function TodoPersoPanel() {
  * « Topics actifs » read the copies, the pipelines and the topics once, here, so a number is the count of the rows below.
  */
 export function HomeBoard({ projectId }: { projectId: string | null }) {
-  const { sessions, questions, questionsError, projects } = useStore();
+  const { sessions, projects } = useStore();
   const now = useNow();
   const scoped = useMemo(
     () => (projectId === null ? sessions : sessions.filter((session) => session.projectId === projectId)),
     [sessions, projectId],
   );
-  // The tile counts the rows of the panel « À traiter »: the sessions that stop and the held integrations.
-  const held = integrationsToSettle(useIntegrations().pending, projectId, now).length;
-  const sessionIndicators = homeIndicators(scoped, now);
-  const indicators = { ...sessionIndicators, attention: sessionIndicators.attention + held };
+  // Read once for the strip (« en file ») and the panels « À traiter » and « Pipeline ».
+  const pipeline = usePipeline(projectId);
+  const indicators = homeIndicators(scoped, now, useWaiting(projectId, pipeline).count);
   const watchList = usePipelineWatchList();
   const copies = useCopiesToIntegrate(projectId);
-  // Read once for the strip (« en file », « attend ta réponse ») and the panel « Pipeline ».
-  const pipeline = usePipeline(projectId);
-  const answers = useMemo(
-    () => scopeAnswers(pipeline.view, questions, projectId),
-    [pipeline.view, questions, projectId],
-  );
   // The runs of the Agenda of this scope that still have to start today ([SPEC-AG-6]).
   const planner = useTodayAgenda(projectId);
   const failing = useMemo(
@@ -74,6 +65,10 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
   const [filter, setFilter] = useState<AttentionFilter>('all');
   const attention = useRef<HTMLElement>(null);
   const resetKey = projectId ?? 'all';
+  const showAttention = (next: AttentionFilter): void => {
+    setFilter(next);
+    attention.current?.focus();
+  };
 
   return (
     <div className="home-board">
@@ -82,20 +77,17 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
         indicators={indicators}
         copies={copies.copies.length}
         failing={failing.length}
-        answers={answers.count}
         queued={pipeline.view?.columns.queue.length ?? 0}
         remaining={planner.remaining ?? 0}
         enriched={enriched}
-        onShowAttention={(next) => {
-          setFilter(next);
-          attention.current?.focus();
-        }}
+        onShowAttention={showAttention}
       />
       <div className="home-grid">
         <ErrorBoundary zone="À traiter" resetKey={resetKey}>
           <AttentionPanel
             variant="home"
             projectId={projectId}
+            pipeline={pipeline}
             filter={filter}
             onFilterChange={setFilter}
             panelRef={attention}
@@ -111,8 +103,7 @@ export function HomeBoard({ projectId }: { projectId: string | null }) {
           <PipelinePanel
             projectId={projectId}
             state={pipeline}
-            answers={answers}
-            decisionsError={questionsError}
+            onShowAttention={() => showAttention('questions')}
             projectOf={(id) => projects.find((project) => project.id === id)}
           />
         </ErrorBoundary>

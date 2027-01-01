@@ -7,7 +7,6 @@ import * as jsx from 'react/jsx-runtime';
 import { moduleRunnerTransform, transformWithOxc } from 'vite';
 import * as format from '../web/src/format.ts';
 import * as gitCopies from '../web/src/git/copies.ts';
-import * as decisionSignal from '../web/src/backlog/decision-signal.ts';
 import * as homeModel from '../web/src/home/model.ts';
 import * as overviewModel from '../web/src/topics/topic-overview-model.ts';
 import * as scrollModule from '../web/src/home/scroll-to-row.ts';
@@ -92,7 +91,6 @@ const { HomeIndicators } = await (
   await compile('home/HomeIndicators')
 )({
   'react/jsx-runtime': jsx,
-  '../backlog/decision-signal.ts': decisionSignal,
   '../backlog/tasks-view.ts': { setTasksView: (view) => tasksViews.push(view) },
   '../format.ts': format,
   '../route.ts': route,
@@ -115,23 +113,23 @@ test('a panel has its title, a count only when something is counted, and its too
 
 const tile = (html, tone) => html.match(new RegExp(`<li class="home-kpi ${tone}[^"]*">.*?</li>`))?.[0];
 
-test('the strip draws the nine tiles of the mockup, each number leading to its list', () => {
+test('the strip draws its eight tiles, each number leading to its list', () => {
   const render = (props) =>
     renderToStaticMarkup(
       h(HomeIndicators, {
         projectId: null,
-        indicators: { running: 2, attention: 5, questions: 2, inactive: 3 },
+        indicators: { running: 2, attention: 5, blocked: 2, inactive: 3 },
         onShowAttention() {},
         ...props,
       }),
     );
   const html = render({});
   assert.match(html, /<ul class="home-kpis" aria-label="Indicateurs">/);
-  // Nine tiles, always: the strip does not move when a count falls to zero.
-  assert.equal([...html.matchAll(/<li class="home-kpi /g)].length, 9);
+  // Eight tiles, always: the strip does not move when a count falls to zero.
+  assert.equal([...html.matchAll(/<li class="home-kpi /g)].length, 8);
   assert.deepEqual(
     [...html.matchAll(/<li class="home-kpi (\w+)/g)].map((m) => m[1]),
-    ['running', 'attention', 'inactive', 'queued', 'decide', 'remaining', 'enriched', 'integrate', 'failing'],
+    ['running', 'attention', 'inactive', 'queued', 'remaining', 'enriched', 'integrate', 'failing'],
   );
   // The number and the drawing on one line, the label under them.
   assert.match(
@@ -140,7 +138,7 @@ test('the strip draws the nine tiles of the mockup, each number leading to its l
   );
   assert.match(
     tile(html, 'attention'),
-    /<button type="button" class="v"[^>]*aria-label="5 à traiter"[^>]*><svg[^>]*>.*<\/svg><b>5<\/b><\/button><span class="l">à traiter<button type="button" class="home-kpi-sub"[^>]*>· 2 questions<\/button><\/span>/,
+    /<button type="button" class="v"[^>]*aria-label="5 à traiter"[^>]*><svg[^>]*>.*<\/svg><b>5<\/b><\/button><span class="l">à traiter<button type="button" class="home-kpi-sub"[^>]*>· 2 bloquées<\/button><\/span>/,
   );
   assert.match(
     tile(html, 'inactive'),
@@ -148,7 +146,8 @@ test('the strip draws the nine tiles of the mockup, each number leading to its l
   );
   assert.match(html, /<li class="home-kpi attention active">/);
   assert.match(tile(html, 'queued'), /href="#\/tasks".*<b>0<\/b>.*en file · départ auto/);
-  assert.match(tile(html, 'decide'), /href="#\/tasks".*<b>0<\/b>.*attend ta réponse/);
+  // What waits for an answer is in « à traiter »: no second tile says it.
+  assert.doesNotMatch(html, /ta réponse/);
   assert.match(tile(html, 'remaining'), /href="#\/agenda".*<b>0<\/b>.*exécution restante/);
   assert.match(tile(html, 'enriched'), /href="#\/topics".*<b>0<\/b>.*topic enrichi/);
   assert.match(tile(html, 'integrate'), /href="#\/git".*<b>0<\/b>.*copie à intégrer/);
@@ -159,35 +158,35 @@ test('the strip draws the nine tiles of the mockup, each number leading to its l
   assert.match(project, /<a class="v" href="#\/p\/fournil\/sessions"[^>]*aria-label="3 inactives"/);
 
   // A zero is dimmed; a count that asks for the owner is marked.
-  const calm = render({ indicators: { running: 0, attention: 0, questions: 0, inactive: 0 } });
-  assert.equal([...calm.matchAll(/<li class="home-kpi \w+ zero">/g)].length, 9);
+  const calm = render({ indicators: { running: 0, attention: 0, blocked: 0, inactive: 0 } });
+  assert.equal([...calm.matchAll(/<li class="home-kpi \w+ zero">/g)].length, 8);
   assert.doesNotMatch(calm, /home-kpi-sub|attention active/);
   assert.match(calm, /<b>0<\/b><\/button><span class="l">à traiter<\/span>/);
-  assert.match(render({ indicators: { running: 0, attention: 1, questions: 1, inactive: 0 } }), /· 1 question</);
+  // Everything is blocked: the part says nothing the number does not.
+  const blocked = render({ indicators: { running: 0, attention: 1, blocked: 1, inactive: 0 } });
+  assert.doesNotMatch(blocked, /home-kpi-sub/);
 
   // The label agrees with the number: one or none is singular, as in French.
   assert.match(
-    render({ indicators: { running: 0, attention: 0, questions: 0, inactive: 1 } }),
+    render({ indicators: { running: 0, attention: 0, blocked: 0, inactive: 1 } }),
     /<b>1<\/b><\/a><span class="l">inactive<\/span>/,
   );
   assert.match(calm, /<span class="l">inactive<\/span>/);
   assert.doesNotMatch(calm, /<span class="l">inactives<\/span>/);
 });
 
-test('the strip counts the decisions, the queue, the runs, the topics, the copies and the failing pipelines it is given', () => {
+test('the strip counts the queue, the runs, the topics, the copies and the failing pipelines it is given', () => {
   const render = (props) =>
     renderToStaticMarkup(
       h(HomeIndicators, {
         projectId: null,
-        indicators: { running: 1, attention: 0, questions: 0, inactive: 0 },
+        indicators: { running: 1, attention: 0, blocked: 0, inactive: 0 },
         onShowAttention() {},
         ...props,
       }),
     );
-  const html = render({ copies: 3, failing: 1, answers: 7, queued: 11, remaining: 2, enriched: 3 });
+  const html = render({ copies: 3, failing: 1, queued: 11, remaining: 2, enriched: 3 });
   assert.match(tile(html, 'queued'), /<b>11<\/b>/);
-  assert.match(tile(html, 'decide'), /<b>7<\/b>.*attendent ta réponse/);
-  assert.match(html, /<li class="home-kpi decide active">/);
   assert.match(tile(html, 'remaining'), /<b>2<\/b>.*exécutions restantes/);
   assert.match(tile(html, 'enriched'), /<b>3<\/b>.*topics enrichis/);
   assert.match(
@@ -227,14 +226,14 @@ test('the strip counts the decisions, the queue, the runs, the topics, the copie
   visit(
     HomeIndicators({
       projectId: null,
-      indicators: { running: 0, attention: 0, questions: 0, inactive: 0 },
+      indicators: { running: 0, attention: 0, blocked: 0, inactive: 0 },
       onShowAttention() {},
     }),
   );
-  assert.equal(anchors.length, 2, '« en file » and « attendent ta réponse »');
+  assert.equal(anchors.length, 1, '« en file »');
   tasksViews.length = 0;
   for (const anchor of anchors) anchor.props.onClick();
-  assert.deepEqual(tasksViews, ['pipeline', 'pipeline']);
+  assert.deepEqual(tasksViews, ['pipeline']);
 });
 
 const { TodayPanel, TodayView } = await (
@@ -935,8 +934,7 @@ let boardCopiesError = null;
 const copiesScopes = [];
 const pipelineScopes = [];
 let boardPipeline = { view: null, error: null, missing: false, retry() {} };
-let boardQuestions = [];
-let boardQuestionsError = null;
+let boardWaiting = {};
 const plannerScopes = [];
 let boardPlanner = { remaining: null, planningUnavailable: false, failure: null };
 let boardTopics = { topics: [], items: [], missing: false, error: null, loaded: true };
@@ -947,8 +945,9 @@ const { HomeBoard } = await (
   react,
   'react/jsx-runtime': jsx,
   '../attention/AttentionPanel.tsx': {
-    AttentionPanel: ({ projectId, filter, variant }) => {
+    AttentionPanel: ({ projectId, pipeline, filter, variant }) => {
       attentionCalls.push({ projectId, filter, variant });
+      assert.equal(pipeline, boardPipeline, 'the view the home read once');
       return h('i', { 'data-part': 'attention', 'data-project': String(projectId), 'data-filter': filter });
     },
   },
@@ -962,21 +961,22 @@ const { HomeBoard } = await (
   '../frame/TodoPanel.tsx': { TodoPanel: part('todo-list') },
   '../PipelineWatches.tsx': { usePipelineWatchList: () => boardWatchList },
   '../polling.tsx': { useNow: () => now },
-  '../integrations/integration-model.ts': { integrationsToSettle: () => [] },
-  '../integrations/context.ts': { useIntegrations: () => ({ pending: [] }) },
+  '../attention/useWaiting.ts': {
+    useWaiting: (projectId, pipeline) => {
+      assert.equal(pipeline, boardPipeline);
+      return { count: boardWaiting[projectId ?? 'all'] ?? 0 };
+    },
+  },
   '../pipeline/usePipeline.ts': {
     usePipeline: (projectId) => {
       pipelineScopes.push(projectId);
       return boardPipeline;
     },
   },
-  '../backlog/decision-signal.ts': decisionSignal,
   '../store.tsx': {
     useStore: () => ({
       sessions: panelSessions,
       epics: [],
-      questions: boardQuestions,
-      questionsError: boardQuestionsError,
       projects,
     }),
   },
@@ -1006,13 +1006,12 @@ const { HomeBoard } = await (
   './HomePanel.tsx': { HomePanel },
   './model.ts': homeModel,
   './PipelinePanel.tsx': {
-    PipelinePanel: ({ projectId, state, answers, decisionsError, projectOf }) =>
+    PipelinePanel: ({ projectId, state, onShowAttention, projectOf }) =>
       h('i', {
         'data-part': 'pipeline',
         'data-project': String(projectId),
         'data-same': String(state === boardPipeline),
-        'data-decisions': answers.now.map((item) => item.question.id).join(','),
-        'data-decisions-error': String(decisionsError),
+        'data-shows': typeof onShowAttention,
         'data-project-name': String(projectOf('fournil')?.name) + '/' + String(projectOf('absent')?.name),
       }),
   },
@@ -1056,10 +1055,7 @@ test('the home puts the strip over the six panels of the mockup, each in its own
   assert.match(html, /<h2 id="[^"]+">Todo perso<span class="count">3<\/span><\/h2>/);
   assert.match(html, /data-part="todo-list"/);
   assert.match(tile(html, 'running'), /<b>2<\/b><\/a><span class="l">en cours<\/span>/);
-  assert.match(
-    tile(html, 'attention'),
-    /<b>1<\/b><\/button><span class="l">à traiter<button[^>]*>· 1 question<\/button>/,
-  );
+  assert.match(tile(html, 'attention'), /<b>1<\/b><\/button><span class="l">à traiter<\/span>/);
   assert.match(tile(html, 'inactive'), /<b>1<\/b><\/a><span class="l">inactive<\/span>/);
   assert.deepEqual(attentionCalls.at(-1), { projectId: null, filter: 'all', variant: 'home' });
 });
@@ -1156,46 +1152,18 @@ test('the strip counts the copies and the pipelines that the panel lists, in the
   }
 });
 
-test('the home gives the decisions to take to the Pipeline panel, for the scope of the screen, and counts them in the strip', () => {
-  const pending = (id, projectId, kind = 'question', status = 'open') => ({
-    question: { id, taskId: `t-${id}`, kind, status, text: id, options: [] },
-    projectId,
-    taskTitle: id,
-    blockedSubtasks: 0,
-    subtaskLabels: [],
-  });
+test('the tile « à traiter » counts what the tasks ask with the sessions, for the scope of the screen', () => {
   panelSessions = sessions;
-  boardQuestions = [
-    pending('q1', 'fournil'),
-    pending('q2', 'potager', 'confirm'),
-    pending('q3', 'fournil', 'session'),
-    pending('q4', 'fournil', 'action', 'answered'),
-  ];
+  boardWaiting = { all: 3, potager: 1 };
   try {
     const all = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
-    assert.match(
-      all,
-      /data-part="pipeline"[^>]*data-decisions="q1,q2"/,
-      'a session question and an answered one are not to decide',
-    );
+    assert.match(tile(all, 'attention'), /<b>4<\/b>/);
+    assert.match(all, /data-part="pipeline"[^>]*data-shows="function"/);
     assert.match(all, /data-project-name="Fournil\/undefined"/);
-    assert.match(tile(all, 'decide'), /<b>2<\/b><\/a><span class="l">attendent ta réponse<\/span>/);
-    assert.match(all, /<li class="home-kpi decide active">/);
     const project = renderToStaticMarkup(h(HomeBoard, { projectId: 'potager' }));
-    assert.match(project, /data-decisions="q2"/);
-    assert.match(tile(project, 'decide'), /href="#\/p\/potager\/tasks"[^>]*>.*<b>1<\/b>/);
-    boardQuestions = [];
-    const none = renderToStaticMarkup(h(HomeBoard, { projectId: null }));
-    assert.match(none, /data-decisions=""/);
-    assert.match(none, /<li class="home-kpi decide zero">/);
-    boardQuestionsError = 'Lecture des questions impossible';
-    assert.match(
-      renderToStaticMarkup(h(HomeBoard, { projectId: null })),
-      /data-decisions-error="Lecture des questions impossible"/,
-    );
+    assert.match(tile(project, 'attention'), /<b>1<\/b>/);
   } finally {
-    boardQuestions = [];
-    boardQuestionsError = null;
+    boardWaiting = {};
   }
 });
 

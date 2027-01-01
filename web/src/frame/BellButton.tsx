@@ -1,28 +1,30 @@
 import { AttentionPanel } from '../attention/AttentionPanel.tsx';
+import { useWaiting } from '../attention/useWaiting.ts';
 import { attentionCounts, needsAttention, plural } from '../format.ts';
-import { integrationsToSettle } from '../integrations/integration-model.ts';
-import { useIntegrations } from '../integrations/context.ts';
-import { useNow } from '../polling.tsx';
+import { usePipeline } from '../pipeline/usePipeline.ts';
 import { useStore } from '../store.tsx';
 import { Popover } from './Popover.tsx';
 
 /**
- * [SPEC-UI-3] Bell of the top bar: sessions of every project that stop for the user, the held integrations and
- * the held updates of copies. A question tints it orange; it opens the « À traiter » panel (the one of the home) with the direct answers.
+ * [SPEC-UI-3] Bell of the top bar: sessions of every project that stop for the user, what the tasks ask, the held
+ * integrations and the held updates of copies. A question tints it orange; it opens the « À traiter » panel (the one of the home) with the direct answers.
  */
 export function BellButton({ activeSessionId }: { activeSessionId: string | null }) {
   const { sessions } = useStore();
   const attention = sessions.filter(needsAttention);
   const { waiting } = attentionCounts(sessions);
-  const entries = integrationsToSettle(useIntegrations().pending, null, useNow());
+  const pipeline = usePipeline(null);
+  const { held: entries, count } = useWaiting(null, pipeline);
   const held = entries.length;
+  const asked = count - held;
   const updates = entries.filter((entry) => entry.run.update !== undefined).length;
-  const total = attention.length + held;
-  const tone = waiting + held > 0 ? 'waiting' : 'idle';
+  const total = attention.length + count;
+  const tone = waiting + count > 0 ? 'waiting' : 'idle';
   const parts = [
     ...(attention.length === 0
       ? []
       : [`${plural(attention.length, 'session')}${waiting > 0 ? `, dont ${plural(waiting, 'question')}` : ''}`]),
+    ...(asked === 0 ? [] : [plural(asked, 'demande d’une tâche', 'demandes des tâches')]),
     ...(held === updates ? [] : [plural(held - updates, 'intégration bloquée', 'intégrations bloquées')]),
     ...(updates === 0 ? [] : [plural(updates, 'mise à jour de copie bloquée', 'mises à jour de copie bloquées')]),
   ];
@@ -61,7 +63,7 @@ export function BellButton({ activeSessionId }: { activeSessionId: string | null
         </button>
       )}
     >
-      {(close) => <AttentionPanel activeSessionId={activeSessionId} onNavigate={close} />}
+      {(close) => <AttentionPanel activeSessionId={activeSessionId} pipeline={pipeline} onNavigate={close} />}
     </Popover>
   );
 }

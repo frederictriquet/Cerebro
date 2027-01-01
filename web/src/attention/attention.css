@@ -281,6 +281,49 @@
   margin: 0;
 }
 
+.at-row.task,
+.at-row.integration {
+  border-left-color: var(--waiting);
+}
+
+.at-blocks {
+  flex: none;
+  color: var(--waiting);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+/* What a task asks, drawn as in the Pipeline: the row already has the padding and the frame. */
+.at-asks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.at-asks .pl-q {
+  padding: 4px 0;
+  border-bottom: 0;
+}
+
+.at-asks .pl-q + .pl-q {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* The height of the controls of the other rows. */
+.at-asks .btn.sm,
+.at-asks .pl-other input {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.at-asks .pl-qt p {
+  color: inherit;
+}
+
 /* The numbered options of a question are compact buttons side by side, as in the panel's mockup. */
 .at-row .attention-detail {
   gap: 4px;

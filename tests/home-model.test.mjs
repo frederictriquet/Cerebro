@@ -50,8 +50,10 @@ test('the strip counts the lines of the lists it leads to, and leaves the dorman
     // Working but with an unread alert: the bell counts it, so it is not « en cours ».
     session('busy', { status: 'running', attention: true }),
   ];
-  assert.deepEqual(homeIndicators(sessions, now), { running: 2, attention: 4, questions: 1, inactive: 2 });
-  assert.deepEqual(homeIndicators([], now), { running: 0, attention: 0, questions: 0, inactive: 0 });
+  assert.deepEqual(homeIndicators(sessions, now), { running: 2, attention: 4, blocked: 1, inactive: 2 });
+  // The held integrations and what the tasks ask are blocked too.
+  assert.deepEqual(homeIndicators(sessions, now, 3), { running: 2, attention: 7, blocked: 4, inactive: 2 });
+  assert.deepEqual(homeIndicators([], now), { running: 0, attention: 0, blocked: 0, inactive: 0 });
 });
 
 test('the sessions of the panel come by activity, the most recent first', () => {

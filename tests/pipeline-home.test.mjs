@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ownerAnswers } from '../shared/pipeline.ts';
 import { createTree, fakeReact, h, settle } from './fixtures/component-harness.mjs';
 
 // [SPEC-PL-10] [SPEC-PL-15] The home panel « Pipeline », « Sur une autre machine », and what the screen does with a
@@ -77,23 +76,8 @@ const panel = async (props) => {
 };
 const state = (over = {}) => ({ view: null, error: null, missing: false, retry() {}, ...over });
 const projects = { p1: { id: 'p1', name: 'Alpha', color: '#e25c6a' } };
-const decision = (id, over = {}) => ({
-  question: { id, taskId: `t-${id}`, kind: 'question', status: 'open', text: `Question ${id}`, options: [] },
-  projectId: 'p1',
-  taskTitle: `Tâche ${id}`,
-  blockedSubtasks: 0,
-  blockedIds: [],
-  subtaskLabels: [],
-  ...over,
-});
-/** The panel with what the home gives it: the decisions of the scope, the error of their reading, the projects. */
-const home = ({ decisions = [], stopped = [], ...props }) =>
-  panel({
-    answers: ownerAnswers(stopped, decisions),
-    decisionsError: null,
-    projectOf: (id) => projects[id],
-    ...props,
-  });
+/** The panel with what the home gives it: the way to « À traiter » and the projects. */
+const home = (props) => panel({ onShowAttention() {}, projectOf: (id) => projects[id], ...props });
 
 test('the panel shows a count per column, the places in its header, and leads each count to the Pipeline view of the scope', async () => {
   const columns = {
@@ -108,15 +92,15 @@ test('the panel shows a count per column, the places in its header, and leads ea
     /<h2 id="[^"]+">Pipeline<\/h2><span class="home-panel-sub">lancement automatique · 1\/4 sessions<\/span>/,
   );
   assert.match(html, />Ouvrir ›<\/a>/);
-  // Six cells, in the order of the columns of the Pipeline view, each a link to it.
+  // Six cells, in the order of the columns of the Pipeline view, each a link to it; what waits for the owner is in « À traiter ».
   const cells = [
     ...html.matchAll(
-      /<li class="(home-pipeline-count[^"]*)"><a href="([^"]+)" title="([^"]+)"><b>([^<]+)<\/b><span>([^<]+)<\/span><\/a><\/li>/g,
+      /<li class="(home-pipeline-count[^"]*)"><(?:a href="([^"]+)"|button type="button") title="([^"]+)"><b>([^<]+)<\/b><span>([^<]+)<\/span><\/(?:a|button)><\/li>/g,
     ),
   ].map((m) => m.slice(1));
   assert.deepEqual(cells, [
     ['home-pipeline-count zero', '#/tasks', 'analyse : ouvrir le Pipeline', '0', 'analyse'],
-    ['home-pipeline-count warn', '#/tasks', 'ta réponse : ouvrir le Pipeline', '1', 'ta réponse'],
+    ['home-pipeline-count warn', undefined, 'ta réponse : aller au panneau « À traiter »', '1', 'ta réponse'],
     ['home-pipeline-count zero', '#/tasks', 'une tâche : ouvrir le Pipeline', '0', 'une tâche'],
     ['home-pipeline-count', '#/tasks', 'en file : ouvrir le Pipeline', '2', 'en file'],
     ['home-pipeline-count run', '#/tasks', 'en cours : ouvrir le Pipeline', '1/4', 'en cours'],
@@ -125,136 +109,9 @@ test('the panel shows a count per column, the places in its header, and leads ea
   const project = await home({ projectId: 'p1', state: state({ view: view() }) });
   assert.match(project, /<a href="#\/p\/p1\/tasks"/);
   // Nothing waits for an answer: the cell is dimmed, not marked.
-  assert.match(project, /<li class="home-pipeline-count zero"><a href="#\/p\/p1\/tasks" title="ta réponse/);
+  assert.match(project, /<li class="home-pipeline-count zero"><button type="button" title="ta réponse/);
   assert.doesNotMatch(html, /rien ne part tout seul|Lancement/, 'no note while the launch is on');
-  assert.doesNotMatch(html, /home-section warn/, 'nothing to answer, no section');
-});
-
-/** The « Attend ta réponse » lines: task id, title, « bloque N », project, then the kind and text of each question. */
-const decisionLines = (html) =>
-  [...html.matchAll(/<li class="home-decision">(.*?)<\/ul><\/li>/g)].map(([, line]) => ({
-    id: line.match(/home-line-id">([^<]*)</)[1],
-    title: line.match(/home-line-title" title="[^"]*">([^<]*)</)[1],
-    blocks: line.match(/home-line-block"[^>]*>([^<]*)</)?.[1],
-    project: line.match(/home-pcx"[^>]*>([^<]*)</)?.[1],
-    answers: line.match(/>Répondre<\/button>/g).length,
-    questions: [
-      ...line.matchAll(
-        /<li class="home-question" title="([^"]*)"><span[^>]*>([^<]*)<\/span><span[^>]*>([^<]*)<\/span>/g,
-      ),
-    ].map((m) => m.slice(1)),
-  }));
-
-test('the decisions to take come under their task, the one that blocks most first, with the project in « Tous »', async () => {
-  const decisions = [
-    decision('q1', { blockedSubtasks: 1, blockedIds: ['a'] }),
-    decision('q2', { blockedSubtasks: 3, blockedIds: ['b', 'c', 'd'], projectId: 'inconnu' }),
-    decision('q3'),
-  ];
-  // The sub-tasks blocked in the whole Pipeline are not what waits for the owner: the heading counts the decisions.
-  const html = await home({ projectId: null, decisions, state: state({ view: view({ blockedSubtasks: 4 }) }) });
-  assert.match(html, /<h3 class="home-section warn">Attend ta réponse · 3<\/h3>/);
-  const line = (n, blocks, project) => ({
-    id: 't-q'.concat(n),
-    title: `Tâche q${n}`,
-    blocks,
-    project,
-    answers: 1,
-    questions: [[`Question q${n}`, 'Question', `Question q${n}`]],
-  });
-  assert.deepEqual(decisionLines(html), [
-    line(2, 'bloque 3', undefined),
-    line(1, 'bloque 1', 'Alpha'),
-    line(3, undefined, 'Alpha'),
-  ]);
-  assert.match(html, /<span class="home-pcx" style="--c:#e25c6a">Alpha<\/span>/);
-  // On the home of a project the lines do not repeat it.
-  const own = await home({ projectId: 'p1', decisions: [decision('q1')], state: state({ view: view() }) });
-  assert.match(own, /Attend ta réponse · 1</);
-  assert.doesNotMatch(own, /home-pcx/);
-  // The reading of the decisions can fail while the pipeline is read: both are said.
-  const failed = await home({
-    projectId: null,
-    decisionsError: 'Lecture des questions impossible',
-    state: state({ view: view() }),
-  });
-  assert.match(failed, /<p class="form-error" role="alert">Lecture des questions impossible<\/p>/);
-});
-
-test('a task that stopped has its line too, with its reason, and what comes later has none', async () => {
-  const html = await home({
-    projectId: 'p1',
-    stopped: [card({ key: 'x', column: 'answer', title: 'Livrer', detail: 'Session sortie avec le code 3' })],
-    decisions: [decision('q9', { after: [{ label: 'ca76', title: '' }] })],
-    state: state({ view: view() }),
-  });
-  assert.match(html, /Attend ta réponse · 1</);
-  assert.match(html, /Livrer.*Ouvrir<\/button>.*Bloquée.*Session sortie avec le code 3/s);
-  assert.doesNotMatch(html, /Question q9/);
-});
-
-test('two questions of a task read apart under one title, and a sub-task both block counts once', async () => {
-  const asked = (id, kind, text, over) =>
-    decision(id, {
-      question: { id, taskId: 'c4ef26d5', kind, status: 'open', text, options: [] },
-      taskTitle: 'Raccourcis clavier',
-      blockedSubtasks: 1,
-      ...over,
-    });
-  const read = async (first, second) =>
-    decisionLines(
-      await home({
-        projectId: 'p1',
-        decisions: [
-          asked('q1', 'question', 'Que se passe-t-il ?', first),
-          asked('q2', 'confirm', 'Lancer cette tâche ?', second),
-        ],
-        state: state({ view: view() }),
-      }),
-    );
-  const [task, ...rest] = await read({ blockedIds: ['a'] }, { blockedIds: ['a'] });
-  assert.equal(rest.length, 0);
-  assert.deepEqual(task, {
-    id: 'c4ef',
-    title: 'Raccourcis clavier',
-    blocks: 'bloque 1',
-    project: undefined,
-    answers: 1,
-    questions: [
-      ['Que se passe-t-il ?', 'Question', 'Que se passe-t-il ?'],
-      ['Lancer cette tâche ?', 'Confirmer', 'Lancer cette tâche ?'],
-    ],
-  });
-  assert.equal((await read({ blockedIds: ['a'] }, { blockedIds: ['b'] }))[0].blocks, 'bloque 2');
-  assert.equal((await read({}, {}))[0].blocks, 'bloque 1', 'an older server gives counts without ids');
-});
-
-test('« Répondre » opens the task in the list of the Tâches space, where the question is answered', async () => {
-  const { PipelinePanel } = await createTree({
-    ...stubs,
-    'home/HomePanel.tsx': { HomePanel: ({ children }) => h('div', null, children) },
-  }).load('home/PipelinePanel.tsx');
-  const tree = PipelinePanel({
-    projectId: null,
-    state: state({ view: view() }),
-    answers: ownerAnswers([], [decision('q1', { projectId: 'p1' })]),
-    decisionsError: null,
-    projectOf: (id) => projects[id],
-  });
-  const buttons = [];
-  const visit = (node) => {
-    if (Array.isArray(node)) node.forEach(visit);
-    else if (node && typeof node === 'object' && 'props' in node) {
-      if (node.type === 'button' && node.props.children === 'Répondre') buttons.push(node);
-      visit(node.props.children);
-    }
-  };
-  visit(tree);
-  assert.equal(buttons.length, 1);
-  tasksViews.length = 0;
-  buttons[0].props.onClick();
-  assert.deepEqual(tasksViews, ['list']);
-  assert.equal(globalThis.window.location.hash, '#/p/p1/tasks/t-q1');
+  assert.doesNotMatch(html, /Attend ta réponse|Répondre/, 'what waits for the owner is listed in « À traiter » only');
 });
 
 test('the departures say what each task waits for, with the project in « Tous » and the rest counted', async () => {
@@ -326,30 +183,35 @@ test('a click on a count opens the Pipeline view before the link goes to the Tâ
     ...stubs,
     'home/HomePanel.tsx': { HomePanel: ({ tools, children }) => h('div', null, tools, children) },
   }).load('home/PipelinePanel.tsx');
+  const shown = [];
   const tree = PipelinePanel({
     projectId: null,
     state: state({ view: view({ columns: { ...view().columns, queue: [card()] } }) }),
-    answers: ownerAnswers([], []),
-    decisionsError: null,
+    onShowAttention: () => shown.push('attention'),
     projectOf: (id) => projects[id],
   });
   const anchors = [];
+  const buttons = [];
   const visit = (node) => {
     if (Array.isArray(node)) node.forEach(visit);
     else if (node && typeof node === 'object' && 'props' in node) {
       if (typeof node.type === 'function') visit(node.type(node.props));
       else {
         if (node.type === 'a') anchors.push(node);
+        if (node.type === 'button') buttons.push(node);
         visit(node.props.children);
       }
     }
   };
   visit(tree);
-  assert.ok(anchors.length >= 8, 'six counts, « Ouvrir » and the departures');
+  assert.ok(anchors.length >= 7, 'five counts, « Ouvrir » and the departures');
   tasksViews.length = 0;
   for (const anchor of anchors) anchor.props.onClick();
   assert.equal(tasksViews.length, anchors.length);
   assert.ok(tasksViews.every((choice) => choice === 'pipeline'));
+  assert.equal(buttons.length, 1);
+  buttons[0].props.onClick();
+  assert.deepEqual(shown, ['attention'], '« ta réponse » goes to the panel of the same screen');
 });
 
 test('a machine that answers 404 has no Pipeline yet; any other failure stays an error', async () => {

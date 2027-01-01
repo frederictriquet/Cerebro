@@ -173,7 +173,14 @@ const { AttentionPanel } = await (
   './IntegrationRow.tsx': {
     IntegrationRow: ({ entry }) => h('li', { className: 'at-row', 'data-kind': 'integration' }, entry.title),
   },
-  '../integrations/integration-model.ts': integrationModel,
+  // What the tasks ask has its own test, tests/attention-tasks-ui.test.mjs.
+  './TaskRow.tsx': { TaskRow: () => null },
+  './useWaiting.ts': {
+    useWaiting: (projectId) => {
+      const held = integrationModel.integrationsToSettle(heldIntegrations, projectId, now);
+      return { held, tasks: [], count: held.length, error: null, loading: false };
+    },
+  },
   '../integrations/context.ts': { useIntegrations: () => ({ pending: heldIntegrations, error: integrationsError }) },
   './attention.css': {},
 });

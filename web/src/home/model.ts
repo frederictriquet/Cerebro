@@ -14,16 +14,19 @@ import { listedSessions, sessionBucket } from '../sessions/model.ts';
 export interface HomeIndicators {
   /** Sessions starting or working that nothing stops. */
   running: number;
-  /** Sessions the bell counts, and how many of them wait for a permission or an answer. */
+  /** What the panel « À traiter » lists, and how much of it is blocked (its filter « Bloquées »). */
   attention: number;
-  questions: number;
+  blocked: number;
   /** Idle or ended sessions that are not dormant and need nothing. */
   inactive: number;
 }
 
-/** The sessions are given already restricted to the scope. Dormant sessions have no indicator. */
-export function homeIndicators(sessions: readonly Session[], now: number): HomeIndicators {
-  const { total, waiting } = attentionCounts(sessions);
+/**
+ * The sessions are given already restricted to the scope. Dormant sessions have no indicator. `waiting`: what waits for the
+ * owner besides the sessions, the held integrations and what the tasks ask, all of it blocked.
+ */
+export function homeIndicators(sessions: readonly Session[], now: number, waiting = 0): HomeIndicators {
+  const counts = attentionCounts(sessions);
   let running = 0;
   let inactive = 0;
   for (const session of listedSessions(sessions)) {
@@ -31,7 +34,7 @@ export function homeIndicators(sessions: readonly Session[], now: number): HomeI
     if (bucket === 'running') running += 1;
     else if (bucket === 'inactive') inactive += 1;
   }
-  return { running, attention: total, questions: waiting, inactive };
+  return { running, attention: counts.total + waiting, blocked: counts.waiting + waiting, inactive };
 }
 
 /**

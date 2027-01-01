@@ -1,0 +1,45 @@
+import { useMemo } from 'react';
+import type { PendingIntegration } from '../../../shared/worktrees.ts';
+import { scopeAnswers } from '../backlog/decision-signal.ts';
+import { useIntegrations } from '../integrations/context.ts';
+import { integrationsToSettle } from '../integrations/integration-model.ts';
+import type { PipelineState } from '../pipeline/usePipeline.ts';
+import { useNow } from '../polling.tsx';
+import { useStore } from '../store.tsx';
+import { askedCount, ownerTasks, type OwnerTask } from './owner-tasks.ts';
+
+export interface Waiting {
+  /** Integrations and updates of copies only the owner can lift ([SPEC-PL-7]). */
+  held: PendingIntegration[];
+  tasks: OwnerTask[];
+  /** The held integrations and everything the tasks ask: what « À traiter » counts besides the sessions. */
+  count: number;
+  /** What the tasks ask could not be read. */
+  error: string | null;
+  /** The view of the Pipeline is not read yet: an empty list does not say that nothing waits. */
+  loading: boolean;
+}
+
+/**
+ * [SPEC-UI-3] What waits for the owner besides the sessions, in the scope (`null`: every project). The panel « À
+ * traiter », the bell and the tile of the home read it here, so they say the same number.
+ */
+export function useWaiting(projectId: string | null, pipeline: PipelineState): Waiting {
+  const { sessions, questions, questionsError } = useStore();
+  const { pending } = useIntegrations();
+  const now = useNow();
+  const { view, error, missing } = pipeline;
+  const held = useMemo(() => integrationsToSettle(pending, projectId, now), [pending, projectId, now]);
+  const tasks = useMemo(
+    () => ownerTasks(scopeAnswers(view, questions, projectId), sessions, held),
+    [view, questions, projectId, sessions, held],
+  );
+  return {
+    held,
+    tasks,
+    count: held.length + askedCount(tasks),
+    // Without the view, the questions the store reads stand in for it.
+    error: error ?? (view === null ? questionsError : null),
+    loading: view === null && error === null && !missing,
+  };
+}

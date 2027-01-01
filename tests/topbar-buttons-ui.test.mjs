@@ -9,6 +9,9 @@ let sessions = [];
 let todos = { remaining: 0, loadError: null };
 const stubs = {
   'attention/AttentionPanel.tsx': { AttentionPanel: () => null },
+  // What it counts besides the sessions: tests/attention-tasks-ui.test.mjs.
+  'attention/useWaiting.ts': { useWaiting: () => ({ held: [], tasks: [], count: 0 }) },
+  'pipeline/usePipeline.ts': { usePipeline: () => ({ view: null, error: null, missing: false }) },
   'frame/Popover.tsx': { Popover: ({ trigger }) => trigger({ open: false, toggle() {}, panelId: 'panel' }) },
   'store.tsx': { useStore: () => ({ sessions }) },
   'todos-state.tsx': { useTodos: () => todos },

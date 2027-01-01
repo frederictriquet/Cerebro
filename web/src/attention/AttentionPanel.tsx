@@ -2,8 +2,8 @@ import { useMemo, useState, type Ref } from 'react';
 import { ChoiceGroup } from '../ChoiceGroup.tsx';
 import { useEpicRuns } from '../epic-runs.ts';
 import { needsAttention } from '../format.ts';
-import { integrationsToSettle } from '../integrations/integration-model.ts';
 import { useIntegrations } from '../integrations/context.ts';
+import type { PipelineState } from '../pipeline/usePipeline.ts';
 import { useNow } from '../polling.tsx';
 import { useStore } from '../store.tsx';
 import {
@@ -11,28 +11,33 @@ import {
   attentionFilterCounts,
   attentionItems,
   filterAttentionItems,
+  isBlocking,
   type AttentionFilter,
+  type AttentionItem,
 } from '../attention-items.ts';
 import { AttentionRow } from './AttentionRow.tsx';
 import { IntegrationRow } from './IntegrationRow.tsx';
+import { TaskRow } from './TaskRow.tsx';
+import { useWaiting } from './useWaiting.ts';
 import './attention.css';
 
 const FILTER_LABEL: Record<AttentionFilter, string> = { all: 'Tout', questions: 'Bloquées', reviews: 'Terminées' };
 const EMPTY_HINT: Record<AttentionFilter, string> = {
   all: 'Rien à traiter.',
-  questions: 'Aucune session bloquée.',
+  questions: 'Rien de bloqué.',
   reviews: 'Aucune session terminée à voir.',
 };
 
 /**
- * [SPEC-UI-3] « À traiter » panel, shared by the bell and the home: every session the single count includes, blocking
- * ones first then from the oldest to the newest, with the direct answers of each kind and the filters Tout, Bloquées
- * and Terminées.
+ * [SPEC-UI-3] « À traiter » panel, shared by the bell and the home, the one list of what waits for the owner: the held
+ * integrations, every session the single count includes and what the tasks ask, blocking ones first then from the
+ * oldest to the newest, with the direct answers of each kind and the filters Tout, Bloquées and Terminées.
  */
 export function AttentionPanel({
   activeSessionId = null,
   onNavigate,
   projectId = null,
+  pipeline,
   filter: controlledFilter,
   onFilterChange,
   variant = 'popover',
@@ -42,6 +47,8 @@ export function AttentionPanel({
   onNavigate?: () => void;
   /** The home of a project lists the items of that project only; the bell and the home of « Tous » list them all. */
   projectId?: string | null;
+  /** The Pipeline of the same scope: what its tasks ask is answered here. */
+  pipeline: PipelineState;
   /** The home drives the filter from its indicators; without them the panel keeps its own. */
   filter?: AttentionFilter;
   onFilterChange?: (filter: AttentionFilter) => void;
@@ -69,17 +76,30 @@ export function AttentionPanel({
   const [ready, setReady] = useState(false);
   if (loaded && !ready) setReady(true);
   const items = useMemo(() => attentionItems(sessions, runs), [sessions, runs]);
-  // [SPEC-PL-7] The held integrations stop a finished task, the held updates the next sub-task: they are listed first, and among « Bloquées ».
+  // [SPEC-PL-7] The held integrations stop a finished task, the held updates the next sub-task, and a task that asks goes
+  // no further: all are among « Bloquées ». A session stopped while at work comes before what the tasks ask.
   const integrations = useIntegrations();
-  const held = useMemo(
-    () => integrationsToSettle(integrations.pending, projectId, now),
-    [integrations.pending, projectId, now],
-  );
+  const waiting = useWaiting(projectId, pipeline);
   const itemCounts = attentionFilterCounts(items);
-  const counts = { ...itemCounts, questions: itemCounts.questions + held.length };
+  const counts = { ...itemCounts, questions: itemCounts.questions + waiting.count };
   const shown = filterAttentionItems(items, filter);
-  const heldShown = filter === 'reviews' ? [] : held;
-  const total = items.length + held.length;
+  const { held, tasks } = filter === 'reviews' ? { held: [], tasks: [] } : waiting;
+  const total = items.length + waiting.count;
+  const empty = shown.length + held.length + tasks.length === 0;
+  // After a failed reading an empty list does not say that nothing waits: the error stands alone.
+  const unknown = waiting.error !== null && filter !== 'reviews';
+  const projectOf = (id: string) => projects.find((project) => project.id === id);
+  const row = (item: AttentionItem) => (
+    <AttentionRow
+      key={item.session.id}
+      item={item}
+      project={projectOf(item.session.projectId)}
+      now={now}
+      active={item.session.id === activeSessionId}
+      onNavigate={onNavigate}
+      onStepValidated={refresh}
+    />
+  );
 
   const filters = (
     <ChoiceGroup<AttentionFilter>
@@ -117,34 +137,36 @@ export function AttentionPanel({
       {integrations.error !== null ? (
         <p className="form-error at-error">Intégrations en attente indisponibles : {integrations.error}</p>
       ) : null}
-      {shown.length === 0 && heldShown.length === 0 ? (
+      {waiting.error !== null ? (
+        <p className="form-error at-error" role="alert">
+          Ce que demandent les tâches n’a pas pu être relu : {waiting.error}{' '}
+          <button type="button" className="btn sm" onClick={pipeline.retry}>
+            Réessayer
+          </button>
+        </p>
+      ) : null}
+      {empty && unknown ? null : empty && !(waiting.loading && filter !== 'reviews') ? (
         <p className="empty-hint at-empty">{EMPTY_HINT[filter]}</p>
-      ) : !ready ? (
+      ) : empty || !ready ? (
         <p className="empty-hint at-empty" role="status">
           Chargement…
         </p>
       ) : (
         <ul className="at-list">
-          {heldShown.map((entry) => (
+          {held.map((entry) => (
             <IntegrationRow
               key={entry.run.id}
               entry={entry}
-              project={projects.find((project) => project.id === entry.projectId)}
+              project={projectOf(entry.projectId)}
               now={now}
               onNavigate={onNavigate}
             />
           ))}
-          {shown.map((item) => (
-            <AttentionRow
-              key={item.session.id}
-              item={item}
-              project={projects.find((project) => project.id === item.session.projectId)}
-              now={now}
-              active={item.session.id === activeSessionId}
-              onNavigate={onNavigate}
-              onStepValidated={refresh}
-            />
+          {shown.filter((item) => isBlocking(item.kind)).map(row)}
+          {tasks.map((task) => (
+            <TaskRow key={task.key} task={task} project={projectOf(task.projectId)} now={now} onNavigate={onNavigate} />
           ))}
+          {shown.filter((item) => !isBlocking(item.kind)).map(row)}
         </ul>
       )}
     </section>

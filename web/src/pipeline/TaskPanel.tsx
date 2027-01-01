@@ -6,65 +6,15 @@ import { DecisionSubtasks } from '../backlog/DecisionSubtasks.tsx';
 import { AnalysisReasons } from '../backlog/QuestionDetails.tsx';
 import { taskTitle } from '../backlog/tasks.ts';
 import { useTaskDecision } from '../backlog/useTaskDecision.ts';
-import { formatDateTime, relativeTime } from '../format.ts';
-import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
-import { useIntegrations } from '../integrations/context.ts';
+import { formatDateTime } from '../format.ts';
 import { Markdown } from '../Markdown.tsx';
 import { href, taskHash } from '../route.ts';
 import { useStore } from '../store.tsx';
-import { askOrder, cardGestures, heldEntry, type CardAction } from './pipeline-model.ts';
+import { askOrder, type CardAction } from './pipeline-model.ts';
 import { QuestionRow } from './QuestionRow.tsx';
+import { StoppedRow } from './StoppedRow.tsx';
 import { isEditable, SubtasksEditor } from './SubtasksEditor.tsx';
 import '../backlog/inspector.css';
-
-/** Work that stopped without a question: why, and the gestures that start it again, or what lifts the hold of its copy. */
-function StoppedRow({
-  card,
-  now,
-  onAct,
-}: {
-  card: PipelineCard;
-  now: number;
-  onAct: (card: PipelineCard, action: CardAction) => void;
-}) {
-  const held = heldEntry(card, useIntegrations().pending);
-  // The header of the panel already opens the task.
-  const gestures = cardGestures(card).filter(
-    (gesture) => gesture.action !== 'open' && (held === undefined || gesture.action !== 'session'),
-  );
-  return (
-    <li className="pl-q" data-kind="stopped">
-      <div className="pl-qm">
-        <span className="pl-kind">Bloquée</span>
-        {card.subtask === null ? null : (
-          <span className="pl-trunc" title={card.subtask.title}>
-            {card.label} {card.subtask.title}
-          </span>
-        )}
-        <span className="pl-when">{relativeTime(card.at, now)}</span>
-      </div>
-      {held === undefined ? (
-        <p className="pl-qt">{card.detail}</p>
-      ) : (
-        <IntegrationHold copy={held.copy} run={held.run} since={held.since} />
-      )}
-      {gestures.length === 0 ? null : (
-        <div className="pl-qa" role="group" aria-label="Gestes">
-          {gestures.map((gesture) => (
-            <button
-              key={gesture.action}
-              type="button"
-              className={gesture.primary ? 'btn sm primary' : 'btn sm'}
-              onClick={() => onAct(card, gesture.action)}
-            >
-              {gesture.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </li>
-  );
-}
 
 /**
  * [SPEC-PL-3] [SPEC-PL-10] The task picked on the board, under the columns: on the left what it asks of the owner, each
