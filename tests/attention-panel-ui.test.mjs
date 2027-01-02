@@ -185,7 +185,10 @@ const { AttentionPanel } = await (
     useWaiting: (projectId) => {
       const held = integrationModel.integrationsToSettle(heldIntegrations, projectId, now);
       const answers = { questions: new Map(), answered: new Set() };
-      return { held, tasks: [], answers, count: held.length, error: null, loading: false };
+      const rows = heldIntegrations.filter(
+        (entry) => held.includes(entry) || integrationModel.workTitle(entry) !== null,
+      );
+      return { held, rows, tasks: [], answers, count: held.length, error: null, loading: false };
     },
   },
   '../integrations/context.ts': { useIntegrations: () => ({ pending: heldIntegrations, error: integrationsError }) },

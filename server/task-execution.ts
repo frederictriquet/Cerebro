@@ -1,7 +1,12 @@
 import { taskExcerpt, type TaskQuestion, type TaskSubtask } from '../shared/analysis.ts';
 import { requestName } from '../shared/launch-message.ts';
 import type { TaskRun } from '../shared/scheduler.ts';
-import { INTEGRATION_CONFLICTS, type ConflictLaunch, type CopyUpdateHold } from '../shared/worktrees.ts';
+import {
+  INTEGRATION_CONFLICTS,
+  type ConflictLaunch,
+  type CopyRunWork,
+  type CopyUpdateHold,
+} from '../shared/worktrees.ts';
 import { HEURISTIC_IDLE_REASON, UNCONFIRMED_IDLE_REASON } from '../shared/sessions.ts';
 import type { Session, Task } from '../shared/types.ts';
 import { ConflictSessionError } from './conflict-sessions.ts';
@@ -177,6 +182,8 @@ export class TaskExecution {
   private readonly deps: ExecutionDeps;
   /** Tasks being committed and merged, or whose copy is being updated: a pass leaves them alone until it is over. */
   private readonly finishing = new Map<string, Promise<void>>();
+  /** What the integration of a task is doing now, by task: the screens say it instead of what holds the copy. */
+  private readonly working = new Map<string, CopyRunWork>();
   private lastSweep = 0;
   /** The held integrations and updates being watched, by run: the last look, and the state an integration failed on. */
   private readonly watched = new Map<string, Watched>();
@@ -715,11 +722,31 @@ export class TaskExecution {
     return tracked;
   }
 
+  /** [SPEC-PL-7] What the integration of `taskId` is doing now; null when none is in progress. */
+  workOf(taskId: string): CopyRunWork | null {
+    return this.working.get(taskId) ?? null;
+  }
+
+  private step(taskId: string, step: CopyRunWork['step']): void {
+    this.working.set(taskId, { step, since: this.deps.now() });
+    this.deps.onChange(taskId);
+  }
+
+  private async finish(run: TaskRun, task: Task, validated: boolean): Promise<void> {
+    this.step(task.id, 'start');
+    try {
+      await this.integrate(run, task, validated);
+    } finally {
+      this.working.delete(task.id);
+      this.deps.onChange(task.id);
+    }
+  }
+
   /**
    * The last sub-task is done: commit the copy, then merge it unless the owner asked to read it first. A file set aside, a
    * blocked merge or a failure leaves the run « to validate » with the reason; nothing is forced.
    */
-  private async finish(run: TaskRun, task: Task, validated: boolean): Promise<void> {
+  private async integrate(run: TaskRun, task: Task, validated: boolean): Promise<void> {
     const { db, runs, workspaces } = this.deps;
     const wait = (reason: string | null, kept?: string | null): void => {
       if (reason?.includes(INTEGRATION_CONFLICTS) && !run.reason?.includes(INTEGRATION_CONFLICTS))
@@ -734,9 +761,11 @@ export class TaskExecution {
     };
     const updated = validated ? await workspaces.finishUpdate(task.id) : ({ ok: true, resolver: null } as const);
     if (!updated.ok) return wait(updated.reason);
+    this.step(task.id, 'commit');
     const committed = await workspaces.commit(task.id);
     if (!committed.ok) return wait(committed.reason);
     if (run.review && !validated) return wait(null);
+    this.step(task.id, 'merge');
     const merged = await workspaces.integrate(task.id);
     if (!merged.ok) return wait(merged.reason);
     db.transaction(() => {

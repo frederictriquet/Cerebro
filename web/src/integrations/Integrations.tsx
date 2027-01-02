@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { PendingIntegration, WorktreeView } from '../../../shared/worktrees.ts';
+import type { CopyRunWork, PendingIntegration, WorktreeView } from '../../../shared/worktrees.ts';
 import { AutomaticCommitDialog } from '../AutomaticCommitDialog.tsx';
 import { errorMessage } from '../format.ts';
 import { usePolling } from '../polling.tsx';
@@ -16,7 +16,31 @@ const REFRESH_MS = 5000;
 
 export function IntegrationsProvider({ children }: { children: ReactNode }) {
   const { projects, pipelineVersion } = useStore();
-  const [pending, setPending] = useState<readonly PendingIntegration[]>([]);
+  const [read, setPending] = useState<readonly PendingIntegration[]>([]);
+  // What this window asked for, by run: the answer of the server takes a few seconds to say it, and the block that was
+  // clicked can leave the screen meanwhile.
+  const [begun, setBegun] = useState<ReadonlyMap<string, CopyRunWork>>(new Map());
+  const begin = useCallback((runId: string, step: CopyRunWork['step']) => {
+    const work: CopyRunWork = { step, since: Date.now() };
+    setBegun((known) => new Map(known).set(runId, work));
+    return () =>
+      setBegun((known) => {
+        if (known.get(runId) !== work) return known;
+        const left = new Map(known);
+        left.delete(runId);
+        return left;
+      });
+  }, []);
+  const pending = useMemo(
+    () =>
+      begun.size === 0
+        ? read
+        : read.map((entry) => {
+            const work = entry.run.work ?? begun.get(entry.run.id);
+            return work === undefined ? entry : { ...entry, run: { ...entry.run, work } };
+          }),
+    [read, begun],
+  );
   const [error, setError] = useState<string | null>(null);
   // The window stays while its commit runs, even when the line that opened it is gone.
   const [committing, setCommitting] = useState<{ view: WorktreeView; scope: 'project' | 'copy' } | null>(null);
@@ -39,8 +63,8 @@ export function IntegrationsProvider({ children }: { children: ReactNode }) {
     [],
   );
   const value = useMemo(
-    () => ({ pending, error, refresh, commit, removeStarting: setDiscarding }),
-    [pending, error, refresh, commit],
+    () => ({ pending, error, refresh, begin, commit, removeStarting: setDiscarding }),
+    [pending, error, refresh, begin, commit],
   );
   const project = projects.find((candidate) => candidate.id === committing?.view.projectId);
   const close = (): void => {

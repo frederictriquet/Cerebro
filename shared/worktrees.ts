@@ -103,6 +103,8 @@ export interface IntegrationBlock {
   count?: number;
   session?: { id: string; title: string; status: string };
   place?: 'copy' | 'project';
+  /** Of `busy`: an automatic commit of `place`, which takes its uncommitted files. */
+  commit?: boolean;
   /** Of a `target-operation`; `files` are then those in conflict. */
   operation?: FolderOperation;
 }
@@ -163,6 +165,19 @@ export interface CopyUpdateState {
   /** The session that resolves the conflicts, while it can be opened. */
   sessionId?: string;
 }
+/**
+ * [SPEC-PL-7] What Cerebro is doing now with the copy of a task, by itself or after a click: nothing is asked of the
+ * owner meanwhile, whatever the state of the files says.
+ * - `start`: the integration begins. `finish-update`: the merge that updates the copy is committed.
+ * - `commit`: the automatic commit of the copy. `merge`: the copy goes into its target.
+ * - `update`: the target is merged into the copy. `resolve`: the same, then the session that resolves the conflicts.
+ * - `launch`: that session is being launched.
+ */
+export interface CopyRunWork {
+  step: 'start' | 'finish-update' | 'commit' | 'merge' | 'update' | 'resolve' | 'launch';
+  /** When the step began, in milliseconds. */
+  since: number;
+}
 /** The open run of the task a copy was made for. */
 export interface CopyTaskRun {
   id: string;
@@ -173,6 +188,8 @@ export interface CopyTaskRun {
   reason: string | null;
   /** What holds the next sub-task of an `active` run; absent when nothing does, and from an older machine. */
   update?: CopyUpdateState;
+  /** Absent when Cerebro does nothing with the copy, and from an older machine. */
+  work?: CopyRunWork;
 }
 /**
  * [SPEC-PL-7] A task whose copy waits for its target: finished and to be integrated (`to-validate`), or between two
@@ -386,6 +403,12 @@ const taskRun = object<CopyTaskRun>({
   review: boolean,
   reason: nullable(string),
   update: optional(copyUpdateSchema),
+  work: optional(
+    object<CopyRunWork>({
+      step: literal('start', 'finish-update', 'commit', 'merge', 'update', 'resolve', 'launch'),
+      since: number,
+    }),
+  ),
 });
 
 const folderOperation = object<FolderOperation>({
@@ -403,6 +426,7 @@ const worktreeView = object<WorktreeView>({
         count: optional(number),
         session: optional(sessionSummary),
         place: optional(literal('copy', 'project')),
+        commit: optional(boolean),
         operation: optional(folderOperation),
       }),
     ),

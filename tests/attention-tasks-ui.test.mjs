@@ -372,3 +372,64 @@ test('« Relancer », « Marquer terminée » and « Annuler » act from the row
   ]);
   assert.ok(fake.updates.some((update) => update.value === 'Aucune place libre'));
 });
+
+test('[SPEC-UI-3] a row says what is being done: the relaunch of a task, the integration of a copy', async () => {
+  const busy = { run: async () => true, busy: true, error: null, setError() {} };
+  const stopped = card();
+  const react = fakeReact([{ key: stopped.key, action: 'retry' }]).react;
+  const { TaskRow } = await createTree(
+    {
+      ...stubs,
+      'async-action.ts': { useAsyncAction: () => busy },
+      'backlog/useTaskDecision.ts': { useTaskDecision: () => ({ decision: null, error: null, retry() {} }) },
+      'attention/DeleteTask.tsx': { DeleteTask: () => null },
+    },
+    react,
+  ).load('attention/TaskRow.tsx');
+  const task = {
+    key: 'c2d8',
+    taskId: 'c2d8',
+    projectId: 'p1',
+    title: 'Livrer',
+    blocked: 0,
+    stopped: [stopped],
+    questions: [],
+  };
+  const row = textOf(expand(TaskRow({ task, project, now: NOW })));
+  assert.match(row, /Tâche : relance en cours/);
+  assert.match(row, /Relancer…/);
+  assert.doesNotMatch(row, /bloquée/i);
+
+  const dirty = [{ kind: 'copy-dirty', text: 'x', files: ['README.md'], count: 1 }];
+  const entry = (run) => ({
+    taskId: 'c2d8aaaa',
+    projectId: 'p1',
+    title: 'Livrer',
+    run: { id: 'r1', status: 'to-validate', review: false, reason: null, ...run },
+    since: 0,
+    copy: copyView({ integrationBlocks: dirty }),
+  });
+  const { IntegrationRow } = await createTree({ 'store.tsx': {}, 'polling.tsx': stubs['polling.tsx'] }).load(
+    'attention/IntegrationRow.tsx',
+  );
+  const held = (run) => renderToStaticMarkup(h(IntegrationRow, { entry: entry(run), project, now: NOW }));
+  assert.match(held({}), /Intégration bloquée.*Commiter la copie….*>Valider</s);
+  const working = held({ work: { step: 'commit', since: NOW } });
+  assert.match(
+    working,
+    /class="at-kind working">Intégration en cours<.*activity-spinner.*Commit du travail de la copie/s,
+  );
+  assert.doesNotMatch(working, /<button|bloquée|dot waiting/);
+
+  // The row stays in the panel under the click, and counts for nothing.
+  world.held = [entry({ work: { step: 'commit', since: NOW } })];
+  try {
+    const html = panel(reading([], [card()]));
+    assert.match(html, /data-run="r1"/);
+    assert.equal(count(html), 0);
+    assert.match(html, />Bloquées 0</);
+    assert.doesNotMatch(html, /Rien à traiter|data-kind="task"/);
+  } finally {
+    world.held = [];
+  }
+});

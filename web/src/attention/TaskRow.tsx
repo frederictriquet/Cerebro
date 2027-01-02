@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { PipelineCard } from '../../../shared/pipeline.ts';
 import type { Project } from '../../../shared/types.ts';
 import { useAsyncAction } from '../async-action.ts';
@@ -45,11 +45,17 @@ export function TaskRow({
   const { decision, error: unread, retry } = useTaskDecision(task.taskId ?? '', confirms && task.taskId !== null);
   const analysis = decision === null ? null : latestResult(decision.analyses);
   const { run, busy, error } = useAsyncAction(act, { fallback: 'Action impossible' });
+  const [acted, setActed] = useState<{ key: string; action: CardAction } | null>(null);
+  const doing = busy ? acted : null;
+  const restarting = doing?.action === 'retry';
   const onAct = (card: PipelineCard, action: CardAction): void => {
     if (action === 'session' && card.sessionId !== null) {
       onNavigate?.();
       go(href(`#/s/${encodeURIComponent(card.sessionId)}`));
-    } else void run(card, action);
+    } else {
+      setActed({ key: card.key, action });
+      void run(card, action);
+    }
   };
   return (
     <li
@@ -58,8 +64,10 @@ export function TaskRow({
       data-kind="task"
     >
       <div className="at-head">
-        <StatusDot status="waiting" />
-        <span className="at-kind question">{ownerTaskState(task)}</span>
+        <StatusDot status={restarting ? 'running' : 'waiting'} {...(restarting ? { title: 'Relance en cours' } : {})} />
+        <span className={`at-kind ${restarting ? 'working' : 'question'}`}>
+          {restarting ? 'Tâche : relance en cours' : ownerTaskState(task)}
+        </span>
         {task.blocked > 0 ? (
           <span
             className="at-blocks"
@@ -86,7 +94,13 @@ export function TaskRow({
       </div>
       <ul className="at-asks" aria-label="Ce que la tâche demande">
         {task.stopped.map((card) => (
-          <StoppedRow key={card.key} card={card} now={now} busy={busy} onAct={onAct} />
+          <StoppedRow
+            key={card.key}
+            card={card}
+            now={now}
+            doing={doing?.key === card.key ? doing.action : null}
+            onAct={onAct}
+          />
         ))}
         {task.questions.map((item) => (
           <QuestionRow key={item.question.id} item={item} now={now}>

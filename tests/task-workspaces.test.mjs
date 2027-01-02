@@ -33,7 +33,7 @@ const { createServices } = await import('../server/services.ts');
 const { ConflictSessions } = await import('../server/conflict-sessions.ts');
 const { SessionManager } = await import('../server/sessions.ts');
 const { TaskWorkspaces, retryWhileProjectChanges } = await import('../server/task-workspaces.ts');
-const { holdOf } = await import('../web/src/integrations/integration-model.ts');
+const { holdOf, integrationsToSettle } = await import('../web/src/integrations/integration-model.ts');
 const { parsePendingIntegrations } = await import('../shared/worktrees.ts');
 
 const git = (path, ...args) =>
@@ -397,6 +397,60 @@ test('[SPEC-PL-7] conflicts are known before an integration starts, resolved in 
   assert.deepEqual(await f.workspaces.finishUpdate(f.task.id), { ok: true, resolver: null });
   assert.equal((await f.workspaces.integrate(f.task.id)).ok, true);
   assert.equal(readFileSync(join(f.repo, 'file'), 'utf8'), 'both\n');
+});
+
+test('[SPEC-PL-7] [SPEC-UI-3] while Cerebro integrates a copy, the screens say so instead of « bloquée » (real Git)', async () => {
+  const { Scheduler } = await import('../server/scheduler.ts');
+  const { SchedulerSettingsStore } = await import('../server/scheduler-settings.ts');
+  const f = await fixture();
+  const copy = await finishedCopy(f);
+  const changes = [];
+  const scheduler = new Scheduler(f.db, new SchedulerSettingsStore(join(f.directory, 'settings')), f.workspaces, {
+    createSession: async () => assert.fail('nothing is launched'),
+    kill: () => true,
+    deleteSession: async () => {},
+    alert: () => {},
+    type: async () => true,
+    pickAccount: async () => ({ account: null, load: 0 }),
+    onChange: (taskId) => changes.push(taskId),
+  });
+  f.worktrees.runWork = (taskId) => scheduler.execution.workOf(taskId);
+  const shown = async () => {
+    const { integrations } = parsePendingIntegrations({ integrations: await f.worktrees.pendingIntegrations() });
+    const hold = holdOf(integrations[0].copy, integrations[0].run);
+    return {
+      blocked: integrationsToSettle(integrations, null, Date.now()).length,
+      lines: hold.lines.map((line) => [line.text, line.action?.label ?? null]),
+      validate: hold.validate,
+    };
+  };
+  writeFileSync(join(copy.path, 'README.md'), 'left by the session that resolved the conflicts\n');
+  const asked = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const propose = f.commits.proposeCommits;
+  f.commits.proposeCommits = async (input) => {
+    asked.resolve();
+    await answer.promise;
+    return propose(input);
+  };
+  const [run] = scheduler.runs.list(f.task.id);
+  const validated = scheduler.execution.validate(run.id);
+  assert.deepEqual(changes, [f.task.id], 'the screens are told at once');
+  await asked.promise;
+  assert.deepEqual(await shown(), {
+    blocked: 0,
+    lines: [['Commit du travail de la copie en cours, rien à faire pour l’instant.', null]],
+    validate: false,
+  });
+  // The integration stops on something only the owner can lift: it is theirs again.
+  writeFileSync(join(f.repo, 'draft'), 'work in the project folder\n');
+  answer.resolve();
+  assert.equal((await validated).done, false);
+  assert.deepEqual(await shown(), {
+    blocked: 1,
+    lines: [['1 fichier non commité dans le dossier du projet.', 'Commiter…']],
+    validate: false,
+  });
 });
 
 test('[SPEC-PL-7] the supervision integrates a held copy by itself once the project folder is clean (real Git)', async () => {
@@ -894,6 +948,32 @@ async function betweenSubtasks() {
   };
   return { ...f, ...server, listed, launched, resolvers, agent, notices, restart, run };
 }
+
+test('[SPEC-PL-7] the launch of a resolution session is said while it lasts, and no longer once it fails (real Git)', async () => {
+  const f = await betweenSubtasks();
+  writeFileSync(join(f.copy.path, 'doc'), lines({ 2: 'first sub-task' }));
+  f.targetMoves({ doc: lines({ 2: 'another task' }) });
+  f.worktrees.runWork = (taskId, copyId) => f.scheduler.execution.workOf(taskId) ?? f.conflicts.workOf(copyId);
+  const shown = async () => {
+    const [entry] = await f.worktrees.pendingIntegrations();
+    return holdOf(entry.copy, entry.run).lines.map((line) => [line.text, line.work]);
+  };
+  let during = null;
+  f.agent.resolving = async () => {
+    during = await shown();
+    throw new Error('agent absent');
+  };
+  await f.pass();
+  assert.deepEqual(during, [
+    [
+      'Lancement de la session qui résout les conflits en cours, rien à faire pour l’instant.',
+      'Résolution des conflits en cours',
+    ],
+  ]);
+  const [[text, work]] = await shown();
+  assert.match(text, /agent absent/);
+  assert.equal(work, null);
+});
 
 test('[SPEC-PL-7] the next sub-task starts at once on a copy whose target did not move (real Git)', async () => {
   const f = await betweenSubtasks();

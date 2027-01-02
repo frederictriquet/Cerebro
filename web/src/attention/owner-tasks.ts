@@ -54,20 +54,20 @@ const blockedBy = (questions: readonly PendingQuestion[]): number =>
 
 /**
  * « Attend ta réponse » grouped by task, the tasks that block the most sub-tasks first. What a session of the panel
- * already tells (it asks, or its end is not read yet) and what a held integration of the panel tells are left out: one
- * thing to do has one row.
+ * already tells (it asks, or its end is not read yet) and what the list of the integrations tells of the same run are left out: one
+ * thing to do has one row, and that list, read from Git, knows first that nothing is asked any more.
  */
 export function ownerTasks(
   answers: OwnerAnswers,
   sessions: readonly Pick<Session, 'id' | 'attention' | 'status' | 'pendingFindings'>[],
-  held: readonly PendingIntegration[],
+  pending: readonly PendingIntegration[],
 ): OwnerTask[] {
   const listed = new Set(sessions.filter(needsAttention).map((session) => session.id));
   // The Pipeline is read again a moment after its session went back to work: what it said before is over.
   const working = new Set(
     sessions.filter(({ status }) => status === 'starting' || status === 'running').map((session) => session.id),
   );
-  const integrations = new Set(held.map((entry) => entry.run.id));
+  const integrations = new Set(pending.map((entry) => entry.run.id));
   const told = (sessionId: string | null): boolean => sessionId !== null && listed.has(sessionId);
   const tasks = new Map<string, OwnerTask>();
   const at = (key: string, made: () => Omit<OwnerTask, 'key' | 'blocked' | 'stopped' | 'questions'>): OwnerTask => {

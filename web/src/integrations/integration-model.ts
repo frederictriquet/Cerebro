@@ -1,4 +1,5 @@
 import type {
+  CopyRunWork,
   CopyTaskRun,
   CopyUpdateState,
   FolderOperation,
@@ -53,6 +54,8 @@ export interface HoldLine {
   abandon: { label: string; title: string; operation: FolderOperation['kind'] | null; place?: 'copy' } | null;
   /** Ends by itself, or can wait: nothing is expected from the owner. */
   passing: boolean;
+  /** Cerebro is doing it now: the line shows its activity, and « À traiter » keeps the row under these words. */
+  work: string | null;
 }
 
 export interface Hold {
@@ -71,7 +74,53 @@ export const STUCK_AFTER_MS = 30_000;
 const atWork = (status: string): boolean => status !== 'idle' && status !== 'exited';
 
 export function holdLine(key: string, text: string, more: Partial<HoldLine> = {}): HoldLine {
-  return { key, text, files: [], more: 0, action: null, read: null, abandon: null, passing: false, ...more };
+  return {
+    key,
+    text,
+    files: [],
+    more: 0,
+    action: null,
+    read: null,
+    abandon: null,
+    passing: false,
+    work: null,
+    ...more,
+  };
+}
+
+/** « en cours », « en cours depuis 2 min » from a minute on. */
+function lasting(since: number | undefined, now: number | null): string {
+  const spent = since === undefined || now === null ? 0 : now - since;
+  return spent < 60_000 ? 'en cours' : `en cours depuis ${formatDuration(spent)}`;
+}
+const NOTHING_TO_DO = 'rien à faire pour l’instant';
+
+/** [SPEC-PL-7] What Cerebro does now with the copy: it stands for everything the state of the files would ask. */
+function workLine(work: CopyRunWork, run: CopyTaskRun, copy: WorktreeView | null, now: number | null): HoldLine {
+  const target = copy === null ? 'la branche du projet' : branchName(copy.targetBranch);
+  const updates = run.update !== undefined || work.step === 'update' || work.step === 'finish-update';
+  const conflicts = work.step === 'resolve' || work.step === 'launch';
+  const name = conflicts ? 'Résolution des conflits' : updates ? 'Mise à jour de la copie' : 'Intégration';
+  const doing: Record<CopyRunWork['step'], string> = {
+    start: 'Vérification de la copie',
+    'finish-update': 'Commit de la fusion',
+    commit: 'Commit du travail de la copie',
+    merge: `Fusion dans ${target}`,
+    update: `Fusion de ${target} dans la copie`,
+    resolve: `Fusion de ${target} dans la copie`,
+    launch: 'Lancement de la session qui résout les conflits',
+  };
+  // The name is the title of the row in « À traiter »: the line says the step.
+  const text = `${doing[work.step]} ${lasting(work.since, now)}, ${NOTHING_TO_DO}.`;
+  return holdLine('work', text, { passing: true, work: `${name} en cours` });
+}
+
+/** An automatic commit at work in `place`: the files it takes are not the owner's to commit meanwhile. */
+const committedNow = (copy: WorktreeView, place: 'copy' | 'project'): boolean =>
+  (copy.integrationBlocks ?? []).some((block) => block.commit === true && block.place === place);
+function commitLine(key: string, place: IntegrationBlock['place']): HoldLine {
+  const where = place === 'copy' ? 'de la copie' : 'du dossier du projet';
+  return holdLine(key, `Commit ${where} en cours, ${NOTHING_TO_DO}.`, { passing: true, work: 'Commit en cours' });
 }
 
 /** [SPEC-PL-7] The run of a task stopped on a failure: why, and what its owner can do, the same on every screen. */
@@ -108,13 +157,6 @@ export function conflictWork(copy: WorktreeView | null | undefined): 'resolving'
   return copy.resolver.status === 'waiting' ? 'question' : 'resolving';
 }
 
-/** « en cours depuis 2 min »; without the time under a minute, or when it is not known. */
-function resolvingFor(copy: WorktreeView, now: number | null): string {
-  const startedAt = copy.conflictResolution?.startedAt;
-  const spent = startedAt === undefined || now === null ? 0 : now - startedAt;
-  return spent < 60_000 ? 'en cours' : `en cours depuis ${formatDuration(spent)}`;
-}
-
 const FINISH_UPDATE: HoldAction = {
   kind: 'finish-update',
   label: 'Terminer la mise à jour',
@@ -146,7 +188,7 @@ function updateLine(
       'updating',
       resolver.status === 'waiting'
         ? `À toi : « ${sessionTitle(resolver.title)} » attend ta réponse pour résoudre les conflits.`
-        : `Résolution des conflits avec ${target} ${resolvingFor(copy, now)}, rien à faire pour l’instant.`,
+        : `Résolution des conflits avec ${target} ${lasting(copy.conflictResolution?.startedAt, now)}, ${NOTHING_TO_DO}.`,
       {
         ...files,
         action: openSession(resolver.sessionId, resolver.title),
@@ -329,6 +371,7 @@ export function blockLine(
         !all.some(atProject),
       );
     case 'target-dirty':
+      if (committedNow(copy, 'project') && copy.targetPath === copy.source) return null;
       // The files of a merge or a rebase left there: they go with it, and cannot be committed before.
       if (all.some(({ operation }) => operation !== undefined && operation.kind !== 'lock')) return null;
       return holdLine(
@@ -345,6 +388,7 @@ export function blockLine(
         },
       );
     case 'copy-dirty':
+      if (committedNow(copy, 'copy')) return null;
       if (holdsStarting(copy)) return startingLine(key, copy);
       return holdLine(key, `${plural(count, 'fichier non commité', 'fichiers non commités')} dans la copie.`, {
         ...files,
@@ -376,7 +420,7 @@ export function blockLine(
     case 'computing':
       return holdLine(key, `Calcul des conflits avec ${target}…`, { passing: true });
     case 'busy':
-      return holdLine(key, block.text, { passing: true });
+      return block.commit === true ? commitLine(key, block.place) : holdLine(key, block.text, { passing: true });
     case 'nothing':
       return null;
     case 'other':
@@ -443,6 +487,8 @@ function updateHold(copy: WorktreeView | null, update: CopyUpdateState, now: num
       { note: null },
     );
   if (update.state === 'updating') return held([passing(update.reason)], { note: null });
+  if ((update.kind === 'copy-dirty' || update.kind === 'starting-content') && committedNow(copy, 'copy'))
+    return held([commitLine('commit', 'copy')]);
   const working = (copy.integrationBlocks ?? []).filter(
     (block) => (block.kind === 'session' || block.kind === 'busy') && block.place !== 'project',
   );
@@ -481,6 +527,8 @@ export function holdOf(
   run: CopyTaskRun | null,
   clock: { since: number; now: number } | null = null,
 ): Hold | null {
+  if (run?.work !== undefined && (run.status === 'to-validate' || run.update !== undefined))
+    return { lines: [workLine(run.work, run, copy, clock?.now ?? null)], note: null, validate: false };
   if (run?.status === 'active' && run.update !== undefined) return updateHold(copy, run.update, clock?.now ?? null);
   if (run !== null && run.status !== 'to-validate') return null;
   if (copy === null) {
@@ -534,6 +582,8 @@ export function holdOf(
 export type CopyWork = 'resolving' | 'question' | 'held' | null;
 export function copyWork(entry: PendingIntegration | undefined): CopyWork {
   const update = entry?.run.update;
+  const step = entry?.run.work?.step;
+  if (step === 'resolve' || step === 'launch') return 'resolving';
   if (entry === undefined || update === undefined) return conflictWork(entry?.copy);
   // The session is being launched: the copy does not name it yet.
   if (update.state === 'resolving') return 'resolving';
@@ -541,7 +591,16 @@ export function copyWork(entry: PendingIntegration | undefined): CopyWork {
   return holdOf(entry.copy, entry.run)?.lines.some((line) => !line.passing) ? 'held' : null;
 }
 
-/** [SPEC-UI-3] The integrations « À traiter » lists and the bell counts: held by something only the owner can lift. */
+/**
+ * [SPEC-UI-3] What Cerebro is doing with a held copy, for the title of its row in « À traiter »; null when it does nothing,
+ * or when something else still needs the owner.
+ */
+export function workTitle(entry: PendingIntegration): string | null {
+  const lines = holdOf(entry.copy, entry.run)?.lines ?? [];
+  return lines.every((line) => line.passing) ? (lines.find((line) => line.work !== null)?.work ?? null) : null;
+}
+
+/** [SPEC-UI-3] The integrations « À traiter » counts and the bell too: held by something only the owner can lift. */
 export function integrationsToSettle(
   pending: readonly PendingIntegration[],
   projectId: string | null,

@@ -6,6 +6,7 @@ import type { SessionManager } from './sessions.ts';
 import { TaskRunStore } from './task-runs.ts';
 import type { WorktreeManager } from './worktrees.ts';
 import { normalizeMode, type Session, type Task } from '../shared/types.ts';
+import type { CopyRunWork } from '../shared/worktrees.ts';
 
 /** Why no resolution session was launched: `statusCode` is the HTTP code the route answers with. */
 export class ConflictSessionError extends Error {
@@ -31,7 +32,8 @@ export class ConflictSessions {
   private readonly catalog: Pick<Catalog, 'ready' | 'parseTuning'>;
   private readonly sessions: Pick<SessionManager, 'create'>;
   private readonly worktrees: WorktreeManager;
-  private readonly launching = new Set<string>();
+  /** The copies a session is being launched for, and since when. */
+  private readonly launching = new Map<string, number>();
 
   constructor(
     db: CerebroDatabase,
@@ -47,19 +49,25 @@ export class ConflictSessions {
 
   /** Throws a ConflictSessionError, or the WorktreeError of a copy that has no conflict to resolve. */
   async launch(copyId: string): Promise<Session> {
-    await this.catalog.ready();
     if (this.launching.has(copyId))
       throw new ConflictSessionError(
         409,
         'Une session de résolution est déjà en cours de lancement pour cette copie.',
         true,
       );
-    this.launching.add(copyId);
+    this.launching.set(copyId, Date.now());
     try {
+      await this.catalog.ready();
       return await this.start(copyId);
     } finally {
       this.launching.delete(copyId);
     }
+  }
+
+  /** [SPEC-PL-7] The launch in progress for the conflicts of `copyId`, as the screens say it; null: none. */
+  workOf(copyId: string): CopyRunWork | null {
+    const since = this.launching.get(copyId);
+    return since === undefined ? null : { step: 'launch', since };
   }
 
   private async start(copyId: string): Promise<Session> {

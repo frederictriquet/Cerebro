@@ -83,7 +83,7 @@ export function AttentionPanel({
   const itemCounts = attentionFilterCounts(items);
   const counts = { ...itemCounts, questions: itemCounts.questions + waiting.count };
   const shown = filterAttentionItems(items, filter);
-  const { held, tasks } = filter === 'reviews' ? { held: [], tasks: [] } : waiting;
+  const { rows: held, tasks } = filter === 'reviews' ? { rows: [], tasks: [] } : waiting;
   const total = items.length + waiting.count;
   const empty = shown.length + held.length + tasks.length === 0;
   // After a failed reading an empty list does not say that nothing waits: the error stands alone.

@@ -7,6 +7,7 @@ import {
   holdOf,
   integrationsToSettle,
   STUCK_AFTER_MS,
+  workTitle,
 } from '../web/src/integrations/integration-model.ts';
 import { parsePendingIntegrations } from '../shared/worktrees.ts';
 import { copyHold } from '../web/src/git/copy-hold.ts';
@@ -156,6 +157,74 @@ test('[SPEC-UI-3] « À traiter » counts what only the owner can lift', () => {
   assert.equal(count([entry([session]), entry([{ kind: 'computing', text: 'x' }]), entry([])]), 0);
   assert.equal(count([entry([dirty])], 'p2'), 0);
   assert.equal(count([entry([], { run: { reason: 'hook refused' } })], null, STUCK_AFTER_MS + 1), 1);
+});
+
+test('[SPEC-PL-7] [SPEC-UI-3] what Cerebro is doing stands for what the files would ask, and counts for nothing', () => {
+  const copyDirty = { kind: 'copy-dirty', text: 'x', files: ['README.md'], count: 1 };
+  const entry = (blocks, work, more = {}) => ({
+    taskId: 't1',
+    projectId: 'p1',
+    title: 'T',
+    run: run({ ...(work === undefined ? {} : { work: { step: work, since: 0 } }), ...more }),
+    since: 0,
+    copy: blocked(blocks),
+  });
+  const said = (held, now = 0) => {
+    const hold = holdOf(held.copy, held.run, { since: 0, now });
+    return [workTitle(held), integrationsToSettle([held], null, now).length, hold.lines.map((line) => line.text)];
+  };
+  assert.deepEqual(said(entry([copyDirty])), [null, 1, ['1 fichier non commité dans la copie.']]);
+  const working = entry([copyDirty, conflicts], 'commit');
+  assert.deepEqual(said(working), [
+    'Intégration en cours',
+    0,
+    ['Commit du travail de la copie en cours, rien à faire pour l’instant.'],
+  ]);
+  assert.deepEqual(
+    [actions(holdOf(working.copy, working.run)), holdOf(working.copy, working.run).validate],
+    [[null], false],
+  );
+  assert.match(said(entry([], 'merge'), 130_000)[2][0], /^Fusion dans main en cours depuis 2 min, rien/);
+  assert.equal(said(entry([], 'start'))[2][0], 'Vérification de la copie en cours, rien à faire pour l’instant.');
+  for (const step of ['resolve', 'launch']) {
+    assert.equal(workTitle(entry([conflicts], step)), 'Résolution des conflits en cours');
+    assert.equal(copyWork(entry([conflicts], step)), 'resolving');
+  }
+  const update = { state: 'blocked', kind: 'git', reason: 'x' };
+  assert.equal(workTitle(entry([], 'update', { status: 'active', update })), 'Mise à jour de la copie en cours');
+  assert.equal(holdOf(blocked([dirty]), run({ status: 'active', work: { step: 'commit', since: 0 } })), null);
+  const sent = [{ ...working, copy: null }];
+  assert.deepEqual(
+    parsePendingIntegrations({ integrations: sent }).integrations,
+    sent,
+    'the work comes through the API',
+  );
+});
+
+test('[SPEC-PL-7] the files a commit of Cerebro is taking are not asked of the owner', () => {
+  const copyDirty = { kind: 'copy-dirty', text: 'x', files: ['a.ts'], count: 1 };
+  const commit = (place) => ({ kind: 'busy', text: 'Un commit automatique utilise ce worktree.', place, commit: true });
+  const entry = (blocks) => ({ projectId: 'p1', run: run(), since: 0, copy: blocked(blocks) });
+  const said = (blocks) => {
+    const held = entry(blocks);
+    const lines = holdOf(held.copy, held.run).lines.map((line) => line.text);
+    return [workTitle(held), integrationsToSettle([held], null, 0).length, lines];
+  };
+  assert.deepEqual(said([dirty, commit('project')]), [
+    'Commit en cours',
+    0,
+    ['Commit du dossier du projet en cours, rien à faire pour l’instant.'],
+  ]);
+  assert.deepEqual(said([copyDirty, commit('copy')]), [
+    'Commit en cours',
+    0,
+    ['Commit de la copie en cours, rien à faire pour l’instant.'],
+  ]);
+  const both = said([dirty, copyDirty, commit('copy')]);
+  assert.deepEqual([both[0], both[1]], [null, 1], 'the folder of the project still needs its owner');
+  const update = { state: 'blocked', kind: 'copy-dirty', reason: 'x' };
+  const held = holdOf(blocked([copyDirty, commit('copy')], { dirty: 1 }), run({ status: 'active', update }));
+  assert.deepEqual([held.lines[0].work, held.lines[0].action], ['Commit en cours', null]);
 });
 
 test('the answer of the server is checked; the copy of an older machine has no reasons', () => {

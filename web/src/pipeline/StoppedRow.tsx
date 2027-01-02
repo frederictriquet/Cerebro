@@ -1,4 +1,5 @@
 import type { PipelineCard } from '../../../shared/pipeline.ts';
+import { ActivityStatus } from '../ActivityStatus.tsx';
 import { relativeTime } from '../format.ts';
 import { useIntegrations } from '../integrations/context.ts';
 import { IntegrationHold } from '../integrations/IntegrationHold.tsx';
@@ -8,13 +9,13 @@ import { cardGestures, heldEntry, type CardAction } from './pipeline-model.ts';
 export function StoppedRow({
   card,
   now,
-  busy = false,
+  doing = null,
   onAct,
 }: {
   card: PipelineCard;
   now: number;
-  /** A gesture is being sent. */
-  busy?: boolean;
+  /** The gesture being carried out on this card. */
+  doing?: CardAction | null;
   onAct: (card: PipelineCard, action: CardAction) => void;
 }) {
   const held = heldEntry(card, useIntegrations().pending);
@@ -25,7 +26,7 @@ export function StoppedRow({
   return (
     <li className="pl-q" data-kind="stopped">
       <div className="pl-qm">
-        <span className="pl-kind">Bloquée</span>
+        <span className="pl-kind">{doing === 'retry' ? 'Relance en cours' : 'Bloquée'}</span>
         {card.subtask === null ? null : (
           <span className="pl-trunc" title={card.subtask.title}>
             {card.label} {card.subtask.title}
@@ -45,10 +46,10 @@ export function StoppedRow({
               key={gesture.action}
               type="button"
               className={gesture.primary ? 'btn sm primary' : 'btn sm'}
-              disabled={busy}
+              disabled={doing !== null}
               onClick={() => onAct(card, gesture.action)}
             >
-              {gesture.label}
+              {doing === gesture.action ? <ActivityStatus>{gesture.label}…</ActivityStatus> : gesture.label}
             </button>
           ))}
         </div>

@@ -138,6 +138,10 @@
   color: var(--waiting);
 }
 
+.at-kind.working {
+  color: var(--running);
+}
+
 .at-kind.epic-step {
   color: var(--accent);
 }

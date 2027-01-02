@@ -28,6 +28,7 @@ import {
   BLOCK_FILES_LIMIT,
   INTEGRATION_CONFLICTS,
   type AutomaticCleanup,
+  type CopyRunWork,
   type CopyTaskRun,
   type CopyUpdateHold,
   type IntegrationBlock,
@@ -1037,10 +1038,16 @@ function activityBlocks(activity: RepositoryActivity, place: 'copy' | 'project')
       session: { id: session.id, title: session.title, status: session.status },
       place,
     })),
-    ...activityReasons({ ...activity, sessions: [] }, false).map((text): IntegrationBlock => ({
+    ...activityReasons({ ...activity, sessions: [], automaticCommits: 0 }, false).map((text): IntegrationBlock => ({
       kind: 'busy',
       text,
       place,
+    })),
+    ...activityReasons({ ...activity, sessions: [], commands: 0 }, false).map((text): IntegrationBlock => ({
+      kind: 'busy',
+      text,
+      place,
+      commit: true,
     })),
   ];
 }
@@ -1055,6 +1062,8 @@ const firstFiles = (files: string[]): Pick<IntegrationBlock, 'files' | 'count'> 
 });
 
 export class WorktreeManager {
+  /** [SPEC-PL-7] What Cerebro is doing now with the copy of a task (`TaskExecution`, `ConflictSessions`); null: nothing. */
+  runWork: (taskId: string, copyId: string | null) => CopyRunWork | null = () => null;
   private db: CerebroDatabase;
   private services: Services;
   private syncing: Promise<string[]> | null = null;
@@ -1504,9 +1513,10 @@ export class WorktreeManager {
         `SELECT id, status, review, reason, copy_update FROM task_runs WHERE task_id = ? AND status IN (${statuses}) LIMIT 1`,
       )
       .get(record.taskId, ...OPEN_RUN_STATUSES) as CopyRunRow | undefined;
-    return row === undefined ? null : this.copyRun(row);
+    return row === undefined ? null : this.copyRun(row, record.taskId, record.id);
   }
-  private copyRun(row: CopyRunRow): CopyTaskRun {
+  private copyRun(row: CopyRunRow, taskId: string, copyId: string | null): CopyTaskRun {
+    const work = this.runWork(taskId, copyId);
     const hold = row.copy_update === null ? null : (JSON.parse(row.copy_update) as CopyUpdateHold);
     const update = row.status === 'active' ? copyUpdateState(hold, row.reason, (id) => this.db.getSession(id)) : null;
     return {
@@ -1515,6 +1525,7 @@ export class WorktreeManager {
       review: row.review === 1,
       reason: row.reason,
       ...(update === null ? {} : { update }),
+      ...(work === null ? {} : { work }),
     };
   }
   /**
@@ -1532,7 +1543,7 @@ export class WorktreeManager {
       )
       .all() as unknown as (CopyRunRow & { task_id: string; updated_at: number; project_id: string; text: string })[];
     const waiting = rows
-      .map((row) => ({ row, run: this.copyRun(row) }))
+      .map((row) => ({ row, run: this.copyRun(row, row.task_id, this.taskCopy(row.task_id)?.id ?? null) }))
       .filter(({ run }) => run.status === 'to-validate' || run.update !== undefined);
     if (waiting.length === 0) return [];
     await this.sync();
@@ -1661,7 +1672,9 @@ export class WorktreeManager {
         `La copie contient ${view.dirty} fichier(s) modifié(s) non commité(s) : commitez-les, ou retirez les changements recopiés du projet, avant cette action.`,
         { files: view.files.slice(0, BLOCK_FILES_LIMIT), count: view.dirty },
       );
-    if (entry.locked || existsSync(join(gitDir, 'index.lock'))) add('other', 'Worktree ou index verrouillé par Git.');
+    // The lock of a commit Cerebro is making goes with it, and the commit is among the blocks.
+    if (entry.locked || (activity.automaticCommits === 0 && existsSync(join(gitDir, 'index.lock'))))
+      add('other', 'Worktree ou index verrouillé par Git.');
     if ((await this.services.pushes.current(record.path))?.status === 'running') add('busy', 'Un push est en cours.');
     view.removeBlockers = [...common.map((block) => block.text), ...activityReasons(activity, true)];
     if (view.ahead === null || view.ahead > 0)

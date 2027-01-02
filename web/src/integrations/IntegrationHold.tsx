@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Task } from '../../../shared/types.ts';
-import type { CopyTaskRun, WorktreeView } from '../../../shared/worktrees.ts';
+import type { CopyRunWork, CopyTaskRun, WorktreeView } from '../../../shared/worktrees.ts';
 import { ActivityStatus } from '../ActivityStatus.tsx';
 import { useAsyncAction } from '../async-action.ts';
 import { DelayedActionButton } from '../DelayedActionButton.tsx';
@@ -51,7 +51,7 @@ export function IntegrationHold({
   /** Opens the detail of the copy on this screen; without it the button leads to the Git space. */
   onInspect?: () => void;
 }) {
-  const { refresh, commit, removeStarting } = useIntegrations();
+  const { refresh, begin, commit, removeStarting } = useIntegrations();
   const now = useNow();
   const [doing, setDoing] = useState<string | null>(null);
   const hold = given ?? holdOf(copy, run, since === null ? null : { since, now });
@@ -70,6 +70,11 @@ export function IntegrationHold({
     }
   });
   if (hold === null) return null;
+  /** An action that lasts: the block, and the row around it, say what is being done instead of what held the copy. */
+  const during = (step: CopyRunWork['step'], label: string, work: () => Promise<void>): void => {
+    const end = run === null ? null : begin(run.id, step);
+    void perform(label, work).finally(() => end?.());
+  };
 
   const validate = async (): Promise<void> => {
     if (run === null) return;
@@ -80,7 +85,7 @@ export function IntegrationHold({
   const act = (action: HoldAction): void => {
     if (action.kind === 'cancel' && run !== null) void perform(action.label, () => cancelRun(run.id));
     else if (action.kind === 'retry' && run !== null) void perform(action.label, () => retryRun(run.id));
-    else if (action.kind === 'retry-update' && run !== null) void perform(action.label, () => retryUpdate(run.id));
+    else if (action.kind === 'retry-update' && run !== null) during('update', action.label, () => retryUpdate(run.id));
     else if (action.kind === 'end-session' && action.sessionId !== undefined)
       void perform(action.label, () => endSession(action.sessionId!));
     // The reading that follows every action is all it takes.
@@ -90,9 +95,9 @@ export function IntegrationHold({
     if (action.kind === 'commit-project') commit(copy, 'project');
     else if (action.kind === 'commit-copy') commit(copy, 'copy');
     else if (action.kind === 'remove-starting') removeStarting(copy);
-    else if (action.kind === 'resolve') void perform(action.label, () => resolveConflicts(copy.id));
-    else if (action.kind === 'resolve-ai') void perform(action.label, () => resolveWithSession(copy.id));
-    else if (action.kind === 'finish-update') void perform(action.label, () => finishUpdate(copy.id));
+    else if (action.kind === 'resolve') during('resolve', action.label, () => resolveConflicts(copy.id));
+    else if (action.kind === 'resolve-ai') during('launch', action.label, () => resolveWithSession(copy.id));
+    else if (action.kind === 'finish-update') during('finish-update', action.label, () => finishUpdate(copy.id));
     else if (action.kind === 'finish-operation' && action.operation !== undefined)
       void perform(action.label, () =>
         settleOperation(copy.id, 'finish', action.operation!, action.place ?? 'project'),
@@ -121,7 +126,9 @@ export function IntegrationHold({
           {hold.lines.map((line) => (
             <li key={line.key} className={line.passing ? 'passing' : undefined}>
               {line.files.length === 0 ? (
-                <span className="ih-text">{line.text}</span>
+                <span className="ih-text">
+                  {line.work === null ? line.text : <ActivityStatus>{line.text}</ActivityStatus>}
+                </span>
               ) : (
                 <details className="ih-text">
                   <summary>{line.text}</summary>
@@ -205,7 +212,7 @@ export function IntegrationHold({
               className="btn sm primary"
               title="Intègre la copie et termine la tâche"
               disabled={busy}
-              onClick={() => void perform('Valider', validate)}
+              onClick={() => during('start', 'Valider', validate)}
             >
               {label('Valider')}
             </button>

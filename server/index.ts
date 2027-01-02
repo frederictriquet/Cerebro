@@ -535,6 +535,8 @@ export async function buildServer(
       ...options.scheduler,
     },
   );
+  worktrees.runWork = (taskId, copyId) =>
+    scheduler.execution.workOf(taskId) ?? (copyId === null ? null : conflictSessions.workOf(copyId));
   scheduler.recover();
   if (options.scheduler !== undefined) {
     scheduler.start();
