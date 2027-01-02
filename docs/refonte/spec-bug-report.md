@@ -2,14 +2,14 @@
 
 Demande de l’utilisateur du 29/12/2026 : un widget flottant, affichable ou masquable dans les Réglages, pour signaler un défaut de Cerebro. Le rapport prend l’URL de la page, une capture d’écran, un texte et d’éventuelles images ; il est remis à une session de correction du projet Cerebro, réutilisée d’un rapport à l’autre.
 
-Décision de l’utilisateur du 29/12/2026 : la capture est la capture native du navigateur (`navigator.mediaDevices.getDisplayMedia`). Un point marqué « choix du 29/12/2026 » vient du découpage de la tâche ; un point marqué « choix de cette spec » a été tranché en l’écrivant. Les deux restent réversibles.
+La capture est dessinée par Cerebro à partir de sa propre page, sans autorisation (02/01/2027). La décision du 29/12/2026, la capture native du navigateur (`navigator.mediaDevices.getDisplayMedia`), est abandonnée : l’utilisateur a signalé qu’elle demande l’autorisation à chaque fois, et aucun navigateur ne permet de la mémoriser. Un point marqué « choix du 29/12/2026 » vient du découpage de la tâche ; un point marqué « choix de cette spec » a été tranché en l’écrivant. Les deux restent réversibles.
 
 ## [SPEC-BR-1] Widget
 
 - Bouton flottant en bas à droite, au-dessus de la barre d’état, sur tous les écrans du bureau, avec l’infobulle « Signaler un bug ». Le panneau s’ouvre au-dessus du bouton.
 - Dans une session dont le panneau de droite est fermé, la barre de message atteint ce coin : elle laisse 52 px à droite tant que le widget est affiché, et le bouton ne couvre ni son champ, ni « Envoyer », ni le terminal. Sous 800 px de large, le panneau de droite passe par-dessus la session et la place est toujours laissée.
 - Le widget est monté hors de l’arbre de la machine affichée (`web/src/App.tsx`) : changer de machine garde le brouillon.
-- Bureau seulement, pas dans la vue mobile (choix du 29/12/2026) : le widget n’est pas monté quand `isMobilePath` est vrai (`web/src/mobile/redirect.ts`). La capture native manque à Chrome et Firefox sur Android et à la WebView Android ; Safari sur iOS ne l’a que depuis la version 27 (données de compatibilité MDN, lues le 29/12/2026).
+- Bureau seulement, pas dans la vue mobile (choix du 29/12/2026) : le widget n’est pas monté quand `isMobilePath` est vrai (`web/src/mobile/redirect.ts`).
 - Le widget n’est pas monté sur l’écran « Token requis » : aucune route ne répondrait.
 - Une fenêtre modale (`<dialog>` ouvert par `showModal`, `web/src/Dialog.tsx`) rend le bouton inaccessible tant qu’elle est ouverte. Pour signaler un défaut d’une fenêtre, copier une capture faite avec le système, fermer la fenêtre et coller l’image dans le panneau (choix de cette spec).
 
@@ -26,23 +26,16 @@ Tests attendus : sans valeur enregistrée, le widget est affiché ; décocher le
 
 ## [SPEC-BR-3] Capture d’écran
 
-- Un clic sur le bouton flottant relève l’URL et lance la capture, puis ouvre le panneau quand la capture est prise ou a échoué (choix de cette spec) : le navigateur n’accepte `getDisplayMedia` que dans la suite directe d’un geste, et le panneau ne doit pas figurer sur l’image. Le bouton et le panneau sont masqués pendant la capture. Aucune capture n’est demandée quand le panneau sait déjà qu’aucun projet Cerebro n’existe, et « Reprendre la capture » est alors masqué ([SPEC-BR-6]).
-- Options demandées : `displaySurface: 'browser'`, `preferCurrentTab: true`, `selfBrowserSurface: 'include'`, sans son. Chrome et Edge proposent alors l’onglet courant ; Firefox et Safari ignorent `preferCurrentTab` et `selfBrowserSurface`, et l’utilisateur choisit la surface. Le navigateur demande l’autorisation à chaque capture, sans moyen de la mémoriser. Quand `CaptureController` existe, `setFocusBehavior('no-focus-change')` garde Cerebro au premier plan si un autre onglet est choisi.
-- Une seule image est tirée du flux, 0,5 s après la première reçue : la barre « partage de cet onglet » de Chrome redimensionne la page en arrivant. Sans image au bout de 5 s, la capture a échoué. L’image est dessinée dans un canevas et convertie en PNG ; toutes les pistes sont arrêtées dès qu’elle est dessinée, y compris en cas d’erreur, pour que l’indicateur de partage disparaisse.
-- La taille de l’image est celle que donne le navigateur, sans demande de définition. Mesuré le 29/12/2026 avec Chrome sans fenêtre : une page de 1440 points de large donne 1440 pixels, y compris avec un `devicePixelRatio` de 2, et l’image est réduite à la taille de l’écran quand celui-ci est plus petit que la page. L’écran de Chrome sans fenêtre fait 800 × 600 par défaut : un essai qui juge la lisibilité passe `--screen-info={1440x1040}`.
+- Un clic sur le bouton flottant relève l’URL et prend la capture, puis ouvre le panneau quand la capture est prise ou a échoué (choix de cette spec). Le navigateur ne demande aucune autorisation. Ni le bouton ni le panneau ne figurent sur l’image. Aucune capture n’est prise quand le panneau sait déjà qu’aucun projet Cerebro n’existe, et « Reprendre la capture » est alors masqué ([SPEC-BR-6]).
+- Le document est copié avec son état : texte saisi, cases cochées, défilement, en-têtes collés, images. La copie et les feuilles de style de la page sont placées dans une image SVG (`foreignObject`), dessinée dans un canevas et convertie en PNG (`web/src/bug-report/page-picture.ts`). Les feuilles sont reprises telles qu’elles sont écrites : relues par `cssRules`, des règles perdent une bordure.
+- Ce que l’image ne montre pas : la fenêtre du navigateur, les barres de défilement, l’effet du survol et l’avancement des animations. Une image illisible ou le contenu d’un cadre (éditeur VS Code) est remplacé par « <nom> : absent de la capture ». Un défaut de dessin propre au navigateur peut ne pas y être : dans ces cas, coller une capture faite avec le système.
+- L’image a la taille de la page multipliée par `devicePixelRatio` : une page de 1440 × 900 points donne 2880 × 1800 pixels sur un écran Retina.
 - Un PNG de plus de 20 Mio, limite du serveur (`MAX_IMAGE_BYTES`, `shared/attachments.ts`), est réduit, proportions gardées, jusqu’à passer dessous.
 - La capture est envoyée comme les images jointes et compte pour un brouillon : rouvrir le panneau la retrouve, même sans texte.
-- La miniature permet de vérifier l’image. « Retirer » l’enlève du rapport ; « Reprendre la capture » masque le panneau, capture à nouveau et remplace l’image. L’URL du rapport reste celle du premier clic. Une reprise refusée ou échouée garde la capture précédente et le dit : « Capture refusée. La précédente reste jointe. » (choix de cette spec).
-- Capture impossible ou refusée : le panneau s’ouvre avec un message visible, et l’envoi reste possible avec ou sans images collées ou choisies (choix du 29/12/2026).
+- La miniature permet de vérifier l’image. « Retirer » l’enlève du rapport ; « Reprendre la capture » capture à nouveau et remplace l’image. L’URL du rapport reste celle du premier clic. Une reprise échouée garde la capture précédente et le dit : « Capture échouée : <message de l’erreur>. La précédente reste jointe. » (choix de cette spec).
+- Capture échouée, envoi de l’image au serveur compris : le panneau s’ouvre avec « Capture échouée : <message de l’erreur>. Reprends-la, ou colle ou choisis une image. », et l’envoi reste possible avec ou sans images collées ou choisies (choix du 29/12/2026).
 
-| Cas | Message du panneau | « Reprendre la capture » |
-|---|---|---|
-| `navigator.mediaDevices?.getDisplayMedia` absent, page hors contexte sécurisé (HTTP hors localhost) | « Capture indisponible : la page n’est pas servie en HTTPS ni depuis localhost. Colle ou choisis une image. » | masqué |
-| `getDisplayMedia` absent en contexte sécurisé | « Capture indisponible dans ce navigateur. Colle ou choisis une image. » | masqué |
-| `NotAllowedError` | « Capture refusée. Reprends-la, ou colle ou choisis une image. » | proposé |
-| Autre erreur, dont l’envoi de l’image au serveur | « Capture échouée : <message de l’erreur>. Reprends-la, ou colle ou choisis une image. » | proposé |
-
-Tests attendus : une capture réussie donne un PNG de la page sans le bouton ni le panneau, et arrête les pistes ; une image trop lourde est réduite sous la limite ; chaque ligne du tableau affiche son message et laisse « Envoyer » actif dès qu’un texte est saisi.
+Tests attendus : aucune demande au navigateur ; une capture réussie donne un PNG de toute la page sans le bouton ni le panneau ; ce qui est saisi, coché ou défilé y figure, et la page reste inchangée ; une image trop lourde est réduite sous la limite ; un échec affiche son message et laisse « Envoyer » actif dès qu’un texte est saisi.
 
 ## [SPEC-BR-4] Saisie et envoi
 

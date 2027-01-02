@@ -7,7 +7,7 @@ import { errorMessage } from '../format.ts';
 import { isSubmitShortcut, SUBMIT_HINT } from '../keys.ts';
 import { usePolling } from '../polling.tsx';
 import { deliveryNote, localSessionHash, pageUrl, sentText, textError } from './model.ts';
-import { captureFailure, captureScreen, captureUnavailable } from './screenshot.ts';
+import { captureFailure, capturePage } from './screenshot.ts';
 import { useBugReportShown } from './shown.ts';
 import './bug-report.css';
 
@@ -51,7 +51,6 @@ export function BugReportWidget() {
   const [sent, setSent] = useState<BugReportResult | null>(null);
   const [target, setTarget] = useState<BugReportTarget | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
-  const [capturing, setCapturing] = useState(false);
   const [shotError, setShotError] = useState<string | null>(null);
 
   const waiting = target?.waiting ?? 0;
@@ -88,25 +87,19 @@ export function BugReportWidget() {
 
   if (!shown) return null;
 
-  const unavailable = captureUnavailable();
   const removeShot = (): void => {
     for (const item of shots.items) shots.remove(item.n);
     setShotError(null);
   };
   const openPanel = (): void => {
-    flushSync(() => {
-      setCapturing(false);
-      setOpen(true);
-    });
+    flushSync(() => setOpen(true));
     textRef.current?.focus();
     void refresh();
   };
-  /** Hides the widget, takes the picture, then opens the panel, which says what went wrong if anything did. */
+  /** Takes the picture, then opens the panel, which says what went wrong if anything did. */
   const capture = async (): Promise<void> => {
-    // On screen before the capture starts, without waiting: the browser wants the call within the click.
-    flushSync(() => setCapturing(true));
     try {
-      const image = await captureScreen();
+      const image = await capturePage();
       removeShot();
       shots.add(image, (_token, message) => setShotError(captureFailure(new Error(message), false)));
     } catch (cause) {
@@ -120,8 +113,8 @@ export function BugReportWidget() {
     setUrl(pageUrl(window.location));
     setError(null);
     setShotError(null);
-    // No permission asked for a report that has nowhere to go.
-    if (unavailable !== null || target?.project === null) openPanel();
+    // No picture for a report that has nowhere to go.
+    if (target?.project === null) openPanel();
     else void capture();
   };
   const close = (): void => {
@@ -203,7 +196,7 @@ export function BugReportWidget() {
 
   // [SPEC-BR-6] Said once, by the error of the project: a capture has nowhere to go.
   const noProject = target?.project === null;
-  const captureNote = unavailable ?? (noProject ? null : shotError);
+  const captureNote = noProject ? null : shotError;
   const note = deliveryNote(target);
   const label = note === null ? 'Signaler un bug' : `Signaler un bug · ${note.text}`;
   const sessionLink = (sessionId: string) => (
@@ -224,7 +217,7 @@ export function BugReportWidget() {
     );
 
   return (
-    <div className="bug-report" hidden={capturing} onKeyDown={onKeyDown}>
+    <div className="bug-report" onKeyDown={onKeyDown}>
       {open ? (
         <section
           id={panelId}
@@ -262,7 +255,7 @@ export function BugReportWidget() {
                   {captureNote}
                 </p>
               )}
-              {unavailable !== null || noProject ? null : (
+              {noProject ? null : (
                 <div className="bug-report-line">
                   <button type="button" className="btn" disabled={sending} onClick={() => void capture()}>
                     Reprendre la capture

@@ -124,10 +124,6 @@ before(async () => {
     width: 1440,
     height: 900,
     args: [
-      // The real capture of the tab, without the dialog that asks for it.
-      '--auto-accept-this-tab-capture',
-      // As large as the page: the capture stops at the edge of the window, and the widget is in the far corner.
-      '--window-size=1440,1040',
       // A name that is not a secure context.
       '--host-resolver-rules=MAP cerebro.test 127.0.0.1',
     ],
@@ -429,26 +425,25 @@ const colours = () =>
     }
     return { cyan: cyan / (data.length / 4), magenta, yellow };
   })()`);
-/** Replaces the capture of the browser in the page by `body`, the body of an async function. */
-const stubCapture = (body) => run(`void (navigator.mediaDevices.getDisplayMedia = async (options) => { ${body} })`);
+/** Counts the calls to the capture of the browser, the one that asks for a permission. */
+const watchPermission = () =>
+  run(`void (window.asked = 0, navigator.mediaDevices.getDisplayMedia = async () => {
+    window.asked += 1;
+    throw new DOMException('Permission denied', 'NotAllowedError');
+  })`);
+/** Makes the drawing of the page fail: its image is refused by the browser. */
+const breakDrawing = () => run(`void (XMLSerializer.prototype.serializeToString = () => '<svg')`);
 
 test(
-  '[SPEC-BR-3] the real capture shows the page without the widget, is replaced by another one, kept, then removed',
+  '[SPEC-BR-3] the capture asks for no permission, shows the page without the widget, is replaced, kept, then removed',
   { skip },
   async () => {
     reset();
     await browser.open(`${origin}/#/git`);
     await until(`${BUTTON} !== null`, 'the button is shown');
     await run(PAINT);
-    await run(`(() => {
-      const real = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
-      window.streams = [];
-      navigator.mediaDevices.getDisplayMedia = async (options) => {
-        const stream = await real(options);
-        window.streams.push(stream);
-        return stream;
-      };
-    })()`);
+    await watchPermission();
+    await run(`void (window.nativeSerialize = XMLSerializer.prototype.serializeToString)`);
     assert.equal(
       await run(`(() => {
         const box = ${BUTTON}.getBoundingClientRect();
@@ -457,34 +452,32 @@ test(
       true,
       'the widget is over the square',
     );
-    const STOPPED = `streams.map((stream) => stream.getTracks().map((track) => track.readyState).join())`;
     await openPanel();
     await shotUploaded();
     assert.deepEqual(await alerts(), []);
-    assert.deepEqual(await run(STOPPED), ['ended'], 'the sharing is over');
-    const [width, height] = pngSize(uploads()[0].body);
-    assert.ok(width > 300 && height > 200, `${width} × ${height}`);
+    assert.deepEqual(pngSize(uploads()[0].body), [1440, 900], 'the whole page');
     const first = await colours();
     assert.equal(first.magenta, 0, 'no widget on the picture');
-    assert.ok(first.yellow > 50, `the corner of the widget is on it: ${first.yellow}`);
-    assert.ok(first.cyan > 0.95, `the page is on it, whole: ${first.cyan}`);
+    assert.ok(first.yellow > 800, `the corner of the widget is on it: ${first.yellow}`);
+    assert.ok(first.cyan > 0.99, `the page is on it, whole: ${first.cyan}`);
 
     await run(`location.hash = '#/stats'`);
     await run(`${button('Reprendre la capture')}.click()`);
-    assert.equal(await run(`document.querySelector('.bug-report').checkVisibility()`), false, 'hidden meanwhile');
-    await until(`streams.length === 2 && document.activeElement === ${FIELD}`, 'the panel is back', 15_000);
-    await shotUploaded();
-    assert.deepEqual(await run(STOPPED), ['ended', 'ended']);
+    await until(`${SHOT}?.classList.contains('pending') === false`, 'the capture is uploaded');
+    for (const end = Date.now() + 8_000; uploads().length < 2 && Date.now() < end;)
+      await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(uploads().length, 2);
+    await shotUploaded();
     const second = await colours();
-    assert.ok(second.yellow > 50, `the corner again: ${second.yellow}`);
+    assert.ok(second.yellow > 800, `the corner again: ${second.yellow}`);
     assert.equal(second.magenta, 0, 'the open panel is not on the picture either');
     assert.equal(await run(`document.querySelectorAll('.bug-report-shot').length`), 1);
     assert.equal(await run(`document.querySelector('.bug-report-url').textContent`), `${origin}/#/git`);
 
-    await stubCapture(`throw new DOMException('Permission denied', 'NotAllowedError')`);
+    await breakDrawing();
     await run(`${button('Reprendre la capture')}.click()`);
-    await until(`${PANEL}.textContent.includes('Capture refusée. La précédente reste jointe.')`, 'the refusal is told');
+    await until(`${PANEL}.textContent.includes('La précédente reste jointe.')`, 'the failure is told');
+    await run(`void (XMLSerializer.prototype.serializeToString = window.nativeSerialize)`);
     await type('Avec capture');
     await run(`${button('Envoyer')}.click()`);
     await until(`${PANEL}.textContent.includes('Envoyé à la session')`, 'the report leaves');
@@ -492,7 +485,6 @@ test(
 
     await run(`${button('Fermer')}.click()`);
     await until(`${PANEL} === null`, 'the panel is closed');
-    await run(`delete navigator.mediaDevices.getDisplayMedia`);
     await openPanel();
     await shotUploaded();
     await run(`${button('Retirer')}.click()`);
@@ -501,89 +493,145 @@ test(
     await run(`${button('Envoyer')}.click()`);
     await until(`${PANEL}.textContent.includes('Envoyé à la session')`, 'the report leaves without it');
     assert.equal(JSON.parse(machine.received.at(-1).body).screenshot, null);
+    assert.equal(await run('asked'), 0, 'the browser was never asked for a permission');
   },
 );
 
-test(
-  '[SPEC-BR-3] a capture refused, failed or impossible is told, and the report leaves without it',
-  { skip },
-  async () => {
-    const cases = [
-      {
-        name: 'refused',
-        prepare: () => stubCapture(`throw new DOMException('Permission denied', 'NotAllowedError')`),
-        message: 'Capture refusée. Reprends-la, ou colle ou choisis une image.',
-        again: true,
-      },
-      {
-        name: 'failed',
-        prepare: () => stubCapture(`throw new DOMException('Could not start video source.', 'NotReadableError')`),
-        message: 'Capture échouée : Could not start video source. Reprends-la, ou colle ou choisis une image.',
-        again: true,
-      },
-      {
-        name: 'not uploaded',
-        prepare: () => (machine.upload = [500, { error: 'disque plein' }]),
-        message: 'Capture échouée : disque plein. Reprends-la, ou colle ou choisis une image.',
-        again: true,
-      },
-      {
-        name: 'no API',
-        prepare: () => run(`void (navigator.mediaDevices.getDisplayMedia = undefined)`),
-        message: 'Capture indisponible dans ce navigateur. Colle ou choisis une image.',
-        again: false,
-      },
-      {
-        name: 'page not secure',
-        host: 'cerebro.test',
-        prepare: async () => assert.equal(await run(`navigator.mediaDevices === undefined`), true),
-        message:
-          'Capture indisponible : la page n’est pas servie en HTTPS ni depuis localhost. Colle ou choisis une image.',
-        again: false,
-      },
-    ];
-    for (const { name, host = '127.0.0.1', prepare, message, again } of cases) {
-      reset();
-      await browser.open(`${origin.replace('127.0.0.1', host)}/#/git`);
-      await until(`${BUTTON} !== null`, 'the button is shown');
-      await prepare();
-      await openPanel();
-      await until(`${PANEL}.querySelector('[role="alert"]') !== null`, `${name}: a message`);
-      assert.deepEqual(await alerts(), [message], name);
-      assert.equal(await run(`${SHOT} === null`), true, name);
-      assert.equal(await run(`${button('Reprendre la capture')} !== undefined`), again, name);
-      await type('Sans capture');
-      await run(`${button('Envoyer')}.click()`);
-      await until(`${PANEL}.textContent.includes('Envoyé à la session')`, `${name}: the report leaves`);
-      assert.equal(JSON.parse(machine.received.at(-1).body).screenshot, null, name);
-    }
-  },
-);
+// What a copy of the page loses unless it is carried over, each in its place and its colour.
+const STATE = `(async () => {
+  const style = document.createElement('style');
+  style.textContent = '.state-edge { --edge: rgb(255,0,0); border: 1px solid var(--edge); border-bottom-width: 20px }';
+  const page = document.createElement('div');
+  page.style.cssText = 'position:fixed;inset:0;z-index:39;background:rgb(0,0,0);--accent:rgb(0,0,255)';
+  const at = (left) => 'position:absolute;top:0;left:' + left + 'px;width:100px;height:100px;margin:0;';
+  page.innerHTML =
+    '<div id="scrolled" style="' + at(0) + 'overflow:auto"><p style="position:sticky;top:0;height:20px;margin:0;background:rgb(255,255,0)"></p>' +
+    '<div style="height:300px;background:rgb(255,0,0)"></div><div style="height:300px;background:rgb(0,255,0)"></div></div>' +
+    '<input id="ticked" type="checkbox" style="' + at(100) + '"><div class="state-edge" style="' + at(200) + '"></div>' +
+    '<textarea id="typed" style="' + at(300) + 'border:0;padding:0;background:#000;color:rgb(0,255,255);font:100px/100px monospace"></textarea>' +
+    '<img id="inside" style="' + at(400) + '"><iframe title="Éditeur" style="' + at(500) + 'border:0;background:#fff" srcdoc="<body>"></iframe>' +
+    '<i style="' + at(600) + '"></i>';
+  document.body.append(style);
+  document.querySelector('.bug-report').before(page);
+  document.querySelector('#scrolled').scrollTop = 400;
+  document.querySelector('#ticked').checked = true;
+  document.querySelector('#typed').value = '█';
+  page.querySelector('i').textContent = 'a' + String.fromCharCode(27, 0xd800);
+  const canvas = new OffscreenCanvas(10, 10);
+  const context = canvas.getContext('2d');
+  context.fillStyle = 'rgb(255,0,255)';
+  context.fillRect(0, 0, 10, 10);
+  const image = document.querySelector('#inside');
+  image.src = URL.createObjectURL(await canvas.convertToBlob());
+  await image.decode();
+})()`;
+const pixel = (x, y) =>
+  run(`(async () => {
+    const image = await createImageBitmap(await (await fetch(${SHOT}.querySelector('img').src)).blob());
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(${x}, ${y}, 1, 1).data].slice(0, 3).join();
+  })()`);
+
+test('[SPEC-BR-3] the capture keeps what is scrolled, typed, ticked and shown', { skip }, async () => {
+  reset();
+  await browser.open(`${origin}/#/git`);
+  await until(`${BUTTON} !== null`, 'the button is shown');
+  await run(STATE);
+  const before = await run(`document.querySelector('#scrolled').innerHTML`);
+  await openPanel();
+  await shotUploaded();
+  assert.deepEqual(await alerts(), [], 'the characters that XML refuses are not fatal');
+  const seen = {
+    header: await pixel(40, 10),
+    scrolled: await pixel(40, 60),
+    ticked: await pixel(110, 90),
+    edge: await pixel(250, 90),
+    typed: await pixel(320, 50),
+    image: await pixel(450, 50),
+    frame: await pixel(590, 90),
+  };
+  assert.deepEqual(seen, {
+    header: '255,255,0',
+    scrolled: '0,255,0',
+    ticked: '0,0,255',
+    edge: '255,0,0',
+    typed: '0,255,255',
+    image: '255,0,255',
+    // The content of a frame cannot be read: a sentence takes its place.
+    frame: '0,0,0',
+  });
+  assert.equal(await run(`document.querySelector('#scrolled').innerHTML`), before, 'the page itself is left as it was');
+  assert.equal(await run(`document.querySelector('#scrolled').scrollTop`), 400);
+});
+
+test('[SPEC-BR-3] a capture that failed is told, and the report leaves without it', { skip }, async () => {
+  const cases = [
+    {
+      name: 'drawing',
+      prepare: breakDrawing,
+      message:
+        'Capture échouée : le navigateur n’a pas pu dessiner la page. Reprends-la, ou colle ou choisis une image.',
+    },
+    {
+      name: 'upload',
+      prepare: () => (machine.upload = [500, { error: 'disque plein' }]),
+      message: 'Capture échouée : disque plein. Reprends-la, ou colle ou choisis une image.',
+    },
+  ];
+  for (const { name, prepare, message } of cases) {
+    reset();
+    await browser.open(`${origin}/#/git`);
+    await until(`${BUTTON} !== null`, 'the button is shown');
+    await prepare();
+    await openPanel();
+    await until(`${PANEL}.querySelector('[role="alert"]') !== null`, `${name}: a message`);
+    assert.deepEqual(await alerts(), [message], name);
+    assert.equal(await run(`${SHOT} === null`), true, name);
+    assert.equal(await run(`${button('Reprendre la capture')} !== undefined`), true, name);
+    await type('Sans capture');
+    await run(`${button('Envoyer')}.click()`);
+    await until(`${PANEL}.textContent.includes('Envoyé à la session')`, `${name}: the report leaves`);
+    assert.equal(JSON.parse(machine.received.at(-1).body).screenshot, null, name);
+  }
+});
+
+test('[SPEC-BR-3] a page served over HTTP under another name is captured too', { skip }, async () => {
+  reset();
+  await browser.open(`${origin.replace('127.0.0.1', 'cerebro.test')}/#/git`);
+  await until(`${BUTTON} !== null`, 'the button is shown');
+  assert.equal(await run('isSecureContext'), false);
+  await openPanel();
+  await shotUploaded();
+  assert.deepEqual(await alerts(), []);
+});
 
 test('[SPEC-BR-3] a capture over the limit of the server is made smaller', { skip }, async () => {
   reset();
   await browser.open(`${origin}/#/git`);
   await until(`${BUTTON} !== null`, 'the button is shown');
-  // Noise does not compress: about 3 bytes per pixel in PNG.
-  await stubCapture(`
-    const canvas = document.createElement('canvas');
-    canvas.width = 4000;
-    canvas.height = 3200;
+  // A screen of 4320 × 2700 pixels covered with noise, which does not compress: about 3 bytes per pixel in PNG.
+  await run(`(async () => {
+    Object.defineProperty(window, 'devicePixelRatio', { value: 3 });
+    const canvas = new OffscreenCanvas(4320, 2700);
     const context = canvas.getContext('2d');
-    const noise = context.createImageData(4000, 3200);
+    const noise = context.createImageData(4320, 2700);
     for (let i = 0; i < noise.data.length; i += 65536) crypto.getRandomValues(noise.data.subarray(i, i + 65536));
     for (let i = 3; i < noise.data.length; i += 4) noise.data[i] = 255;
-    const stream = canvas.captureStream();
     context.putImageData(noise, 0, 0);
-    return stream;
-  `);
+    const image = new Image();
+    image.style.cssText = 'position:fixed;inset:0;z-index:39;width:1440px;height:900px';
+    image.src = URL.createObjectURL(await canvas.convertToBlob());
+    await image.decode();
+    document.querySelector('.bug-report').before(image);
+  })()`);
   await openPanel();
   await until(`${SHOT}?.classList.contains('pending') === false`, 'the capture is uploaded', 30_000);
   const [{ body }] = uploads();
   const [width, height] = pngSize(body);
   assert.ok(body.length <= MAX_IMAGE_BYTES, `${body.length} bytes`);
   assert.ok(body.length > MAX_IMAGE_BYTES / 4, `not smaller than needed: ${body.length} bytes`);
-  assert.ok(width < 4000 && Math.abs(width / height - 1.25) < 0.01, `${width} × ${height}`);
+  assert.ok(width < 4320 && Math.abs(width / height - 1.6) < 0.01, `${width} × ${height}`);
 });
 
 test(
