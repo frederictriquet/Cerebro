@@ -546,6 +546,7 @@ export function registerProjectRoutes(ctx: RouteContext): void {
     for (const id of taskIds) broadcast({ type: 'task-deleted', id });
     for (const id of epicIds) broadcast({ type: 'epic-deleted', id });
     broadcastTasks(dependentIds);
+    broadcast({ type: 'pipeline' });
     broadcastProjects();
     void peers.sync();
     return reply.code(204).send();

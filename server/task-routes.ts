@@ -114,6 +114,7 @@ export async function deleteTaskAndSessions(ctx: RouteContext, taskId: string, b
   if (!db.deleteTask(taskId)) return false;
   broadcast({ type: 'task-deleted', id: taskId });
   broadcastTasks(dependents);
+  broadcast({ type: 'pipeline' });
   return true;
 }
 
@@ -175,6 +176,7 @@ export function registerTaskRoutes(ctx: RouteContext): void {
     for (const id of taskIds) broadcast({ type: 'task-deleted', id });
     for (const id of epicIds) broadcast({ type: 'epic-deleted', id });
     broadcastTasks(dependentIds);
+    broadcast({ type: 'pipeline' });
     return { taskIds, epicIds };
   });
 

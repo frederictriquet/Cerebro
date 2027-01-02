@@ -63,6 +63,10 @@ export function ownerTasks(
   held: readonly PendingIntegration[],
 ): OwnerTask[] {
   const listed = new Set(sessions.filter(needsAttention).map((session) => session.id));
+  // The Pipeline is read again a moment after its session went back to work: what it said before is over.
+  const working = new Set(
+    sessions.filter(({ status }) => status === 'starting' || status === 'running').map((session) => session.id),
+  );
   const integrations = new Set(held.map((entry) => entry.run.id));
   const told = (sessionId: string | null): boolean => sessionId !== null && listed.has(sessionId);
   const tasks = new Map<string, OwnerTask>();
@@ -74,7 +78,8 @@ export function ownerTasks(
     return task;
   };
   for (const card of answers.stopped) {
-    if (told(card.sessionId) || (card.runId !== null && integrations.has(card.runId))) continue;
+    if (told(card.sessionId) || (card.sessionId !== null && working.has(card.sessionId))) continue;
+    if (card.runId !== null && integrations.has(card.runId)) continue;
     const { taskId, projectId, title } = card;
     at(taskId ?? card.key, () => ({ taskId, projectId, title })).stopped.push(card);
   }

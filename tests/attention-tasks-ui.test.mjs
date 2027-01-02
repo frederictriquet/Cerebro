@@ -188,6 +188,18 @@ test('one thing to do has one row: what a listed session or a held integration t
   }
 });
 
+test('the old failure of a task is not shown while its session works on it again', () => {
+  const stopped = reading([], [card({ sessionId: 's1' })]);
+  try {
+    world.sessions = [session('s1', { status: 'running', attention: false })];
+    assert.equal(count(panel(stopped)), 0);
+    world.sessions = [session('s1', { status: 'idle', attention: false })];
+    assert.match(panel(stopped), /Session sortie avec le code 3/, 'read, the failure still waits');
+  } finally {
+    world.sessions = [];
+  }
+});
+
 test('the question of a sub-task session is read whole and answered on its row', () => {
   const text = `Veux-tu que la vidéo suive tes changements ?\n\n${'Constat. '.repeat(30)}\n\n1. Oui\n2. Non, comme aujourd’hui`;
   const reason = `Question : ${text}`.slice(0, 160);

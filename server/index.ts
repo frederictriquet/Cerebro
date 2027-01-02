@@ -33,7 +33,7 @@ import { onProcessReadingFailure, processReadingFailure } from './proc.ts';
 import { createServices } from './services.ts';
 import { assertLoopbackPortFree } from './ports.ts';
 import { registerRemoteGateway } from './remotes.ts';
-import { SessionManager } from './sessions.ts';
+import { SessionManager, type SessionEvent } from './sessions.ts';
 import { registerSessionTaskRoutes } from './session-tasks.ts';
 import { notifyAnalysisQuestions } from './decision-notifications.ts';
 import { notifyTopicProposals } from './topic-notifications.ts';
@@ -593,6 +593,17 @@ export async function buildServer(
   };
   // Runs cut short by the previous shutdown: broadcast and recorded like any other ending.
   for (const run of interruptedRuns) commands.onChange(run);
+  // [SPEC-PL-12] The cards and the places taken depend on the state of the sessions: the Pipeline is read again when it
+  // changes, those opened by hand included.
+  const sessionStates = new Map<string, string>();
+  const movesCards = (event: SessionEvent): boolean => {
+    if (event.type === 'session-deleted') return sessionStates.delete(event.id);
+    if (event.type !== 'session') return false;
+    const { id, status } = event.session;
+    if (sessionStates.get(id) === status) return false;
+    sessionStates.set(id, status);
+    return true;
+  };
   sessions.onEvent((event) => {
     // Sessions, their copies and project folders all feed the recovery of an epic's folder.
     epicRunner.sessionChanged(event);
@@ -602,6 +613,7 @@ export async function buildServer(
       return;
     }
     broadcast(event);
+    if (movesCards(event)) broadcast({ type: 'pipeline' });
   });
 
   const context = createRouteContext({

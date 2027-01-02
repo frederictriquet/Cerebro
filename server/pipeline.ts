@@ -267,7 +267,19 @@ export async function buildPipeline(
     if (run !== null) {
       const at = run.updatedAt;
       const where = { ...base, subtask: subtaskOf(current), at };
-      if (run.status === 'failed') {
+      const worker = current?.sessionId == null ? undefined : sessions.get(current.sessionId);
+      if (run.status === 'failed' && (worker?.status === 'starting' || worker?.status === 'running')) {
+        // The owner answered the session after the failure, or it is ending the turn that reported it: it asks nothing yet.
+        add({
+          ...where,
+          key: `${task.id}:run`,
+          column: 'running',
+          label: label(current?.id),
+          waits: 'session',
+          detail: 'Session au travail',
+          sessionId: worker.id,
+        });
+      } else if (run.status === 'failed') {
         add({
           ...where,
           key: `${task.id}:run`,

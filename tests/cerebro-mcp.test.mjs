@@ -2249,8 +2249,10 @@ test('cerebro_backlog : claim, release (retour en automatique), depends, note, d
   const createdElsewhere = db.createTask(other.id, 'Créée ailleurs', source.id);
   const startedHere = db.createTask(home.id, 'Créée et démarrée', source.id);
   db.updateTask(startedHere.id, { status: 'started' });
+  const sinceDeletion = await listenEvents(t);
   assert.equal(await text({ action: 'delete', id: created.id }), `${created.id} supprimée.`);
   assert.equal(db.getTask(created.id), null);
+  await sinceDeletion((msg) => msg.type === 'pipeline');
   await waitForEvent((msg) => msg.type === 'task-deleted' && msg.id === created.id);
   await text({ action: 'delete', id: createdElsewhere.id, project: 'Ailleurs MCP' });
   assert.equal(db.getTask(createdElsewhere.id), null);

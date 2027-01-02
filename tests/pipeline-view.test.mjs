@@ -265,6 +265,7 @@ test('a run shows where its session stands: at work, asking, waiting, ended its 
     runStatus: 'failed',
     reason: 'Sous-tâche 1 : session sortie avec le code 3',
   });
+  const again = f.running(owner, 'running', { runStatus: 'failed', reason: 'Suppression refusée' });
   const toRead = f.running(owner, 'idle', { runStatus: 'to-validate', review: 1 });
   const view = await f.view();
   const only = (task) => {
@@ -284,12 +285,19 @@ test('a run shows where its session stands: at work, asking, waiting, ended its 
   assert.equal(only(cut).detail, 'Arrêt sur erreur : 400 faux refus');
   assert.deepEqual([only(failed).column, only(failed).waits], ['answer', 'you']);
   assert.match(only(failed).detail, /code 3/);
+  // Its owner answered the session of a failed run: it asks nothing while it works.
+  assert.deepEqual([only(again).column, only(again).waits], ['running', 'session']);
+  assert.doesNotMatch(only(again).detail, /refusée/);
   // The list, the Carte and the inspector read the same reason from the task ([SPEC-PL-7]).
   const told = (task) => f.db.withTriage([f.db.getTask(task.id)])[0].failedRun;
   assert.deepEqual([told(failed)?.reason, told(working)], [only(failed).detail, null]);
   assert.deepEqual([only(toRead).column, only(toRead).detail], ['validate', 'Relecture demandée']);
   assert.equal(view.waitingForYou, 5, 'asking, dialog, ended, cut, failed: what is to validate has its own count');
-  assert.equal(view.nextPlace, `fin de ${only(working).label}`);
+  assert.deepEqual(
+    [only(working).label, only(again).label].filter((name) => !view.nextPlace.includes(name)),
+    [],
+    'both sessions at work hold a place',
+  );
 });
 
 test('what the owner can settle now has a card; an action too early waits with its task; a finished task asks nothing', async () => {
